@@ -8,8 +8,9 @@ import type { InputComponent, PredictionConstraint, PredictionConstraintType, Pr
 import { buildChainInfos } from '../../utils/chainAssignments';
 import { BUILT_IN_PROTEIN_MODIFICATIONS, NATURAL_AMINO_ACID_RESIDUES } from '../../components/project/residueCatalog';
 import { buildComponentAtomOptionsByChain } from '../../utils/constraintAtomOptions';
-import { extractStructureResidueAtomOptions, type StructureAtomOptionsByChain } from '../../utils/structureParser';
+import { extractProteinChainResidueIndexMap, extractStructureResidueAtomOptions, type StructureAtomOptionsByChain } from '../../utils/structureParser';
 import { resolveComponentAtomOptions } from '../../utils/rdkitClient';
+import type { ConstraintWorkspacePick } from './constraintPickNormalization';
 
 export interface ConstraintTemplateOption {
   componentId: string;
@@ -119,7 +120,7 @@ function ConstraintChainPicker({
   highlightResidues: Array<{ chainId: string; residue: number }>;
   selectedAtomRefs: Array<{ chainId: string; residue: number; atomName: string }>;
   disabled: boolean;
-  onPick: (pick: MolstarResiduePick) => void;
+  onPick: (pick: ConstraintWorkspacePick) => void;
 }) {
   const activeComponents = components.filter((item) => cleanSequence(item.sequence));
   const chainInfos = buildChainInfos(activeComponents);
@@ -247,7 +248,7 @@ function ResidueAtomPicker({
   targetResidue: { chainId: string; residue: number } | null;
   pickedResidue: PickedResidueLike | null;
   selectedAtomRefs: Array<{ chainId: string; residue: number; atomName: string }>;
-  onPick: (pick: MolstarResiduePick) => void;
+  onPick: (pick: ConstraintWorkspacePick) => void;
   disabled: boolean;
 }) {
   const activeComponents = components.filter((item) => cleanSequence(item.sequence));
@@ -429,7 +430,7 @@ export interface PredictionConstraintsWorkspaceProps {
   constraintViewerHighlightResidues: Array<{ chainId: string; residue: number }>;
   constraintViewerActiveResidue: { chainId: string; residue: number } | null;
   constraintSelectedAtomRefs: Array<{ chainId: string; residue: number; atomName: string }>;
-  onApplyPickToSelectedConstraint: (pick: MolstarResiduePick) => void;
+  onApplyPickToSelectedConstraint: (pick: ConstraintWorkspacePick) => void;
   onConstraintsResizerPointerDown: (event: PointerEvent<HTMLDivElement>) => void;
   onConstraintsResizerKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
   onClearConstraintSelection: () => void;
@@ -510,10 +511,34 @@ export function PredictionConstraintsWorkspace({
       : buildComponentAtomOptionsByChain(components)),
     [components, customResidueAtomOptions]
   );
+  const chainInfos = useMemo(
+    () => buildChainInfos(components.filter((item) => cleanSequence(item.sequence))),
+    [components]
+  );
   const structureAtomOptionsByChain = useMemo(() => {
     if (!hasConstraintStructure || !constraintStructureText.trim()) return sequenceAtomOptionsByChain;
-    return extractStructureResidueAtomOptions(constraintStructureText, constraintStructureFormat);
-  }, [hasConstraintStructure, constraintStructureText, constraintStructureFormat, sequenceAtomOptionsByChain]);
+    const fromStructure = extractStructureResidueAtomOptions(constraintStructureText, constraintStructureFormat);
+    const templateChainId = String(selectedTemplatePreview?.chainId || '').trim();
+    const templateRows = fromStructure[templateChainId] || Object.values(fromStructure)[0];
+    if (!templateRows) return sequenceAtomOptionsByChain;
+    let sequenceRows = templateRows;
+    if (templateChainId) {
+      const structureToSequence = extractProteinChainResidueIndexMap(constraintStructureText, constraintStructureFormat)[templateChainId];
+      if (structureToSequence && Object.keys(structureToSequence).length > 0) {
+        sequenceRows = templateRows
+          .map((row) => {
+            const mapped = structureToSequence[row.residue];
+            return Number.isFinite(mapped) && mapped > 0 ? { ...row, residue: mapped } : null;
+          })
+          .filter((row) => row !== null);
+      }
+    }
+    const merged = { ...sequenceAtomOptionsByChain };
+    for (const chain of chainInfos) {
+      if (chain.componentId === selectedTemplatePreview?.componentId) merged[chain.id] = sequenceRows;
+    }
+    return merged;
+  }, [hasConstraintStructure, constraintStructureText, constraintStructureFormat, selectedTemplatePreview, chainInfos, sequenceAtomOptionsByChain]);
 
   const activeBondEndpoints = useMemo<ActiveBondEndpoints | null>(() => {
     if (!activeConstraintId) return null;
@@ -567,7 +592,7 @@ export function PredictionConstraintsWorkspace({
       targetResidue={activeEndpointTarget}
       pickedResidue={pickedResidue}
       selectedAtomRefs={constraintSelectedAtomRefs}
-      onPick={onApplyPickToSelectedConstraint}
+      onPick={(pick: ConstraintWorkspacePick) => onApplyPickToSelectedConstraint(pick)}
       disabled={!canEdit}
     />
   );
@@ -620,7 +645,7 @@ export function PredictionConstraintsWorkspace({
             </div>
           </div>
         </div>
-        {hasConstraintStructure ? (
+        {hasConstraintStructure && (
           <MolstarViewer
             key={`constraint-viewer-${selectedTemplatePreview?.componentId || 'none'}-${selectedTemplatePreview?.chainId || 'none'}`}
             structureText={constraintStructureText}
@@ -635,18 +660,17 @@ export function PredictionConstraintsWorkspace({
               onApplyPickToSelectedConstraint(pick);
             }}
           />
-        ) : (
-          <ConstraintChainPicker
-            components={components}
-            atomOptionsByChain={structureAtomOptionsByChain}
-            targetResidue={activeEndpointTarget}
-            pickedResidue={pickedResidue}
-            highlightResidues={constraintViewerHighlightResidues}
-            selectedAtomRefs={constraintSelectedAtomRefs}
-            disabled={!canEdit}
-            onPick={onApplyPickToSelectedConstraint}
-          />
         )}
+        <ConstraintChainPicker
+          components={components}
+          atomOptionsByChain={structureAtomOptionsByChain}
+          targetResidue={activeEndpointTarget}
+          pickedResidue={pickedResidue}
+          highlightResidues={constraintViewerHighlightResidues}
+          selectedAtomRefs={constraintSelectedAtomRefs}
+          disabled={!canEdit}
+          onPick={(pick: ConstraintWorkspacePick) => onApplyPickToSelectedConstraint(pick)}
+        />
       </section>
 
       <div

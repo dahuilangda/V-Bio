@@ -1,10 +1,9 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
-import type { MolstarResiduePick } from '../../components/project/MolstarViewer';
 import type { ConstraintResiduePick } from '../../components/project/ConstraintEditor';
 import type { PredictionConstraint } from '../../types/models';
 import { buildDefaultConstraint } from './constraintWorkspaceUtils';
 import { applyConstraintPickToConstraints } from './constraintPickUpdater';
-import { normalizeConstraintResiduePick } from './constraintPickNormalization';
+import { normalizeConstraintResiduePick, type ConstraintWorkspacePick } from './constraintPickNormalization';
 
 interface DraftWithConstraints {
   inputConfig: {
@@ -13,7 +12,7 @@ interface DraftWithConstraints {
 }
 
 export function applyConstraintResiduePickInteraction<TDraft extends DraftWithConstraints>(params: {
-  pick: MolstarResiduePick;
+  pick: ConstraintWorkspacePick;
   activeChainInfos: Array<{ id: string; type: 'protein' | 'ligand' | 'dna' | 'rna'; componentId: string; residueCount?: number }>;
   selectedTemplatePreview: { componentId: string; chainId?: string | null } | null;
   selectedTemplateResidueIndexMap: Record<string, Record<number, number>>;

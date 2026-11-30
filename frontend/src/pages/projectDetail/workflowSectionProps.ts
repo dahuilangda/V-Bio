@@ -1,5 +1,6 @@
 import type { CSSProperties, Dispatch, KeyboardEvent, PointerEvent, RefObject, SetStateAction } from 'react';
-import type { MolstarResidueHighlight, MolstarResiduePick } from '../../components/project/MolstarViewer';
+import type { MolstarResidueHighlight } from '../../components/project/MolstarViewer';
+import type { ConstraintWorkspacePick } from './constraintPickNormalization';
 import type { ProjectResultsSectionProps } from '../../components/project/ProjectResultsSection';
 import type { InputComponent, PredictionConstraint, PredictionConstraintType, PredictionProperties } from '../../types/models';
 import type { PredictionComponentsSidebarProps } from './PredictionComponentsSidebar';
@@ -25,7 +26,7 @@ export interface BuildPredictionConstraintsWorkspaceParams {
   constraintViewerHighlightResidues: MolstarResidueHighlight[];
   constraintViewerActiveResidue: MolstarResidueHighlight | null;
   constraintSelectedAtomRefs: PredictionConstraintsWorkspaceProps['constraintSelectedAtomRefs'];
-  applyPickToSelectedConstraint: (pick: MolstarResiduePick) => void;
+  applyPickToSelectedConstraint: (pick: ConstraintWorkspacePick) => void;
   focusConstraintPickSlot: (constraintId: string, slot: 'first' | 'second') => void;
   activeConstraintPickSlot: 'first' | 'second';
   handleConstraintsResizerPointerDown: (event: PointerEvent<HTMLDivElement>) => void;

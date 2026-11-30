@@ -19,13 +19,29 @@ export interface NormalizedConstraintPick {
   atomName?: string;
 }
 
+export type ConstraintWorkspacePick = MolstarResiduePick & { source?: 'sequence' };
+
 export function normalizeConstraintResiduePick(params: {
-  pick: MolstarResiduePick;
+  pick: ConstraintWorkspacePick;
   activeChainInfos: ConstraintPickChainInfo[];
   selectedTemplatePreview: SelectedTemplatePreviewLite | null;
   selectedTemplateResidueIndexMap: Record<string, Record<number, number>>;
 }): NormalizedConstraintPick | null {
   const { pick, activeChainInfos, selectedTemplatePreview, selectedTemplateResidueIndexMap } = params;
+
+  const pickedResidueNumber = Number(pick.residue);
+  if (!Number.isFinite(pickedResidueNumber) || pickedResidueNumber <= 0) {
+    return null;
+  }
+  let normalizedResidue = Math.floor(pickedResidueNumber);
+
+  if (pick.source === 'sequence') {
+    const chain = activeChainInfos.find((item) => item.id === pick.chainId);
+    if (!chain) return null;
+    const residueLimit = chain.residueCount || 0;
+    if (residueLimit > 0 && chain.type !== 'ligand' && normalizedResidue > residueLimit) return null;
+    return { chainId: chain.id, residue: normalizedResidue, atomName: pick.atomName };
+  }
 
   const chainExists = activeChainInfos.some((item) => item.id === pick.chainId);
   const selectedTemplateOwnerChain = selectedTemplatePreview
@@ -41,12 +57,6 @@ export function normalizeConstraintResiduePick(params: {
   const resolvedChainId = selectedTemplateOwnerChain || (chainExists ? pick.chainId : fallbackProteinChain);
   const residueLimit = activeChainInfos.find((item) => item.id === resolvedChainId)?.residueCount || 0;
 
-  const pickedResidueNumber = Number(pick.residue);
-  if (!Number.isFinite(pickedResidueNumber) || pickedResidueNumber <= 0) {
-    return null;
-  }
-
-  let normalizedResidue = Math.floor(pickedResidueNumber);
   const pickedTemplateChain = String(pick.chainId || '').trim();
   const selectedTemplateChain = String(selectedTemplatePreview?.chainId || '').trim();
   const pickedTemplateMap = pickedTemplateChain ? selectedTemplateResidueIndexMap[pickedTemplateChain] : undefined;

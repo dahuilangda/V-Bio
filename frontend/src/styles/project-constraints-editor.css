@@ -199,6 +199,11 @@
   min-height: 460px;
 }
 
+.constraint-viewer-panel:has(.molstar-host) .constraint-sequence-picker {
+  max-height: clamp(240px, 32vh, 420px);
+  min-height: 0;
+}
+
 .constraint-editor-panel {
   display: grid;
   gap: 8px;

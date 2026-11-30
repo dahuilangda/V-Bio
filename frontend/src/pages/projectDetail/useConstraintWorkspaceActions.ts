@@ -1,5 +1,5 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
-import type { MolstarResiduePick } from '../../components/project/MolstarViewer';
+import type { ConstraintWorkspacePick } from './constraintPickNormalization';
 import type { PredictionConstraint } from '../../types/models';
 import { computeConstraintSelectionState } from './constraintSelection';
 import { applyConstraintResiduePickInteraction } from './constraintPickInteraction';
@@ -122,7 +122,7 @@ export function useConstraintWorkspaceActions<TDraft extends DraftLike>(params: 
     updateConstraintPickSlot((prev) => ({ ...prev, [constraintId]: slot }));
   };
 
-  const applyPickToSelectedConstraint = (pick: MolstarResiduePick) => {
+  const applyPickToSelectedConstraint = (pick: ConstraintWorkspacePick) => {
     applyConstraintResiduePickInteraction({
       pick,
       activeChainInfos,

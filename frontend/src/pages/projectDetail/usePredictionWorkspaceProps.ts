@@ -11,7 +11,8 @@ import type {
   PredictionConstraint,
   ProjectInputConfig
 } from '../../types/models';
-import type { MolstarResidueHighlight, MolstarResiduePick } from '../../components/project/MolstarViewer';
+import type { MolstarResidueHighlight } from '../../components/project/MolstarViewer';
+import type { ConstraintWorkspacePick } from './constraintPickNormalization';
 import type { ProjectWorkspaceDraft } from './workspaceTypes';
 import {
   type BuildPredictionComponentsSidebarParams,
@@ -48,7 +49,7 @@ interface UsePredictionWorkspacePropsInput {
   constraintViewerHighlightResidues: MolstarResidueHighlight[];
   constraintViewerActiveResidue: MolstarResidueHighlight | null;
   constraintSelectedAtomRefs: BuildPredictionConstraintsWorkspaceParams['constraintSelectedAtomRefs'];
-  applyPickToSelectedConstraint: (pick: MolstarResiduePick) => void;
+  applyPickToSelectedConstraint: (pick: ConstraintWorkspacePick) => void;
   focusConstraintPickSlot: (constraintId: string, slot: 'first' | 'second') => void;
   activeConstraintPickSlot: 'first' | 'second';
   handleConstraintsResizerPointerDown: (event: PointerEvent<HTMLDivElement>) => void;
