@@ -57,15 +57,6 @@ export function rdkitMolHasAminoAcidBackbone(rdkit: RDKitModule, smiles: string,
   }
 }
 
-export function looksLikeAminoAcidBackboneSmiles(smiles: string): boolean {
-  const compact = String(smiles || '').replace(/\s+/g, '').toUpperCase();
-  if (!compact) return false;
-  // Fast synchronous pre-check only. RDKit canonicalizes the C-terminal carbonyl several ways
-  // (C(=O)O, C(=O)N, C(N)=O, NC(=O), C(O)=O ...); accept any of them. The authoritative check is
-  // the RDKit SMARTS in rdkitMolHasAminoAcidBackbone, which runs in the editor and the backend.
-  return /N/.test(compact) && /C\(=O\)|C\([^()]*\)=O/.test(compact);
-}
-
 const PRINTABLE_ASCII_REGEX = /^[\x20-\x7E]+$/;
 export const PROTEIN_REGEX = /^[ACDEFGHIKLMNPQRSTVWY]+$/i;
 const DNA_REGEX = /^[ATGC]+$/i;
@@ -119,14 +110,8 @@ export function validateComponents(
         if (!String(mod.ccd || '').trim()) {
           return `Component ${i + 1} (protein): modification at position ${position} needs a CCD code.`;
         }
-        if (mod.inputMethod === 'jsme') {
-          const smiles = String(mod.smiles || '').trim();
-          if (!smiles) {
-            return `Component ${i + 1} (protein): custom modification at position ${position} needs a drawn structure.`;
-          }
-          if (!looksLikeAminoAcidBackboneSmiles(smiles)) {
-            return `Component ${i + 1} (protein): custom modification at position ${position} must include an amino-acid backbone.`;
-          }
+        if (mod.inputMethod === 'jsme' && !String(mod.smiles || '').trim()) {
+          return `Component ${i + 1} (protein): custom modification at position ${position} needs a drawn structure.`;
         }
       }
     } else if (comp.type === 'dna') {

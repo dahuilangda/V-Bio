@@ -27,7 +27,6 @@ import type {
   ProteinModificationTerminal
 } from '../types/models';
 import { componentTypeLabel } from '../utils/projectInputs';
-import { looksLikeAminoAcidBackboneSmiles } from '../utils/inputValidation';
 import type { ApiBuilderGridStyle, YamlProteinTemplateConfig } from './apiAccessHelpers';
 import {
   BUILDER_BUILT_IN_MODIFICATIONS,
@@ -353,7 +352,7 @@ export function ApiYamlBuilderModal({
                             {(component.modifications || []).map((mod, modIndex) => {
                               const terminal = builderTerminalForPosition(mod.position, component.sequence, mod.terminal);
                               const residue = builderResidueAt(component.sequence, mod.position) || mod.baseResidue || '-';
-                              const customValid = mod.inputMethod !== 'jsme' || Boolean(builderCustomResidueValidity[mod.id] ?? looksLikeAminoAcidBackboneSmiles(mod.smiles || ''));
+                              const customValid = mod.inputMethod !== 'jsme' || Boolean(builderCustomResidueValidity[mod.id] ?? true);
                               return (
                                 <div key={mod.id} className="api-yaml-mod-row">
                                   <strong>#{modIndex + 1}</strong>

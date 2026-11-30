@@ -54,7 +54,6 @@ import { buildVirtualScreeningYaml, VIRTUAL_SCREENING_EXAMPLE } from '../utils/v
 import { getWorkflowDefinition } from '../utils/workflows';
 import { buildPredictionYamlFromComponents, collectCustomCcdMoleculesFromComponents } from '../utils/yaml';
 import { assignChainIdsForComponents } from '../utils/chainAssignments';
-import { looksLikeAminoAcidBackboneSmiles } from '../utils/inputValidation';
 import { molHasAminoAcidBackbone } from '../utils/rdkitClient';
 import { ApiYamlBuilderModal } from './ApiYamlBuilderModal';
 import { ApiProjectTokenModal } from './ApiProjectTokenModal';
@@ -1282,10 +1281,9 @@ export function ApiAccessPage() {
   const predictionTemplateFlags = (!isNessoPredictionBackend && !isEsmfold2PredictionBackend) && predictionTemplateEnabled
     ? predictionTemplateEntries.map((entry) => ` \\\n  -F "template_files=@${entry.escapedPath}"`).join('')
     : '';
-  const allCustomCcdMolecules = collectCustomCcdMoleculesFromComponents(normalizedYamlBuilderComponents, { includeLigandSmiles: false });
   const customCcdMolecules = isNessoPredictionBackend
     ? []
-    : allCustomCcdMolecules.filter((item) => looksLikeAminoAcidBackboneSmiles(item.smiles));
+    : collectCustomCcdMoleculesFromComponents(normalizedYamlBuilderComponents, { includeLigandSmiles: false });
   const customCcdFlags = customCcdMolecules.length > 0
     ? ` \\
   -F "custom_ccd_molecules=${escapeForDoubleQuotedShell(JSON.stringify(customCcdMolecules))}"`
@@ -1391,10 +1389,6 @@ export function ApiAccessPage() {
     LEAD_OPT_API_ACCESS_ENABLED && isLeadOptimizationWorkflow && !leadOptInputCompound
       ? '\n# Lead Optimization requires input_compound (SMILES).'
       : '';
-  const customResidueHint =
-    isPredictionWorkflow && !isNessoPredictionBackend && allCustomCcdMolecules.length > customCcdMolecules.length
-      ? '\n# Some custom residue SMILES were omitted because no amino-acid backbone was detected.'
-      : '';
   const predictionDeviceFlags =
     effectivePredictionBackend !== 'alphafold3' && !isNessoPredictionBackend && isPredictionWorkflow && builderPredictionLowVram
       ? ` \\\n  -F "low_vram=true"`
@@ -1446,7 +1440,7 @@ ${submitTaskIdCapture}`;
     : (builderWorkflowKey === 'affinity'
       ? commandSubmitAffinity
       : commandSubmitPrediction);
-  const commandSubmitWithHints = `${commandSubmit}${affinityModeHint}${predictionPairHint}${predictionAffinityHint}${leadOptHint}${customResidueHint}`;
+  const commandSubmitWithHints = `${commandSubmit}${affinityModeHint}${predictionPairHint}${predictionAffinityHint}${leadOptHint}`;
   const submitBackendLabel = builderWorkflowKey === 'affinity' ? effectiveAffinityBackend : effectivePredictionBackend;
   const {
     copiedActionId,

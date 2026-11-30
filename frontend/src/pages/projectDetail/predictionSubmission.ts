@@ -10,7 +10,7 @@ import { pocketOptionsWithRestoredTemplate } from '../../utils/peptidePocket';
 import { parseVirtualScreeningInput, validateVirtualScreeningSmiles } from '../../utils/virtualScreening';
 import { normalizeTaskSummary } from '../../utils/taskMetadata';
 import { firstBackboneSlotError } from '../../utils/constraintAtomOptions';
-import { validateCustomResidueBackbone } from '../../utils/rdkitClient';
+import { molHasAminoAcidBackbone, validateCustomResidueBackbone } from '../../utils/rdkitClient';
 
 export type PredictionWorkspaceTab = 'results' | 'basics' | 'components' | 'constraints';
 
@@ -221,31 +221,38 @@ function buildPredictionSubmissionConfig(
   };
 }
 
-// Validate manual backbone overrides with the same element/topology checks the backend's
-// _residue_topology_from_backbone_override runs, so a wrong assignment fails at submit
-// with a precise message instead of wasting a GPU run. Covers protein modifications
-// (all workflows) and the peptide-design pool (workflow-gated).
+// Validate drawn custom residues with the same RDKit SMARTS the editor and the backend use, so a
+// missing backbone or a wrong manual assignment fails at submit with a precise message instead of
+// wasting a GPU run. Covers protein modifications (all workflows) and the peptide-design pool
+// (workflow-gated).
 async function validateAllCustomResidueBackbones(
   components: InputComponent[],
   options: ProjectInputConfig['options'],
   isPeptideDesignWorkflow: boolean
 ): Promise<string | null> {
-  for (const comp of components) {
+  for (const [componentIndex, comp] of components.entries()) {
     if (comp.type !== 'protein') continue;
     const modifications = (comp as { modifications?: ProteinModification[] }).modifications || [];
     for (const mod of modifications) {
-      if (mod.inputMethod !== 'jsme' || !mod.backbone) continue;
+      if (mod.inputMethod !== 'jsme') continue;
       const smiles = String(mod.smiles || '').trim();
       if (!smiles) continue;
+      if (!(await molHasAminoAcidBackbone(smiles, true))) {
+        return `Component ${componentIndex + 1} (protein): custom modification at position ${mod.position} must include an amino-acid backbone.`;
+      }
+      if (!mod.backbone) continue;
       const first = firstBackboneSlotError(await validateCustomResidueBackbone(smiles, mod.backbone, Boolean(mod.cTerminalAmidated)));
       if (first) return `Custom residue ${mod.ccd || '(unnamed)'} (position ${mod.position}): ${first}`;
     }
   }
   if (isPeptideDesignWorkflow) {
     for (const def of selectedCustomResidueDefinitions(options)) {
-      if (!def.backbone) continue;
       const smiles = String(def.smiles || '').trim();
       if (!smiles) continue;
+      if (!(await molHasAminoAcidBackbone(smiles, true))) {
+        return `Custom residue ${def.ccd}: must include an amino-acid backbone.`;
+      }
+      if (!def.backbone) continue;
       const first = firstBackboneSlotError(await validateCustomResidueBackbone(smiles, def.backbone, Boolean(def.cTerminalAmidated)));
       if (first) return `Custom residue ${def.ccd}: ${first}`;
     }
