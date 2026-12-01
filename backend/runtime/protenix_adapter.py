@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import yaml
 
 from backend.services.common_utils import ProteinMsaMode, classify_protein_msa
+from backend.runtime.backends.request import PredictionRequest
 
 
 _ELEMENT_SYMBOL_RE = re.compile(r"^[A-Za-z]{1,2}$")
@@ -217,8 +218,7 @@ def parse_yaml_for_protenix(
     default_input_name: str = "boltz_protenix",
 ) -> ProtenixPreparation:
     data = yaml.safe_load(yaml_content) or {}
-    if "sequences" not in data or not data["sequences"]:
-        raise ValueError("YAML content must contain at least one sequence entry.")
+    request = PredictionRequest.from_yaml(yaml_content)
 
     input_name = data.get("name") or data.get("title") or default_input_name
     input_name = _sanitize_label(str(input_name), default_input_name)
@@ -234,16 +234,10 @@ def parse_yaml_for_protenix(
     sequences_payload: List[Dict[str, Any]] = []
     entity_index = 0
 
-    def prepare_chain_ids(raw_ids: Optional[List[str]], default_prefix: str, desired_count: int) -> List[str]:
+    def prepare_chain_ids(raw_ids: List[str], fallback_prefix: str) -> List[str]:
         ids: List[str] = []
-        raw_list = list(raw_ids) if raw_ids else []
-        desired_count = max(desired_count, 1)
-        for idx in range(desired_count):
-            if idx < len(raw_list):
-                candidate = raw_list[idx]
-            else:
-                candidate = f"{default_prefix}_{idx + 1}"
-            fallback = f"{default_prefix}_{idx + 1}"
+        for candidate in raw_ids:
+            fallback = f"{fallback_prefix}_{len(ids) + 1}"
             sanitized = _sanitize_label(candidate, fallback)
             sanitized = _ensure_unique_label(sanitized, used_chain_ids)
             used_chain_ids.add(sanitized)
@@ -258,20 +252,13 @@ def parse_yaml_for_protenix(
             ids.append(sanitized)
         return ids
 
-    for entry in data["sequences"]:
-        if not isinstance(entry, dict) or not entry:
-            continue
-        entity_key = next(iter(entry))
-        entity_type = str(entity_key).lower()
-        info = entry.get(entity_key) or {}
-        if not isinstance(info, dict):
-            raise ValueError(f"Invalid payload for '{entity_key}' entry; expected object.")
+    for entity in request.entities:
+        entity_type = entity.kind
+        info = entity.raw
         if entity_type == "ion":
             entity_type = "ligand"
-            info = {"id": info.get("id"), "ccd": info.get("ccd")}
-
-        raw_ids_list = _normalize_ids(info.get("id"))
-        count = len(raw_ids_list) if raw_ids_list else 1
+            info = {"id": entity.ids, "ccd": entity.ccd}
+        raw_ids_list = list(entity.ids)
 
         entity_index += 1
 
@@ -279,7 +266,7 @@ def parse_yaml_for_protenix(
             sequence = str(info.get("sequence", "")).strip().upper()
             if not sequence:
                 raise ValueError("Protein entries must include a non-empty sequence.")
-            chain_ids = prepare_chain_ids(raw_ids_list, "CHAIN", count)
+            chain_ids = prepare_chain_ids(raw_ids_list, "CHAIN")
             payload: Dict[str, Any] = {
                 "sequence": sequence,
                 "count": len(chain_ids),
@@ -305,7 +292,7 @@ def parse_yaml_for_protenix(
             sequence = str(info.get("sequence", "")).strip().upper()
             if not sequence:
                 raise ValueError("DNA entries must include a non-empty sequence.")
-            chain_ids = prepare_chain_ids(raw_ids_list, "DNA", count)
+            chain_ids = prepare_chain_ids(raw_ids_list, "DNA")
             payload = {
                 "sequence": sequence,
                 "count": len(chain_ids),
@@ -320,7 +307,7 @@ def parse_yaml_for_protenix(
             sequence = str(info.get("sequence", "")).strip().upper()
             if not sequence:
                 raise ValueError("RNA entries must include a non-empty sequence.")
-            chain_ids = prepare_chain_ids(raw_ids_list, "RNA", count)
+            chain_ids = prepare_chain_ids(raw_ids_list, "RNA")
             payload = {
                 "sequence": sequence,
                 "count": len(chain_ids),
@@ -332,7 +319,7 @@ def parse_yaml_for_protenix(
             entity_kinds[entity_index] = "rna"
 
         elif entity_type == "ligand":
-            chain_ids = prepare_chain_ids(raw_ids_list, "LIG", count)
+            chain_ids = prepare_chain_ids(raw_ids_list, "LIG")
             ligand_text: Optional[str] = None
             ligand_from_ccd = "ccd" in info or "ccdCodes" in info
             if ligand_from_ccd:

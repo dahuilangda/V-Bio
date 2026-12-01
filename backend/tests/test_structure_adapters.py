@@ -46,8 +46,8 @@ def test_af3_puts_a_modification_on_its_chain():
     assert protein["modifications"] == [{"ptmType": "MSE", "ptmPosition": 2}]
 
 
-def test_af3_reports_an_unknown_entity_instead_of_dropping_it():
-    with pytest.raises(ValueError, match="Unsupported entity type 'drug'"):
+def test_an_unknown_entity_is_rejected_when_the_document_is_parsed():
+    with pytest.raises(ValueError, match=r"sequences\[2\]: unknown entity type 'drug'"):
         parse_yaml_for_af3("version: 1\nsequences:\n" + PROTEIN + "  - drug:\n      id: D\n      smiles: CCO\n")
 
 
@@ -141,3 +141,37 @@ def test_af3_refuses_a_chain_whose_alignment_is_missing():
 
     with pytest.raises(RuntimeError, match="A, B, D"):
         load_unpaired_msa(prep, {})
+
+
+def test_af3_refuses_chain_ids_that_collide_only_after_sanitizing():
+    document = ("version: 1\nsequences:\n  - protein:\n      id: A#\n      sequence: ACDE\n      msa: empty\n"
+                "  - protein:\n      id: A_\n      sequence: ACDE\n      msa: empty\n")
+
+    with pytest.raises(ValueError, match="Duplicate chain ID 'A_'"):
+        parse_yaml_for_af3(document)
+
+
+def test_protenix_groups_copies_and_keeps_chain_ids_per_entity():
+    document = ("version: 1\nsequences:\n"
+                "  - protein:\n      id: [A, B]\n      sequence: ACDEFG\n"
+                "  - protein:\n      id: C\n      sequence: ACDEFG\n      msa: empty\n"
+                "  - ligand:\n      id: L#\n      smiles: CCO\n")
+    prep = parse_yaml_for_protenix(document)
+
+    assert prep.entity_chain_ids == {1: ["A", "B"], 2: ["C"], 3: ["L_"]}
+    assert prep.entity_kinds == {1: "protein", 2: "protein", 3: "ligand"}
+    assert prep.chain_alias_map["L#"] == "L_"
+    protein = prep.payload[0]["sequences"][0]["proteinChain"]
+    assert (protein["sequence"], protein["count"]) == ("ACDEFG", 2)
+
+
+def test_protenix_resolves_a_bond_through_the_chain_alias_map():
+    document = ("version: 1\nsequences:\n"
+                "  - protein:\n      id: A#\n      sequence: ACDEFG\n      msa: empty\n"
+                "  - ligand:\n      id: L#\n      smiles: CCO\n"
+                "constraints:\n  - bond:\n      atom1: [a#, 1, N]\n      atom2: [l#, 1, C1]\n")
+    prep = parse_yaml_for_protenix(document)
+
+    assert prep.payload[0]["covalent_bonds"] == [{
+        "entity1": 1, "copy1": 1, "position1": 1, "atom1": "N",
+        "entity2": 2, "copy2": 1, "position2": 1, "atom2": "C1"}]

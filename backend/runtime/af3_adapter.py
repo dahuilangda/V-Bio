@@ -17,6 +17,7 @@ if _AF3_SRC_DIR.exists():
         sys.path.insert(0, af3_src)
 
 from backend.services.common_utils import ProteinMsaMode, classify_protein_msa
+from backend.runtime.backends.request import PredictionRequest
 
 
 class MolType(Enum):
@@ -346,8 +347,7 @@ def parse_yaml_for_af3(
     yaml_content: str, default_jobname: str = "boltz_af3"
 ) -> AF3Preparation:
     data = yaml.safe_load(yaml_content) or {}
-    if "sequences" not in data or not data["sequences"]:
-        raise ValueError("YAML content must contain at least one sequence entry.")
+    request = PredictionRequest.from_yaml(yaml_content)
 
     jobname = data.get("name") or data.get("title") or default_jobname
     jobname = _sanitize_label(str(jobname), default_jobname)
@@ -371,18 +371,10 @@ def parse_yaml_for_af3(
     chain_id_to_msa_value: Dict[str, Any] = {}
     query_msa_modes: List[ProteinMsaMode] = []
 
-    def prepare_chain_ids(
-        raw_ids: Optional[List[str]], default_prefix: str, desired_count: int
-    ) -> List[str]:
+    def prepare_chain_ids(raw_ids: List[str], fallback_prefix: str) -> List[str]:
         sanitized_ids: List[str] = []
-        raw_list = list(raw_ids) if raw_ids else []
-        desired_count = max(desired_count, 1)
-        for idx in range(desired_count):
-            if idx < len(raw_list):
-                candidate = raw_list[idx]
-            else:
-                candidate = f"{default_prefix}_{idx + 1}"
-            fallback = f"{default_prefix}_{idx + 1}"
+        for candidate in raw_ids:
+            fallback = f"{fallback_prefix}_{len(sanitized_ids) + 1}"
             sanitized = _sanitize_label(candidate, fallback)
             sanitized = _ensure_unique_label(sanitized, used_chain_ids)
             used_chain_ids.add(sanitized)
@@ -394,23 +386,13 @@ def parse_yaml_for_af3(
             sanitized_ids.append(sanitized)
         return sanitized_ids
 
-    for entry in data["sequences"]:
-        if not entry:
-            continue
-        entity_key = next(iter(entry))
-        entity_type = entity_key.lower()
-        info = entry[entity_key]
+    for entity in request.entities:
+        entity_type = entity.kind
+        info = entity.raw
         if entity_type == "ion":
             entity_type = "ligand"
-            info = {"id": info.get("id"), "ccd": info.get("ccd")}
-
-        raw_ids_value = info.get("id")
-        if raw_ids_value is None:
-            raw_ids_list: Optional[List[str]] = None
-        elif isinstance(raw_ids_value, list):
-            raw_ids_list = [str(x) for x in raw_ids_value]
-        else:
-            raw_ids_list = [str(raw_ids_value)]
+            info = {"id": entity.ids, "ccd": entity.ccd}
+        raw_ids_list = list(entity.ids)
 
         if entity_type == "protein":
             sequence = str(info.get("sequence", "")).strip().upper()
@@ -420,8 +402,7 @@ def parse_yaml_for_af3(
             modifications = _normalize_protein_modifications(info.get("modifications"), len(sequence))
             msa_value = info.get("msa")
             msa_mode = classify_protein_msa(msa_value)
-            count = len(raw_ids_list) if raw_ids_list else 1
-            sanitized_ids = prepare_chain_ids(raw_ids_list, "CHAIN", count)
+            sanitized_ids = prepare_chain_ids(raw_ids_list, "CHAIN")
             proteins.append(ProteinComponent(ids=sanitized_ids, sequence=sequence, modifications=modifications))
 
             group_key = _protein_group_key(sequence, modifications, msa_mode, msa_value)
@@ -450,8 +431,7 @@ def parse_yaml_for_af3(
             if not sequence:
                 raise ValueError(f"{entity_type.upper()} entries require a sequence.")
             moltype = MolType.DNA if entity_type == "dna" else MolType.RNA
-            count = len(raw_ids_list) if raw_ids_list else 1
-            sanitized_ids = prepare_chain_ids(raw_ids_list, entity_type.upper(), count)
+            sanitized_ids = prepare_chain_ids(raw_ids_list, entity_type.upper())
 
             rna_unpaired_msa: Optional[str] = None
             if moltype == MolType.RNA:
@@ -483,7 +463,6 @@ def parse_yaml_for_af3(
                 chain_id_to_sequence[chain_id] = sequence
 
         elif entity_type == "ligand":
-            count = len(raw_ids_list) if raw_ids_list else 1
             payload: Union[str, List[str]]
             sequence_label: str
 
@@ -510,7 +489,7 @@ def parse_yaml_for_af3(
             else:
                 raise ValueError("Ligand entries must define either 'ccd' (or 'ccdCodes') or 'smiles'.")
 
-            sanitized_ids = prepare_chain_ids(raw_ids_list, "LIG", count)
+            sanitized_ids = prepare_chain_ids(raw_ids_list, "LIG")
             other_molecules.append(
                 MoleculeComponent(moltype=moltype, payload=payload, ids=sanitized_ids)
             )
