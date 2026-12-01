@@ -861,21 +861,19 @@ class TemplateHitFeaturizer:
         """Featurizes templates supplied as mmCIF with an explicit residue mapping."""
         features_list: List[Mapping[str, Any]] = []
         hits: List[TemplateHit] = []
-        errors: List[str] = []
-        warnings: List[str] = []
         for idx, template_info in enumerate(template_list):
             mmcif_str = template_info.get("mmcif", "")
             query_indices = list(template_info.get("queryIndices", []))
             template_indices = list(template_info.get("templateIndices", []))
             if not mmcif_str or len(query_indices) != len(template_indices):
-                errors.append(f"Invalid template info at index {idx}")
-                continue
+                raise ValueError(
+                    f"Supplied template {idx} needs mmCIF and equally long index lists."
+                )
             try:
                 res = TemplateParser.parse(file_id=f"temp_{idx}", mmcif_string=mmcif_str)
                 mmcif_obj = res.mmcif_object
                 if not mmcif_obj or not mmcif_obj.chain_to_seqres:
-                    errors.append(f"No protein chain in mmCIF at index {idx}")
-                    continue
+                    raise NoChainsError(f"No protein chain in mmCIF: {res.errors}")
                 chain_id = next(iter(mmcif_obj.chain_to_seqres))
                 template_seq = mmcif_obj.chain_to_seqres[chain_id]
                 mapping = {int(q): int(t) for q, t in zip(query_indices, template_indices)}
@@ -909,9 +907,9 @@ class TemplateHitFeaturizer:
                     )
                 )
             except Exception as e:
-                errors.append(f"Failed to parse mmCIF at index {idx}: {e}")
+                raise ValueError(f"Supplied template {idx} cannot be used: {e}") from e
         return TemplateSearchResult(
-            features=features_list, hits=hits, errors=errors, warnings=warnings
+            features=features_list, hits=hits, errors=[], warnings=[]
         )
 
     def get_templates(

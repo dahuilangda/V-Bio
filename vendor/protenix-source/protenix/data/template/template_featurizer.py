@@ -716,6 +716,10 @@ class InferenceTemplateFeaturizer:
                     result = online_template_featurizer.parse_json_templates(
                         json_list, seq
                     )
+                    if not result.features:
+                        raise ValueError(
+                            f"Supplied templates could not be used: {result.errors}"
+                        )
                 else:
                     with open(t_path, "r") as f:
                         content = f.read()
