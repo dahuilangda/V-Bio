@@ -75,33 +75,30 @@ export function listConstraintResidues(constraint: PredictionConstraint): Array<
   return constraint.contacts.map((item) => ({ chainId: item[0], residue: item[1] }));
 }
 
-const ALL_CONSTRAINT_TYPES: PredictionConstraintType[] = ['contact', 'bond', 'pocket'];
-
-import { ENGINES } from '../../config/engineCapabilities';
+import { allowedConstraintTypesFor, type WorkflowKey } from '../../config/engineCapabilities';
 import { normalizePredictionBackend } from '../apiAccessHelpers';
 
 export { normalizePredictionBackend };
 
 // 约束能力读共享能力矩阵（configs/engine_capabilities.json），与后端同源
-export function allowedConstraintTypesForBackend(backend: string): PredictionConstraintType[] {
-  const normalized = normalizePredictionBackend(backend);
-  const constraints = ENGINES[normalized]?.constraints as
-    | Record<string, string>
-    | undefined;
-  if (!constraints) return [];
-  return ALL_CONSTRAINT_TYPES.filter((kind) => kind in constraints);
+export function allowedConstraintTypesForBackend(backend: string, workflow?: WorkflowKey): PredictionConstraintType[] {
+  return allowedConstraintTypesFor(normalizePredictionBackend(backend), workflow);
 }
 
-export function filterConstraintsByBackend(constraints: PredictionConstraint[], backend: string): PredictionConstraint[] {
-  const allowedTypeSet = new Set(allowedConstraintTypesForBackend(backend));
+export function filterConstraintsByBackend(
+  constraints: PredictionConstraint[], backend: string, workflow?: WorkflowKey
+): PredictionConstraint[] {
+  const allowedTypeSet = new Set(allowedConstraintTypesForBackend(backend, workflow));
   return constraints.filter((item) => allowedTypeSet.has(item.type));
 }
 
-export function normalizeConfigForBackend(inputConfig: ProjectInputConfig, backend: string): ProjectInputConfig {
+export function normalizeConfigForBackend(
+  inputConfig: ProjectInputConfig, backend: string, workflow?: WorkflowKey
+): ProjectInputConfig {
   return {
     version: 1,
     components: normalizeComponents(inputConfig.components),
-    constraints: filterConstraintsByBackend(inputConfig.constraints, backend),
+    constraints: filterConstraintsByBackend(inputConfig.constraints, backend, workflow),
     properties: inputConfig.properties,
     options: inputConfig.options
   };

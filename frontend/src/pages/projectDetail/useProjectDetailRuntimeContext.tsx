@@ -1188,6 +1188,7 @@ export function useProjectDetailRuntimeContext() {
   } = useProjectWorkflowContext({
     draft,
     fallbackBackend: project?.backend || 'boltz',
+    workflowKey,
     isPeptideDesignWorkflow
   });
 

@@ -1,3 +1,4 @@
+import type { WorkflowKey } from '../../config/engineCapabilities';
 import type { CustomCcdMoleculeInput, InputComponent, Project, ProjectInputConfig, ProjectTask, ProteinTemplateUpload } from '../../types/models';
 import type { AffinityPersistedUploads } from '../../hooks/useAffinityWorkflow';
 import { extractPrimaryProteinAndLigand, saveProjectInputConfig } from '../../utils/projectInputs';
@@ -27,7 +28,9 @@ export interface SaveDraftDeps {
   affinityCurrentUploads: AffinityPersistedUploads;
   proteinTemplates: Record<string, ProteinTemplateUpload>;
   customResidueLibrary: CustomCcdMoleculeInput[];
-  normalizeConfigForBackend: (inputConfig: ProjectInputConfig, backend: string) => ProjectInputConfig;
+  normalizeConfigForBackend: (
+    inputConfig: ProjectInputConfig, backend: string, workflow?: WorkflowKey
+  ) => ProjectInputConfig;
   nonEmptyComponents: (components: InputComponent[]) => InputComponent[];
   computeUseMsaFlag: (components: InputComponent[], fallback?: boolean) => boolean;
   createDraftFingerprint: (draft: SaveDraftFields) => string;
@@ -108,7 +111,7 @@ export async function saveProjectDraftFromWorkspace(deps: SaveDraftDeps): Promis
 
   const workflowDef = getWorkflowDefinition(project.task_type);
   const persistedBackend = workflowDef.key === 'affinity' ? normalizeAffinityBackend(draft.backend) : draft.backend;
-  const normalizedConfig = normalizeConfigForBackend(draft.inputConfig, persistedBackend);
+  const normalizedConfig = normalizeConfigForBackend(draft.inputConfig, persistedBackend, workflowDef.key);
   const activeComponents = nonEmptyComponents(normalizedConfig.components);
   const { proteinSequence, ligandSmiles } = extractPrimaryProteinAndLigand(normalizedConfig);
   const msaComponents = workflowDef.key === 'affinity' ? normalizedConfig.components : activeComponents;

@@ -1,4 +1,4 @@
-import { engineSupportsFeature } from '../config/engineCapabilities';
+import { allowedConstraintTypesFor, engineSupportsFeature, type WorkflowKey } from '../config/engineCapabilities';
 import type { InputComponent, PredictionSubmitInput } from '../types/models';
 import { normalizeComponentSequence } from '../utils/projectInputs';
 import { buildVirtualScreeningYaml, validateVirtualScreeningSmiles } from '../utils/virtualScreening';
@@ -21,17 +21,8 @@ export async function submitPrediction(input: PredictionSubmitInput): Promise<st
   if (workflow === 'virtual_screening' && backend !== 'nesso') {
     throw new Error('Virtual Screening currently requires the Nesso-1 backend.');
   }
-  const constraintsForBackend =
-    backend === 'nesso'
-      ? []
-      : (input.constraints || []).filter((constraint) => {
-          if (backend !== 'alphafold3' && backend !== 'protenix') return true;
-          // Protenix supports pocket constraints only; AlphaFold3 supports neither.
-          if (backend === 'protenix') {
-            return constraint.type === 'bond' || constraint.type === 'pocket';
-          }
-          return constraint.type === 'bond';
-        });
+  const allowedConstraints = new Set(allowedConstraintTypesFor(backend, workflow as WorkflowKey));
+  const constraintsForBackend = (input.constraints || []).filter((constraint) => allowedConstraints.has(constraint.type));
   const normalizedComponents = (input.components || [])
     .map((comp) => ({
       ...comp,
@@ -113,7 +104,7 @@ export async function submitPrediction(input: PredictionSubmitInput): Promise<st
     }
     yaml = screening.yaml;
   }
-  const supportsTemplates = engineSupportsFeature(backend, 'template');
+  const supportsTemplates = engineSupportsFeature(backend, 'template', workflow as WorkflowKey);
   const templateUploads = supportsTemplates && Array.isArray(input.templateUploads) ? input.templateUploads : [];
   const yamlTemplates = templateUploads.map((item) => ({
     fileName: item.fileName,
@@ -186,9 +177,9 @@ export async function submitPrediction(input: PredictionSubmitInput): Promise<st
   if (input.notifyEmail && isValidNotifyEmail(input.notifyEmail)) {
     form.append('notify_email', input.notifyEmail);
   }
-  const customCcdMolecules = backend === 'nesso'
-    ? []
-    : input.customCcdMolecules || collectCustomCcdMoleculesFromComponents(componentsForYaml);
+  const customCcdMolecules = engineSupportsFeature(backend, 'custom_ccd', workflow as WorkflowKey)
+    ? input.customCcdMolecules || collectCustomCcdMoleculesFromComponents(componentsForYaml)
+    : [];
   if (customCcdMolecules.length > 0) {
     form.append('custom_ccd_molecules', JSON.stringify(customCcdMolecules));
   }

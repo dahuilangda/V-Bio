@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import type { WorkflowKey } from '../../config/engineCapabilities';
 import type { InputComponent, ProjectInputConfig } from '../../types/models';
 import { deriveLeadOptimizationChainContext } from '../../utils/leadOptimization';
 import { extractPrimaryProteinAndLigand } from '../../utils/projectInputs';
@@ -22,6 +23,7 @@ interface ComponentCompletionSummary {
 interface UseProjectWorkflowContextInput {
   draft: DraftLike | null;
   fallbackBackend: string;
+  workflowKey: WorkflowKey;
   isPeptideDesignWorkflow?: boolean;
 }
 
@@ -39,6 +41,7 @@ interface UseProjectWorkflowContextOutput {
 export function useProjectWorkflowContext({
   draft,
   fallbackBackend,
+  workflowKey,
   isPeptideDesignWorkflow = false
 }: UseProjectWorkflowContextInput): UseProjectWorkflowContextOutput {
   const normalizedDraftComponents = useMemo(() => {
@@ -83,8 +86,8 @@ export function useProjectWorkflowContext({
   const hasIncompleteComponents = componentCompletion.incompleteCount > 0;
 
   const allowedConstraintTypes = useMemo(() => {
-    return allowedConstraintTypesForBackend(draft?.backend || fallbackBackend || 'boltz');
-  }, [draft?.backend, fallbackBackend]);
+    return allowedConstraintTypesForBackend(draft?.backend || fallbackBackend || 'boltz', workflowKey);
+  }, [draft?.backend, fallbackBackend, workflowKey]);
 
   const isBondOnlyBackend = useMemo(() => {
     const backend = String(draft?.backend || fallbackBackend || '').toLowerCase();

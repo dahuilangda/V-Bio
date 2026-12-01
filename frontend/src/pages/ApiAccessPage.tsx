@@ -25,7 +25,13 @@ import {
   ShieldCheck
 } from 'lucide-react';
 import { InfoTip } from '../components/common/InfoTip';
-import { ENGINES, engineOptionsFor, engineSupportsFeature, peptideEngineOptionsFor } from '../config/engineCapabilities';
+import {
+  allowedConstraintTypesFor,
+  ENGINES,
+  engineOptionsFor,
+  engineSupportsFeature,
+  peptideEngineOptionsFor
+} from '../config/engineCapabilities';
 import { useModalDialog } from '../components/ui/useModalDialog';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import type {
@@ -614,7 +620,8 @@ export function ApiAccessPage() {
       ? 'boltz'
       : selectedPredictionBackend;
   const isNessoPredictionBackend = isVirtualScreeningWorkflow;
-  const isEsmfold2PredictionBackend = normalizePredictionBackend(builderPredictionBackend) === 'esmfold2';
+  const builderFeature = (feature: 'template' | 'custom_ccd') =>
+    engineSupportsFeature(builderPredictionBackend, feature, isVirtualScreeningWorkflow ? 'virtual_screening' : 'prediction');
   const effectiveAffinityBackend: AffinityBackend = normalizeAffinityBackend(builderAffinityBackend);
   const builderWorkflowKey: BuilderWorkflowKey = isAffinityWorkflow
     ? 'affinity'
@@ -1267,26 +1274,27 @@ export function ApiAccessPage() {
     }
     try {
       return buildPredictionYamlFromComponents(normalizedYamlBuilderComponents, {
-        constraints: isNessoPredictionBackend ? [] : builderYamlConstraints,
+        constraints: builderYamlConstraints.filter((constraint) => allowedConstraintTypesFor(
+          effectiveSubmitBackend, isVirtualScreeningWorkflow ? 'virtual_screening' : 'prediction').includes(constraint.type)),
         properties: builderYamlProperties,
-        templates: isNessoPredictionBackend ? [] : predictionTemplateEntries.map((entry) => ({
+        templates: builderFeature('template') ? predictionTemplateEntries.map((entry) => ({
           fileName: entry.fileName,
           format: entry.format,
           templateChainId: entry.templateChainId,
           targetChainIds: entry.targetChainIds
-        })),
+        })) : [],
         preserveLigandSmiles: true
       });
     } catch {
       return '# YAML generation failed. Please check component content.';
     }
   })();
-  const predictionTemplateFlags = (!isNessoPredictionBackend && !isEsmfold2PredictionBackend) && predictionTemplateEnabled
+  const predictionTemplateFlags = builderFeature('template') && predictionTemplateEnabled
     ? predictionTemplateEntries.map((entry) => ` \\\n  -F "template_files=@${entry.escapedPath}"`).join('')
     : '';
-  const customCcdMolecules = isNessoPredictionBackend
-    ? []
-    : collectCustomCcdMoleculesFromComponents(normalizedYamlBuilderComponents, { includeLigandSmiles: false });
+  const customCcdMolecules = builderFeature('custom_ccd')
+    ? collectCustomCcdMoleculesFromComponents(normalizedYamlBuilderComponents, { includeLigandSmiles: false })
+    : [];
   const customCcdFlags = customCcdMolecules.length > 0
     ? ` \\
   -F "custom_ccd_molecules=${escapeForDoubleQuotedShell(JSON.stringify(customCcdMolecules))}"`

@@ -1,3 +1,5 @@
+import type { WorkflowKey } from '../../config/engineCapabilities';
+import { getWorkflowDefinition } from '../../utils/workflows';
 import type { MutableRefObject } from 'react';
 import { submitPrediction, terminateTask } from '../../api/backendApi';
 import { assignChainIdsForComponents } from '../../utils/chainAssignments';
@@ -52,7 +54,9 @@ export interface PredictionSubmitDeps {
   setProject: (updater: (prev: Project | null) => Project | null) => void;
   setStatusInfo: (value: Record<string, unknown> | null) => void;
   showRunQueuedNotice: (message: string) => void;
-  normalizeConfigForBackend: (inputConfig: ProjectInputConfig, backend: string) => ProjectInputConfig;
+  normalizeConfigForBackend: (
+    inputConfig: ProjectInputConfig, backend: string, workflow?: WorkflowKey
+  ) => ProjectInputConfig;
   listIncompleteComponentOrders: (components: InputComponent[]) => number[];
   validateComponents: (components: InputComponent[]) => string | null;
   computeUseMsaFlag: (components: InputComponent[], fallback?: boolean) => boolean;
@@ -312,7 +316,8 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
   try {
 
     const effectiveBackend = isVirtualScreeningWorkflow ? 'nesso' : draft.backend;
-    const normalizedConfig = normalizeConfigForBackend(draft.inputConfig, effectiveBackend);
+    const normalizedConfig = normalizeConfigForBackend(
+      draft.inputConfig, effectiveBackend, getWorkflowDefinition(project.task_type).key);
     const submissionBaseConfig = isPeptideDesignWorkflow
       ? normalizeProjectInputConfig({ ...normalizedConfig, options: normalizedConfig.options })
       : normalizedConfig;

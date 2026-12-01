@@ -4,12 +4,14 @@
  * 新增/调整引擎只改 configs JSON，选项列表自动跟随。
  */
 import matrix from '../../../configs/engine_capabilities.json';
+import type { PredictionConstraintType } from '../types/models';
 
 export type WorkflowKey =
   | 'prediction'
   | 'peptide_design'
   | 'virtual_screening'
-  | 'lead_optimization';
+  | 'lead_optimization'
+  | 'affinity';
 
 export type Chirality = 'l' | 'd';
 export type DesignMode = 'linear' | 'cyclic' | 'bicyclic';
@@ -27,6 +29,11 @@ export interface EngineFeatures {
   affinity: 'native' | 'postprocess' | 'none';
 }
 
+export interface EngineModificationSupport {
+  standard_ccd: boolean;
+  custom_residue_upload: boolean;
+}
+
 export interface EngineCapability {
   label: string;
   status: 'active' | 'deprecated';
@@ -37,9 +44,22 @@ export interface EngineCapability {
   /** 约束类型 -> 实现质量（hard/soft/native），与后端同源 */
   constraints?: Record<string, string>;
   features: EngineFeatures;
+  modification_support?: EngineModificationSupport;
+  /** 同一引擎在特定 workflow 下的小节整体覆盖（constraints / features / modification_support），与后端同源 */
+  workflow_overrides?: Partial<Record<WorkflowKey, Partial<Pick<EngineCapability, 'constraints' | 'features' | 'modification_support'>>>>;
 }
 
 export const ENGINES = matrix.engines as Record<string, EngineCapability>;
+
+export const ALL_CONSTRAINT_TYPES: PredictionConstraintType[] = ['contact', 'bond', 'pocket'];
+
+/** 引擎在某个 workflow 下的有效能力；未给 workflow 时取引擎的基础声明。 */
+export function engineCapability(backend: string, workflow?: WorkflowKey): EngineCapability | undefined {
+  const base = ENGINES[backend];
+  if (!base) return undefined;
+  const override = workflow ? base.workflow_overrides?.[workflow] : undefined;
+  return override ? { ...base, ...override } : base;
+}
 
 export function activeEngineIds(): string[] {
   return Object.entries(ENGINES)
@@ -101,6 +121,13 @@ export function engineSupportsDesignMode(backend: string, mode: DesignMode): boo
   return ENGINES[backend]?.design_modes.includes(mode) === true;
 }
 
-export function engineSupportsFeature(backend: string, feature: keyof EngineFeatures): boolean {
-  return Boolean(ENGINES[backend]?.features?.[feature]);
+export function engineSupportsFeature(
+  backend: string, feature: keyof EngineFeatures, workflow?: WorkflowKey
+): boolean {
+  return Boolean(engineCapability(backend, workflow)?.features?.[feature]);
+}
+
+export function allowedConstraintTypesFor(backend: string, workflow?: WorkflowKey): PredictionConstraintType[] {
+  const constraints = engineCapability(backend, workflow)?.constraints;
+  return constraints ? ALL_CONSTRAINT_TYPES.filter((kind) => kind in constraints) : [];
 }

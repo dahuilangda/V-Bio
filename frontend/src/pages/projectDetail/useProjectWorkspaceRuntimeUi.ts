@@ -41,7 +41,7 @@ export function useProjectWorkspaceRuntimeUi({
     const allowsComponentsTab =
       isPredictionLikeWorkflow || workflowDef.key === 'affinity' || workflowDef.key === 'lead_optimization';
     const allowsConstraintsTab =
-      (isPredictionLikeWorkflow && allowedConstraintTypesForBackend(backend).length > 0) ||
+      (isPredictionLikeWorkflow && allowedConstraintTypesForBackend(backend, workflowDef.key).length > 0) ||
       workflowDef.key === 'lead_optimization';
     if (
       (!allowsComponentsTab && workspaceTab === 'components') ||
