@@ -67,6 +67,7 @@ A template is an uploaded structure whose coordinates guide the engine for the c
 - One template entry carries one protein chain. A structure with several chains needs one entry per chain used.
 - Every target chain must be a protein chain of the document. A target without a sequence receives the template sequence; otherwise the template is aligned to the target.
 - A file that cannot be read, carries no protein chain or names an unknown chain is rejected. Nothing is dropped without an error.
+- An engine keeps its own rules for a template it receives: Protenix discards one whose chain sequence is an exact copy of the target.
 
 ## Sequence alignment
 
