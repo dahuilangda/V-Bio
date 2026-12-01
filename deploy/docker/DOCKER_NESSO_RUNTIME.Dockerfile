@@ -7,13 +7,16 @@ ARG NESSO_REPOSITORY=https://github.com/recursionpharma/nesso.git
 ARG NESSO_COMMIT=8001d5e1e18b2d1f8ee0d6d56bf39072d9249ac1
 ARG TORCH_VERSION=2.5.1
 ARG PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cu124
+ARG UBUNTU_MIRROR=http://archive.ubuntu.com/ubuntu
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
-RUN apt-get update \
+RUN sed -i "s|http://archive.ubuntu.com/ubuntu|${UBUNTU_MIRROR}|g; s|http://security.ubuntu.com/ubuntu|${UBUNTU_MIRROR}|g" \
+        /etc/apt/sources.list \
+    && apt-get update \
     && apt-get install -y --no-install-recommends \
         bash \
         ca-certificates \
