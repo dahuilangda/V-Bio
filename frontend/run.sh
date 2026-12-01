@@ -300,17 +300,18 @@ start_frontend_prod() {
     cd "${VBIO_DIR}"
     npm run build -- --outDir dist-new --emptyOutDir >/dev/null
   )
-  # Accumulate assets instead of replacing them: long-lived SPA tabs keep requesting
-  # chunk files from the build they were loaded with. Wiping dist on every deploy
-  # 404s those requests and freezes navigation (URL changes, view doesn't). Serving
-  # the union of all builds keeps every already-open tab fully functional; the new
-  # index.html steers fresh loads to the latest code.
+  # An open tab keeps requesting the chunk files of the build it was loaded with, so the
+  # previous build's assets stay served until the app update guard reloads that tab.
+  # Anything older can no longer be reached by a tab that is still on its previous build.
+  local prev_deploy
+  prev_deploy="$(stat -c %Y "${VBIO_DIR}/dist-served/index.html" 2>/dev/null || echo 0)"
   (
     cd "${VBIO_DIR}"
     mkdir -p "${VBIO_DIR}/dist-served"
     cp -R "${VBIO_DIR}/dist-new/." "${VBIO_DIR}/dist-served/"
-    # Retention: hashed assets a tab could still reference are kept for 30 days.
-    find "${VBIO_DIR}/dist-served/assets" -type f -mtime +30 -delete 2>/dev/null || true
+    if (( prev_deploy > 0 )); then
+      find "${VBIO_DIR}/dist-served/assets" -type f ! -newermt "@$(( prev_deploy - 600 ))" -delete
+    fi
   )
   echo "[V-Bio frontend] starting preview on ${VBIO_FRONTEND_HOST}:${VBIO_FRONTEND_PORT}..."
   start_unit "${FRONTEND_UNIT}" \
