@@ -8,6 +8,7 @@ import shutil
 import sys
 import tarfile
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import requests
@@ -20,8 +21,9 @@ from backend.core.config import (
 from backend.runtime.af3_adapter import safe_filename
 from backend.services.common_utils import (
     ProteinMsaMode,
+    classify_protein_msa,
     extract_protein_msa_policies,
-    is_msa_disabled,
+    normalize_chain_id_list,
 )
 
 MSA_CACHE_CONFIG = {
@@ -491,113 +493,52 @@ def generate_msa_for_sequences(yaml_content: str, temp_dir: str, msa_mode: str =
         return False
 
 
-def _require_complete_external_msa(yaml_content: str, temp_dir: str, backend_label: str, msa_mode: str = "auto") -> None:
-    ok = generate_msa_for_sequences(yaml_content, temp_dir, msa_mode=msa_mode)
-    if not ok:
-        raise RuntimeError(
-            f"{backend_label} requires ColabFold MSA for every protein sequence, but MSA generation was incomplete."
-        )
+@dataclass
+class AlignmentBundle:
+    paths: Dict[str, Path] = field(default_factory=dict)
+    fetched: bool = False
 
 
-def _inject_local_msa_paths_into_yaml(yaml_content: str, temp_dir: str) -> Tuple[str, int]:
+def _assert_msa_server_configured() -> str:
+    msa_server_url = str(MSA_SERVER_URL or "").strip()
+    if not msa_server_url:
+        raise ValueError("MSA_SERVER_URL is not configured; chains without msa: empty need the MSA server.")
+    return msa_server_url
+
+
+def build_alignments(yaml_content: str, work_dir: str, msa_mode: str = "auto") -> AlignmentBundle:
+    policies = extract_protein_msa_policies(yaml_content)
+    bundle = AlignmentBundle(
+        fetched=any(policy.mode is ProteinMsaMode.EXTERNAL for policy in policies))
+    if bundle.fetched:
+        _assert_msa_server_configured()
+        if not generate_msa_for_sequences(yaml_content, work_dir, msa_mode=msa_mode):
+            raise RuntimeError("MSA generation was incomplete for the chains that need the MSA server.")
+    for policy in policies:
+        for chain_id in policy.chain_ids:
+            if policy.mode is ProteinMsaMode.EXTERNAL:
+                bundle.paths[chain_id] = Path(work_dir) / f"{safe_filename(chain_id)}_msa.a3m"
+            elif policy.mode is ProteinMsaMode.PROVIDED:
+                declared = Path(str(policy.value).strip()).expanduser()
+                bundle.paths[chain_id] = declared if declared.is_absolute() else Path(work_dir) / declared
+    missing = sorted(str(path) for path in bundle.paths.values() if not path.is_file())
+    if missing:
+        raise FileNotFoundError(f"MSA files are missing: {', '.join(missing)}")
+    return bundle
+
+
+def with_alignment_paths(yaml_content: str, alignments: AlignmentBundle) -> str:
     yaml_data = yaml.safe_load(yaml_content) or {}
-    if not isinstance(yaml_data, dict):
-        raise ValueError("MSA path injection expects a YAML mapping at the top level.")
-
-    sequences = yaml_data.get("sequences")
-    if not isinstance(sequences, list):
-        return yaml_content, 0
-
-    groups: Dict[str, List[Tuple[dict, List[str]]]] = {}
-    for entity in sequences:
-        if not isinstance(entity, dict):
+    for item in yaml_data.get("sequences") or []:
+        protein = item.get("protein") if isinstance(item, dict) else None
+        if not isinstance(protein, dict) or classify_protein_msa(protein.get("msa")) is not ProteinMsaMode.EXTERNAL:
             continue
-        protein = entity.get("protein")
-        if not isinstance(protein, dict):
-            continue
-        current_msa = protein.get("msa")
-        if is_msa_disabled(current_msa):
-            continue
-        if isinstance(current_msa, str) and current_msa.strip() and current_msa.strip() not in {"0", "empty"}:
-            continue
-        ids = protein.get("id")
-        if isinstance(ids, list):
-            chain_ids = [str(item or "").strip() for item in ids if str(item or "").strip()]
-        else:
-            chain_ids = [str(ids or "").strip()] if str(ids or "").strip() else []
-        if not chain_ids:
-            continue
-        seq_key = str(protein.get("sequence") or "").strip().upper()
-        groups.setdefault(seq_key, []).append((protein, chain_ids))
-
-    injected = 0
-    for members in groups.values():
-        selected_path: Optional[Path] = None
-        for protein, chain_ids in members:
-            for chain_id in chain_ids:
-                candidate_path = Path(temp_dir) / f"{safe_filename(chain_id)}_msa.a3m"
-                if not candidate_path.is_file():
-                    continue
-                if not _ensure_nonempty_a3m_file(
-                    str(candidate_path),
-                    protein.get("sequence", ""),
-                    context=f"{chain_id} 注入校验",
-                    header=chain_id,
-                ):
-                    continue
-                selected_path = candidate_path
+        for chain_id in normalize_chain_id_list(protein.get("id")):
+            if chain_id in alignments.paths:
+                protein["msa"] = str(alignments.paths[chain_id])
                 break
-            if selected_path:
-                break
-        if not selected_path:
-            continue
-        for protein, _chain_ids in members:
-            protein["msa"] = str(selected_path)
-            injected += 1
+    return yaml.safe_dump(yaml_data, sort_keys=False, default_flow_style=False, allow_unicode=True)
 
-    if injected <= 0:
-        return yaml_content, 0
-    return yaml.safe_dump(yaml_data, sort_keys=False, default_flow_style=False), injected
-
-
-def cache_msa_files_from_temp_dir(temp_dir: str, yaml_content: str):
-    if not MSA_CACHE_CONFIG['enable_cache']:
-        return
-
-    try:
-        protein_sequences: Dict[str, str] = {}
-        for policy in extract_protein_msa_policies(yaml_content):
-            if policy.mode is not ProteinMsaMode.EXTERNAL:
-                continue
-            if not policy.sequence or not policy.chain_ids:
-                raise ValueError("External MSA caching requires protein sequences and chain IDs.")
-            for chain_id in policy.chain_ids:
-                previous_sequence = protein_sequences.get(chain_id)
-                if previous_sequence is not None and previous_sequence != policy.sequence:
-                    raise ValueError(f"Protein chain ID is assigned more than one sequence: {chain_id}")
-                protein_sequences[chain_id] = policy.sequence
-
-        if not protein_sequences:
-            print("没有需要缓存的外部 MSA，跳过缓存", file=sys.stderr)
-            return
-
-        print(f"需要缓存的蛋白质组分: {list(protein_sequences)}", file=sys.stderr)
-        cache_dir = MSA_CACHE_CONFIG['cache_dir']
-        os.makedirs(cache_dir, exist_ok=True)
-
-        cached_count = 0
-        for protein_id, sequence in protein_sequences.items():
-            msa_path = Path(temp_dir) / f"{safe_filename(protein_id)}_msa.a3m"
-            if not msa_path.is_file():
-                print(f"[ERROR] 蛋白质组分 {protein_id} 缺少声明的 A3M 文件", file=sys.stderr)
-                continue
-            if cache_single_protein_msa(protein_id, sequence, str(msa_path), cache_dir):
-                cached_count += 1
-
-        print(f"MSA缓存完成，成功缓存 {cached_count}/{len(protein_sequences)} 个蛋白质组分", file=sys.stderr)
-
-    except Exception as e:
-        print(f"[ERROR] 缓存MSA文件失败: {e}", file=sys.stderr)
 
 def _drop_malformed_rows_len(a3m_text: str, query_len: int) -> str:
     out, dropped, header = [], 0, None
@@ -634,39 +575,6 @@ def _drop_malformed_rows(a3m_text: str, protein_sequence: str) -> str:
     if dropped:
         print(f"    [MSA] 丢弃 {dropped} 行匹配列数异常的序列", file=sys.stderr)
     return "".join(f"{l}\n" for l in out)
-
-
-def cache_single_protein_msa(protein_id: str, protein_sequence: str, msa_file: str, cache_dir: str) -> bool:
-    try:
-        source_path = Path(msa_file)
-        filename = source_path.name
-        print(f"  处理MSA文件: {filename}", file=sys.stderr)
-        if source_path.suffix.lower() != '.a3m' or not source_path.is_file():
-            return False
-
-        sanitize_a3m_file(str(source_path), context=f"{protein_id} 源MSA")
-        msa_content = sanitize_a3m_content(source_path.read_text(), context=str(source_path))
-        entries = parse_a3m_content(msa_content)
-        if not entries:
-            return False
-
-        query_sequence = str(entries[0].get('sequence') or '')
-        if not is_sequence_match(protein_sequence, query_sequence):
-            print(f"    [ERROR] A3M文件中的查询序列与蛋白质组分 {protein_id} 不匹配", file=sys.stderr)
-            return False
-
-        seq_hash = get_sequence_hash(protein_sequence)
-        validated = _drop_malformed_rows(msa_content, protein_sequence)
-        cache_path = Path(cache_dir) / f"msa_{seq_hash}.a3m"
-        tmp_cache_path = cache_path.with_name(f".{cache_path.name}.{os.getpid()}.tmp")
-        tmp_cache_path.write_text(validated)
-        os.replace(tmp_cache_path, cache_path)
-        print(f"    成功缓存蛋白质组分 {protein_id} 的MSA: {cache_path}", file=sys.stderr)
-        print(f"       序列哈希: {seq_hash}", file=sys.stderr)
-        return True
-    except Exception as e:
-        print(f"    [ERROR] 处理蛋白质组分 {protein_id} 的MSA文件失败 {msa_file}: {e}", file=sys.stderr)
-        return False
 
 
 def is_sequence_match(protein_sequence: str, query_sequence: str) -> bool:

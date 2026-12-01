@@ -41,10 +41,11 @@ class CyclicMode(str, Enum):
     MOLECULE = "molecule"
 
 
-class TemplateMode(str, Enum):
+class DeliveryMode(str, Enum):
     DOCUMENT = "document"
     PAYLOAD = "payload"
     NONE = "none"
+
 
 
 def _referenced_ccd_codes(request: PredictionRequest) -> set[str]:
@@ -68,7 +69,8 @@ class StructureBackend(ABC):
     injects_referenced_presets: ClassVar[bool] = False
     validates_ccd_mmcif: ClassVar[bool] = False
     cyclic_mode: ClassVar[CyclicMode]
-    template_mode: ClassVar[TemplateMode]
+    template_mode: ClassVar[DeliveryMode]
+    msa_mode: ClassVar[DeliveryMode]
     _catalog: CcdCatalog | None = None
 
     @classmethod
@@ -198,25 +200,45 @@ class StructureBackend(ABC):
             if unknown:
                 raise UserInputError(f"模板 {upload.get('file_name')} 的目标链 {unknown} 不在输入的蛋白序列中。")
 
+    def _document(self, request: PredictionRequest, yaml_text: str) -> PredictionRequest:
+        document = PredictionRequest.from_yaml(yaml_text)
+        document.molecule_residues = request.molecule_residues
+        document.templates = request.templates
+        document.alignments = request.alignments
+        return document
+
     def resolve_templates(self, request: PredictionRequest, templates) -> PredictionRequest:
-        if not templates or self.template_mode is not TemplateMode.DOCUMENT:
+        if not templates or self.template_mode is not DeliveryMode.DOCUMENT:
             return request
         from backend.runtime.templates import with_document_templates
 
-        document = PredictionRequest.from_yaml(
-            with_document_templates(request.source_yaml, templates.document))
-        document.templates = templates
-        return document
+        return self._document(request, with_document_templates(request.source_yaml, templates.document))
 
-    def prepare(self, request: PredictionRequest, custom_ccd_molecules=None, templates=None) -> PredictionRequest:
+    def resolve_msa(self, request: PredictionRequest, alignments) -> PredictionRequest:
+        if not alignments or self.msa_mode is not DeliveryMode.DOCUMENT:
+            return request
+        from backend.runtime.msa_pipeline import with_alignment_paths
+
+        return self._document(request, with_alignment_paths(request.source_yaml, alignments))
+
+    def prepare(self, request: PredictionRequest, custom_ccd_molecules=None, templates=None,
+                alignments=None) -> PredictionRequest:
+        from backend.runtime.constraints_pipeline import remap_constraints_by_template_alignment
         from backend.runtime.custom_ccd_builder import _normalize_custom_ccd_molecules
 
-        if templates and templates.payloads and self.template_mode is TemplateMode.NONE:
+        if templates and templates.payloads and self.template_mode is DeliveryMode.NONE:
             raise UserInputError(f"{self.name} 不支持结构模板。")
+        if alignments and alignments.paths and self.msa_mode is DeliveryMode.NONE:
+            raise UserInputError(f"{self.name} 不支持 MSA。")
         molecules = _normalize_custom_ccd_molecules(custom_ccd_molecules or [])
         request = self.resolve_cyclic(request, molecules)
         request.templates = templates
+        request.alignments = alignments
         request = self.resolve_templates(request, templates)
+        request = self.resolve_msa(request, alignments)
+        if templates and templates.payloads:
+            request = self._document(
+                request, remap_constraints_by_template_alignment(request.source_yaml, templates.payloads))
         self.validate(request, molecules)
         return self.post_validate(request)
 

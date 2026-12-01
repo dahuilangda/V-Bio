@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import shlex
 import subprocess
 import sys
@@ -15,11 +16,11 @@ import yaml
 from backend.runtime.backends.base import (
     BackendRunContext,
     CyclicMode,
+    DeliveryMode,
     StructureBackend,
-    TemplateMode,
 )
-from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.templates import write_template_payloads
+from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.ccd import CcdCatalog, ImageCcdCatalog, apply_custom_ccd_code_remap
 
 MOL1_COMMON_MOUNT = "/cache/common"
@@ -32,7 +33,8 @@ class Mol1Backend(StructureBackend):
     name = "mol1"
     cyclic_mode = CyclicMode.BOND
 
-    template_mode = TemplateMode.PAYLOAD
+    template_mode = DeliveryMode.PAYLOAD
+    msa_mode = DeliveryMode.PAYLOAD
 
     def ccd_catalog(self) -> CcdCatalog:
         from backend.core.config import MOL1_COMMON_DIR, MOL1_DOCKER_IMAGE
@@ -43,7 +45,8 @@ class Mol1Backend(StructureBackend):
 
     def execute(self, request: PredictionRequest, ctx: BackendRunContext) -> None:
         request = self.prepare(
-            request, ctx.options.get("custom_ccd_molecules"), ctx.options.get("templates"))
+            request, ctx.options.get("custom_ccd_molecules"), ctx.options.get("templates"),
+            ctx.options.get("alignments"))
         yaml_content = request.source_yaml
 
         from backend.core.config import MOL1_DOCKER_IMAGE, RESULTS_BASE_DIR
@@ -79,11 +82,8 @@ class Mol1Backend(StructureBackend):
         with open(yaml_path, "w", encoding="utf-8") as handle:
             handle.write(yaml_content)
 
-        use_msa_server = bool(ctx.options.get("use_msa_server", False))
         pocket_sequence_contacts = ctx.options.get("pocket_sequence_contacts")
         seed = int(ctx.seed or 101)
-
-        msa_server_url = self._assert_msa_server_configured() if use_msa_server else ""
 
         image, _ = image_and_python(mol1_image)
         container_name = f"mol1-predict-{uuid.uuid4().hex[:12]}"
@@ -95,7 +95,6 @@ class Mol1Backend(StructureBackend):
             "--add-host", "host.docker.internal:host-gateway",
             "--volume", f"{MOL1_COMMON_DIR}:{MOL1_COMMON_MOUNT}:ro",
             "--volume", "/data/mol1/checkpoint:/cache/checkpoint:ro",
-            "--volume", "/data/msa_cache:/data/msa_cache:ro",
             "--volume", "/data/V-Bio:/workspace/vbio:ro",
             "--volume", "/data/V-Bio/capabilities/mol1/Mol-1-source:/workspace/Mol-1:ro",
             "--volume", f"{RESULTS_BASE_DIR}:{RESULTS_BASE_DIR}",
@@ -109,12 +108,12 @@ class Mol1Backend(StructureBackend):
             "--output-dir", output_dir,
             "--work-dir", work_root,
             "--seed", str(seed),
-            "--msa-server-url", msa_server_url,
         ]
+        msa_manifest = self._write_alignments(request, work_root)
+        if msa_manifest:
+            command += ["--msa-manifest", str(msa_manifest)]
         constraints_path = self._write_pocket_site_constraints(
             work_root, yaml_content, pocket_sequence_contacts)
-        if not use_msa_server:
-            command.append("--no-msa")
         if constraints_path:
             command += ["--constraints-json", str(constraints_path)]
         templates_manifest = write_template_payloads(
@@ -139,9 +138,31 @@ class Mol1Backend(StructureBackend):
         self._write_archive(work_root, output_dir, yaml_content,
                             ctx.output_archive_path)
 
-    def _assert_msa_server_configured(self) -> str:
-        from backend.runtime.run_single_prediction import _assert_msa_server_configured
-        return _assert_msa_server_configured("mol1")
+    def _write_alignments(self, request: PredictionRequest, work_root) -> Path | None:
+        from backend.runtime.af3_adapter import safe_filename
+        from backend.services.common_utils import ProteinMsaMode, extract_protein_msa_policies
+
+        paths = dict(request.alignments.paths) if request.alignments else {}
+        if not paths:
+            return None
+        msa_dir = Path(work_root) / "msa"
+        msa_dir.mkdir(parents=True, exist_ok=True)
+        for policy in extract_protein_msa_policies(request.source_yaml):
+            if policy.mode is not ProteinMsaMode.DISABLED:
+                continue
+            for chain_id in policy.chain_ids:
+                single = msa_dir / f"{safe_filename(chain_id)}.a3m"
+                single.write_text(f">query\n{policy.sequence}\n", encoding="utf-8")
+                paths[chain_id] = single
+        manifest = []
+        for chain_id, path in paths.items():
+            target = msa_dir / f"{safe_filename(chain_id)}.a3m"
+            if Path(path) != target:
+                shutil.copyfile(path, target)
+            manifest.append({"chain_id": chain_id, "path": str(target)})
+        manifest_path = msa_dir / "manifest.json"
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        return manifest_path
 
     def _write_pocket_site_constraints(self, work_root: str, yaml_content: str,
                                        pocket_sequence_contacts) -> Path | None:

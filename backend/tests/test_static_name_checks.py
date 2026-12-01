@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import inspect
 import symtable
 from pathlib import Path
 
@@ -241,3 +242,17 @@ def test_checker_catches_a_keyword_the_function_does_not_accept():
     )
     assert mismatched_call_keywords(source) == {("build", "options")}
     assert not mismatched_call_keywords("def f(a):\n    return a\ndef g(**kw):\n    return f(**kw)\n")
+
+
+def test_structure_backends_only_call_methods_they_define():
+    from backend.runtime.backends import _REGISTRY
+
+    for engine in _REGISTRY.values():
+        tree = ast.parse(Path(inspect.getfile(type(engine))).read_text())
+        called = {
+            attribute.attr
+            for attribute in ast.walk(tree)
+            if isinstance(attribute, ast.Attribute) and isinstance(attribute.value, ast.Name) and attribute.value.id == "self"
+        }
+        missing = sorted(name for name in called if not hasattr(engine, name))
+        assert not missing, f"{type(engine).__name__}: {missing}"

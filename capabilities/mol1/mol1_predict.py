@@ -15,18 +15,15 @@
   constraints.bond                -> covalent_bonds（含环肽头尾 N(1)-C(L)）
   cyclic: true                    -> 自动生成头尾 N(1)-C(L) bond
 
-MSA：受体链优先用 --msa-cache 下按序列 md5 存放的 a3m（平台共享缓存，
-unpaired 语义）；缓存缺失走内置 colabfold 搜索，服务地址可用
---msa-server-url 指向平台自建服务。
+MSA 与模板由平台按输入文档逐链准备，经 --msa-manifest / --templates-manifest
+写入 proteinChain 的 unpairedMsaPath / templatesPath。
 
 输出：<output_dir>/summary.json（置信度与产物路径）+ predictions/*.cif
 """
 from __future__ import annotations
 import sys
-import time
 
 import argparse
-import hashlib
 import subprocess
 import json
 import os
@@ -312,46 +309,7 @@ def _pocket_site_from_yaml(data: dict) -> dict | None:
     }
 
 
-# ---------------------------------------------------------------- MSA
-
-def _sanitize_for_msa_key(seq: str) -> str:
-    return "".join(ch if ch in "ACDEFGHIKLMNPQRSTVWY" else "A"
-                   for ch in seq.strip().upper())
-
-
-def _seq_md5(seq: str) -> str:
-    return hashlib.md5(_sanitize_for_msa_key(seq).encode("utf-8")).hexdigest()
-
-
-def _cached_a3m_matches(path: Path, seq: str) -> bool:
-    """缓存首条序列（去小写插入与 gap）与目标序列内容一致才算命中。"""
-    try:
-        lines = path.read_text(errors="replace").splitlines()
-    except OSError:
-        return False
-    for line in lines:
-        s = line.strip()
-        if not s or s.startswith("#") or s.startswith(">"):
-            continue
-        aligned = "".join(ch for ch in s if not ch.islower() and ch != "-")
-        return aligned == _sanitize_for_msa_key(seq)
-    return False
-
-
-def attach_cached_msa(jobs: list[dict], msa_cache_dir: str | None) -> None:
-    if not msa_cache_dir:
-        return
-    cache = Path(msa_cache_dir)
-    for job in jobs:
-        for entry in job["sequences"]:
-            entity = entry.get("proteinChain")
-            if not entity:
-                continue
-            seq = str(entity["sequence"]).strip().upper()
-            path = cache / f"msa_{_seq_md5(seq)}.a3m"
-            if path.exists() and _cached_a3m_matches(path, seq):
-                entity["unpairedMsaPath"] = str(path)
-
+# ---------------------------------------------------------------- 平台准备的输入
 
 def attach_templates(jobs: list[dict], manifest_path: Path) -> None:
     manifest = json.loads(manifest_path.read_text())
@@ -367,66 +325,16 @@ def attach_templates(jobs: list[dict], manifest_path: Path) -> None:
             entity["templatesPath"] = str(manifest_path.parent / matches[0]["path"])
 
 
-def fill_missing_msa(jobs: list[dict], work_dir: Path,
-                     msa_server_url: str | None) -> None:
-    """为缺 MSA 的受体链跑 colabfold 搜索并回填路径。
-
-    短链（<=25aa）不搜（colabfold 对过短序列报错），用仅含查询自身的
-    自体 a3m。长链搜索失败直接报错终止，不用自体 a3m 兜底（错误的
-    MSA 比失败更有害）。
-    """
-    a3m_dir = work_dir / "self_msa"
-    a3m_dir.mkdir(parents=True, exist_ok=True)
-    idx = 0
-    patched = False
-    fill_deadline_seconds = int(
-        os.environ.get("MOL_MSA_FILL_DEADLINE_SECONDS", "1800"))
-    deadline = time.monotonic() + fill_deadline_seconds
+def attach_msa(jobs: list[dict], manifest_path: Path) -> None:
+    paths = {entry["chain_id"]: entry["path"] for entry in json.loads(manifest_path.read_text())}
     for job in jobs:
         for entry in job["sequences"]:
             entity = entry.get("proteinChain")
-            if not entity or entity.get("unpairedMsaPath"):
+            if not entity or not entity.get("id"):
                 continue
-            seq = str(entity["sequence"]).strip().upper()
-            if len(seq) > 25:
-                if time.monotonic() > deadline:
-                    raise RuntimeError(
-                        f"MSA 填充超出 {fill_deadline_seconds}s 总时限（MSA 服务器持续不可用）")
-                chain_dir = work_dir / "msa" / _seq_md5(seq)
-                cached = [p for p in sorted(chain_dir.glob("**/non_pairing.a3m"))
-                          if p.stat().st_size > 0 and _cached_a3m_matches(p, seq)]
-                if cached:
-                    entity["unpairedMsaPath"] = str(cached[0])
-                    idx += 1
-                    continue
-                if not patched:
-                    patch_msa_server(msa_server_url)
-                    patched = True
-                from mol.runner.msa_search import msa_search
-                res_dirs = msa_search([seq], str(chain_dir))
-                if not res_dirs:
-                    raise RuntimeError(f"msa_search returned no result for {seq[:24]}")
-                hits = [p for p in sorted(
-                    Path(res_dirs[0]).glob("**/non_pairing.a3m"))
-                    if p.stat().st_size > 0]
-                if not hits:
-                    raise RuntimeError(
-                        f"msa_search produced empty non_pairing.a3m for {seq[:24]}")
-                entity["unpairedMsaPath"] = str(hits[0])
-                idx += 1
-                continue
-            self_a3m = a3m_dir / f"self_{idx}.a3m"
-            self_a3m.write_text(f">query_0\n{seq}\n")
-            entity["unpairedMsaPath"] = str(self_a3m)
-            idx += 1
-
-
-def patch_msa_server(url: str | None) -> None:
-    """colabfold 客户端从模块全局读服务地址、没有参数入口，只能改写全局。"""
-    if not url:
-        return
-    import mol.web_service.colab_request_parser as parser
-    parser.COLABFOLD_SERVICE_HOST_URL = url
+            matches = [paths[chain] for chain in map(str, entity["id"]) if chain in paths]
+            if matches:
+                entity["unpairedMsaPath"] = matches[0]
 
 
 # ---------------------------------------------------------------- 推理与汇总
@@ -522,12 +430,8 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=101)
     ap.add_argument("--checkpoint-dir", default=os.environ.get(
         "MOL_CHECKPOINT_DIR", "/cache/checkpoint"))
-    ap.add_argument("--msa-cache-dir", default=os.environ.get(
-        "MOL_MSA_CACHE_DIR", "/data/msa_cache"))
-    ap.add_argument("--msa-server-url", default=os.environ.get(
-        "MOL_MSA_SERVER_URL", "http://host.docker.internal:8080"))
-    ap.add_argument("--no-msa", action="store_true",
-                    help="完全不用 MSA（精度损失大，仅诊断用）")
+    ap.add_argument("--msa-manifest", type=str, default=None,
+                    help="MSA 清单 JSON：每项含 chain_id 与 a3m 路径")
     ap.add_argument("--atom-confidence", action="store_true",
                     help="输出 token/原子级置信（含 PAE），供 ipSAE 等后处理使用")
     ap.add_argument("--constraints-json", type=str, default=None,
@@ -562,9 +466,8 @@ def main() -> None:
             job.setdefault("constraints", {})
             job["constraints"].update(constraints_obj)
 
-    if not args.no_msa:
-        attach_cached_msa(jobs, args.msa_cache_dir)
-        fill_missing_msa(jobs, work_dir, args.msa_server_url)
+    if args.msa_manifest:
+        attach_msa(jobs, Path(args.msa_manifest))
     if args.templates_manifest:
         attach_templates(jobs, Path(args.templates_manifest))
 
@@ -572,7 +475,7 @@ def main() -> None:
     input_json.write_text(json.dumps(jobs, ensure_ascii=False, indent=1))
 
     run_inference(input_json, output_dir, args.seed, args.checkpoint_dir,
-                  use_msa=not args.no_msa, atom_confidence=args.atom_confidence,
+                  use_msa=bool(args.msa_manifest), atom_confidence=args.atom_confidence,
                   use_template=bool(args.templates_manifest))
 
     summaries, skipped = collect_summaries(output_dir)

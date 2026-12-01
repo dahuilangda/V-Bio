@@ -33,13 +33,11 @@ from backend.worker.docker_cmd import (
     readable_docker_failure_diagnosis,
 )
 from backend.core.config import (
-    MSA_SERVER_URL,
     MSA_SERVER_TIMEOUT_SECONDS,
     PEPTIDE_GPU_ACQUIRE_TIMEOUT_SECONDS,
 )
 from backend.services.common_utils import (
     coerce_bool,
-    infer_use_msa_server_from_yaml_text,
 )
 from backend.runtime.linker_measurement import (
     BICYCLIC_LINKER_ATOM_MAP,
@@ -57,7 +55,10 @@ _PROTENIX_SUMMARY_CONF_RE = re.compile(r"_summary_confidence_sample_(\d+)\.json$
 _BOLTZ_RESULT_CONF_RE = re.compile(r"^confidence_(.+)_model_(\d+)\.json$", re.IGNORECASE)
 
 
-from backend.runtime.constraints_pipeline import _normalize_chain_id_list
+from backend.runtime.constraints_pipeline import (
+    _normalize_chain_id_list,
+    remap_constraints_by_template_alignment,
+)
 from backend.runtime.peptide_design_backend import (
     _normalize_peptide_backend,
     _normalize_peptide_design_mode,
@@ -70,7 +71,7 @@ from backend.runtime.rfd4_strategy import (
 from backend.runtime import candidate_pool
 from backend.runtime.backends import resolve_ccd_before_gpu, structure_backend
 from backend.runtime.templates import build_templates, with_document_templates
-from backend.runtime.backends.base import BackendRunContext
+from backend.runtime.backends.base import BackendRunContext, DeliveryMode
 from backend.runtime.backends.request import PredictionRequest
 
 from backend.runtime.affinity_support import (
@@ -82,9 +83,7 @@ from backend.runtime.affinity_support import (
 from backend.runtime.msa_pipeline import (
     _ensure_nonempty_a3m_file,
     _get_redis_client_optional,
-    _inject_local_msa_paths_into_yaml,
-    _require_complete_external_msa,
-    cache_msa_files_from_temp_dir,
+    build_alignments,
     get_sequence_hash,
     request_msa_from_server,
     sanitize_a3m_file,
@@ -179,7 +178,6 @@ from backend.runtime.af3_adapter import (
     AF3Preparation,
     build_af3_fasta,
     build_af3_json,
-    collect_chain_msa_paths,
     load_unpaired_msa,
     parse_yaml_for_af3,
     safe_filename,
@@ -205,18 +203,6 @@ from backend.runtime.msa_pipeline import MSA_CACHE_CONFIG
 IPSAE_PAE_CUTOFF = 12.0
 IPSAE_DIST_CUTOFF = 5.0
 
-
-def _normalized_msa_server_url() -> str:
-    return str(MSA_SERVER_URL or "").strip()
-
-
-def _assert_msa_server_configured(backend: str) -> str:
-    msa_server_url = _normalized_msa_server_url()
-    if not msa_server_url:
-        raise ValueError(
-            f"Backend '{backend}' requires MSA_SERVER_URL in .env."
-        )
-    return msa_server_url
 
 AF3_VALIDATE_MAX_LINES = os.environ.get("ALPHAFOLD3_VALIDATE_MAX_LINES")
 AF3_VALIDATE_MAX_LINES = int(AF3_VALIDATE_MAX_LINES) if AF3_VALIDATE_MAX_LINES else 200000
@@ -1117,7 +1103,16 @@ def main():
                         num_designs=worker_predict_args.get("rfd4_num_designs"),
                     )
                 else:
-                    structure_backend(worker_backend).execute(
+                    worker_engine = structure_backend(worker_backend)
+                    worker_alignments = None
+                    if worker_engine.msa_mode is not DeliveryMode.NONE:
+                        worker_work_root = _resolve_backend_work_root(
+                            _resolve_backend_results_root(worker_backend, worker_task_id, worker_temp_dir))
+                        worker_alignments = build_alignments(
+                            worker_yaml_content, str(worker_work_root),
+                            str(worker_predict_args.get("msa_mode") or "auto"))
+                    worker_options["alignments"] = worker_alignments
+                    worker_engine.execute(
                     PredictionRequest.from_yaml(worker_yaml_content),
                     BackendRunContext(
                         temp_dir=worker_temp_dir,
@@ -1197,34 +1192,23 @@ def main():
         )
         predict_args.pop("strict_ligand_confidence_contract", None)
 
-        use_msa_raw = predict_args.get("use_msa_server", True)
-        if isinstance(use_msa_raw, bool):
-            use_msa_server = use_msa_raw
-        elif isinstance(use_msa_raw, (int, float)):
-            use_msa_server = bool(use_msa_raw)
-        else:
-            use_msa_server = str(use_msa_raw).strip().lower() in {"1", "true", "yes", "y"}
-        if backend in {"boltz", "alphafold3", "protenix", "mol1"}:
-            use_msa_server = infer_use_msa_server_from_yaml_text(yaml_content)
-            predict_args["use_msa_server"] = use_msa_server
-            if use_msa_server:
-                _assert_msa_server_configured(backend)
-
         runtime_temp_parent = str(Path(output_archive_path).resolve().parent)
         os.makedirs(runtime_temp_parent, exist_ok=True)
 
         with tempfile.TemporaryDirectory(dir=runtime_temp_parent) as temp_dir:
             processed_yaml = yaml_content
-            templates = None
+            templates = alignments = None
+            work_root = str(_resolve_backend_work_root(
+                _resolve_backend_results_root(backend, runtime_task_id, temp_dir)))
             if template_inputs or (yaml.safe_load(yaml_content) or {}).get("templates"):
-                template_backend = "boltz" if workflow == "peptide_design" else backend
-                template_work_root = _resolve_backend_work_root(
-                    _resolve_backend_results_root(template_backend, runtime_task_id, temp_dir)
-                )
-                processed_yaml, templates = build_templates(
-                    yaml_content, template_inputs, str(template_work_root))
+                processed_yaml, templates = build_templates(yaml_content, template_inputs, work_root)
+            engine = None if workflow == "peptide_design" or backend == "nesso" else structure_backend(backend)
+            if engine is not None and engine.msa_mode is not DeliveryMode.NONE:
+                alignments = build_alignments(
+                    processed_yaml, work_root, str(predict_args.get("msa_mode") or "auto"))
             if workflow == "peptide_design":
                 if templates:
+                    processed_yaml = remap_constraints_by_template_alignment(processed_yaml, templates.payloads)
                     processed_yaml = with_document_templates(processed_yaml, templates.document)
                 peptide_design_mode = _normalize_peptide_design_mode(
                     peptide_design_options.get("peptideDesignMode") or peptide_design_options.get("peptide_design_mode")
@@ -1281,7 +1265,7 @@ def main():
                             "custom_ccd_molecules": custom_ccd_molecules,
                             "ccd_resolution": ccd_resolution,
                             "templates": templates,
-                            "msa_mode": str(predict_args.get("msa_mode") or "auto"),
+                            "alignments": alignments,
                         },
                     ),
                 )
@@ -1310,10 +1294,10 @@ def main():
                         seed=seed or 101,
                         task_id=runtime_task_id,
                         options={
-                            "use_msa_server": use_msa_server,
                             "custom_ccd_molecules": custom_ccd_molecules,
                             "ccd_resolution": ccd_resolution,
                             "templates": templates,
+                            "alignments": alignments,
                         },
                     ),
                 )
@@ -1353,6 +1337,7 @@ def main():
                             "custom_ccd_molecules": custom_ccd_molecules,
                             "ccd_resolution": ccd_resolution,
                             "templates": templates,
+                            "alignments": alignments,
                         },
                     ),
                 )

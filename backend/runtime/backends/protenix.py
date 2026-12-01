@@ -13,8 +13,8 @@ import yaml
 from backend.runtime.backends.base import (
     BackendRunContext,
     CyclicMode,
+    DeliveryMode,
     StructureBackend,
-    TemplateMode,
 )
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.ccd import CcdCatalog, MmcifCcdCatalog, apply_custom_ccd_code_remap
@@ -37,7 +37,8 @@ def _attach_templates(prep: ProtenixPreparation, manifest: list[dict]) -> None:
 class ProtenixBackend(StructureBackend):
     name = "protenix"
     cyclic_mode = CyclicMode.BOND
-    template_mode = TemplateMode.PAYLOAD
+    template_mode = DeliveryMode.PAYLOAD
+    msa_mode = DeliveryMode.PAYLOAD
     ccd_code_pattern = r"[A-Z0-9]{1,12}"
     injects_referenced_presets = True
     validates_ccd_mmcif = True
@@ -48,25 +49,20 @@ class ProtenixBackend(StructureBackend):
 
     def post_validate(self, request: PredictionRequest) -> PredictionRequest:
         from backend.runtime.constraints_pipeline import (
-            remap_constraints_by_template_alignment,
             sanitize_constraints_for_chain_lengths,
         )
         from backend.runtime.run_single_prediction import (
             _validate_amidated_terminal_constraints,
         )
-        yaml_text = request.source_yaml
-        if request.templates:
-            yaml_text = remap_constraints_by_template_alignment(yaml_text, request.templates.payloads)
-        yaml_text = sanitize_constraints_for_chain_lengths(yaml_text)
+        yaml_text = sanitize_constraints_for_chain_lengths(request.source_yaml)
         _validate_amidated_terminal_constraints(
             yaml_text, request.custom_ccd_molecules)
-        prepared = PredictionRequest.from_yaml(yaml_text)
-        prepared.templates = request.templates
-        return prepared
+        return self._document(request, yaml_text)
 
     def execute(self, request: PredictionRequest, ctx: BackendRunContext) -> None:
         request = self.prepare(
-            request, ctx.options.get("custom_ccd_molecules"), ctx.options.get("templates"))
+            request, ctx.options.get("custom_ccd_molecules"), ctx.options.get("templates"),
+            ctx.options.get("alignments"))
         yaml_content = request.source_yaml
 
         from backend.core.config import (
@@ -84,7 +80,6 @@ class ProtenixBackend(StructureBackend):
             PROTENIX_USE_HOST_USER,
         )
         from backend.runtime.run_single_prediction import (
-            _assert_msa_server_configured,
             _docker_warn,
             _detect_bicyclic_linker_codes,
             _linker_ccd_mmcif_bundle,
@@ -92,18 +87,14 @@ class ProtenixBackend(StructureBackend):
             _merge_custom_ccd_with_existing_cache,
             _normalize_protenix_output_permissions,
             _raise_if_protenix_reported_error_without_structure,
-            _require_complete_external_msa,
             _run_protenix_ipsae_postprocess,
             _validate_amidated_terminal_constraints,
             apply_protein_msa_paths,
             create_protenix_archive,
             parse_yaml_for_protenix,
             run_protenix_affinity_pipeline,
-            MSA_CACHE_CONFIG,
         )
         from backend.runtime.af3_adapter import (
-            collect_chain_msa_paths,
-            parse_yaml_for_af3 as _parse_af3,
             safe_filename,
         )
         from backend.runtime.bicyclic_linkers import get_linker
@@ -114,7 +105,6 @@ class ProtenixBackend(StructureBackend):
         )
         from backend.runtime.custom_ccd_builder import _append_custom_residues_ccd_from_molecules
         from backend.runtime.docker_exec import remove_container, run_docker_streaming
-        from backend.runtime.msa_pipeline import cache_msa_files_from_temp_dir
         from backend.services.common_utils import ProteinMsaMode
         from backend.worker.docker_cmd import (
             collect_gpu_device_group_ids,
@@ -124,7 +114,6 @@ class ProtenixBackend(StructureBackend):
             sanitize_docker_extra_args,
         )
 
-        msa_mode = str(ctx.options.get("msa_mode") or "auto")
         ipsae_ligand_chain_id = ctx.options.get("ipsae_ligand_chain_id")
         low_vram = bool(ctx.options.get("low_vram", False))
         template_payloads = request.templates.payloads if request.templates else []
@@ -145,6 +134,7 @@ class ProtenixBackend(StructureBackend):
         protenix_results_root = resolve_backend_results_root(self.name, ctx.task_id, temp_dir)
         protenix_work_root = resolve_backend_work_root(protenix_results_root)
         protenix_input_dir = str(protenix_work_root / "input")
+        protenix_output_dir = str(protenix_results_root / "output")
         if template_payloads:
             _attach_templates(
                 prep, json.loads(
@@ -162,12 +152,6 @@ class ProtenixBackend(StructureBackend):
             for entity_index in protein_entity_indices
             if prep.entity_msa_modes[entity_index] is not ProteinMsaMode.DISABLED
         }
-        external_msa_entity_indices = {
-            entity_index
-            for entity_index in protein_entity_indices
-            if prep.entity_msa_modes[entity_index] is ProteinMsaMode.EXTERNAL
-        }
-        use_msa_server = bool(external_msa_entity_indices)
 
         chain_msa_paths_local: dict = {}
         host_msa_paths_for_archive: dict = {}
@@ -187,41 +171,17 @@ class ProtenixBackend(StructureBackend):
                 extra_mols=linker_extra_mols,
             )
 
-        if use_msa_server:
-            msa_server_url = _assert_msa_server_configured("protenix")
-            print(f"开始使用 MSA 服务器生成多序列比对: {msa_server_url}", file=sys.stderr)
-            _require_complete_external_msa(
-                yaml_content, str(protenix_work_root), "Protenix", msa_mode=msa_mode)
-            print("MSA 生成成功，将用于 Protenix 输入", file=sys.stderr)
-            if MSA_CACHE_CONFIG["enable_cache"]:
-                cache_msa_files_from_temp_dir(str(protenix_work_root), yaml_content)
-        else:
-            print("Protenix 输入不需要外部 MSA 生成。", file=sys.stderr)
-
-        protenix_output_dir = str(protenix_results_root / "output")
         protenix_msa_dir = os.path.join(protenix_input_dir, "msa")
         os.makedirs(protenix_input_dir, exist_ok=True)
         os.makedirs(protenix_output_dir, exist_ok=True)
         os.makedirs(protenix_msa_dir, exist_ok=True)
 
-        try:
-            msa_yaml_data = yaml.safe_load(yaml_content) or {}
-            if isinstance(msa_yaml_data, dict):
-                msa_yaml_data.pop("constraints", None)
-            msa_yaml_content = yaml.safe_dump(msa_yaml_data, sort_keys=False)
-            af3_prep = _parse_af3(msa_yaml_content, default_jobname=prep.input_name)
-            cache_dir = MSA_CACHE_CONFIG["cache_dir"] if MSA_CACHE_CONFIG["enable_cache"] else None
-            chain_msa_paths = collect_chain_msa_paths(af3_prep, str(protenix_work_root), cache_dir)
-            for chain_id, path in chain_msa_paths.items():
-                if not path or not path.exists():
-                    continue
-                dst_name = f"{safe_filename(chain_id)}.a3m"
-                dst_host_path = os.path.join(protenix_msa_dir, dst_name)
-                shutil.copyfile(str(path), dst_host_path)
-                chain_msa_paths_local[chain_id] = f"/workspace/protenix_input/msa/{dst_name}"
-                host_msa_paths_for_archive[chain_id] = str(path)
-        except Exception as msa_err:
-            raise RuntimeError(f"Protenix MSA path resolution failed: {msa_err}") from msa_err
+        alignments = request.alignments
+        for chain_id, path in (alignments.paths if alignments else {}).items():
+            dst_name = f"{safe_filename(chain_id)}.a3m"
+            shutil.copyfile(path, os.path.join(protenix_msa_dir, dst_name))
+            chain_msa_paths_local[chain_id] = f"/workspace/protenix_input/msa/{dst_name}"
+            host_msa_paths_for_archive[chain_id] = str(path)
 
         effective_use_msa = bool(required_msa_entity_indices)
         disabled_msa_path_local: Optional[str] = None

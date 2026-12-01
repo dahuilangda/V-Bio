@@ -569,44 +569,6 @@ def build_af3_fasta(prep: AF3Preparation) -> str:
     return f"{header}\n{sequence_line}\n"
 
 
-def collect_chain_msa_paths(
-    prep: AF3Preparation, temp_dir: str, cache_dir: Optional[str] = None
-) -> Dict[str, Path]:
-    temp_path = Path(temp_dir)
-    cache_path = Path(cache_dir) if cache_dir else None
-    chain_to_path: Dict[str, Path] = {}
-
-    for chain_id, mode in prep.chain_id_to_msa_mode.items():
-        sequence = prep.chain_id_to_sequence[chain_id]
-
-        if mode is ProteinMsaMode.DISABLED:
-            continue
-
-        if mode is ProteinMsaMode.PROVIDED:
-            declared_value = prep.chain_id_to_msa_value[chain_id]
-            if not isinstance(declared_value, str) or not declared_value.strip():
-                raise ValueError("Precomputed protein MSA must be declared as an A3M path.")
-            declared_path = Path(declared_value.strip()).expanduser()
-            if declared_path.suffix.lower() != ".a3m":
-                raise ValueError("Precomputed protein MSA must use the .a3m format.")
-            candidate = declared_path if declared_path.is_absolute() else temp_path / declared_path
-            if candidate.is_file():
-                chain_to_path[chain_id] = candidate
-            continue
-
-        candidate = temp_path / f"{safe_filename(chain_id)}_msa.a3m"
-        if candidate.exists():
-            chain_to_path[chain_id] = candidate
-            continue
-
-        if cache_path is not None:
-            hash_path = cache_path / f"msa_{_sequence_hash(sequence)}.a3m"
-            if hash_path.is_file():
-                chain_to_path[chain_id] = hash_path
-
-    return chain_to_path
-
-
 def _sequence_hash(sequence: str) -> str:
     return hashlib.md5(sequence.encode("utf-8")).hexdigest()
 

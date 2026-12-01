@@ -9,8 +9,8 @@ from pathlib import Path
 from backend.runtime.backends.base import (
     BackendRunContext,
     CyclicMode,
+    DeliveryMode,
     StructureBackend,
-    TemplateMode,
 )
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.ccd import CcdCatalog, ImageCcdCatalog, apply_custom_ccd_code_remap
@@ -209,7 +209,8 @@ class Af3Backend(StructureBackend):
     name = "alphafold3"
     cyclic_mode = CyclicMode.MOLECULE
 
-    template_mode = TemplateMode.PAYLOAD
+    template_mode = DeliveryMode.PAYLOAD
+    msa_mode = DeliveryMode.PAYLOAD
     validates_ccd_mmcif = True
 
     def ccd_catalog(self) -> CcdCatalog:
@@ -227,27 +228,23 @@ class Af3Backend(StructureBackend):
 
     def execute(self, request: PredictionRequest, ctx: BackendRunContext) -> None:
         request = self.prepare(
-            request, ctx.options.get("custom_ccd_molecules"), ctx.options.get("templates"))
+            request, ctx.options.get("custom_ccd_molecules"), ctx.options.get("templates"),
+            ctx.options.get("alignments"))
         yaml_content = request.source_yaml
         yaml_data = self._load_yaml_for_affinity(yaml_content)
 
         from backend.runtime.run_single_prediction import (
             _append_custom_residues_ccd,
-            _assert_msa_server_configured,
             _build_custom_ccd_bundle,
             _detect_bicyclic_linker_codes,
             _docker_warn,
             _extract_user_ccd_one_letter_overrides,
             _linker_ccd_mmcif_bundle,
-            _require_complete_external_msa,
             _run_af3_ipsae_postprocess,
             _validate_amidated_terminal_constraints,
-            MSA_CACHE_CONFIG,
             build_af3_fasta,
             build_af3_json,
             build_af3_model_seeds,
-            cache_msa_files_from_temp_dir,
-            collect_chain_msa_paths,
             create_af3_archive,
             load_unpaired_msa,
             make_scoped_container_name,
@@ -264,7 +261,6 @@ class Af3Backend(StructureBackend):
             ALPHAFOLD3_DOCKER_IMAGE,
             ALPHAFOLD3_MODEL_DIR,
             COLABFOLD_JOBS_DIR,
-            MSA_SERVER_URL,
         )
         from backend.runtime.backends.support import (
             determine_docker_gpu_arg,
@@ -302,13 +298,15 @@ class Af3Backend(StructureBackend):
             for chain_id, mode in prep.chain_id_to_msa_mode.items()
             if mode is not ProteinMsaMode.DISABLED
         ]
-        external_chain_ids = [
-            chain_id
-            for chain_id, mode in prep.chain_id_to_msa_mode.items()
-            if mode is ProteinMsaMode.EXTERNAL
-        ]
-        use_msa_server = bool(external_chain_ids)
-
+        alignments = request.alignments
+        chain_msa_paths = alignments.paths if alignments else {}
+        missing_chain_ids = [c for c in required_chain_ids if c not in chain_msa_paths]
+        if missing_chain_ids:
+            raise RuntimeError(
+                f"AlphaFold3 MSA assignment incomplete; missing chains: "
+                f"{', '.join(sorted(set(missing_chain_ids)))}")
+        unpaired_msa = load_unpaired_msa(prep, chain_msa_paths)
+        use_msa_server = bool(alignments and alignments.fetched)
         af3_results_root = resolve_backend_results_root(self.name, ctx.task_id, ctx.temp_dir)
         af3_work_root = resolve_backend_work_root(af3_results_root)
         _validate_amidated_terminal_constraints(yaml_content, custom_molecules)
@@ -319,26 +317,6 @@ class Af3Backend(StructureBackend):
         if linker_codes:
             linker_mmcif = _linker_ccd_mmcif_bundle(linker_codes)
             user_ccd_text = f"{user_ccd_text}\n{linker_mmcif}" if user_ccd_text else linker_mmcif
-
-        if use_msa_server:
-            msa_server_url = _assert_msa_server_configured("alphafold3")
-            print(f"开始使用 MSA 服务器生成多序列比对: {msa_server_url}", file=sys.stderr)
-            _require_complete_external_msa(
-                yaml_content, str(af3_work_root), "AlphaFold3", msa_mode="auto")
-            print("MSA 生成成功，将用于 AF3 输入", file=sys.stderr)
-            if MSA_CACHE_CONFIG['enable_cache']:
-                cache_msa_files_from_temp_dir(str(af3_work_root), yaml_content)
-        else:
-            print("AlphaFold3 输入不需要外部 MSA 生成。", file=sys.stderr)
-
-        cache_dir = MSA_CACHE_CONFIG['cache_dir'] if MSA_CACHE_CONFIG['enable_cache'] else None
-        chain_msa_paths = collect_chain_msa_paths(prep, str(af3_work_root), cache_dir)
-        missing_chain_ids = [c for c in required_chain_ids if c not in chain_msa_paths]
-        if missing_chain_ids:
-            raise RuntimeError(
-                f"AlphaFold3 MSA assignment incomplete; missing chains: "
-                f"{', '.join(sorted(set(missing_chain_ids)))}")
-        unpaired_msa = load_unpaired_msa(prep, chain_msa_paths)
 
         fasta_content = build_af3_fasta(prep)
         model_seeds = build_af3_model_seeds(seed)
@@ -458,16 +436,12 @@ class Af3Backend(StructureBackend):
         except Exception as exc:
             print(f"[WARN] 无法创建 JAX 编译缓存目录 {jax_cache_host_dir}: {exc}", file=sys.stderr)
 
-        if use_msa_server and MSA_SERVER_URL and COLABFOLD_JOBS_DIR and os.path.exists(COLABFOLD_JOBS_DIR):
+        if use_msa_server and COLABFOLD_JOBS_DIR and os.path.exists(COLABFOLD_JOBS_DIR):
             docker_command.extend([
                 "--volume",
                 f"{COLABFOLD_JOBS_DIR}:{container_colabfold_jobs_dir}",
             ])
             print(f"挂载 ColabFold jobs 目录: {COLABFOLD_JOBS_DIR} -> {container_colabfold_jobs_dir}", file=sys.stderr)
-        elif use_msa_server:
-            print("[WARN] 未找到 ColabFold jobs 目录或未配置 MSA 服务器", file=sys.stderr)
-        else:
-            print("未启用外部 MSA，跳过 ColabFold jobs 目录挂载", file=sys.stderr)
 
         host_uid = os.getuid()
         host_gid = os.getgid()

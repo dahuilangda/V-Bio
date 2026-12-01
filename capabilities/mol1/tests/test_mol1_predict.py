@@ -1,4 +1,4 @@
-"""mol1_predict 的单元测试：输入转换、键校验、MSA 缓存与汇总。
+"""mol1_predict 的单元测试：输入转换、键校验、平台输入挂载与汇总。
 
 不依赖 GPU 与 Mol-1 包（仅 yaml/json）；引擎的 Mol-1 调用路径由
 README 里的冒烟脚本覆盖。
@@ -15,12 +15,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from mol1_predict import (  # noqa: E402
-    _cached_a3m_matches,
     _to_mol_bonds,
     _to_mol_modifications,
     _to_mol_sequences,
+    attach_msa,
+    attach_templates,
     collect_summaries,
-    fill_missing_msa,
     yaml_to_mol_jobs,
 )
 
@@ -55,7 +55,7 @@ constraints:
             "entity2": "1", "copy2": 1, "position2": "189", "atom2": "OD1"} in bonds
 
 
-def test_cyclic_without_explicit_id_gets_auto_chain(tmp_path):
+def test_cyclic_chain_needs_an_explicit_id(tmp_path):
     yaml_text = """
 name: t
 sequences:
@@ -65,10 +65,8 @@ sequences:
 """
     p = tmp_path / "t.yaml"
     p.write_text(yaml_text)
-    job = yaml_to_mol_jobs(p)[0]
-    entity = job["sequences"][0]["proteinChain"]
-    assert entity["id"] == ["A"]
-    assert job["covalent_bonds"][0]["entity1"] == "1"
+    with pytest.raises(ValueError, match="chain id"):
+        yaml_to_mol_jobs(p)
 
 
 def test_modifications_get_ccd_prefix(tmp_path):
@@ -123,7 +121,7 @@ def test_modification_missing_field_raises():
         _to_mol_modifications(["PCA"])
 
 
-def test_cyclic_multi_id_raises(tmp_path):
+def test_cyclic_multi_id_closes_every_chain(tmp_path):
     yaml_text = """
 name: t
 sequences:
@@ -135,50 +133,64 @@ sequences:
 """
     p = tmp_path / "t.yaml"
     p.write_text(yaml_text)
-    with pytest.raises(ValueError, match="exactly one id"):
-        yaml_to_mol_jobs(p)
+    job = yaml_to_mol_jobs(p)[0]
+
+    assert [bond["entity1"] for bond in job["covalent_bonds"]] == ["1", "1"]
+    assert sorted((bond["position1"], bond["position2"]) for bond in job["covalent_bonds"]) == [("1", "10")] * 2
 
 
-# ------------------------------------------------------------ MSA 缓存
+# ------------------------------------------------------------ 平台输入
 
-def _write_a3m(path: Path, first_seq: str):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"# a3m\n>query\n{first_seq}\n>seq1\n{first_seq}\n")
-
-
-def test_cached_a3m_requires_content_match(tmp_path):
-    seq = "IVGGWECEKHSQPWQAV"
-    good = tmp_path / "good.a3m"
-    _write_a3m(good, seq)
-    assert _cached_a3m_matches(good, seq)
-    # 小写插入列剔除后比对
-    with_ins = tmp_path / "ins.a3m"
-    with_ins.write_text(">query\n" + "".join(ch + "i" for ch in seq) + "\n")
-    assert _cached_a3m_matches(with_ins, seq)
-    # 同长不同序列：长度校验放行的错缓存，内容比对必须拒绝
-    other = tmp_path / "other.a3m"
-    _write_a3m(other, "IVGGWECEKHSQPWQAA")
-    assert not _cached_a3m_matches(other, seq)
+def _jobs():
+    return [{"name": "t", "sequences": [
+        {"proteinChain": {"sequence": "ACDEFG", "count": 1, "id": ["A", "B"]}},
+        {"proteinChain": {"sequence": "GGGG", "count": 1, "id": ["C"]}}], "covalent_bonds": []}]
 
 
-def test_msa_search_failure_raises(tmp_path, monkeypatch):
-    fake = types.ModuleType("mol.runner.msa_search")
-    fake.msa_search = lambda seqs, out: []
-    monkeypatch.setitem(sys.modules, "mol.runner.msa_search", fake)
-    jobs = [{"name": "t", "sequences": [
-        {"proteinChain": {"sequence": "IVGGWECEKHSQPWQAVYSHGWAHCGGV",
-                          "count": 1, "id": ["A"]}}], "covalent_bonds": []}]
-    with pytest.raises(RuntimeError, match="msa_search returned no result"):
-        fill_missing_msa(jobs, tmp_path, None)
+def test_msa_manifest_fills_every_entity_that_has_an_alignment(tmp_path):
+    manifest = tmp_path / "msa" / "manifest.json"
+    manifest.parent.mkdir()
+    manifest.write_text(json.dumps([
+        {"chain_id": "B", "path": str(tmp_path / "msa" / "B.a3m")},
+        {"chain_id": "C", "path": str(tmp_path / "msa" / "C.a3m")}]))
+
+    jobs = _jobs()
+    attach_msa(jobs, manifest)
+
+    chains = [entry["proteinChain"] for entry in jobs[0]["sequences"]]
+    assert chains[0]["unpairedMsaPath"] == str(tmp_path / "msa" / "B.a3m")
+    assert chains[1]["unpairedMsaPath"] == str(tmp_path / "msa" / "C.a3m")
 
 
-def test_short_chain_uses_self_a3m(tmp_path):
-    jobs = [{"name": "t", "sequences": [
-        {"proteinChain": {"sequence": "ACDEFGHIKL", "count": 1,
-                          "id": ["B"]}}], "covalent_bonds": []}]
-    fill_missing_msa(jobs, tmp_path, None)
-    path = Path(jobs[0]["sequences"][0]["proteinChain"]["unpairedMsaPath"])
-    assert path.read_text() == ">query_0\nACDEFGHIKL\n"
+def test_msa_manifest_leaves_chains_without_an_alignment_alone(tmp_path):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps([{"chain_id": "C", "path": "/msa/C.a3m"}]))
+
+    jobs = _jobs()
+    attach_msa(jobs, manifest)
+
+    assert "unpairedMsaPath" not in jobs[0]["sequences"][0]["proteinChain"]
+
+
+def test_template_manifest_paths_resolve_next_to_the_manifest(tmp_path):
+    (tmp_path / "entity_00.json").write_text("[]")
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps([
+        {"target_chain_ids": ["A"], "path": "entity_00.json"},
+        {"target_chain_ids": ["C"], "path": "entity_00.json"}]))
+
+    jobs = _jobs()
+    attach_templates(jobs, manifest)
+
+    assert jobs[0]["sequences"][0]["proteinChain"]["templatesPath"] == str(tmp_path / "entity_00.json")
+    assert jobs[0]["sequences"][1]["proteinChain"]["templatesPath"] == str(tmp_path / "entity_00.json")
+
+
+def test_template_manifest_must_match_exactly_one_group_per_entity(tmp_path):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps([{"target_chain_ids": ["Z"], "path": "entity_00.json"}]))
+    with pytest.raises(ValueError, match="templates match 0 groups"):
+        attach_templates(_jobs(), manifest)
 
 
 # ------------------------------------------------------------ 汇总

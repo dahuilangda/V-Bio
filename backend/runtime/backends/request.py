@@ -44,6 +44,7 @@ class PredictionRequest:
     custom_ccd_molecules: list[dict] = field(default_factory=list)
     molecule_residues: dict[str, list[int]] = field(default_factory=dict)
     templates: object | None = None
+    alignments: object | None = None
 
     def entity_by_chain(self, chain: str) -> SequenceEntity | None:
         return next((e for e in self.entities if e.chain_id == chain), None)

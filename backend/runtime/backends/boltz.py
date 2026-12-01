@@ -11,8 +11,8 @@ import yaml
 from backend.runtime.backends.base import (
     BackendRunContext,
     CyclicMode,
+    DeliveryMode,
     StructureBackend,
-    TemplateMode,
 )
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.ccd import CcdCatalog, ImageCcdCatalog, apply_custom_ccd_code_remap
@@ -35,7 +35,8 @@ class BoltzBackend(StructureBackend):
     name = "boltz"
     cyclic_mode = CyclicMode.NATIVE
 
-    template_mode = TemplateMode.DOCUMENT
+    template_mode = DeliveryMode.DOCUMENT
+    msa_mode = DeliveryMode.DOCUMENT
     injects_referenced_presets = True
     validates_ccd_mmcif = True
 
@@ -53,7 +54,6 @@ class BoltzBackend(StructureBackend):
     def post_validate(self, request: PredictionRequest) -> PredictionRequest:
         from backend.runtime.constraints_pipeline import (
             normalize_ligand_chain_collisions,
-            remap_constraints_by_template_alignment,
             sanitize_constraints_for_chain_lengths,
             validate_unique_sequence_chain_ids,
         )
@@ -62,19 +62,15 @@ class BoltzBackend(StructureBackend):
         )
         yaml_text = normalize_ligand_chain_collisions(request.source_yaml)
         validate_unique_sequence_chain_ids(yaml_text)
-        if request.templates:
-            yaml_text = remap_constraints_by_template_alignment(yaml_text, request.templates.payloads)
-        validate_unique_sequence_chain_ids(yaml_text)
         yaml_text = sanitize_constraints_for_chain_lengths(yaml_text)
         _validate_amidated_terminal_constraints(
             yaml_text, request.custom_ccd_molecules)
-        prepared = PredictionRequest.from_yaml(yaml_text)
-        prepared.templates = request.templates
-        return prepared
+        return self._document(request, yaml_text)
 
     def execute(self, request: PredictionRequest, ctx: BackendRunContext) -> None:
         request = self.prepare(
-            request, ctx.options.get("custom_ccd_molecules"), ctx.options.get("templates"))
+            request, ctx.options.get("custom_ccd_molecules"), ctx.options.get("templates"),
+            ctx.options.get("alignments"))
         normalized_yaml = request.source_yaml
 
         from backend.core.config import (
@@ -84,20 +80,14 @@ class BoltzBackend(StructureBackend):
             BOLTZ2_DOCKER_SHM_SIZE,
         )
         from backend.runtime.constraints_pipeline import print_constraint_residue_summary
-        from backend.runtime.msa_pipeline import cache_msa_files_from_temp_dir
         from backend.runtime.run_single_prediction import (
             _append_custom_residues_ccd_from_molecules,
-            _assert_msa_server_configured,
             _docker_warn,
-            _inject_local_msa_paths_into_yaml,
             _prepare_task_boltz_custom_mols_dir,
-            _require_complete_external_msa,
             _run_boltz_ipsae_postprocess,
             assert_boltz_preprocessing_succeeded,
-            coerce_bool,
             create_archive_with_a3m,
             find_results_dir,
-            infer_use_msa_server_from_yaml_text,
         )
         from backend.runtime.backends.support import (
             determine_docker_gpu_arg,
@@ -132,52 +122,14 @@ class BoltzBackend(StructureBackend):
         print_constraint_residue_summary(normalized_yaml)
 
         cli_args = dict(predict_args)
-        requested_use_msa = coerce_bool(cli_args.pop("use_msa_server", None), False)
+        cli_args.pop("use_msa_server", None)
         cli_args.pop("msa_server_url", None)
         cli_args.pop("msa_mode", None)
         cli_args.pop("notify_email", None)
         cli_args.pop("project_id", None)
-        requires_external_msa = infer_use_msa_server_from_yaml_text(normalized_yaml)
-        cli_args.pop("low_vram", None)
-        if model_name:
-            cli_args['model'] = model_name
-        if strict_ligand_confidence_contract:
-            cli_args["strict_ligand_confidence_contract"] = True
-        if low_vram:
-            cli_args["max_parallel_samples"] = 1
-            if not cli_args.get("trainer_precision"):
-                cli_args["trainer_precision"] = "bf16-mixed"
-
-        if 'diffusion_samples' not in cli_args or cli_args['diffusion_samples'] is None:
-            effective_model = str(cli_args.get('model') or model_name or 'boltz2').lower()
-            if effective_model == 'boltz2':
-                cli_args['diffusion_samples'] = 5
-        if 'trainer_precision' not in cli_args or cli_args['trainer_precision'] is None:
-            effective_model = str(cli_args.get('model') or model_name or 'boltz2').lower()
-            if effective_model == 'boltz2':
-                cli_args['trainer_precision'] = '32'
 
         results_root = resolve_backend_results_root(self.name, ctx.task_id, ctx.temp_dir)
         work_root = resolve_backend_work_root(results_root)
-
-        if requires_external_msa:
-            msa_server_url = _assert_msa_server_configured("boltz")
-            if not requested_use_msa:
-                print("Boltz2 输入缺少 MSA，已启用外部 MSA。", file=sys.stderr)
-            print(f"开始使用 MSA 服务器生成多序列比对: {msa_server_url}", file=sys.stderr)
-            _require_complete_external_msa(
-                normalized_yaml, str(work_root), "Boltz2",
-                msa_mode=str(predict_args.get("msa_mode") or "auto"))
-            print("MSA 生成成功，将用于结构预测", file=sys.stderr)
-            normalized_yaml, injected_count = _inject_local_msa_paths_into_yaml(
-                normalized_yaml, str(work_root))
-            if injected_count > 0:
-                print(f"Injected local MSA paths into YAML: {injected_count}", file=sys.stderr)
-            cli_args['use_msa_server'] = True
-            cli_args['msa_server_url'] = msa_server_url
-        else:
-            print("Boltz2 输入已禁用或提供 MSA，跳过外部 MSA 生成。", file=sys.stderr)
-
         tmp_yaml_path = str(work_root / 'data.yaml')
         with open(tmp_yaml_path, 'w') as tmp_yaml:
             tmp_yaml.write(normalized_yaml)
@@ -315,7 +267,6 @@ class BoltzBackend(StructureBackend):
             )
         print(f"Boltz2 Docker 运行完成，日志已保存: {boltz_log_path}", file=sys.stderr)
 
-        cache_msa_files_from_temp_dir(str(work_root), normalized_yaml)
         assert_boltz_preprocessing_succeeded(str(results_root), normalized_yaml)
 
         output_directory_path = find_results_dir(str(results_root))
