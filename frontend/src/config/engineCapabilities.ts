@@ -22,6 +22,7 @@ export interface EngineFeatures {
   custom_ccd: boolean;
   msa: boolean;
   ncaa: boolean;
+  cyclic: boolean;
 }
 
 export interface EngineCapability {

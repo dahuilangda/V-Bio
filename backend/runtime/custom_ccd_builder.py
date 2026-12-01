@@ -235,6 +235,17 @@ def _set_custom_ccd_atom_properties(mol: Chem.Mol, *, kind: str, residue_topolog
         _set_atom_name(mol.GetAtomWithIdx(atom_idx), backbone_names[offset])
 
 
+def _strip_leaving_atoms(mol: Chem.Mol) -> Chem.Mol:
+    editable = Chem.RWMol(mol)
+    for atom in sorted((a for a in mol.GetAtoms() if a.GetPropsAsDict().get("leaving_atom") is True),
+                       key=lambda a: a.GetIdx(), reverse=True):
+        for hydrogen in [n.GetIdx() for n in editable.GetAtomWithIdx(atom.GetIdx()).GetNeighbors()
+                         if n.GetAtomicNum() == 1]:
+            editable.RemoveAtom(hydrogen)
+        editable.RemoveAtom(atom.GetIdx())
+    return editable.GetMol()
+
+
 def _residue_topology_from_backbone_override(mol: Chem.Mol, backbone: Dict[str, int], *, amidated: bool = False) -> Dict[str, Any]:
     """Resolve a residue_topology from a user-supplied manual backbone assignment (0-based
     heavy-atom indices). Authoritative and validated: every slot's element and the carboxyl

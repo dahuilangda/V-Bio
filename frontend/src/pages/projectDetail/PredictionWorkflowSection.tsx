@@ -22,6 +22,7 @@ export interface PredictionWorkflowSectionProps {
   onComponentsChange: (components: InputComponent[]) => void;
   proteinTemplates: Record<string, ProteinTemplateUpload>;
   isProteinMsaAllowed: boolean;
+  isProteinCyclicAllowed: boolean;
   isProteinTemplatesAllowed: boolean;
   customResidueLibrary: CustomCcdMoleculeInput[];
   onCustomResidueLibraryChange: (library: CustomCcdMoleculeInput[]) => void;
@@ -48,6 +49,7 @@ export function PredictionWorkflowSection({
   onComponentsChange,
   proteinTemplates,
   isProteinMsaAllowed,
+  isProteinCyclicAllowed,
   isProteinTemplatesAllowed,
   customResidueLibrary,
   onCustomResidueLibraryChange,
@@ -76,6 +78,7 @@ export function PredictionWorkflowSection({
             onChange={onComponentsChange}
             proteinTemplates={proteinTemplates}
             isProteinMsaAllowed={isProteinMsaAllowed}
+            isProteinCyclicAllowed={isProteinCyclicAllowed}
             isProteinTemplatesAllowed={isProteinTemplatesAllowed}
             customResidueLibrary={customResidueLibrary}
             onCustomResidueLibraryChange={onCustomResidueLibraryChange}

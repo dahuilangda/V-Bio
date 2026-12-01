@@ -28,11 +28,19 @@ def is_structure_backend(name: str) -> bool:
     return _canonical(name) in _REGISTRY
 
 
+def validate_prediction_input(backend: str, yaml_content: str, custom_ccd_molecules) -> PredictionRequest:
+    engine = structure_backend(backend)
+    request = PredictionRequest.from_yaml(yaml_content)
+    engine.validate_ccd_input(request, custom_ccd_molecules)
+    return engine.prepare(request, custom_ccd_molecules)
+
+
 def resolve_ccd_before_gpu(backend: str, yaml_content: str, custom_ccd_molecules) -> dict | None:
     if not is_structure_backend(backend):
         return None
     engine = structure_backend(backend)
     request = PredictionRequest.from_yaml(yaml_content)
+    engine.prepare(request, custom_ccd_molecules)
     resolution = engine.resolve_ccd_codes(
         request, engine.validate_ccd_input(request, custom_ccd_molecules))
     return {"molecules": resolution.molecules, "remap": resolution.remap}

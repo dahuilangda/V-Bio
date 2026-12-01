@@ -1098,7 +1098,6 @@ def _build_peptide_candidate_yaml(
     linker_chain_id: str,
     linker_atom_map: Dict[str, List[str]],
     modifications: Optional[List[Dict[str, Any]]] = None,
-    backend: str = "boltz",
     cys_positions: Optional[List[int]] = None,
     pocket_constraint: Optional[Dict[str, Any]] = None,
     binder_only: bool = False,
@@ -1144,21 +1143,7 @@ def _build_peptide_candidate_yaml(
         if binder_modifications:
             binder_entry["protein"]["modifications"] = binder_modifications
     if design_mode == "cyclic":
-        if _normalize_peptide_backend(backend) == "boltz":
-            binder_entry["protein"]["cyclic"] = True
-        else:
-            constraints = yaml_data.get("constraints")
-            if not isinstance(constraints, list):
-                constraints = []
-            constraints.append(
-                {
-                    "bond": {
-                        "atom1": [binder_chain_id, 1, "N"],
-                        "atom2": [binder_chain_id, len(binder_sequence), "C"],
-                    }
-                }
-            )
-            yaml_data["constraints"] = constraints
+        binder_entry["protein"]["cyclic"] = True
 
     yaml_data["sequences"].append(binder_entry)
 
@@ -4295,7 +4280,6 @@ def run_peptide_design_backend(
                 modifications=(
                     candidate_fixed_modifications + candidate_modifications
                 ) if candidate_fixed_modifications else candidate_modifications,
-                backend=peptide_backend,
                 amidated_ccds=amidated_ccds,
                 cys_positions=candidate.get("cys_positions") if isinstance(candidate.get("cys_positions"), list) else None,
                 pocket_constraint=candidate_pocket_constraint,

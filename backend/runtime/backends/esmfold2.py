@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from backend.runtime.backends.base import BackendRunContext, StructureBackend
+from backend.runtime.backends.base import BackendRunContext, CyclicMode, StructureBackend
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.ccd import CcdCatalog, ImageCcdCatalog, apply_custom_ccd_code_remap
 
@@ -27,6 +27,7 @@ def esmfold2_hf_cache_dir() -> str:
 
 class EsmFold2Backend(StructureBackend):
     name = "esmfold2"
+    cyclic_mode = CyclicMode.BOND
     serializes_ccd_blocks = False
 
     def ccd_catalog(self) -> CcdCatalog:
@@ -40,8 +41,7 @@ class EsmFold2Backend(StructureBackend):
             volumes=[(esmfold2_hf_cache_dir(), ESMFOLD2_HF_MOUNT)], env=env)
 
     def execute(self, request: PredictionRequest, ctx: BackendRunContext) -> None:
-        self.validate(request, ctx.options.get("custom_ccd_molecules"))
-        request = self.post_validate(request)
+        request = self.prepare(request, ctx.options.get("custom_ccd_molecules"))
         yaml_content = request.source_yaml
 
         ccd = self.ccd_resolution(request, ctx.options)

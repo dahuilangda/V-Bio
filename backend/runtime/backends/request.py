@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Iterator
 
 import yaml
 
@@ -42,6 +42,7 @@ class PredictionRequest:
     other_constraints: list[dict]
     source_yaml: str
     custom_ccd_molecules: list[dict] = field(default_factory=list)
+    molecule_residues: dict[str, list[int]] = field(default_factory=dict)
 
     def entity_by_chain(self, chain: str) -> SequenceEntity | None:
         return next((e for e in self.entities if e.chain_id == chain), None)
@@ -115,6 +116,34 @@ class PredictionRequest:
         if self.custom_ccd_molecules:
             data["custom_ccd_molecules"] = self.custom_ccd_molecules
         return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+
+
+def cyclic_proteins(data: dict) -> Iterator[tuple[dict, dict, list, int]]:
+    for entity in data.get("sequences") or []:
+        protein = entity.get("protein") if isinstance(entity, dict) else None
+        if not isinstance(protein, dict) or not protein.pop("cyclic", False):
+            continue
+        chain_ids = protein.get("id")
+        chain_ids = chain_ids if isinstance(chain_ids, list) else [chain_ids]
+        length = len("".join(str(protein.get("sequence") or "").split()))
+        if length < 2 or not all(chain_ids):
+            raise ValueError("cyclic chain needs a sequence of at least two residues and a chain id")
+        yield entity, protein, chain_ids, length
+
+
+def head_to_tail_bond(chain_id: str, length: int) -> dict:
+    return {"bond": {"atom1": [chain_id, 1, "N"], "atom2": [chain_id, length, "C"]}}
+
+
+def with_cyclic_bonds(data: dict) -> dict:
+    if not isinstance(data.get("constraints"), list):
+        data["constraints"] = []
+    data["constraints"].extend(
+        head_to_tail_bond(chain_id, length)
+        for _entity, _protein, chain_ids, length in cyclic_proteins(data)
+        for chain_id in chain_ids
+    )
+    return data
 
 
 def _parse_entity(kind: str, entity: dict) -> SequenceEntity:

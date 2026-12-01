@@ -103,7 +103,7 @@ class ProteinMsaPolicyTests(unittest.TestCase):
             if "protein" in entry
         }
         self.assertEqual(set(proteins), {("A",), ("B",)})
-        self.assertEqual(proteins[("A",)]["unpairedMsa"], "")
+        self.assertEqual(proteins[("A",)]["unpairedMsa"], ">query\nACDEFG\n")
         self.assertEqual(proteins[("A",)]["pairedMsa"], "")
         self.assertIn("ACDEFG", proteins[("B",)]["unpairedMsa"])
 

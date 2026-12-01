@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from backend.core.engine_capabilities import ENGINES, active_engine_ids
 
-REQUIRED_FEATURES = {"pocket", "custom_ccd", "msa", "ncaa"}
+REQUIRED_FEATURES = {"pocket", "custom_ccd", "msa", "ncaa", "cyclic"}
 VALID_STATUSES = {"active", "deprecated"}
 VALID_WORKFLOWS = {"prediction", "peptide_design", "virtual_screening", "lead_optimization"}
 

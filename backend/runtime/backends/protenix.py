@@ -10,7 +10,7 @@ from typing import Optional
 
 import yaml
 
-from backend.runtime.backends.base import BackendRunContext, StructureBackend
+from backend.runtime.backends.base import BackendRunContext, CyclicMode, StructureBackend
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.ccd import CcdCatalog, MmcifCcdCatalog, apply_custom_ccd_code_remap
 
@@ -20,6 +20,7 @@ _PROTENIX_TEMPLATE_CONTAINER_DIR = f"{_PROTENIX_INPUT_CONTAINER_DIR}/template_mm
 
 class ProtenixBackend(StructureBackend):
     name = "protenix"
+    cyclic_mode = CyclicMode.BOND
     ccd_code_pattern = r"[A-Z0-9]{1,12}"
     injects_referenced_presets = True
     validates_ccd_mmcif = True
@@ -44,8 +45,7 @@ class ProtenixBackend(StructureBackend):
         return PredictionRequest.from_yaml(yaml_text)
 
     def execute(self, request: PredictionRequest, ctx: BackendRunContext) -> None:
-        self.validate(request, ctx.options.get("custom_ccd_molecules"))
-        request = self.post_validate(request)
+        request = self.prepare(request, ctx.options.get("custom_ccd_molecules"))
         yaml_content = request.source_yaml
 
         from backend.core.config import (

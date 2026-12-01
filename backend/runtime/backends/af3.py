@@ -6,7 +6,7 @@ import shlex
 import sys
 from pathlib import Path
 
-from backend.runtime.backends.base import BackendRunContext, StructureBackend
+from backend.runtime.backends.base import BackendRunContext, CyclicMode, StructureBackend
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.ccd import CcdCatalog, ImageCcdCatalog, apply_custom_ccd_code_remap
 
@@ -177,7 +177,7 @@ try:
 
     _orig_from_a3m = _af3_msa.Msa.from_a3m.__func__
 
-    def _aligned_from_a3m(cls, query_sequence, chain_poly_type, a3m, deduplicate=True):
+    def _aligned_from_a3m(cls, query_sequence, chain_poly_type, a3m, *args, **kwargs):
         lines = (a3m or "").splitlines()
         header_idx = None
         for i, line in enumerate(lines):
@@ -193,7 +193,7 @@ try:
             if aligned != target and len(aligned) == len(target):
                 lines[header_idx + 1] = query_sequence
                 a3m = "\n".join(lines) + "\n"
-        return _orig_from_a3m(cls, query_sequence, chain_poly_type, a3m, deduplicate)
+        return _orig_from_a3m(cls, query_sequence, chain_poly_type, a3m, *args, **kwargs)
 
     _af3_msa.Msa.from_a3m = classmethod(_aligned_from_a3m)
 except Exception:
@@ -202,6 +202,7 @@ except Exception:
 
 class Af3Backend(StructureBackend):
     name = "alphafold3"
+    cyclic_mode = CyclicMode.MOLECULE
     validates_ccd_mmcif = True
 
     def ccd_catalog(self) -> CcdCatalog:
@@ -218,8 +219,7 @@ class Af3Backend(StructureBackend):
         return request
 
     def execute(self, request: PredictionRequest, ctx: BackendRunContext) -> None:
-        self.validate(request, ctx.options.get("custom_ccd_molecules"))
-        request = self.post_validate(request)
+        request = self.prepare(request, ctx.options.get("custom_ccd_molecules"))
         yaml_content = request.source_yaml
         yaml_data = self._load_yaml_for_affinity(yaml_content)
 
@@ -343,18 +343,7 @@ class Af3Backend(StructureBackend):
             model_seeds=model_seeds,
             user_ccd=user_ccd_text,
         )
-
         af3_ccd_one_letter_overrides = _extract_user_ccd_one_letter_overrides(user_ccd_text)
-
-        fasta_content = build_af3_fasta(prep)
-        model_seeds = build_af3_model_seeds(seed)
-        af3_json = build_af3_json(
-            prep,
-            unpaired_msa,
-            use_external_msa=True,
-            model_seeds=model_seeds,
-            user_ccd=user_ccd_text,
-        )
 
         if template_payloads:
             for tpl in template_payloads:
@@ -557,6 +546,10 @@ class Af3Backend(StructureBackend):
         )
 
         _append_custom_residues_ccd(extra_archive_files, user_ccd_text, ctx.temp_dir, "af3")
+        if request.molecule_residues:
+            residues_path = Path(input_dir) / "cyclic_residues.json"
+            residues_path.write_text(json.dumps(request.molecule_residues))
+            extra_archive_files.append((residues_path, "af3/cyclic_residues.json"))
 
         create_af3_archive(
             ctx.output_archive_path,

@@ -28,7 +28,6 @@ class BicyclicCandidateYamlTests(unittest.TestCase):
             linker_chain_id="L",
             linker_atom_map=BICYCLIC_LINKER_ATOM_MAP,
             modifications=[],
-            backend="boltz",
             cys_positions=cys_positions,
         )
 
@@ -71,7 +70,6 @@ class BicyclicCandidateYamlTests(unittest.TestCase):
             linker_chain_id="L",
             linker_atom_map=BICYCLIC_LINKER_ATOM_MAP,
             modifications=[{"position": 16, "ccd": "DRG"}],
-            backend="protenix",
             amidated_ccds={"DRG"},
         )
         data = yaml.safe_load(yaml_text)
@@ -89,7 +87,6 @@ class BicyclicCandidateYamlTests(unittest.TestCase):
             linker_chain_id="L",
             linker_atom_map=BICYCLIC_LINKER_ATOM_MAP,
             modifications=[{"position": 16, "ccd": "XYZ"}],
-            backend="protenix",
         )
         data = yaml.safe_load(yaml_text)
         binder = [e["protein"] for e in data["sequences"] if e.get("protein", {}).get("id") == "B"][0]
@@ -197,7 +194,6 @@ class StampBicyclicCysteinesTests(unittest.TestCase):
             linker_chain_id="L",
             linker_atom_map=BICYCLIC_LINKER_ATOM_MAP,
             modifications=[],
-            backend="boltz",
             cys_positions=None,
         )
 

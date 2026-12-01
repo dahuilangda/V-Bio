@@ -522,11 +522,8 @@ def parse_yaml_for_af3(
         else:
             raise ValueError(f"Unsupported entity type '{entity_type}' in YAML.")
 
-    if not proteins:
-        raise ValueError("AlphaFold3 preparation requires at least one protein entry.")
-
-    if not query_sequences_unique:
-        raise ValueError("Failed to collect protein sequences for AF3 preparation.")
+    if not proteins and not other_molecules:
+        raise ValueError("AlphaFold3 preparation requires at least one sequence entry.")
 
     constraints_data = data.get("constraints") or []
     if constraints_data:
@@ -695,7 +692,7 @@ def load_unpaired_msa(
     for index, sequence in enumerate(prep.query_sequences_unique):
         mode = prep.query_msa_modes[index]
         if mode is ProteinMsaMode.DISABLED:
-            unpaired.append("")
+            unpaired.append(f">query\n{sequence}\n")
             continue
 
         msa_content: Optional[str] = None

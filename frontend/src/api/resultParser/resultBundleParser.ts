@@ -1839,6 +1839,24 @@ interface ParseResultBundleOptions {
   preferredStructureName?: string;
 }
 
+export function residueMeansFromAtomPlddts(atomPlddts: number[], sizes: number[]): number[] {
+  const means: number[] = [];
+  let offset = 0;
+  for (const size of sizes) {
+    const atoms = atomPlddts.slice(offset, offset + size);
+    if (atoms.length !== size) return [];
+    means.push(normalizePlddt(atoms.reduce((sum, value) => sum + value, 0) / size));
+    offset += size;
+  }
+  return offset === atomPlddts.length ? means : [];
+}
+
+async function readMoleculeResidues(zip: JSZip): Promise<Record<string, number[]>> {
+  const member = zip.file('af3/cyclic_residues.json');
+  if (!member) return {};
+  return normalizeLigandAtomPlddtsByChain(JSON.parse(await member.async('text')));
+}
+
 export async function parseResultBundle(blob: Blob, options?: ParseResultBundleOptions): Promise<ParsedResultBundle | null> {
   const preservePeptideCandidateStructureText = Boolean(options?.preservePeptideCandidateStructureText);
   const preferredStructureName = asString(options?.preferredStructureName).trim();
@@ -2216,10 +2234,18 @@ export async function parseResultBundle(blob: Blob, options?: ParseResultBundleO
       chain_mean_plddt: chainMeanPlddt
     };
   }
-  if (Object.keys(extractedResiduePlddtByChain).length > 0) {
+  const moleculeResidues = await readMoleculeResidues(zip);
+  const residuePlddtByChain = { ...extractedResiduePlddtByChain };
+  for (const [chainId, sizes] of Object.entries(moleculeResidues)) {
+    const residueMeans = residueMeansFromAtomPlddts(extractedLigandAtomPlddtsByChain[chainId] || [], sizes);
+    if (residueMeans.length > 0) {
+      residuePlddtByChain[chainId] = residueMeans;
+    }
+  }
+  if (Object.keys(residuePlddtByChain).length > 0) {
     confidence = {
       ...confidence,
-      residue_plddt_by_chain: extractedResiduePlddtByChain
+      residue_plddt_by_chain: residuePlddtByChain
     };
   }
   const peptideDesignCandidates = await parsePeptideDesignCandidatesFromBundle(zip, names, { preservePeptideCandidateStructureText });

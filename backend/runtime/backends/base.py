@@ -3,11 +3,19 @@ from __future__ import annotations
 import re
 from abc import ABC, abstractmethod
 from collections import Counter
+from enum import Enum
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, Iterable, Mapping
 
+import yaml
+
 from backend.core.errors import UserInputError
-from backend.runtime.backends.request import PredictionRequest
+from backend.runtime.backends.request import (
+    PredictionRequest,
+    cyclic_proteins,
+    head_to_tail_bond,
+    with_cyclic_bonds,
+)
 from backend.runtime.ccd import CcdCatalog, normalize_ccd_code
 
 
@@ -25,6 +33,12 @@ class BackendRunContext:
 class CcdResolution:
     molecules: list[dict]
     remap: dict[str, str] = field(default_factory=dict)
+
+
+class CyclicMode(str, Enum):
+    NATIVE = "native"
+    BOND = "bond"
+    MOLECULE = "molecule"
 
 
 def _referenced_ccd_codes(request: PredictionRequest) -> set[str]:
@@ -47,6 +61,7 @@ class StructureBackend(ABC):
     serializes_ccd_blocks: ClassVar[bool] = True
     injects_referenced_presets: ClassVar[bool] = False
     validates_ccd_mmcif: ClassVar[bool] = False
+    cyclic_mode: ClassVar[CyclicMode]
     _catalog: CcdCatalog | None = None
 
     @classmethod
@@ -127,6 +142,47 @@ class StructureBackend(ABC):
             return CcdResolution(molecules=prepared["molecules"], remap=prepared["remap"])
         return self.resolve_ccd_codes(
             request, self.validate_ccd_input(request, options.get("custom_ccd_molecules")))
+
+    def resolve_cyclic(self, request: PredictionRequest, custom_ccd_molecules=None) -> PredictionRequest:
+        if not any(e.cyclic for e in request.entities) or self.cyclic_mode is CyclicMode.NATIVE:
+            return request
+        if any(e.cyclic and e.kind != "protein" for e in request.entities):
+            raise UserInputError(f"{self.name} 只支持蛋白链首尾环化。")
+        from backend.runtime.run_single_prediction import _validate_amidated_terminal_constraints
+
+        _validate_amidated_terminal_constraints(request.source_yaml, custom_ccd_molecules)
+        data = yaml.safe_load(request.source_yaml)
+        if self.cyclic_mode is CyclicMode.BOND:
+            return PredictionRequest.from_yaml(
+                yaml.safe_dump(with_cyclic_bonds(data), sort_keys=False, allow_unicode=True))
+
+        from backend.runtime.cyclic_peptide import build_cyclic_peptide
+
+        bonded_chains = {
+            str(atom[0])
+            for constraint in data.get("constraints") or []
+            if isinstance(constraint, dict) and isinstance(constraint.get("bond"), dict)
+            for atom in (constraint["bond"].get("atom1") or [], constraint["bond"].get("atom2") or [])
+            if atom}
+        residues = {}
+        for entity, protein, chain_ids, _length in cyclic_proteins(data):
+            if bonded_chains & set(map(str, chain_ids)):
+                raise UserInputError(f"{self.name} 的环肽链不能再参与其他共价键。")
+            smiles, sizes = build_cyclic_peptide(protein, custom_ccd_molecules or [])
+            residues.update((chain_id, sizes) for chain_id in chain_ids)
+            entity.clear()
+            entity["ligand"] = {"id": protein.get("id"), "smiles": smiles}
+        request = PredictionRequest.from_yaml(yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+        request.molecule_residues = residues
+        return request
+
+    def prepare(self, request: PredictionRequest, custom_ccd_molecules=None) -> PredictionRequest:
+        from backend.runtime.custom_ccd_builder import _normalize_custom_ccd_molecules
+
+        molecules = _normalize_custom_ccd_molecules(custom_ccd_molecules or [])
+        request = self.resolve_cyclic(request, molecules)
+        self.validate(request, molecules)
+        return self.post_validate(request)
 
     def validate(self, request: PredictionRequest, custom_ccd_molecules=None) -> None:
         supported = self.supported_constraints()

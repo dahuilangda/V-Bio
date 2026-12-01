@@ -19,6 +19,7 @@
         "pocket": false,
         "custom_ccd": true,
         "msa": true,
+        "cyclic": true,
         "ncaa": true
       },
       "constraints": {
@@ -51,6 +52,7 @@
         "pocket": false,
         "custom_ccd": true,
         "msa": true,
+        "cyclic": true,
         "ncaa": true
       },
       "constraints": {
@@ -83,6 +85,7 @@
         "pocket": true,
         "custom_ccd": true,
         "msa": true,
+        "cyclic": true,
         "ncaa": true
       },
       "constraints": {
@@ -117,6 +120,7 @@
         "pocket": true,
         "custom_ccd": true,
         "msa": true,
+        "cyclic": true,
         "ncaa": true
       },
       "constraints": {
@@ -148,6 +152,7 @@
         "pocket": true,
         "custom_ccd": true,
         "msa": true,
+        "cyclic": true,
         "ncaa": true
       },
       "constraints": {
@@ -182,6 +187,7 @@
         "pocket": false,
         "custom_ccd": true,
         "msa": false,
+        "cyclic": true,
         "ncaa": true
       },
       "constraints": {
@@ -214,6 +220,7 @@
         "pocket": true,
         "custom_ccd": false,
         "msa": false,
+        "cyclic": false,
         "ncaa": true
       }
     },
@@ -237,6 +244,7 @@
         "pocket": false,
         "custom_ccd": false,
         "msa": false,
+        "cyclic": false,
         "ncaa": true
       },
       "constraints": {}
@@ -253,6 +261,7 @@
         "pocket": false,
         "custom_ccd": false,
         "msa": false,
+        "cyclic": false,
         "ncaa": false
       },
       "constraints": {}
@@ -272,6 +281,7 @@
         "pocket": false,
         "custom_ccd": true,
         "msa": true,
+        "cyclic": true,
         "ncaa": false
       }
     },
@@ -290,6 +300,7 @@
         "pocket": false,
         "custom_ccd": false,
         "msa": true,
+        "cyclic": false,
         "ncaa": false
       }
     }

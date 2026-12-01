@@ -9,7 +9,11 @@ import yaml
 from flask import jsonify, request
 from rdkit import Chem
 from backend.core.engine_capabilities import active_engine_ids, get_engine
-from backend.runtime.backends import is_structure_backend, structure_backend
+from backend.runtime.backends import (
+    is_structure_backend,
+    structure_backend,
+    validate_prediction_input,
+)
 from backend.runtime.design_strategy import rfd4_score_backend
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.nesso_backend import normalize_nesso_screening_input_yaml
@@ -633,10 +637,13 @@ def register_prediction_routes(
 
         if is_structure_backend(backend):
             try:
-                structure_backend(backend).validate_ccd_input(
-                    PredictionRequest.from_yaml(yaml_content), custom_ccd_molecules)
-            except ValueError as ccd_error:
-                return jsonify({'error': str(ccd_error), 'backend': backend}), 400
+                if requested_workflow == 'prediction':
+                    validate_prediction_input(backend, yaml_content, custom_ccd_molecules)
+                else:
+                    structure_backend(backend).validate_ccd_input(
+                        PredictionRequest.from_yaml(yaml_content), custom_ccd_molecules)
+            except ValueError as input_error:
+                return jsonify({'error': str(input_error), 'backend': backend}), 400
 
         template_inputs = []
         template_meta_raw = request.form.get('template_meta')

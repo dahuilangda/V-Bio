@@ -51,10 +51,33 @@ def parse_args() -> argparse.Namespace:
     return ap.parse_args()
 
 
+def _carboxyl_bonded_codes(request: PredictionRequest) -> set[str]:
+    chains = request.polymer_chains()
+    bonded = {
+        (chain, residue)
+        for bond in request.bonds
+        for chain, residue, atom in ((bond.chain1, bond.residue1, bond.atom1),
+                                     (bond.chain2, bond.residue2, bond.atom2))
+        if atom.upper() == "C"}
+    codes: set[str] = set()
+    for chain, residue in bonded:
+        entity = chains.get(chain)
+        if entity:
+            codes.update(mod.ccd for mod in entity.modifications if mod.position == residue)
+    for chain, entity in chains.items():
+        if any(mod.ccd in codes and (chain, mod.position) not in bonded
+               for mod in entity.modifications if mod.position == len(entity.sequence)):
+            raise ValueError(f"自定义残基同时位于游离 C 端和成键羧基: {', '.join(sorted(codes))}；请为成键位置使用独立编码。")
+    return codes
+
+
 def inject_custom_ccd(request) -> None:
     from backend.runtime.custom_ccd_builder import _build_custom_ccd_mol
     from esm.models.esmfold2.conformers import load_ccd
 
+    from backend.runtime.custom_ccd_builder import _strip_leaving_atoms
+
+    bonded_codes = _carboxyl_bonded_codes(request)
     ccd = load_ccd()
     for item in request.custom_ccd_molecules:
         if item.get("kind") != "residue":
@@ -62,6 +85,8 @@ def inject_custom_ccd(request) -> None:
         mol = _build_custom_ccd_mol(item["smiles"], kind="residue",
                                     backbone=item.get("backbone"),
                                     amidated=bool(item.get("cTerminalAmidated")))
+        if item["ccd"] in bonded_codes:
+            mol = _strip_leaving_atoms(mol)
         for atom in mol.GetAtoms():
             props = atom.GetPropsAsDict()
             if "leaving_atom" in props:

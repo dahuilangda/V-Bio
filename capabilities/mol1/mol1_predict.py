@@ -38,6 +38,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from backend.runtime.backends.request import with_cyclic_bonds  # noqa: E402
+
 
 def _build_ccd_overlay(custom_molecules: list[dict], work_dir: Path) -> Path:
     import pickle
@@ -211,13 +213,11 @@ def _to_mol_bonds(bonds: list[dict] | None) -> list[dict]:
 def yaml_to_mol_jobs(yaml_path: Path) -> list[dict]:
     """平台设计 yaml -> Mol-1 jobs。
 
-    cyclic: true 自动生成头尾 N(1)-C(L) bond（Mol-1 原生支持环肽的
-    polymer-polymer 共价键）。constraints.bond 的 [chain,pos,atom] 寻址
-    换算为 entity 序号。
+    cyclic: true 由 with_cyclic_bonds 换成头尾 N(1)-C(L) bond。constraints.bond
+    的 [chain,pos,atom] 寻址换算为 entity 序号。
     """
-    data = yaml.safe_load(yaml_path.read_text()) or {}
+    data = with_cyclic_bonds(yaml.safe_load(yaml_path.read_text()) or {})
     sequences = []
-    explicit_bonds = []
     used_chain_ids = set()
     auto_letter = 0
 
@@ -244,27 +244,13 @@ def yaml_to_mol_jobs(yaml_path: Path) -> list[dict]:
             info["id"] = [label]
         if kind == "protein":
             kind = "proteinChain"
-            if info.get("cyclic"):
-                seq = str(info.get("sequence") or "").strip().upper()
-                if not seq:
-                    raise ValueError("cyclic chain has empty sequence")
-                ids = _to_mol_id_list(info.get("id"))
-                if len(ids) != 1:
-                    raise ValueError(f"cyclic chain must have exactly one id: {ids}")
-                explicit_bonds.append({"bond": {
-                    "atom1": [ids[0], 1, "N"],
-                    "atom2": [ids[0], len(seq), "C"],
-                }})
         elif kind == "dna":
             kind = "dnaSequence"
         elif kind == "rna":
             kind = "rnaSequence"
         sequences.append({kind: dict(info)})
 
-    bonds = list(explicit_bonds)
-    for c in data.get("constraints") or []:
-        if isinstance(c, dict) and "bond" in c:
-            bonds.append(c)
+    bonds = [c for c in data.get("constraints") or [] if isinstance(c, dict) and "bond" in c]
 
     # constraints.bond 的 [chain,pos,atom] 换算成 entity 序号
     chain_to_entity = {}
