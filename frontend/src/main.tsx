@@ -4,6 +4,7 @@ import App from './App';
 import { AuthProvider } from './hooks/useAuth';
 import { OverlayProvider } from './components/ui/OverlayContext';
 import { RouteErrorBoundary } from './components/ui/RouteErrorBoundary';
+import { AppUpdateGuard } from './components/ui/AppUpdateGuard';
 import './styles/global.css';
 
 // Main-thread jank recorder: intermittent "whole tab freezes" (e.g. task-list transitions)
@@ -60,6 +61,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <AuthProvider>
       <OverlayProvider>
         <RouteErrorBoundary>
+          <AppUpdateGuard />
           <App />
         </RouteErrorBoundary>
       </OverlayProvider>

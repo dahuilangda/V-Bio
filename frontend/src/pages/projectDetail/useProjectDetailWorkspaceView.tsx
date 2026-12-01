@@ -14,6 +14,7 @@ import { deleteProjectTask, getProjectTaskById } from '../../api/supabaseLite';
 import { isProjectTaskRow } from '../projectTasks/taskDataCore';
 import { updateProfile } from '../../api/authServerApi';
 import { readTaskInputOptions } from './projectTaskSnapshot';
+import { useReloadBlockers } from '../../utils/appUpdate';
 import { createInputComponent, saveProjectInputConfig } from '../../utils/projectInputs';
 import type { LeadOptHaloCandidate } from '../../components/project/leadopt/hooks/useLeadOptHaloRun';
 import { normalizeTaskSummary } from '../../utils/taskMetadata';
@@ -330,6 +331,8 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     navigate,
     affinityLigandFile
   } = runtime;
+
+  useReloadBlockers(hasUnsavedChanges || submitting || saving);
 
 
   // Clone & re-run: hydrate the draft from the task row's stored input options.

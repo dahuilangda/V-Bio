@@ -48,6 +48,7 @@ import {
   listApiTokenUsageDaily,
   listProjects,
 } from '../api/supabaseLite';
+import { useReloadBlockers } from '../utils/appUpdate';
 import { ENV } from '../utils/env';
 import { componentTypeLabel, normalizeInputComponents } from '../utils/projectInputs';
 import { buildVirtualScreeningYaml, VIRTUAL_SCREENING_EXAMPLE } from '../utils/virtualScreening';
@@ -246,6 +247,8 @@ export function ApiAccessPage() {
   const yamlBuilderResizeRef = useRef<{ startX: number; startWidthPercent: number } | null>(null);
   const scopedTaskPrefillRef = useRef('');
   const openBuilderHandledRef = useRef('');
+
+  useReloadBlockers(yamlBuilderOpen);
 
   const managementApiBaseUrl = normalizeBaseUrl(
     ENV.managementApiBaseUrl ||
