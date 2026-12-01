@@ -400,6 +400,9 @@ def parse_yaml_for_af3(
         entity_key = next(iter(entry))
         entity_type = entity_key.lower()
         info = entry[entity_key]
+        if entity_type == "ion":
+            entity_type = "ligand"
+            info = {"id": info.get("id"), "ccd": info.get("ccd")}
 
         raw_ids_value = info.get("id")
         if raw_ids_value is None:

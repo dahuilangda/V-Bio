@@ -266,6 +266,9 @@ def parse_yaml_for_protenix(
         info = entry.get(entity_key) or {}
         if not isinstance(info, dict):
             raise ValueError(f"Invalid payload for '{entity_key}' entry; expected object.")
+        if entity_type == "ion":
+            entity_type = "ligand"
+            info = {"id": info.get("id"), "ccd": info.get("ccd")}
 
         raw_ids_list = _normalize_ids(info.get("id"))
         count = len(raw_ids_list) if raw_ids_list else 1
