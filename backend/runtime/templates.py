@@ -528,9 +528,31 @@ def convert_structure_to_single_chain_mmcif(
         release_date,
         include_loops=False,
     )
+    cif_text = _with_chem_comp_types(cif_text)
     output_path.write_text(cif_text)
     template_seq = _extract_sequence_from_mmcif_text(cif_text, selected_chain)
     return output_path, cif_text, selected_chain, template_seq
+
+
+def _with_chem_comp_types(cif_text: str) -> str:
+    doc = gemmi.cif.read_string(cif_text)
+    block = doc.sole_block()
+    type_col = block.find_loop("_chem_comp.type")
+    if type_col is None:
+        raise ValueError("模板 mmCIF 缺少 _chem_comp.type 列。")
+    for row, component in enumerate(block.find_loop("_chem_comp.id")):
+        if type_col[row] in (".", "?"):
+            canonical = _CANONICAL_CHEM_COMP_TYPES.get(str(component).strip("'\"").upper())
+            if canonical:
+                type_col[row] = gemmi.cif.quote(canonical)
+    return doc.as_string()
+
+
+_CANONICAL_CHEM_COMP_TYPES = {
+    **{residue: "L-peptide linking" for residue in ONE_TO_THREE_AMINO_ACID.values()},
+    "GLY": "peptide linking",
+    "MSE": "L-peptide derivative",
+}
 
 
 def _ensure_af3_required_fields(cif_text: str) -> str:

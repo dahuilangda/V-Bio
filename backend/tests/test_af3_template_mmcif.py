@@ -49,6 +49,9 @@ class AlphaFoldTemplateMmcifTests(unittest.TestCase):
             self.assertEqual(len(structure.entities[0].full_sequence), 2)
 
             block = gemmi.cif.read_string(cif_text).sole_block()
+            self.assertEqual(
+                dict(zip(block.find_values("_chem_comp.id"), block.find_values("_chem_comp.type"))),
+                {"ASN": "'L-peptide linking'", "GLY": "'peptide linking'"})
             self.assertEqual(set(block.find_values("_atom_site.label_seq_id")), {"1", "2"})
             self.assertEqual(set(block.find_values("_atom_site.auth_seq_id")), {"1", "2"})
             self.assertEqual(set(block.find_values("_entity_poly_seq.num")), {"1", "2"})
