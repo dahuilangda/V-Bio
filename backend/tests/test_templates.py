@@ -77,7 +77,17 @@ def test_a_declared_file_that_exists_nowhere_fails(tmp_path):
         build_templates(declared, [], str(tmp_path))
 
 
+def test_a_structure_without_protein_fails(tmp_path):
+    het_only = "HETATM    1  O   HOH A 241      11.104  13.207   9.551  1.00 20.00           O\nEND\n"
+    with pytest.raises(ValueError, match="未解析出蛋白链"):
+        build_templates(_DOCUMENT, [_upload(content=het_only)], str(tmp_path))
 
+
+def test_waters_are_not_counted_as_template_residues(tmp_path):
+    from backend.runtime.templates import _extract_chain_sequences_from_pdb_text
+
+    water = "HETATM    9  O   HOH A 300      11.104  13.207   9.551  1.00 20.00           O\n"
+    assert _extract_chain_sequences_from_pdb_text(_PDB_OFFSET + water) == ({"A": "NG"}, "A")
 
 
 @pytest.mark.parametrize("targets, message", [((), "未指定目标链"), (("Z",), "不在输入的蛋白序列中")])

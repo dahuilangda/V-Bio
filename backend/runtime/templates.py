@@ -329,13 +329,15 @@ def _pdb_resname_to_one_letter(resname: str) -> Optional[str]:
         return None
     if resname in AMINO_ACID_MAPPING:
         return AMINO_ACID_MAPPING[resname]
+    return _tabulated_amino_acid_code(resname)
+
+
+def _tabulated_amino_acid_code(resname: str) -> Optional[str]:
     info = gemmi.find_tabulated_residue(resname)
-    if getattr(info, "found", False) and getattr(info, "is_amino_acid", False):
-        code = getattr(info, "one_letter_code", "") or getattr(info, "fasta_code", "")
-        if not code or code == "?" or len(code) != 1:
-            code = "X"
-        return code
-    return None
+    if not (info and info.found() and info.is_amino_acid()):
+        return None
+    code = info.one_letter_code.strip().upper()
+    return code if len(code) == 1 else "X"
 
 
 def _extract_chain_sequences_from_pdb_text(pdb_text: str) -> Tuple[Dict[str, str], Optional[str]]:
@@ -413,13 +415,7 @@ def _canonicalize_template_residue_name(resname: str) -> Optional[str]:
         return name
     if name == "MSE":
         return "MET"
-    info = gemmi.find_tabulated_residue(name)
-    if getattr(info, "found", False) and getattr(info, "is_amino_acid", False):
-        code = (getattr(info, "one_letter_code", "") or getattr(info, "fasta_code", "") or "").strip().upper()
-        if len(code) == 1 and code in ONE_TO_THREE_AMINO_ACID:
-            return ONE_TO_THREE_AMINO_ACID[code]
-        return None
-    return None
+    return ONE_TO_THREE_AMINO_ACID.get(_tabulated_amino_acid_code(name) or "")
 
 
 def _sanitize_template_chain_residues(chain: gemmi.Chain) -> Tuple[int, int]:
