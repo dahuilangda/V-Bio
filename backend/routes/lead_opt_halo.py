@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import logging
-import sys
 from pathlib import Path
 from typing import Callable
 
@@ -13,18 +12,13 @@ from flask import jsonify, request
 MODES = ("denovo", "fragment", "scaffold_hop")
 
 
-def _predict_oracle_meta() -> dict:
-    """Import lazily: the API process must not depend on import-order side
-    effects for capabilities/ to be on sys.path."""
-    capabilities_root = str(Path(__file__).resolve().parents[2] / "capabilities")
-    if capabilities_root not in sys.path:
-        sys.path.insert(0, capabilities_root)
-    from halo.oracle.predict_oracle import PredictOracle
+def _scoring_engines() -> dict:
+    from backend.core.engine_capabilities import engines_with_affinity
 
-    return {
-        "supported": PredictOracle.SUPPORTED_BACKENDS,
-        "default": PredictOracle.DEFAULT_BACKEND,
-    }
+    engines = engines_with_affinity("postprocess")
+    if not engines:
+        raise RuntimeError("no active engine scores affinity for lead optimization")
+    return {"supported": engines, "default": "protenix2dock" if "protenix2dock" in engines else engines[0]}
 
 
 def register_lead_opt_halo_routes(
@@ -41,13 +35,14 @@ def register_lead_opt_halo_routes(
     @require_api_token
     def halo_backends():
         try:
-            meta = _predict_oracle_meta()
+            meta = _scoring_engines()
         except Exception as exc:
-            logger.warning('HALO oracle unavailable: %s', exc)
-            return jsonify({'error': 'HALO capability is not installed on this node.'}), 503
+            logger.warning('HALO scoring engines unavailable: %s', exc)
+            return jsonify({'error': 'Lead optimization scoring is not configured on this node.'}), 503
+        from backend.core.engine_capabilities import get_engine
         return jsonify({
             'backends': [
-                {'id': b, 'label': b, 'default': b == meta['default']}
+                {'id': b, 'label': get_engine(b)['label'], 'default': b == meta['default']}
                 for b in meta['supported']
             ],
             'default': meta['default'],
@@ -66,11 +61,7 @@ def register_lead_opt_halo_routes(
         if mode not in MODES:
             return jsonify({'error': f"mode must be one of {', '.join(MODES)}."}), 400
 
-        try:
-            meta = _predict_oracle_meta()
-        except Exception as exc:
-            logger.warning('HALO oracle unavailable: %s', exc)
-            return jsonify({'error': 'HALO capability is not installed on this node.'}), 503
+        meta = _scoring_engines()
         backend = str(payload.get('backend') or meta['default']).strip().lower()
         if backend not in meta['supported']:
             return jsonify({

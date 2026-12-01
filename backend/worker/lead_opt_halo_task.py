@@ -67,7 +67,7 @@ def lead_optimization_halo_task(self, optimization_args: dict):
 
         payload: dict[str, Any] = {
             "mode": optimization_args.get("mode", "fragment"),
-            "backend": optimization_args.get("backend", "protenix2dock"),
+            "backend": optimization_args["backend"],
             "protein_path": staged.get("protein") or optimization_args.get("protein_path", ""),
             "reference_smiles": optimization_args.get("reference_smiles", ""),
             "keep_fragment_smiles": optimization_args.get("keep_fragment_smiles", ""),

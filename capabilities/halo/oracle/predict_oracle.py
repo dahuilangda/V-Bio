@@ -2,9 +2,8 @@
 structure-prediction engines.
 
 Unlike BoltzOracle (boltz2score score-mode CLI) this submits one complex
-prediction per candidate via the local V-Bio API — backend protenix2dock
-(default), boltz2dock, or alphafold3 — with the affinity post-process enabled,
-then parses the resulting archive:
+prediction per candidate via the local V-Bio API, with the engine the platform
+selected and the affinity post-process enabled, then parses the resulting archive:
 
   confidence_data_model_0.json / best_confidence.json → iptm, ligand_iptm
   best_ipsae.json                                       → ipsae_dom
@@ -111,16 +110,17 @@ def _ligand_plddt_from_cif(cif_text: str, ligand_chain_hint: str | None) -> floa
 
 
 class PredictOracle:
-    """Oracle backed by V-Bio's own prediction pipeline (protenix2dock default)."""
+    """Oracle backed by V-Bio's own prediction pipeline.
 
-    SUPPORTED_BACKENDS = ("protenix2dock", "boltz2dock", "alphafold3")
-    DEFAULT_BACKEND = "protenix2dock"
+    The platform decides which engines may score a lead-optimization request
+    and passes the name in; this class only forwards it.
+    """
 
     def __init__(
         self,
         target,
         work_dir,
-        backend: str = DEFAULT_BACKEND,
+        backend: str,
         timeout_s: int = 7200,
         api_url: str | None = None,
         api_token: str | None = None,
@@ -132,11 +132,8 @@ class PredictOracle:
         self.work_dir = Path(work_dir)
         self.work_dir.mkdir(parents=True, exist_ok=True)
         normalized = str(backend or "").strip().lower()
-        if normalized not in self.SUPPORTED_BACKENDS:
-            raise ValueError(
-                f"Unsupported prediction backend '{backend}'. "
-                f"Supported: {', '.join(self.SUPPORTED_BACKENDS)}."
-            )
+        if not normalized:
+            raise ValueError("PredictOracle needs the name of a scoring engine.")
         self.backend = normalized
         self.timeout_s = int(timeout_s)
         self.base = (api_url or os.environ.get("VBIO_API_URL", "http://127.0.0.1:5000")).rstrip("/")

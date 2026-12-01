@@ -5,7 +5,7 @@ import pytest
 
 from backend.core.engine_capabilities import ENGINES, active_engine_ids
 
-REQUIRED_FEATURES = {"pocket", "custom_ccd", "msa", "ncaa", "cyclic", "template"}
+REQUIRED_FEATURES = {"pocket", "custom_ccd", "msa", "ncaa", "cyclic", "template", "affinity"}
 VALID_STATUSES = {"active", "deprecated"}
 VALID_WORKFLOWS = {"prediction", "peptide_design", "virtual_screening", "lead_optimization"}
 
