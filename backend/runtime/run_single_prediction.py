@@ -2402,16 +2402,6 @@ def main():
                         },
                     ),
                 )
-            elif backend == "rfd4":
-                run_rfd4_backend(
-                    temp_dir=temp_dir,
-                    yaml_content=processed_yaml,
-                    output_archive_path=output_archive_path,
-                    template_inputs=template_inputs if isinstance(template_inputs, list) else None,
-                    rfd4_spec=predict_args.get("rfd4_spec"),
-                    seed=seed,
-                    task_id=runtime_task_id,
-                )
             else:
                 if seed is not None:
                     predict_args["seed"] = seed

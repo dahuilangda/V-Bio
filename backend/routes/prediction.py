@@ -8,7 +8,11 @@ from typing import Any, Callable, Dict, Optional
 import yaml
 from flask import jsonify, request
 from rdkit import Chem
-from backend.core.engine_capabilities import active_engine_ids, get_engine
+from backend.core.engine_capabilities import (
+    active_engine_ids,
+    engine_supports_feature,
+    get_engine,
+)
 from backend.runtime.backends import (
     is_structure_backend,
     structure_backend,
@@ -467,7 +471,7 @@ def register_prediction_routes(
             if low_vram:
                 return jsonify({'error': 'Nesso does not support low-VRAM mode.', 'backend': backend}), 400
 
-        if backend in {'boltz', 'alphafold3', 'protenix', 'protenix2dock', 'mol1', 'rfd4'}:
+        if engine_supports_feature(backend, 'msa'):
             yaml_requires_msa = infer_use_msa_server_from_yaml_text(yaml_content)
             if yaml_requires_msa:
                 msa_server_url = str(getattr(config_module, 'MSA_SERVER_URL', '') or '').strip()
@@ -644,6 +648,10 @@ def register_prediction_routes(
                         PredictionRequest.from_yaml(yaml_content), custom_ccd_molecules)
             except ValueError as input_error:
                 return jsonify({'error': str(input_error), 'backend': backend}), 400
+
+        if requested_workflow == 'prediction' and not is_structure_backend(backend):
+            return jsonify({'error': f"'{backend}' is not a structure prediction engine.",
+                            'backend': backend}), 400
 
         template_inputs = []
         template_meta_raw = request.form.get('template_meta')

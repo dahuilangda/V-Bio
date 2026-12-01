@@ -992,7 +992,7 @@ export function WorkflowRuntimeSettingsSection({
             </Field>
         )}
 
-        {(isPredictionWorkflow || isPeptideDesignWorkflow) && normalizedBackend === 'rfd4' && (
+        {isRfd4Strategy && (
           <Field
             label="RFD4 binder spec (optional)"
             hint="Motif-conditioning JSON spec for binder generation. Leave empty to let the engine derive one from the components."

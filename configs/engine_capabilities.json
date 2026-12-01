@@ -228,7 +228,6 @@
       "label": "RFD4-Proteina",
       "status": "active",
       "workflows": [
-        "prediction",
         "peptide_design"
       ],
       "chirality": [

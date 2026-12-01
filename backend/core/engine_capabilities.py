@@ -55,6 +55,14 @@ def engine_supports_chirality(backend: str, chirality: str) -> bool:
     return chirality in engine_chirality(backend)
 
 
+def engine_features(backend: str) -> dict:
+    return (get_engine(backend) or {}).get("features") or {}
+
+
+def engine_supports_feature(backend: str, feature: str) -> bool:
+    return bool(engine_features(backend).get(feature))
+
+
 def engine_modification_support(backend: str) -> dict:
     engine = get_engine(backend)
     support = (engine or {}).get("modification_support") or {}

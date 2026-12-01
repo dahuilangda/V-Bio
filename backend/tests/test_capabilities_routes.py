@@ -28,6 +28,11 @@ class CapabilitiesTests(unittest.TestCase):
             })
 
 
+    def test_design_engines_are_not_offered_for_structure_prediction(self):
+        engines = client().get('/capabilities').get_json()['engines']
+        self.assertEqual({name for name, engine in engines.items() if 'prediction' in engine['workflows']},
+                         {"boltz", "alphafold3", "protenix", "mol1", "esmfold2"})
+
 class ResolveTests(unittest.TestCase):
     def test_a_smiles_becomes_a_complete_residue_definition(self):
         molecules = client().post('/ccd/resolve', json={
