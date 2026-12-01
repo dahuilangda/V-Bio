@@ -172,7 +172,6 @@ from backend.runtime.ipsae_postprocess import (
     _run_protenix_ipsae_postprocess,
 )
 from backend.runtime import bicyclic_linkers, rfd4_adapter
-from backend.runtime.nesso_backend import run_nesso_backend
 from backend.runtime import rfd4_adapter
 from backend.runtime.af3_adapter import (
     AF3Preparation,
@@ -1270,17 +1269,16 @@ def main():
                     ),
                 )
             elif backend == "nesso":
-                if template_inputs:
-                    raise ValueError("Nesso does not support template files.")
-                if custom_ccd_molecules:
-                    raise ValueError("Nesso does not support custom CCD residue uploads.")
-                run_nesso_backend(
-                    temp_dir=temp_dir,
-                    yaml_content=processed_yaml,
-                    output_archive_path=output_archive_path,
-                    seed=seed,
-                    task_id=runtime_task_id,
-                    low_vram=low_vram,
+                structure_backend(backend).execute(
+                    PredictionRequest.from_yaml(processed_yaml),
+                    BackendRunContext(
+                        temp_dir=temp_dir,
+                        yaml_content=processed_yaml,
+                        output_archive_path=output_archive_path,
+                        seed=seed or 101,
+                        task_id=runtime_task_id,
+                        options={"low_vram": low_vram},
+                    ),
                 )
             elif backend == "mol1":
                 if custom_ccd_molecules:

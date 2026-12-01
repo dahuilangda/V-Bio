@@ -71,7 +71,7 @@ class EsmFold2BackendTests(unittest.TestCase):
         backend = structure_backend("esmfold2")
         self.assertEqual(backend.name, "esmfold2")
         with self.assertRaises(ValueError):
-            structure_backend("nesso")
+            structure_backend("esm3")
 
 
 if __name__ == "__main__":

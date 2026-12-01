@@ -39,6 +39,7 @@ class CyclicMode(str, Enum):
     NATIVE = "native"
     BOND = "bond"
     MOLECULE = "molecule"
+    NONE = "none"
 
 
 class DeliveryMode(str, Enum):
@@ -154,7 +155,11 @@ class StructureBackend(ABC):
             request, self.validate_ccd_input(request, options.get("custom_ccd_molecules")))
 
     def resolve_cyclic(self, request: PredictionRequest, custom_ccd_molecules=None) -> PredictionRequest:
-        if not any(e.cyclic for e in request.entities) or self.cyclic_mode is CyclicMode.NATIVE:
+        if not any(e.cyclic for e in request.entities):
+            return request
+        if self.cyclic_mode is CyclicMode.NONE:
+            raise UserInputError(f"{self.name} 不支持蛋白链首尾环化。")
+        if self.cyclic_mode is CyclicMode.NATIVE:
             return request
         if any(e.cyclic and e.kind != "protein" for e in request.entities):
             raise UserInputError(f"{self.name} 只支持蛋白链首尾环化。")
@@ -192,6 +197,8 @@ class StructureBackend(ABC):
         uploads = list(template_inputs or [])
         if not uploads:
             return
+        if self.template_mode is DeliveryMode.NONE:
+            raise UserInputError(f"{self.name} 不支持结构模板。")
         chains = set(build_chain_sequence_map(yaml.safe_load(request.source_yaml) or {}))
         for upload in uploads:
             targets = [str(chain) for chain in upload.get("target_chain_ids") or []]

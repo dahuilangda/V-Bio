@@ -4,12 +4,13 @@ from backend.runtime.backends.af3 import Af3Backend
 from backend.runtime.backends.boltz import BoltzBackend
 from backend.runtime.backends.esmfold2 import EsmFold2Backend
 from backend.runtime.backends.mol1 import Mol1Backend
+from backend.runtime.backends.nesso import NessoBackend
 from backend.runtime.backends.base import DeliveryMode, StructureBackend
 from backend.runtime.backends.protenix import ProtenixBackend
 from backend.runtime.backends.request import PredictionRequest
 
 _REGISTRY: dict[str, StructureBackend] = {}
-_ALIASES = {"protenix2dock": "protenix", "boltz2dock": "boltz", "mol1dock": "mol1"}
+_ALIASES = {"protenix2dock": "protenix", "boltz2dock": "boltz", "mol1dock": "mol1", "nesso1": "nesso", "nesso-1": "nesso"}
 
 
 def _canonical(name: str) -> str:
@@ -49,7 +50,7 @@ def resolve_ccd_before_gpu(backend: str, yaml_content: str, custom_ccd_molecules
 
 
 for _backend in (BoltzBackend(), Af3Backend(), ProtenixBackend(),
-                 Mol1Backend(), EsmFold2Backend()):
+                 Mol1Backend(), EsmFold2Backend(), NessoBackend()):
     _REGISTRY[_backend.name] = _backend
 
 
@@ -60,8 +61,7 @@ def _validate_matrix() -> None:
         backend = _REGISTRY.get(_canonical(name))
         features = engine.get("features") or {}
         for feature, attribute in (("cyclic", "cyclic_mode"), ("template", "template_mode"), ("msa", "msa_mode")):
-            supported = backend is not None and (
-                feature == "cyclic" or getattr(backend, attribute) is not DeliveryMode.NONE)
+            supported = backend is not None and getattr(backend, attribute) is not type(getattr(backend, attribute)).NONE
             if bool(features.get(feature)) != supported:
                 raise ValueError(f"引擎能力矩阵与后端不一致: {name}.{feature}")
         if backend is not None and backend.scores_affinity != (features["affinity"] == "postprocess"):

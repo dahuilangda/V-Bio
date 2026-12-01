@@ -29,6 +29,7 @@ from backend.core.config import (
     NESSO_RECYCLING_STEPS,
 )
 from backend.services.common_utils import coerce_bool
+from backend.runtime.backends.request import PredictionRequest
 
 
 _SUPPORTED_SEQUENCE_TYPES = {"protein", "ligand"}
@@ -59,21 +60,6 @@ _OPTIONAL_AFFINITY_NUMERIC_FIELDS = (
 )
 
 
-def _normalize_chain_ids(value: Any, *, context: str) -> list[str]:
-    if isinstance(value, str):
-        chain_ids = [value.strip()]
-    elif isinstance(value, (list, tuple)):
-        chain_ids = [str(item or "").strip() for item in value]
-    else:
-        raise ValueError(f"{context}.id must be a chain id string or a list of chain ids.")
-
-    if not chain_ids or any(not chain_id for chain_id in chain_ids):
-        raise ValueError(f"{context}.id must contain at least one non-empty chain id.")
-    if len(set(chain_ids)) != len(chain_ids):
-        raise ValueError(f"{context}.id contains duplicate chain ids.")
-    return chain_ids
-
-
 def _property_entries(raw_value: Any) -> list[dict[str, Any]]:
     if isinstance(raw_value, dict):
         return [raw_value]
@@ -82,139 +68,19 @@ def _property_entries(raw_value: Any) -> list[dict[str, Any]]:
     return []
 
 
-def normalize_nesso_input_yaml(yaml_content: str) -> tuple[str, dict[str, Any]]:
-    """Convert the V-Bio prediction YAML into Nesso's sequence/affinity schema."""
-    try:
-        raw_data = yaml.safe_load(yaml_content) or {}
-    except Exception as exc:
-        raise ValueError(f"Nesso input is not valid YAML: {exc}") from exc
-    if not isinstance(raw_data, dict):
-        raise ValueError("Nesso input must be a YAML mapping.")
-    if raw_data.get("version", 1) != 1:
-        raise ValueError("Nesso supports YAML schema version 1 only.")
-
-    raw_sequences = raw_data.get("sequences")
-    if not isinstance(raw_sequences, list) or not raw_sequences:
-        raise ValueError("Nesso input must contain a non-empty sequences list.")
-
-    if raw_data.get("constraints"):
-        raise ValueError("Nesso does not support prediction constraints; remove constraints for backend=nesso.")
-    if raw_data.get("templates"):
-        raise ValueError("Nesso does not support structure templates; remove templates for backend=nesso.")
-
-    normalized_sequences: list[dict[str, Any]] = []
-    occupied_chain_ids: set[str] = set()
-    protein_chain_ids: list[str] = []
-    ligand_chain_ids: list[str] = []
-    ligand_sources: dict[str, dict[str, str]] = {}
-
-    for sequence_index, raw_item in enumerate(raw_sequences, start=1):
-        if not isinstance(raw_item, dict) or not raw_item:
-            raise ValueError(f"Nesso sequence entry {sequence_index} must be a mapping.")
-
-        supported_keys = [key for key in raw_item if str(key).lower() in _SUPPORTED_SEQUENCE_TYPES]
-        if len(supported_keys) != 1:
-            declared = ", ".join(str(key) for key in raw_item) or "<empty>"
-            raise ValueError(
-                f"Nesso sequence entry {sequence_index} must contain exactly one protein or ligand "
-                f"entity (received: {declared})."
-            )
-
-        source_key = supported_keys[0]
-        kind = str(source_key).lower()
-        raw_block = raw_item.get(source_key)
-        if not isinstance(raw_block, dict):
-            raise ValueError(f"Nesso {kind} entry {sequence_index} must be a mapping.")
-
-        chain_ids = _normalize_chain_ids(raw_block.get("id"), context=f"Nesso {kind} entry {sequence_index}")
-        duplicates = [chain_id for chain_id in chain_ids if chain_id in occupied_chain_ids]
-        if duplicates:
-            raise ValueError(f"Nesso input reuses chain id(s): {', '.join(duplicates)}.")
-        occupied_chain_ids.update(chain_ids)
-        id_value: str | list[str] = chain_ids[0] if len(chain_ids) == 1 else chain_ids
-
-        if kind == "protein":
-            sequence = re.sub(r"\s+", "", str(raw_block.get("sequence") or "")).upper()
-            if not sequence:
-                raise ValueError(f"Nesso protein entry {sequence_index} is missing sequence.")
-            if not re.fullmatch(r"[ACDEFGHIKLMNPQRSTVWY]+", sequence):
-                raise ValueError(
-                    f"Nesso protein entry {sequence_index} contains non-standard amino acids; "
-                    "use only ACDEFGHIKLMNPQRSTVWY."
-                )
-            if raw_block.get("modifications"):
-                raise ValueError("Nesso does not support protein modifications.")
-            if coerce_bool(raw_block.get("cyclic"), False):
-                raise ValueError("Nesso does not support cyclic proteins.")
-
-            protein_block: dict[str, Any] = {"id": id_value, "sequence": sequence}
-            pocket_mask = str(raw_block.get("pocket_mask") or "").strip()
-            if pocket_mask:
-                protein_block["pocket_mask"] = pocket_mask
-            normalized_sequences.append({"protein": protein_block})
-            protein_chain_ids.extend(chain_ids)
-            continue
-
-        ligand_keys = [
-            key
-            for key in ("smiles", "ccd", "sdf")
-            if key in raw_block and str(raw_block.get(key) or "").strip()
-        ]
-        if len(ligand_keys) != 1:
-            raise ValueError(
-                f"Nesso ligand entry {sequence_index} needs exactly one non-empty smiles, ccd, or sdf value."
-            )
-        ligand_key = ligand_keys[0]
-        if ligand_key == "sdf":
-            raise ValueError(
-                "Nesso SDF path inputs are not supported by the V-Bio /predict upload contract; "
-                "use ligand SMILES or CCD."
-            )
-
-        ligand_value = str(raw_block[ligand_key]).strip()
-        if ligand_key == "smiles":
-            if len(ligand_value) > 4096:
-                raise ValueError(f"Nesso ligand entry {sequence_index} SMILES is too long.")
-            try:
-                ligand_molecule = Chem.MolFromSmiles(ligand_value)
-            except Exception as exc:
-                raise ValueError(
-                    f"Nesso ligand entry {sequence_index} has invalid SMILES: {ligand_value}"
-                ) from exc
-            if ligand_molecule is None:
-                raise ValueError(
-                    f"Nesso ligand entry {sequence_index} has invalid SMILES: {ligand_value}"
-                )
-        if ligand_key == "ccd":
-            ligand_value = ligand_value.upper()
-        ligand_block = {"id": id_value, ligand_key: ligand_value}
-        normalized_sequences.append({"ligand": ligand_block})
-        ligand_chain_ids.extend(chain_ids)
-        for chain_id in chain_ids:
-            ligand_sources[chain_id] = {"kind": ligand_key, "value": ligand_value}
-
-    if not protein_chain_ids:
-        raise ValueError("Nesso requires at least one protein sequence.")
-    if not ligand_chain_ids:
-        raise ValueError("Nesso requires at least one ligand.")
-
+def _affinity_chains(properties: Any, protein_chain_ids: list[str], ligand_chain_ids: list[str]) -> dict[str, str]:
     requested_binder = ""
     requested_target = ""
-    for entry in _property_entries(raw_data.get("properties")):
+    for entry in _property_entries(properties):
         affinity = entry.get("affinity")
-        candidate = ""
         if isinstance(affinity, dict):
             candidate = str(affinity.get("binder") or affinity.get("ligand") or "").strip()
         elif affinity is True:
             candidate = str(entry.get("binder") or entry.get("ligand") or "").strip()
-        if not candidate:
-            candidate = str(entry.get("binder") or entry.get("ligand") or "").strip()
-        if candidate and not requested_binder:
-            requested_binder = candidate
-        target_candidate = str(entry.get("target") or "").strip()
-        if target_candidate and not requested_target:
-            requested_target = target_candidate
-
+        else:
+            candidate = ""
+        requested_binder = requested_binder or candidate or str(entry.get("binder") or entry.get("ligand") or "").strip()
+        requested_target = requested_target or str(entry.get("target") or "").strip()
     binder_chain_id = requested_binder or ligand_chain_ids[0]
     if binder_chain_id not in ligand_chain_ids:
         raise ValueError(
@@ -226,8 +92,61 @@ def normalize_nesso_input_yaml(yaml_content: str) -> tuple[str, dict[str, Any]]:
             f"Nesso affinity target '{requested_target}' must reference a protein chain "
             f"(available protein chains: {', '.join(protein_chain_ids)})."
         )
+    return {"binder": binder_chain_id, "target": requested_target}
 
-    target_chain_ids = [requested_target] if requested_target else list(protein_chain_ids)
+
+def normalize_nesso_input_yaml(yaml_content: str) -> tuple[str, dict[str, Any]]:
+    """Convert the V-Bio prediction YAML into Nesso's sequence/affinity schema."""
+    raw_data = yaml.safe_load(yaml_content) or {}
+    request = PredictionRequest.from_yaml(yaml_content)
+    if raw_data.get("constraints"):
+        raise ValueError("Nesso does not support prediction constraints; remove constraints for backend=nesso.")
+    if raw_data.get("templates"):
+        raise ValueError("Nesso does not support structure templates; remove templates for backend=nesso.")
+    if any(entity.kind not in _SUPPORTED_SEQUENCE_TYPES for entity in request.entities):
+        raise ValueError("Nesso accepts protein and ligand components only.")
+
+    normalized_sequences: list[dict[str, Any]] = []
+    protein_chain_ids: list[str] = []
+    ligand_chain_ids: list[str] = []
+    ligand_sources: dict[str, dict[str, str]] = {}
+    for entity in request.entities:
+        raw_block = entity.raw
+        id_value: str | list[str] = entity.ids[0] if len(entity.ids) == 1 else entity.ids
+        if entity.kind == "protein":
+            protein_block: dict[str, Any] = {"id": id_value, "sequence": entity.sequence.upper()}
+            pocket_mask = str(raw_block.get("pocket_mask") or "").strip()
+            if pocket_mask:
+                protein_block["pocket_mask"] = pocket_mask
+            normalized_sequences.append({"protein": protein_block})
+            protein_chain_ids.extend(entity.ids)
+            continue
+        if "sdf" in raw_block and str(raw_block.get("sdf") or "").strip():
+            raise ValueError(
+                "Nesso SDF path inputs are not supported by the V-Bio /predict upload contract; "
+                "use ligand SMILES or CCD."
+            )
+        ligand_key = "smiles" if entity.smiles else "ccd"
+        ligand_value = str(raw_block.get(ligand_key) or "").strip()
+        if ligand_key == "smiles":
+            if len(ligand_value) > 4096:
+                raise ValueError(f"Nesso ligand chain {entity.chain_id} SMILES is too long.")
+            if Chem.MolFromSmiles(ligand_value) is None:
+                raise ValueError(f"Nesso ligand chain {entity.chain_id} has invalid SMILES: {ligand_value}")
+        else:
+            ligand_value = ligand_value.upper()
+        normalized_sequences.append({"ligand": {"id": id_value, ligand_key: ligand_value}})
+        ligand_chain_ids.extend(entity.ids)
+        for chain_id in entity.ids:
+            ligand_sources[chain_id] = {"kind": ligand_key, "value": ligand_value}
+
+    if not protein_chain_ids:
+        raise ValueError("Nesso requires at least one protein sequence.")
+    if not ligand_chain_ids:
+        raise ValueError("Nesso requires at least one ligand.")
+
+    affinity = _affinity_chains(raw_data.get("properties"), protein_chain_ids, ligand_chain_ids)
+    binder_chain_id = affinity["binder"]
     normalized_data = {
         "version": 1,
         "sequences": normalized_sequences,
@@ -235,15 +154,12 @@ def normalize_nesso_input_yaml(yaml_content: str) -> tuple[str, dict[str, Any]]:
     }
     metadata = {
         "ligand_chain_id": binder_chain_id,
-        "target_chain_ids": target_chain_ids,
+        "target_chain_ids": [affinity["target"]] if affinity["target"] else list(protein_chain_ids),
         "protein_chain_ids": protein_chain_ids,
         "ligand_chain_ids": ligand_chain_ids,
         "ligand_source": ligand_sources[binder_chain_id],
     }
-    return (
-        yaml.safe_dump(normalized_data, sort_keys=False, allow_unicode=True),
-        metadata,
-    )
+    return yaml.safe_dump(normalized_data, sort_keys=False, allow_unicode=True), metadata
 
 
 def _screening_record_token(value: Any, fallback: str) -> str:
@@ -299,33 +215,7 @@ def normalize_nesso_screening_input_yaml(yaml_content: str) -> dict[str, Any]:
         raise ValueError("Nesso virtual screening derives affinity properties automatically.")
 
     raw_sequences = raw_data.get("sequences")
-    if not isinstance(raw_sequences, list) or not raw_sequences:
-        raise ValueError("Nesso virtual screening requires at least one target protein entry.")
-
-    occupied_chain_ids: set[str] = set()
-    for sequence_index, raw_item in enumerate(raw_sequences, start=1):
-        if not isinstance(raw_item, dict) or not raw_item:
-            raise ValueError(f"Nesso sequence entry {sequence_index} must be a mapping.")
-        supported_keys = [key for key in raw_item if str(key).lower() in _SUPPORTED_SEQUENCE_TYPES]
-        if len(supported_keys) != 1:
-            declared = ", ".join(str(key) for key in raw_item) or "<empty>"
-            raise ValueError(
-                "Nesso virtual screening accepts protein and ligand components only "
-                f"(entry {sequence_index}: {declared})."
-            )
-        source_key = supported_keys[0]
-        raw_block = raw_item.get(source_key)
-        if not isinstance(raw_block, dict):
-            raise ValueError(f"Nesso sequence entry {sequence_index} must contain a mapping.")
-        chain_ids = _normalize_chain_ids(
-            raw_block.get("id"),
-            context=f"Nesso {str(source_key).lower()} entry {sequence_index}",
-        )
-        duplicates = [chain_id for chain_id in chain_ids if chain_id in occupied_chain_ids]
-        if duplicates:
-            raise ValueError(f"Nesso input reuses chain id(s): {', '.join(duplicates)}.")
-        occupied_chain_ids.update(chain_ids)
-
+    occupied_chain_ids = {chain for entity in PredictionRequest.from_yaml(yaml_content).entities for chain in entity.ids}
     ligand_chain_id = _allocate_screening_binder_chain_id(occupied_chain_ids)
     # Reuse the single-complex canonicalizer for all entity, chain, sequence,
     # cyclic, modification, SMILES, and CCD validation.  The final synthetic

@@ -287,7 +287,7 @@ class NessoPredictionRouteTests(_EnsureImageStubMixin, unittest.TestCase):
         response = self._post(app, backend="nesso", workflow="prediction")
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn("independent Virtual Screening backend", response.get_json()["error"])
+        self.assertEqual(response.get_json()["error"], "nesso does not run the prediction workflow.")
         predict_task.apply_async.assert_not_called()
 
     def test_rejects_non_nesso_virtual_screening_backend(self) -> None:
@@ -295,7 +295,7 @@ class NessoPredictionRouteTests(_EnsureImageStubMixin, unittest.TestCase):
         response = self._post(app, backend="boltz", workflow="virtual_screening")
 
         self.assertEqual(response.status_code, 400)
-        self.assertIn("requires backend=nesso", response.get_json()["error"])
+        self.assertEqual(response.get_json()["error"], "boltz does not run the virtual_screening workflow.")
         predict_task.apply_async.assert_not_called()
 
     def test_dispatches_virtual_screening_to_its_independent_queue(self) -> None:
@@ -520,3 +520,37 @@ class NessoRuntimeTests(_EnsureImageStubMixin, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NessoBackendTests(unittest.TestCase):
+    def test_nesso_is_a_structure_backend_with_no_rings_templates_or_msa(self):
+        from backend.runtime.backends import structure_backend
+        from backend.runtime.backends.base import CyclicMode, DeliveryMode
+
+        engine = structure_backend("nesso")
+        self.assertIs(engine.cyclic_mode, CyclicMode.NONE)
+        self.assertIs(engine.template_mode, DeliveryMode.NONE)
+        self.assertIs(engine.msa_mode, DeliveryMode.NONE)
+
+    def test_the_engine_rejects_what_the_matrix_says_it_cannot_take(self):
+        from backend.runtime.backends.request import PredictionRequest
+        from backend.core.errors import UserInputError
+        from backend.runtime.backends import structure_backend
+
+        ligand = "  - ligand:\n      id: B\n      smiles: CCO\n"
+        cases = {
+            "ring": "sequences:\n  - protein:\n      id: A\n      sequence: ACDEFG\n      cyclic: true\n" + ligand,
+            "modification": "sequences:\n  - protein:\n      id: A\n      sequence: ACDEFG\n      modifications:\n        - {position: 1, ccd: MSE}\n",
+            "constraint": "sequences:\n  - protein:\n      id: A\n      sequence: ACDEFG\n" + ligand + "constraints:\n  - pocket:\n      binder: B\n      contacts: [[A, 1]]\n",
+            "nucleic acid": "sequences:\n  - protein:\n      id: A\n      sequence: ACDEFG\n  - dna:\n      id: D\n      sequence: ACGT\n",
+        }
+        for label, body in cases.items():
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                structure_backend("nesso").prepare(PredictionRequest.from_yaml("version: 1\n" + body), [])
+
+    def test_a_valid_screening_complex_passes_the_engine(self):
+        from backend.runtime.backends.request import PredictionRequest
+        from backend.runtime.backends import structure_backend
+
+        request = PredictionRequest.from_yaml(VALID_SCREENING_INPUT)
+        structure_backend("nesso").prepare(request, [])

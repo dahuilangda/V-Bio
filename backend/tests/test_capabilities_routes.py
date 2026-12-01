@@ -34,7 +34,7 @@ class CapabilitiesTests(unittest.TestCase):
             "alphafold3": (True, "molecule", True, "payload", True, "payload", "postprocess"),
             "esm3": (False, None, False, None, False, None, "none"),
             "rfd4": (False, None, False, None, False, None, "none"),
-            "nesso": (False, None, False, None, False, None, "none"),
+            "nesso": (False, "none", False, "none", False, "none", "none"),
         })
 
     def test_design_engines_are_not_offered_for_structure_prediction(self):
@@ -64,7 +64,7 @@ class ResolveTests(unittest.TestCase):
             ({"backend": "boltz", "molecules": [HYP | {"base_residue": ""}]}, "base_residue"),
             ({"backend": "protenix", "molecules": [{"smiles": "not a smiles"}]}, "无法解析 SMILES"),
             ({"backend": "protenix", "molecules": "CCO"}, "must be a list"),
-            ({"backend": "nesso", "molecules": []}, "Unsupported backend"),
+            ({"backend": "esm3", "molecules": []}, "Unsupported backend"),
         ]
         for payload, message in cases:
             with self.subTest(payload=payload):

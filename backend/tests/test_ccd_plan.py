@@ -244,8 +244,9 @@ class RegistryTests(unittest.TestCase):
 
     def test_task_entry_resolves_before_gpu_and_skips_other_backends(self):
         self.assertTrue(is_structure_backend("boltz2dock"))
-        self.assertFalse(is_structure_backend("nesso"))
-        self.assertIsNone(resolve_ccd_before_gpu("nesso", "sequences: []", []))
+        self.assertTrue(is_structure_backend("nesso"))
+        self.assertFalse(is_structure_backend("esm3"))
+        self.assertEqual(resolve_ccd_before_gpu("nesso", "sequences: []", []), {"molecules": [], "remap": {}})
         engine = structure_backend("protenix2dock")
         self.addCleanup(setattr, engine, "_catalog", None)
         with mock.patch.object(ProtenixBackend, "ccd_catalog", return_value=StubCatalog({"FME"})):

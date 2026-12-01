@@ -424,15 +424,9 @@ def register_prediction_routes(
                     'prediction, peptide_design, virtual_screening, lead_optimization.'
                 )
             }), 400
-        if backend == 'nesso' and requested_workflow != 'virtual_screening':
+        if requested_workflow not in (get_engine(backend).get('workflows') or []):
             return jsonify({
-                'error': 'Nesso is an independent Virtual Screening backend; use workflow=virtual_screening.',
-                'backend': backend,
-                'workflow': requested_workflow,
-            }), 400
-        if requested_workflow == 'virtual_screening' and backend != 'nesso':
-            return jsonify({
-                'error': 'Virtual Screening currently requires backend=nesso.',
+                'error': f"{backend} does not run the {requested_workflow} workflow.",
                 'backend': backend,
                 'workflow': requested_workflow,
             }), 400
@@ -462,14 +456,11 @@ def register_prediction_routes(
             return jsonify({'error': ligand_error}), 400
 
         low_vram = parse_bool(request.form.get('low_vram'), False)
-        if backend == 'nesso':
+        if requested_workflow == 'virtual_screening':
             try:
-                # Validate every compound at the API boundary; canonical prep stays in the worker.
                 normalize_nesso_screening_input_yaml(yaml_content)
             except ValueError as exc:
                 return jsonify({'error': str(exc), 'backend': backend, 'workflow': 'virtual_screening'}), 400
-            if low_vram:
-                return jsonify({'error': 'Nesso does not support low-VRAM mode.', 'backend': backend}), 400
 
         if engine_supports_feature(backend, 'msa'):
             yaml_requires_msa = infer_use_msa_server_from_yaml_text(yaml_content)
@@ -633,12 +624,6 @@ def register_prediction_routes(
         if custom_ccd_molecules is None:
             return jsonify({'error': 'Invalid custom_ccd_molecules payload.'}), 400
 
-        if backend == 'nesso' and custom_ccd_molecules:
-            return jsonify({
-                'error': 'Nesso does not support custom CCD residue uploads; use protein sequences and ligand SMILES or standard CCD.',
-                'backend': backend,
-            }), 400
-
         if requested_workflow == 'prediction' and not is_structure_backend(backend):
             return jsonify({'error': f"'{backend}' is not a structure prediction engine.",
                             'backend': backend}), 400
@@ -682,16 +667,17 @@ def register_prediction_routes(
         if template_inputs and not engine_supports_feature(backend, 'template'):
             return jsonify({'error': f"{backend} does not support structure template uploads.",
                             'backend': backend}), 400
-        if is_structure_backend(backend):
-            try:
-                if requested_workflow == 'prediction':
-                    validate_prediction_input(
-                        backend, yaml_content, custom_ccd_molecules, template_inputs)
-                else:
-                    structure_backend(backend).validate_ccd_input(
-                        PredictionRequest.from_yaml(yaml_content), custom_ccd_molecules)
-            except ValueError as input_error:
-                return jsonify({'error': str(input_error), 'backend': backend}), 400
+        if workflow == 'peptide_design':
+            scoring_backend = (rfd4_score_backend(backend, peptide_design_options)
+                               if proposer_uses_rfd4 else backend)
+        else:
+            scoring_backend = backend
+        if not is_structure_backend(scoring_backend):
+            return jsonify({'error': f"'{scoring_backend}' is not a structure engine.", 'backend': backend}), 400
+        try:
+            validate_prediction_input(scoring_backend, yaml_content, custom_ccd_molecules, template_inputs)
+        except ValueError as input_error:
+            return jsonify({'error': str(input_error), 'backend': backend}), 400
         if backend == 'esmfold2' and workflow == 'peptide_design':
             opts = peptide_design_options if isinstance(peptide_design_options, dict) else {}
             if opts.get('peptidePocketResidues') or opts.get('peptidePocketCenter'):
