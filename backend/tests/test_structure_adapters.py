@@ -201,3 +201,14 @@ def test_af3_rejects_an_unusable_chain_id_at_submit_time_not_on_the_gpu():
         validate_prediction_input("alphafold3", document, [])
     for engine in ("protenix", "boltz"):
         validate_prediction_input(engine, document, [])
+
+
+def test_capabilities_report_each_engine_delivery_and_chain_id_requirement():
+    from backend.routes.capabilities import engine_capabilities
+
+    af3 = engine_capabilities("alphafold3")
+    assert af3["chain_id_requirement"] == "upper-case letters"
+    assert (af3["cyclic_mode"], af3["template_mode"], af3["msa_mode"]) == ("molecule", "payload", "payload")
+    assert af3["features"]["affinity"] == "postprocess"
+    assert engine_capabilities("protenix")["chain_id_requirement"] is None
+    assert engine_capabilities("rfd4")["chain_id_requirement"] is None

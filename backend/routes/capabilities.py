@@ -15,9 +15,17 @@ from backend.runtime.custom_ccd_builder import _find_residue_backbone_topology, 
 
 def engine_capabilities(name: str) -> dict:
     engine = dict(ENGINES[name])
-    for mode in ('cyclic_mode', 'template_mode', 'msa_mode'):
-        engine[mode] = getattr(structure_backend(name), mode).value if is_structure_backend(name) else None
+    engine.update(engine_delivery(name))
     return engine
+
+
+def engine_delivery(name: str) -> dict:
+    if not is_structure_backend(name):
+        return dict.fromkeys(("cyclic_mode", "template_mode", "msa_mode", "chain_id_requirement"))
+    backend = structure_backend(name)
+    delivery = {mode: getattr(backend, mode).value for mode in ("cyclic_mode", "template_mode", "msa_mode")}
+    delivery["chain_id_requirement"] = backend.chain_id_requirement
+    return delivery
 
 
 def resolve_molecule(raw: Any) -> dict:

@@ -250,7 +250,7 @@ def _sanitize_label(label: Optional[str], fallback: str) -> str:
 def _engine_chain_id(chain_id: str) -> str:
     from backend.runtime.backends.af3 import Af3Backend
 
-    if not Af3Backend.chain_id_rule[0](chain_id):
+    if not Af3Backend.chain_id_rule(chain_id):
         raise ValueError(
             f"AlphaFold3 requires upper-case letters as chain ids; '{chain_id}' is not one.")
     return chain_id

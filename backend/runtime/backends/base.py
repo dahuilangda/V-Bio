@@ -74,6 +74,7 @@ class StructureBackend(ABC):
     msa_mode: ClassVar[DeliveryMode]
     scores_affinity: ClassVar[bool] = False
     chain_id_rule: ClassVar[tuple[Callable[[str], bool], str] | None] = None
+    chain_id_requirement: ClassVar[str | None] = None
     _catalog: CcdCatalog | None = None
 
     @classmethod
@@ -264,10 +265,10 @@ class StructureBackend(ABC):
             raise ValueError(
                 f"constraints {unsupported} are not supported by the {self.name} backend")
         if self.chain_id_rule is not None:
-            accepts, requirement = self.chain_id_rule
-            rejected = sorted({chain for entity in request.entities for chain in entity.ids if not accepts(chain)})
+            rejected = sorted({chain for entity in request.entities for chain in entity.ids if not self.chain_id_rule(chain)})
             if rejected:
-                raise UserInputError(f"{self.name} 要求链 id {requirement}，以下不符合: {', '.join(rejected)}")
+                raise UserInputError(
+                    f"{self.name} 要求链 id{self.chain_id_error}，以下不符合: {', '.join(rejected)}")
         self.validate_modifications(request, custom_ccd_molecules)
 
     def validate_modifications(self, request: PredictionRequest,
