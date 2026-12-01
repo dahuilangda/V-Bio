@@ -75,12 +75,13 @@ class StructureBackend(ABC):
     scores_affinity: ClassVar[bool] = False
     chain_id_rule: ClassVar[tuple[Callable[[str], bool], str] | None] = None
     chain_id_requirement: ClassVar[str | None] = None
+    workflow: ClassVar[str | None] = None
     _catalog: CcdCatalog | None = None
 
     @classmethod
     def supported_constraints(cls) -> frozenset[str]:
         from backend.core.engine_capabilities import engine_constraints
-        return engine_constraints(cls.name)
+        return engine_constraints(cls.name, cls.workflow)
 
     @abstractmethod
     def ccd_catalog(self) -> CcdCatalog:
@@ -274,7 +275,7 @@ class StructureBackend(ABC):
     def validate_modifications(self, request: PredictionRequest,
                                custom_ccd_molecules=None) -> None:
         from backend.core.engine_capabilities import engine_modification_support
-        support = engine_modification_support(self.name)
+        support = engine_modification_support(self.name, self.workflow)
         has_modifications = any(e.modifications for e in request.entities)
         if has_modifications and not support["standard_ccd"]:
             raise ValueError(

@@ -204,6 +204,7 @@ def _stage_msa(request: PredictionRequest, alignments, cache_dir: Path) -> dict[
 
 class Protenix2DockBackend(StructureBackend):
     name = "protenix2dock"
+    workflow = "prediction"
     cyclic_mode = CyclicMode.BOND
     template_mode = DeliveryMode.PAYLOAD
     msa_mode = DeliveryMode.PAYLOAD
@@ -222,13 +223,13 @@ class Protenix2DockBackend(StructureBackend):
             raise UserInputError(f"protenix2dock 只接受蛋白链，不支持: {', '.join(unsupported)}")
         if custom_ccd_molecules or any(entity.modifications for entity in request.entities):
             raise UserInputError("protenix2dock 的受体残基取自模板结构，binder 链只支持标准氨基酸。")
-        super().validate(request, custom_ccd_molecules)
         if request.other_constraints:
             raise UserInputError("protenix2dock 不支持 pocket 等约束。")
         chains = request.polymer_chains()
         for bond in request.bonds:
             if not _head_to_tail(bond, chains):
                 raise UserInputError("protenix2dock 只支持 binder 链首尾环化。")
+        super().validate(request, custom_ccd_molecules)
 
     def validate_ccd_input(self, request: PredictionRequest, custom_ccd_molecules):
         from backend.runtime.backends.base import CcdResolution

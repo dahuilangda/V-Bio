@@ -250,7 +250,7 @@ def _assert_bond_capable_scorer(design_mode: str, score_backend: str) -> None:
     from backend.core.engine_capabilities import engine_constraint_quality
     backend = str(score_backend or "").strip().lower()
     aliases = {"mol-1": "mol1", "protenix-2-dock": "protenix", "esm-fold-2": "esmfold2"}
-    if engine_constraint_quality(aliases.get(backend, backend), "bond") == "hard":
+    if engine_constraint_quality(aliases.get(backend, backend), "bond", "peptide_design") == "hard":
         return
     raise ValueError(
         f"模式 {design_mode} 的成环约束需要 hard 级共价键先验：打分后端 {score_backend} "

@@ -35,3 +35,22 @@ def test_the_matrix_must_agree_with_the_backends(monkeypatch):
     monkeypatch.setitem(engine_capabilities.ENGINES["mol1"]["features"], "msa", False)
     with pytest.raises(ValueError, match="mol1.msa"):
         _validate_matrix()
+
+
+def test_workflow_overrides_narrow_an_engine_for_one_workflow_only():
+    from backend.core.engine_capabilities import (
+        engine_constraints,
+        engine_features,
+        engine_modification_support,
+        engine_supports_feature,
+    )
+
+    assert engine_constraints("protenix2dock", "prediction") == {"bond"}
+    assert engine_constraints("protenix2dock", "peptide_design") == {"bond", "pocket"}
+    assert engine_constraints("protenix2dock") == engine_constraints("protenix2dock", "peptide_design")
+    assert engine_supports_feature("protenix2dock", "pocket", "prediction") is False
+    assert engine_supports_feature("protenix2dock", "pocket", "peptide_design") is True
+    assert engine_features("protenix2dock", "prediction")["cyclic"] is True
+    assert engine_modification_support("protenix2dock", "prediction") == {"standard_ccd": False, "custom_residue_upload": False}
+    assert engine_modification_support("protenix2dock", "peptide_design")["standard_ccd"] is True
+    assert engine_features("protenix", "prediction") == engine_features("protenix")

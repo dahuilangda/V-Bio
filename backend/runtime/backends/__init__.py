@@ -61,11 +61,12 @@ for _backend in (BoltzBackend(), Af3Backend(), ProtenixBackend(), Protenix2DockB
 
 
 def _validate_matrix() -> None:
-    from backend.core.engine_capabilities import ENGINES
+    from backend.core.engine_capabilities import ENGINES, engine_features
 
-    for name, engine in ENGINES.items():
+    for name in ENGINES:
         backend = _REGISTRY.get(_canonical(name))
-        features = engine.get("features") or {}
+        workflow = backend.workflow if backend is not None else None
+        features = engine_features(name, workflow)
         for feature, attribute in (("cyclic", "cyclic_mode"), ("template", "template_mode"), ("msa", "msa_mode")):
             supported = backend is not None and getattr(backend, attribute) is not type(getattr(backend, attribute)).NONE
             if bool(features.get(feature)) != supported:

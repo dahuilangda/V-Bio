@@ -462,7 +462,7 @@ def register_prediction_routes(
             except ValueError as exc:
                 return jsonify({'error': str(exc), 'backend': backend, 'workflow': 'virtual_screening'}), 400
 
-        if engine_supports_feature(backend, 'msa'):
+        if engine_supports_feature(backend, 'msa', requested_workflow):
             yaml_requires_msa = infer_use_msa_server_from_yaml_text(yaml_content)
             if yaml_requires_msa:
                 msa_server_url = str(getattr(config_module, 'MSA_SERVER_URL', '') or '').strip()
@@ -664,7 +664,7 @@ def register_prediction_routes(
                 'content_base64': base64.b64encode(content_bytes).decode('utf-8'),
             })
 
-        if template_inputs and not engine_supports_feature(backend, 'template'):
+        if template_inputs and not engine_supports_feature(backend, 'template', workflow):
             return jsonify({'error': f"{backend} does not support structure template uploads.",
                             'backend': backend}), 400
         if workflow == 'peptide_design':

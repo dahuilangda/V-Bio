@@ -26,46 +26,49 @@ def _load() -> dict:
 ENGINES = _load()
 
 
-def get_engine(backend: str) -> dict | None:
-    return ENGINES.get(str(backend or "").strip().lower())
+def get_engine(backend: str, workflow: str | None = None) -> dict | None:
+    engine = ENGINES.get(str(backend or "").strip().lower())
+    if engine is None:
+        return None
+    override = (engine.get("workflow_overrides") or {}).get(workflow or "") or {}
+    return {**engine, **override} if override else engine
 
 
 def active_engine_ids() -> list[str]:
     return sorted(k for k, v in ENGINES.items() if v.get("status") == "active")
 
 
-def engine_constraints(backend: str) -> frozenset[str]:
-    engine = get_engine(backend)
+def engine_constraints(backend: str, workflow: str | None = None) -> frozenset[str]:
+    engine = get_engine(backend, workflow)
     return frozenset(engine.get("constraints") or []) if engine else frozenset()
 
 
-def engine_constraint_quality(backend: str, constraint: str) -> str | None:
-    engine = get_engine(backend)
+def engine_constraint_quality(backend: str, constraint: str, workflow: str | None = None) -> str | None:
+    engine = get_engine(backend, workflow)
     if not engine:
         return None
     return (engine.get("constraints") or {}).get(constraint)
 
 
-def engine_chirality(backend: str) -> frozenset[str]:
-    engine = get_engine(backend)
+def engine_chirality(backend: str, workflow: str | None = None) -> frozenset[str]:
+    engine = get_engine(backend, workflow)
     return frozenset(engine.get("chirality") or []) if engine else frozenset()
 
 
-def engine_supports_chirality(backend: str, chirality: str) -> bool:
-    return chirality in engine_chirality(backend)
+def engine_supports_chirality(backend: str, chirality: str, workflow: str | None = None) -> bool:
+    return chirality in engine_chirality(backend, workflow)
 
 
-def engine_features(backend: str) -> dict:
-    return (get_engine(backend) or {}).get("features") or {}
+def engine_features(backend: str, workflow: str | None = None) -> dict:
+    return (get_engine(backend, workflow) or {}).get("features") or {}
 
 
-def engine_supports_feature(backend: str, feature: str) -> bool:
-    return bool(engine_features(backend).get(feature))
+def engine_supports_feature(backend: str, feature: str, workflow: str | None = None) -> bool:
+    return bool(engine_features(backend, workflow).get(feature))
 
 
-def engine_modification_support(backend: str) -> dict:
-    engine = get_engine(backend)
-    support = (engine or {}).get("modification_support") or {}
+def engine_modification_support(backend: str, workflow: str | None = None) -> dict:
+    support = (get_engine(backend, workflow) or {}).get("modification_support") or {}
     return {
         "standard_ccd": bool(support.get("standard_ccd")),
         "custom_residue_upload": bool(support.get("custom_residue_upload")),
@@ -79,4 +82,7 @@ def engines_for_workflow(workflow: str) -> list[str]:
 
 
 def engines_with_affinity(mode: str) -> list[str]:
-    return [name for name in engines_for_workflow("lead_optimization") if engine_features(name)["affinity"] == mode]
+    return [
+        name for name in engines_for_workflow("lead_optimization")
+        if engine_features(name, "lead_optimization")["affinity"] == mode
+    ]
