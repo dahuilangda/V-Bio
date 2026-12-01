@@ -15,7 +15,7 @@ from backend.runtime.custom_ccd_builder import _find_residue_backbone_topology, 
 
 def engine_capabilities(name: str) -> dict:
     engine = dict(ENGINES[name])
-    for mode in ('cyclic_mode', 'template_mode'):
+    for mode in ('cyclic_mode', 'template_mode', 'msa_mode'):
         engine[mode] = getattr(structure_backend(name), mode).value if is_structure_backend(name) else None
     return engine
 

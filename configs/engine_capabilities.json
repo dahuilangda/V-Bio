@@ -309,9 +309,9 @@
         "pocket": false,
         "custom_ccd": false,
         "msa": true,
-        "cyclic": false,
+        "cyclic": true,
         "ncaa": false,
-        "template": false
+        "template": true
       }
     }
   }

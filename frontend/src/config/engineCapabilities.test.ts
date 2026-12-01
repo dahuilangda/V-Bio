@@ -16,7 +16,7 @@ describe('engine capabilities', () => {
     expect(Object.fromEntries(Object.keys(ENGINES).map((id) => [id, engineSupportsFeature(id, 'template')])))
       .toEqual({
         boltz: true, alphafold3: true, protenix: true, protenix2dock: true, mol1: true,
-        esmfold2: false, esm3: false, rfd4: false, nesso: false, boltz2dock: true, mol1dock: false
+        esmfold2: false, esm3: false, rfd4: false, nesso: false, boltz2dock: true, mol1dock: true
       });
   });
 });

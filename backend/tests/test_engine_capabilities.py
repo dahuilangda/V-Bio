@@ -1,6 +1,8 @@
 """引擎能力矩阵测试：schema 与前端引用的引擎 id 覆盖。"""
 from __future__ import annotations
 
+import pytest
+
 from backend.core.engine_capabilities import ENGINES, active_engine_ids
 
 REQUIRED_FEATURES = {"pocket", "custom_ccd", "msa", "ncaa", "cyclic", "template"}
@@ -25,10 +27,11 @@ def test_active_engines_cover_frontend_options():
         assert engine_id in active, engine_id
 
 
-def test_template_support_in_the_matrix_matches_the_backends():
-    from backend.runtime.backends import is_structure_backend, structure_backend
+def test_the_matrix_must_agree_with_the_backends(monkeypatch):
+    from backend.core import engine_capabilities
+    from backend.runtime.backends import _validate_matrix
 
-    for engine_id, engine in ENGINES.items():
-        if is_structure_backend(engine_id):
-            takes_templates = structure_backend(engine_id).template_mode.value != "none"
-            assert engine["features"]["template"] == takes_templates, engine_id
+    _validate_matrix()
+    monkeypatch.setitem(engine_capabilities.ENGINES["mol1"]["features"], "msa", False)
+    with pytest.raises(ValueError, match="mol1.msa"):
+        _validate_matrix()

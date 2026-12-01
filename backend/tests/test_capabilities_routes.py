@@ -17,23 +17,24 @@ def client() -> Flask:
 
 
 class CapabilitiesTests(unittest.TestCase):
-    def test_every_active_engine_reports_how_it_takes_rings_and_templates(self):
+    def test_every_active_engine_reports_how_it_takes_rings_templates_and_msa(self):
         engines = client().get('/capabilities').get_json()['engines']
         report = {
             name: (engine['features']['cyclic'], engine['cyclic_mode'],
-                   engine['features']['template'], engine['template_mode'])
+                   engine['features']['template'], engine['template_mode'],
+                   engine['features']['msa'], engine['msa_mode'])
             for name, engine in engines.items()
         }
         self.assertEqual(report, {
-            "boltz": (True, "native", True, "document"),
-            "protenix": (True, "bond", True, "payload"),
-            "protenix2dock": (True, "bond", True, "payload"),
-            "esmfold2": (True, "bond", False, "none"),
-            "mol1": (True, "bond", True, "payload"),
-            "alphafold3": (True, "molecule", True, "payload"),
-            "esm3": (False, None, False, None),
-            "rfd4": (False, None, False, None),
-            "nesso": (False, None, False, None),
+            "boltz": (True, "native", True, "document", True, "document"),
+            "protenix": (True, "bond", True, "payload", True, "payload"),
+            "protenix2dock": (True, "bond", True, "payload", True, "payload"),
+            "esmfold2": (True, "bond", False, "none", False, "none"),
+            "mol1": (True, "bond", True, "payload", True, "payload"),
+            "alphafold3": (True, "molecule", True, "payload", True, "payload"),
+            "esm3": (False, None, False, None, False, None),
+            "rfd4": (False, None, False, None, False, None),
+            "nesso": (False, None, False, None, False, None),
         })
 
     def test_design_engines_are_not_offered_for_structure_prediction(self):
