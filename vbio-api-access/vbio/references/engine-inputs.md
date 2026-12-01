@@ -9,7 +9,7 @@ A Prediction input is a YAML document with `version: 1` and a `sequences` list. 
 - `id` is the chain label other fields refer to. A list of labels requests identical copies, one per label.
 - A protein, DNA or RNA entity carries a `sequence`. Protein sequences use the one-letter codes of the twenty standard residues; every other residue is expressed as a modification, never as a non-standard letter.
 - A ligand carries either `smiles` or `ccd`. A bare ion is a ligand whose `ccd` is its element symbol.
-- Optional top-level keys are `constraints`, `properties` and `templates`. Form fields carry what the document cannot: `custom_ccd_molecules`, `template_files`, `template_meta`.
+- Optional top-level keys are `constraints` and `properties`. Form fields carry what the document cannot: `custom_ccd_molecules`, `template_files` with `template_meta`.
 
 ## Non-standard residues
 
@@ -53,6 +53,20 @@ Each engine closes the ring its own way; `capabilities` reports the mechanism as
 An engine whose `features.cyclic` is false rejects a cyclic chain at submission.
 
 Other covalent links are `constraints` entries of the form `bond: {atom1: [chain, residue, atom], atom2: [chain, residue, atom]}`, for links that are not the chain backbone: side chains, linkers, a ligand to a protein. `capabilities` lists the constraint types each engine accepts and how firmly each is enforced.
+
+## Structural templates
+
+A template is an uploaded structure whose coordinates guide the engine for the chains it names.
+
+| Field | Meaning |
+| --- | --- |
+| `template_files` | The structure files, one upload each, in PDB or mmCIF. |
+| `template_meta` | JSON list with one entry per file: `file_name`, `format` (`pdb` or `cif`), `template_chain_id` (the chain used; the first protein chain when omitted) and `target_chain_ids` (the document chains it applies to). |
+
+- `capabilities` reports whether an engine takes templates as `features.template`, and how the platform delivers one as `template_mode`: `document` writes it into the engine input, `payload` hands the engine an mmCIF with the residue mapping, `none` rejects it at submission.
+- One template entry carries one protein chain. A structure with several chains needs one entry per chain used.
+- Every target chain must be a protein chain of the document. A target without a sequence receives the template sequence; otherwise the template is aligned to the target.
+- A file that cannot be read, carries no protein chain or names an unknown chain is rejected. Nothing is dropped without an error.
 
 ## Sequence alignment
 
