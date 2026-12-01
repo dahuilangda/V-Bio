@@ -36,17 +36,14 @@ nohup.out
 *.sqlite-journal
 *.db-journal
 **/.run/
-results/
-exports/
+/results/
+/exports/
 vbio_runs/
 .boltz_cache/
 boltz_central_results/
 
 # ---------------------------------------------------------------- 本地数据
-data/fold_input.json
-data/chembl_*
 AF3Score/
-BioPhi/
 capabilities/boltz2score/data/
 capabilities/boltz2score/.venv/
 capabilities/designer/temp_design_run_*
@@ -60,7 +57,6 @@ capabilities/peptide_lm/models/*.jsonl
 
 # ---------------------------------------------------------------- colabfold 服务
 capabilities/colabfold_server/databases/
-capabilities/colabfold_server/jobs/
 capabilities/colabfold_server/msa-server-*
 capabilities/colabfold_server/_prebuilt/*.tar.gz
 capabilities/colabfold_server/_prebuilt/mmseqs.real
@@ -100,10 +96,6 @@ frontend/supabase-lite/data/
 *.tar.gz
 *.deb
 *.rpm
-capabilities/protenix2dock/RANKL_*.pdb
-backend/runtime/RANKL_*.pdb
-backend/runtime/CD73_*.pdb
-backend/runtime/psslm_data/rankl_cyclic_final.yaml
 
 # ---------------------------------------------------------------- IDE / OS
 .vscode/
