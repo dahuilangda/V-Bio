@@ -472,6 +472,8 @@ export function useProjectWorkflowSectionProps({
     workspaceTab === 'components' && !isLeadOptimizationWorkflow && !isVirtualScreeningWorkflow;
   const normalizedBackend = String(backend || '').trim().toLowerCase();
   const isNessoBackend = normalizedBackend === 'nesso' || normalizedBackend === 'nesso1' || normalizedBackend === 'nesso-1';
+  const takesFeature = (backend: string, feature: 'msa' | 'cyclic' | 'template') =>
+    !backend || engineSupportsFeature(backend, feature);
   const projectResultsSectionProps = shouldBuildProjectResultsSection
     ? buildProjectResultsSectionProps({
         isPredictionWorkflow,
@@ -600,9 +602,9 @@ export function useProjectWorkflowSectionProps({
         components,
         onComponentsChange,
         proteinTemplates,
-        isProteinMsaAllowed: !isNessoBackend && (!projectBackend || engineSupportsFeature(projectBackend, 'msa')),
-        isProteinCyclicAllowed: !projectBackend || engineSupportsFeature(projectBackend, 'cyclic'),
-        isProteinTemplatesAllowed: !projectBackend || engineSupportsFeature(projectBackend, 'template'),
+        isProteinMsaAllowed: !isNessoBackend && takesFeature(normalizedBackend, 'msa'),
+        isProteinCyclicAllowed: takesFeature(normalizedBackend, 'cyclic'),
+        isProteinTemplatesAllowed: takesFeature(normalizedBackend, 'template'),
         customResidueLibrary,
         onCustomResidueLibraryChange,
         onProteinTemplateChange,
