@@ -98,15 +98,12 @@ class NoveltyIndex:
         return 1.0 - self.max_tanimoto(smiles)
 
 
-def load_default(run_root: Path | None = None):
-    import os
-    from halo import RUNS_DIR
-    run_root = run_root or Path(os.environ.get("HALO_RUNS_DIR", str(RUNS_DIR)))
-    npz = run_root / "chembl36_corpus.fp2048.npz"
-    smi = run_root / "chembl36_safe.smi"
+def load(asset_dir: Path | None) -> NoveltyIndex | None:
+    """Index over the ChEMBL corpus in the capability asset dir; None when the corpus is absent."""
+    if asset_dir is None:
+        return None
+    asset_dir = Path(asset_dir)
+    npz = asset_dir / "chembl36_corpus.fp2048.npz"
     if not npz.exists():
         return None
-    try:
-        return NoveltyIndex(npz, smi)
-    except Exception:
-        return None
+    return NoveltyIndex(npz, asset_dir / "chembl36_safe.smi")

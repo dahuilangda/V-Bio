@@ -11,8 +11,9 @@ Modes (mirrors halo CLI scenarios):
                  and/or edit atoms optional)
   scaffold_hop — reference lead with scaffold_hop_ratio > 0
 
-Everything resolves inside V-Bio: priors and the novelty corpus live under
-capabilities/halo/runs, the oracle submits through the local V-Bio API.
+Everything resolves inside V-Bio: priors and the novelty corpus live in the
+capability asset dir (VBIO_ASSET_DIR/halo), the oracle submits through the
+local V-Bio API.
 """
 from __future__ import annotations
 
@@ -21,22 +22,27 @@ import threading
 from pathlib import Path
 from typing import Callable, Optional
 
-from halo import RUNS_DIR
-from halo.config import HaloConfig
+from backend.runtime.storage import task_storage
+from halo.config import PRIOR_FILES, HaloConfig
 
-_DEFAULT_PRIOR = RUNS_DIR / "prior_mv_rag2"
+DEFAULT_PRIOR = "prior_mv_rag2"
 
 Mode = str  # "denovo" | "fragment" | "scaffold_hop"
 
 
+def asset_dir() -> Path:
+    return task_storage().assets.capability("halo")
+
+
 def _resolve_prior_dir(prior_dir: Optional[str]) -> Path:
-    candidate = Path(prior_dir) if prior_dir else _DEFAULT_PRIOR
+    root = asset_dir()
+    candidate = Path(prior_dir) if prior_dir else root / DEFAULT_PRIOR
     if not candidate.is_absolute():
-        candidate = RUNS_DIR / candidate
+        candidate = root / candidate
     if not (candidate / "prior.pt").exists():
         raise FileNotFoundError(
             f"HALO prior not found at {candidate} (expected prior.pt). "
-            f"Ship a prior under capabilities/halo/runs or set prior_dir."
+            f"Install a prior under {root} or set prior_dir."
         )
     return candidate
 
@@ -315,6 +321,7 @@ def run_halo_optimization(
     cfg = HaloConfig()
     cfg.target_name = target.name
     cfg.run_dir = str(run_dir)
+    cfg.asset_dir = str(asset_dir())
     cfg.seed = int(payload.get("seed") or 0)
     cfg.loop.n_rounds = int(payload.get("rounds") or 6)
     cfg.loop.oracle_budget_per_round = int(payload.get("budget_per_round") or 48)
@@ -334,7 +341,7 @@ def run_halo_optimization(
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     prior_dir = _resolve_prior_dir(payload.get("prior_dir"))
-    for fname in ("prior.pt", "agent.pt", "digit_bpe_tokens.json", "safe_bpe.json", "vocab.json", "model_meta.json"):
+    for fname in PRIOR_FILES:
         src = prior_dir / fname
         dst = run_dir / fname
         if src.exists() and not dst.exists():

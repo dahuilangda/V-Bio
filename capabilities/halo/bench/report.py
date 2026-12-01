@@ -34,7 +34,7 @@ def _bench_table(out_root: Path) -> pd.DataFrame | None:
     return df[cols]
 
 
-def write_report(runs_root: Path, out_md: Path) -> Path:
+def write_report(runs_root: Path, out_md: Path, asset_dir: Path) -> Path:
     lines = ["# HALO benchmark report", ""]
     for tag, sub in (("closed-loop benchmark (digit prior - previous production, GRPO + DPO)", "closed_loop_final"),
                      ("closed-loop benchmark (multi-view prior_mv - current production, GRPO + DPO)", "closed_loop_mv")):
@@ -53,7 +53,7 @@ def write_report(runs_root: Path, out_md: Path) -> Path:
     from halo.data.ligands import load_ligand_table
     from halo.data.targets import get_target
 
-    chembl = Path("/data/V-Bio/data/chembl_compounds.smi")
+    chembl = asset_dir / "chembl_compounds.smi"
     nov_rows = []
     for run_dir in sorted(list(runs_root.glob("closed_loop/*/*/")) + list(runs_root.glob("closed_loop_mv/*/*/"))):
         target_name = run_dir.parts[-3]

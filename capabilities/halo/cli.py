@@ -1,9 +1,12 @@
 """HALO command-line interface.
 
-    python -m halo.cli pretrain --run_dir runs/cdk8
-    python -m halo.cli run --target cdk8 --run_dir runs/cdk8 [--mock-oracle]
+    python -m halo.cli pretrain --run_dir /data/vbio_runs/halo/cdk8
+    python -m halo.cli run --target cdk8 --run_dir /data/vbio_runs/halo/cdk8 [--mock-oracle]
     python -m halo.cli validate-oracle --target cdk2 --gpus 1
-    python -m halo.cli analyze --run_dir runs/cdk8
+    python -m halo.cli analyze --run_dir /data/vbio_runs/halo/cdk8
+
+Priors and ChEMBL corpora are read from the HALO asset dir (--asset_dir,
+default VBIO_ASSET_DIR/halo); run outputs go wherever --run_dir points.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ import torch
 from rdkit import Chem
 
 from halo import __version__
-from halo.config import HaloConfig
+from halo.config import PRIOR_FILES, HaloConfig
 from halo.data.ligands import load_ligand_table, load_smiles_corpus
 from halo.data.targets import available_targets, get_target
 from halo.generate.prior import SmilesTransformer, pretrain_prior
@@ -31,6 +34,32 @@ def _device(prefer_gpu: int | None = None):
     if prefer_gpu is not None and prefer_gpu < torch.cuda.device_count():
         return f"cuda:{prefer_gpu}"
     return "cuda"
+
+
+def _asset_dir(args) -> Path:
+    if args.asset_dir:
+        return Path(args.asset_dir)
+    from backend.runtime.storage import task_storage
+
+    return task_storage().assets.capability("halo")
+
+
+def _chembl_path(args, filename: str) -> Path:
+    return Path(args.chembl) if args.chembl else _asset_dir(args) / filename
+
+
+def _prior_dir(args, run_dir: Path) -> Path:
+    if not args.prior_dir:
+        return run_dir
+    prior = Path(args.prior_dir)
+    return prior if prior.is_absolute() else _asset_dir(args) / prior
+
+
+def _stage_prior(model_dir: Path, run_dir: Path) -> None:
+    for fname in PRIOR_FILES:
+        src, dst = model_dir / fname, run_dir / fname
+        if src.exists() and not dst.exists():
+            dst.write_bytes(src.read_bytes())
 
 
 def build_models(run_dir: Path, cfg: HaloConfig, corpus: list[str] | None = None,
@@ -89,7 +118,7 @@ def cmd_pretrain(args) -> None:
     cfg.save(args.run_dir / "config.json")
 
     target = get_target(args.target)
-    chembl_path = Path(args.chembl)
+    chembl_path = _chembl_path(args, "chembl_raw_data.txt")
     corpus = load_corpus_smiles(chembl_path, args.chembl_limit)
     lig = load_ligand_table(target.ligands_sdf)
     corpus = corpus + [s for s in lig["smiles"].dropna() if isinstance(s, str)]
@@ -168,7 +197,7 @@ def cmd_pretrain(args) -> None:
 
         samples = model.sample(2000, device, temperature=1.0)
         train_ref = _random.Random(1).sample(corpus, min(10000, len(corpus)))
-        metrics = evaluate_samples(samples, train_ref, fcd_reference=sample_reference(args.chembl, 5000), device=device)
+        metrics = evaluate_samples(samples, train_ref, fcd_reference=sample_reference(chembl_path, 5000), device=device)
         log(f"[pretrain] MOSES metrics: {metrics}")
     except Exception as e:
         log(f"[pretrain] MOSES eval skipped: {type(e).__name__}: {e}")
@@ -226,7 +255,7 @@ def cmd_focus(args) -> None:
     log = print
     log(f"[focus] {len(refs)} reference compounds")
 
-    corpus_path = Path(args.chembl)
+    corpus_path = _chembl_path(args, "chembl36_corpus.smi")
     cache = corpus_path.with_suffix(".fp2048.npz")
     neighbors, sims = find_neighbors(refs, corpus_path, cache, topk=args.topk)
     log(f"[focus] {len(neighbors)} ChEMBL neighbours (sim {sims.min():.2f}..{sims.max():.2f}, median {np_median(sims):.2f})")
@@ -379,21 +408,18 @@ def cmd_optimize(args) -> None:
     cfg.loop.use_human = args.human != "none"
     if args.scaffold_hop:
         cfg.loop.scaffold_hop_ratio = args.scaffold_hop
+    cfg.asset_dir = str(_asset_dir(args))
     cfg.save(run_dir / "config.json")
 
     device = _device(cfg.oracle.gpus[0] if cfg.oracle.gpus else None)
-    model_dir = Path(args.prior_dir) if args.prior_dir else run_dir
-    if model_dir != run_dir and (model_dir / "prior.pt").exists():
-        for fname in ("prior.pt", "vocab.json", "model_meta.json"):
-            src, dst = model_dir / fname, run_dir / fname
-            if src.exists() and not dst.exists():
-                dst.write_bytes(src.read_bytes())
-    corpus = load_smiles_corpus(Path(args.chembl), limit=4000) if Path(args.chembl).exists() else []
+    _stage_prior(_prior_dir(args, run_dir), run_dir)
+    chembl_path = _chembl_path(args, "chembl_compounds.smi")
+    corpus = load_smiles_corpus(chembl_path, limit=4000) if chembl_path.exists() else []
     vocab, prior, agent, trained = build_models(run_dir, cfg, corpus, device)
     prior.to(device)
     agent.to(device)
     if not trained and not args.mock_oracle:
-        raise SystemExit("prior not trained (use --prior_dir runs/prior_unified)")
+        raise SystemExit("prior not trained (point --prior_dir at a trained prior)")
 
     if args.mock_oracle:
         oracle = MockOracle(target, seed=cfg.seed)
@@ -468,20 +494,16 @@ def cmd_run(args) -> None:
         cfg.loop.use_agent = False
     if args.no_human:
         cfg.loop.use_human = False
+    cfg.asset_dir = str(_asset_dir(args))
     cfg.save(args.run_dir / "config.json")
 
     target = get_target(args.target)
     device = _device(cfg.oracle.gpus[0] if cfg.oracle.gpus else None)
 
-    chembl_path = Path(args.chembl)
+    chembl_path = _chembl_path(args, "chembl_compounds.smi")
     corpus = load_smiles_corpus(chembl_path, limit=4000) if chembl_path.exists() else []
     lig = load_ligand_table(target.ligands_sdf)
-    model_dir = Path(args.prior_dir) if args.prior_dir else args.run_dir
-    if model_dir != args.run_dir and (model_dir / "prior.pt").exists():
-        for fname in ("prior.pt", "vocab.json", "model_meta.json"):
-            src, dst = model_dir / fname, args.run_dir / fname
-            if src.exists() and not dst.exists():
-                dst.write_bytes(src.read_bytes())
+    _stage_prior(_prior_dir(args, args.run_dir), args.run_dir)
     vocab, prior, agent, trained = build_models(args.run_dir, cfg, corpus + lig["smiles"].dropna().tolist(), device)
     prior.to(device)
     agent.to(device)
@@ -515,9 +537,11 @@ def cmd_run(args) -> None:
 
 
 def cmd_validate(args) -> None:
+    from backend.runtime.storage import task_storage
     from halo.bench.oracle_validation import run_validation
 
-    run_validation(target_names=args.targets, gpus=tuple(args.gpus), out_dir=Path(args.out_dir),
+    out_dir = Path(args.out_dir) if args.out_dir else task_storage().run_output.run_dir("halo", "oracle_validation")
+    run_validation(target_names=args.targets, gpus=tuple(args.gpus), out_dir=out_dir,
                    rounds=args.rounds, limit=args.limit)
 
 
@@ -531,11 +555,13 @@ def main(argv=None) -> None:
     p = argparse.ArgumentParser(prog="halo", description="HALO human-in-the-loop lead optimization")
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd", required=True)
+    asset = argparse.ArgumentParser(add_help=False)
+    asset.add_argument("--asset_dir", default=None, help="HALO asset dir (priors, ChEMBL corpora)")
 
-    pp = sub.add_parser("pretrain")
+    pp = sub.add_parser("pretrain", parents=[asset])
     pp.add_argument("--target", default="cdk8", choices=available_targets())
     pp.add_argument("--run_dir", type=Path, required=True)
-    pp.add_argument("--chembl", default="/data/V-Bio/data/chembl_raw_data.txt")
+    pp.add_argument("--chembl", default=None, help="SMILES corpus (default <asset_dir>/chembl_raw_data.txt)")
     pp.add_argument("--chembl_limit", type=int, default=60000)
     pp.add_argument("--epochs", type=int, default=None)
     pp.add_argument("--tokenizer", default="fragment", choices=["fragment", "atom"])
@@ -550,7 +576,7 @@ def main(argv=None) -> None:
     pp.add_argument("--gpus", type=int, nargs="*", default=None)
     pp.set_defaults(func=cmd_pretrain)
 
-    pf = sub.add_parser("focus")
+    pf = sub.add_parser("focus", parents=[asset])
     pf.add_argument("--reference", default=None, help="reference compound SMILES (the user's lead)")
     pf.add_argument("--target", default=None, choices=available_targets(), help="also focus on this target's ligand series")
     pf.add_argument("--base_prior", type=Path, required=True)
@@ -561,10 +587,10 @@ def main(argv=None) -> None:
     pf.add_argument("--batch_size", type=int, default=384)
     pf.add_argument("--lr", type=float, default=3e-4)
     pf.add_argument("--gpu", type=int, default=None)
-    pf.add_argument("--chembl", default="runs/chembl36_corpus.smi")
+    pf.add_argument("--chembl", default=None, help="neighbor corpus (default <asset_dir>/chembl36_corpus.smi)")
     pf.set_defaults(func=cmd_focus)
 
-    po = sub.add_parser("optimize", help="four-scenario lead optimization entry point")
+    po = sub.add_parser("optimize", parents=[asset], help="four-scenario lead optimization entry point")
     po.add_argument("--protein", required=True)
     po.add_argument("--reference", default=None, help="reference SDF or SMILES (scenario a/d)")
     po.add_argument("--keep_fragment", default=None, help="SMILES of a must-keep fragment (scenario c)")
@@ -578,20 +604,20 @@ def main(argv=None) -> None:
     po.add_argument("--rounds", type=int, default=6)
     po.add_argument("--gpus", type=int, nargs="*", default=[1, 2])
     po.add_argument("--human", default="none", choices=["none", "sim", "cli"])
-    po.add_argument("--prior_dir", default=None)
-    po.add_argument("--chembl", default="/data/V-Bio/data/chembl_compounds.smi")
+    po.add_argument("--prior_dir", default=None, help="trained prior dir (relative names resolve under the asset dir)")
+    po.add_argument("--chembl", default=None, help="SMILES corpus (default <asset_dir>/chembl_compounds.smi)")
     po.add_argument("--mock-oracle", action="store_true")
     po.set_defaults(func=cmd_optimize)
 
-    pr = sub.add_parser("run")
+    pr = sub.add_parser("run", parents=[asset])
     pr.add_argument("--target", default="cdk8", choices=available_targets())
     pr.add_argument("--run_dir", type=Path, required=True)
     pr.add_argument("--rounds", type=int, default=None)
     pr.add_argument("--gpus", type=int, nargs="*", default=None)
     pr.add_argument("--human", default="none", choices=["none", "sim", "cli", "file"])
     pr.add_argument("--sim_gt_weight", type=float, default=0.5)
-    pr.add_argument("--chembl", default="/data/V-Bio/data/chembl_compounds.smi")
-    pr.add_argument("--prior_dir", default=None, help="reuse a trained prior/vocab from another run dir")
+    pr.add_argument("--chembl", default=None, help="SMILES corpus (default <asset_dir>/chembl_compounds.smi)")
+    pr.add_argument("--prior_dir", default=None, help="trained prior dir (relative names resolve under the asset dir)")
     pr.add_argument("--mock-oracle", action="store_true")
     pr.add_argument("--no-surrogate", action="store_true")
     pr.add_argument("--no-agent", action="store_true")
@@ -601,7 +627,7 @@ def main(argv=None) -> None:
     pv = sub.add_parser("validate-oracle")
     pv.add_argument("--targets", nargs="+", default=["cdk2"])
     pv.add_argument("--gpus", type=int, nargs="*", default=[1, 2, 3])
-    pv.add_argument("--out_dir", default="runs/oracle_validation")
+    pv.add_argument("--out_dir", default=None, help="default <VBIO_RUNS_DIR>/halo/oracle_validation")
     pv.add_argument("--rounds", type=int, default=1)
     pv.add_argument("--limit", type=int, default=None)
     pv.set_defaults(func=cmd_validate)

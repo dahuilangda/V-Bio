@@ -20,5 +20,6 @@ services:
       # (user policy: MSA on for designed peptides too); without the mount the
       # results cannot be saved and every prefetch degrades to "empty".
       - ${VBIO_MSA_CACHE_DIR:-/data/boltz_msa_cache}:${VBIO_MSA_CACHE_DIR:-/data/boltz_msa_cache}
+      - ${VBIO_ASSET_DIR:-/data/vbio_assets}:${VBIO_ASSET_DIR:-/data/vbio_assets}:ro
     command: >-
       bash -lc "cd ${VBIO_HOST_ROOT:-/data/V-Bio} && python -m backend.scripts.runtime_entrypoint cpu-worker"

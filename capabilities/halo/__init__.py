@@ -20,9 +20,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-# Module-local assets: trained priors + novelty reference corpus.
-RUNS_DIR = Path(__file__).resolve().parent / "runs"
-
 # Patch transformers for the `safe` package BEFORE any halo module lazily
 # imports safe (transformers >= 5.x removed symbols safe still imports).
 from halo import safe_compat  # noqa: E402,F401  (applies on import)

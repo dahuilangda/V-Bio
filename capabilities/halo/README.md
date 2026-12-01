@@ -13,7 +13,7 @@ HALO 以生成式模型为核心做小分子先导化合物优化，支持三种
 GRPO 在闭环中更新策略；surrogate 模型做主动学习门控，为每轮筛选省下
 oracle 预算。人可以随时介入偏好反馈，奖励分布随之改变。
 
-## 目录与运行时工件
+## 目录与资产
 
 ```
 halo/
@@ -24,35 +24,37 @@ halo/
 ├── loop/               # 闭环引擎、多样性、人类反馈
 ├── score/              # 奖励、性质、偏好模型、新奇度索引
 ├── oracle/             # 预测 oracle（平台打分协议）
-├── data/               # 配体表、语料加载、ChEMBL 近邻
-└── runs/               # 运行时工件（不进 git，见下）
+└── data/               # 配体表、语料加载、ChEMBL 近邻
 ```
 
-`runs/` 存放先验权重与新奇度语料，体积大、不随仓库分发，部署时需自备
-（训练产出或从已有部署拷贝）：
+先验权重、新奇度语料和 ChEMBL 训练输入是能力资产，存放在资产目录
+`<VBIO_ASSET_DIR>/halo`（默认 `/data/vbio_assets/halo`，不随仓库分发，
+部署时自备：训练产出或从已有部署拷贝）：
 
 | 文件 | 用途 |
 | --- | --- |
-| `runs/<prior>/prior.pt` | 生成先验权重 |
-| `runs/<prior>/agent.pt` | RL 策略初始权重（与 prior 同构） |
-| `runs/<prior>/vocab.json` 或 `digit_bpe_tokens.json` | 词表（fragment / atom 切分，或 SAFE digit-BPE） |
-| `runs/<prior>/model_meta.json` | 架构元数据 |
-| `runs/chembl36_safe.smi` | ChEMBL36 SAFE 语料（新奇度索引） |
-| `runs/chembl36_corpus.fp2048.npz` | 语料 Morgan 指纹缓存 |
+| `<prior>/prior.pt` | 生成先验权重 |
+| `<prior>/agent.pt` | RL 策略初始权重（与 prior 同构） |
+| `<prior>/vocab.json` 或 `digit_bpe_tokens.json` | 词表（fragment / atom 切分，或 SAFE digit-BPE） |
+| `<prior>/model_meta.json` | 架构元数据 |
+| `chembl36_safe.smi` | ChEMBL36 SAFE 语料（新奇度索引） |
+| `chembl36_corpus.fp2048.npz` | 语料 Morgan 指纹缓存 |
+| `chembl_raw_data.txt` / `chembl_compounds.smi` | ChEMBL 训练语料与近邻检索库 |
 
-平台任务默认读 `runs/prior_mv_rag2`，提交 payload 里的 `prior_dir` 可以
-指向其他目录。文件缺失时任务直接报错，不做静默回退；`fp2048.npz` 缺失
-只影响新奇度奖励项，引擎照常运行。
+平台任务默认读 `prior_mv_rag2`，提交 payload 里的 `prior_dir` 可以指向
+其他目录（相对名在资产目录下解析）。文件缺失时任务直接报错，不做静默
+回退；`fp2048.npz` 缺失只影响新奇度奖励项，引擎照常运行。命令行的资产
+目录由 `--asset_dir` 指定，默认同平台配置。
 
 ## 数据准备
 
-先验训练的语料是 ChEMBL SMILES。`pretrain` 默认读
-`data/chembl_raw_data.txt`（ChEMBL 官方 TSV，下载地址见
+先验训练的语料是 ChEMBL SMILES。`pretrain` 默认读资产目录下的
+`chembl_raw_data.txt`（ChEMBL 官方 TSV，下载地址见
 https://www.ebi.ac.uk/chembl/ 的 Downloads 页），也可用 `--chembl` 指向
-任意"一行一个 SMILES"的文件；`optimize` / `run` 的近邻检索默认用
-`data/chembl_compounds.smi`（两列：SMILES、ChEMBL ID）。
+任意"一行一个 SMILES"的文件；`optimize` / `run` 的近邻检索默认用资产目录下的
+`chembl_compounds.smi`（两列：SMILES、ChEMBL ID）。
 
-新奇度语料 `runs/chembl36_safe.smi` 是 ChEMBL36 分子的 SAFE 线性化结果，
+新奇度语料 `chembl36_safe.smi` 是 ChEMBL36 分子的 SAFE 线性化结果，
 用 `generate/safe_tasks.safe_encode_robust` 逐分子编码即可重建；
 `.fp2048.npz` 是其 Morgan 指纹缓存，`focus` 首次运行或
 `data/neighbors.build_corpus_fingerprints` 会自动生成。
@@ -64,8 +66,7 @@ https://www.ebi.ac.uk/chembl/ 的 Downloads 页），也可用 `--chembl` 指向
 
 ```bash
 python -m halo.cli pretrain \
-  --run_dir runs/my_prior \
-  --chembl data/chembl_raw_data.txt \
+  --run_dir /data/vbio_runs/halo/my_prior \
   --model gpt2 --epochs 2
 ```
 
@@ -83,8 +84,8 @@ SAFE digit-BPE 先验（生产所用的 `prior_mv_rag2` 即此形态）的训练
 ```bash
 python -m halo.cli focus \
   --reference <lead.sdf 或 SMILES> \
-  --base_prior runs/prior_mv_rag2 \
-  --run_dir runs/my_prior_focused
+  --base_prior /data/vbio_assets/halo/prior_mv_rag2 \
+  --out_dir /data/vbio_runs/halo/my_prior_focused
 ```
 
 `focus` 以参考化合物在 ChEMBL 语料中检索近邻、加权后继续训练，得到更
@@ -105,10 +106,12 @@ python -m halo.cli optimize \
   --protein target.pdb \
   --reference lead.sdf \
   --mode scaffold_hop --scaffold_hop 0.3 \
-  --run_dir runs/cdk8 --rounds 6
+  --run_dir /data/vbio_runs/halo/cdk8 --rounds 6
 ```
 
 无 GPU 环境加 `--mock-oracle` 可跑通完整闭环（随机打分），用于冒烟测试。
+命令行的 `--run_dir` / `--out_dir` 指向仓库之外的目录，默认根为
+`VBIO_RUNS_DIR`。
 
 ## 测试
 

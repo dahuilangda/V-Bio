@@ -21,6 +21,15 @@ def load_run(run_dir: Path) -> dict:
     return out
 
 
+def _run_asset_dir(run_dir: Path) -> str | None:
+    from halo.config import HaloConfig
+
+    config_path = run_dir / "config.json"
+    if not config_path.exists():
+        return None
+    return HaloConfig.load(config_path).asset_dir or None
+
+
 def summarize(run_dir: Path) -> dict:
     data = load_run(run_dir)
     cand, oracle, rounds = data["candidates"], data["oracle"], data["rounds"]
@@ -43,9 +52,9 @@ def summarize(run_dir: Path) -> dict:
         # novelty accounting: rank affinity only among molecules that are
         # neither known compounds nor near-copies
         try:
-            from halo.score.novelty_index import load_default
+            from halo.score.novelty_index import load
 
-            ni = load_default()
+            ni = load(_run_asset_dir(run_dir))
             if ni is not None:
                 uniq = oracle.dropna(subset=["affinity_pic50"])["smiles"].unique()
                 tcs = ni.max_tanimoto_batch(list(uniq))

@@ -97,7 +97,7 @@ class HaloLoop:
         self.agent = agent
         self.vocab = vocab
         if not hasattr(vocab, "tok"):
-            raise ValueError("the loop requires a SAFE prior (runs/prior_unified); "
+            raise ValueError("the loop requires a SAFE-digit prior; "
                              "train one with scripts/train_prior.py")
         self.oracle = oracle
         self.human = human
@@ -132,9 +132,9 @@ class HaloLoop:
             ligand_table = ligand_table[ligand_table["smiles"].isin(set(cfg.loop.seed_ligands))]
         self.known_ligands = [s for s in ligand_table["smiles"].tolist() if isinstance(s, str)]
         # ChEMBL novelty index (reward term + memorization guard)
-        from halo.score.novelty_index import load_default
+        from halo.score.novelty_index import load
 
-        self.novelty_idx = load_default()
+        self.novelty_idx = load(cfg.asset_dir or None)
         if cfg.loop.reference_smiles and cfg.loop.reference_smiles not in self.known_ligands:
             self.known_ligands = [cfg.loop.reference_smiles] + self.known_ligands
         self.known_pic50 = dict(zip(ligand_table["smiles"], ligand_table["activity_pic50"]))

@@ -96,10 +96,14 @@ class LoopConfig:
     seed_ligands: tuple = ()    # benchmark protocol: visible seed subset (weaker half); holdout stays hidden
 
 
+PRIOR_FILES = ("prior.pt", "agent.pt", "digit_bpe_tokens.json", "safe_bpe.json", "vocab.json", "model_meta.json")
+
+
 @dataclass
 class HaloConfig:
     target_name: str = "cdk8"
     run_dir: str = "runs/default"
+    asset_dir: str = ""
     seed: int = 0
     generator: GeneratorConfig = field(default_factory=GeneratorConfig)
     surrogate: SurrogateConfig = field(default_factory=SurrogateConfig)

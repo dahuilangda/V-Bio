@@ -64,7 +64,6 @@ capabilities/peptide_lm/hub/
 capabilities/peptide_lm/adapters/
 capabilities/peptide_lm/runs/
 capabilities/peptide_lm/esm3_local/data
-capabilities/halo/runs/
 
 # ---------------------------------------------------------------- colabfold 服务
 capabilities/colabfold_server/databases/

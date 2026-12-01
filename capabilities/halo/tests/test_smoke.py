@@ -102,13 +102,25 @@ def test_surrogate_fits_and_predicts():
 
 
 
+_RINGS = ("c1ccc({})cc1", "c1ccc({})nc1", "c1cc({})cc(F)c1", "c1cc({})cc(Cl)c1", "c1cc({})cc(C)c1",
+        "c1cc({})cc(OC)c1", "c1ccc2cc({})ccc2c1", "c1cc({})cs1", "C1CCC({})CC1")
+_GROUPS = (
+    "NC(=O)c1ccc(F)cc1", "NC(=O)c1ccc(Cl)cc1", "NC(C)=O", "N(C)C(=O)c1ccccc1",
+    "S(=O)(=O)N(C)C", "C(=O)NC1CC1", "OCCNCC", "C(=O)NO", "NCCOCC",
+    "COc1ccc(C)cc1", "C(=O)Nc1ccccc1", "OC(F)(F)F",
+)
+
+
+def _amide_corpus() -> list[str]:
+    return [ring.format(group) for ring in _RINGS for group in _GROUPS]
+
+
 def test_fragment_tokenizer_roundtrip():
     import random as _random
 
-    from halo.data.ligands import load_smiles_corpus
     from halo.generate.vocab import build_fragment_regex, mine_fragments, tokenize
 
-    corpus = load_smiles_corpus(Path("/data/V-Bio/data/chembl_compounds.smi"), limit=400)
+    corpus = _amide_corpus()
     frags = mine_fragments(corpus, max_molecules=400, min_count=5)
     assert len(frags) >= 5
     pat = build_fragment_regex(frags)
@@ -222,15 +234,13 @@ def test_digit_parity_gate():
 def test_prompt_bpe_encoding():
     """String prompts must be BPE-encoded (not char-by-char) so '<cont>' and
     '<hop>' markers resolve to their special-token ids."""
-    from tokenizers import Tokenizer
-
     from halo.generate.gpt2_prior import GPT2Prior
     from halo.generate.safe_prior import DigitBPEVocab
 
-    v = DigitBPEVocab.load(__import__("pathlib").Path(__file__).resolve().parents[1] / "runs" / "prior_mv_rag2" / "digit_bpe_tokens.json")
+    alphabet = "".join(sorted(set("().=0123456789#-/@[]+\\cfknopsCNOPSFIHBrbl%")))
+    v = DigitBPEVocab(["<bos>", "<eos>", "<cont>", "<hop>", *alphabet, "CCN"])
     model = GPT2Prior(v, d_model=32, n_layers=1, n_heads=2, max_len=32)
     ids = model._prompt_ids("c1ccccc1.CCN<cont>")
-    cont = v.stoi["<cont>"]
-    assert ids[-1] == cont, "literal <cont> marker must map to its token id"
-    ids2 = model._prompt_ids("CC(=O)O<hop>")
-    assert ids2[-1] == v.stoi["<hop>"]
+    assert ids[-1] == v.stoi["<cont>"], "literal <cont> marker must map to its token id"
+    assert v.stoi["CCN"] in ids, "chemistry runs must merge into BPE tokens"
+    assert model._prompt_ids("CC(=O)O<hop>")[-1] == v.stoi["<hop>"]

@@ -80,7 +80,7 @@ def correlate(df: pd.DataFrame, x: str, y: str = "activity_pic50") -> dict | Non
     }
 
 
-def run_validation(target_names: list[str], gpus=(1, 2, 3), out_dir=Path("runs/oracle_validation"),
+def run_validation(target_names: list[str], *, out_dir: Path, gpus=(1, 2, 3),
                    rounds: int = 1, limit: int | None = None) -> pd.DataFrame:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
