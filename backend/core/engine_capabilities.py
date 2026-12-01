@@ -70,3 +70,13 @@ def engine_modification_support(backend: str) -> dict:
         "standard_ccd": bool(support.get("standard_ccd")),
         "custom_residue_upload": bool(support.get("custom_residue_upload")),
     }
+
+
+def engines_for_workflow(workflow: str) -> list[str]:
+    return sorted(
+        name for name, engine in ENGINES.items()
+        if engine.get("status") == "active" and workflow in (engine.get("workflows") or []))
+
+
+def engines_with_affinity(mode: str) -> list[str]:
+    return [name for name in engines_for_workflow("lead_optimization") if engine_features(name)["affinity"] == mode]

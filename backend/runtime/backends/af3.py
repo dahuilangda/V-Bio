@@ -211,6 +211,7 @@ class Af3Backend(StructureBackend):
 
     template_mode = DeliveryMode.PAYLOAD
     msa_mode = DeliveryMode.PAYLOAD
+    scores_affinity = True
     validates_ccd_mmcif = True
 
     def ccd_catalog(self) -> CcdCatalog:

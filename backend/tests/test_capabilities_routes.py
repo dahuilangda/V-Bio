@@ -22,19 +22,19 @@ class CapabilitiesTests(unittest.TestCase):
         report = {
             name: (engine['features']['cyclic'], engine['cyclic_mode'],
                    engine['features']['template'], engine['template_mode'],
-                   engine['features']['msa'], engine['msa_mode'])
+                   engine['features']['msa'], engine['msa_mode'], engine['features']['affinity'])
             for name, engine in engines.items()
         }
         self.assertEqual(report, {
-            "boltz": (True, "native", True, "document", True, "document"),
-            "protenix": (True, "bond", True, "payload", True, "payload"),
-            "protenix2dock": (True, "bond", True, "payload", True, "payload"),
-            "esmfold2": (True, "bond", False, "none", False, "none"),
-            "mol1": (True, "bond", True, "payload", True, "payload"),
-            "alphafold3": (True, "molecule", True, "payload", True, "payload"),
-            "esm3": (False, None, False, None, False, None),
-            "rfd4": (False, None, False, None, False, None),
-            "nesso": (False, None, False, None, False, None),
+            "boltz": (True, "native", True, "document", True, "document", "native"),
+            "protenix": (True, "bond", True, "payload", True, "payload", "postprocess"),
+            "protenix2dock": (True, "bond", True, "payload", True, "payload", "postprocess"),
+            "esmfold2": (True, "bond", False, "none", False, "none", "none"),
+            "mol1": (True, "bond", True, "payload", True, "payload", "none"),
+            "alphafold3": (True, "molecule", True, "payload", True, "payload", "postprocess"),
+            "esm3": (False, None, False, None, False, None, "none"),
+            "rfd4": (False, None, False, None, False, None, "none"),
+            "nesso": (False, None, False, None, False, None, "none"),
         })
 
     def test_design_engines_are_not_offered_for_structure_prediction(self):

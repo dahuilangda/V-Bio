@@ -58,11 +58,14 @@ def _validate_matrix() -> None:
 
     for name, engine in ENGINES.items():
         backend = _REGISTRY.get(_canonical(name))
+        features = engine.get("features") or {}
         for feature, attribute in (("cyclic", "cyclic_mode"), ("template", "template_mode"), ("msa", "msa_mode")):
             supported = backend is not None and (
                 feature == "cyclic" or getattr(backend, attribute) is not DeliveryMode.NONE)
-            if bool((engine.get("features") or {}).get(feature)) != supported:
+            if bool(features.get(feature)) != supported:
                 raise ValueError(f"引擎能力矩阵与后端不一致: {name}.{feature}")
+        if backend is not None and backend.scores_affinity != (features["affinity"] == "postprocess"):
+            raise ValueError(f"引擎能力矩阵与后端不一致: {name}.affinity")
 
 
 _validate_matrix()

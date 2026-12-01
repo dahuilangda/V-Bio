@@ -42,6 +42,7 @@ class ProtenixBackend(StructureBackend):
     cyclic_mode = CyclicMode.BOND
     template_mode = DeliveryMode.PAYLOAD
     msa_mode = DeliveryMode.PAYLOAD
+    scores_affinity = True
     ccd_code_pattern = r"[A-Z0-9]{1,12}"
     injects_referenced_presets = True
     validates_ccd_mmcif = True

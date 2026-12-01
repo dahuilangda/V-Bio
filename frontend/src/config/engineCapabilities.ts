@@ -24,6 +24,7 @@ export interface EngineFeatures {
   ncaa: boolean;
   cyclic: boolean;
   template: boolean;
+  affinity: 'native' | 'postprocess' | 'none';
 }
 
 export interface EngineCapability {

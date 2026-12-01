@@ -20,3 +20,8 @@ describe('engine capabilities', () => {
       });
   });
 });
+
+  it('offers exactly the affinity-scoring engines for lead optimization', () => {
+    expect(engineOptionsFor({ workflow: 'lead_optimization' }).map((option) => option.value).sort())
+      .toEqual(['alphafold3', 'boltz', 'protenix', 'protenix2dock']);
+  });

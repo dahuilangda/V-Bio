@@ -71,6 +71,7 @@ class StructureBackend(ABC):
     cyclic_mode: ClassVar[CyclicMode]
     template_mode: ClassVar[DeliveryMode]
     msa_mode: ClassVar[DeliveryMode]
+    scores_affinity: ClassVar[bool] = False
     _catalog: CcdCatalog | None = None
 
     @classmethod
