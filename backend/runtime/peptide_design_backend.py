@@ -132,7 +132,6 @@ from backend.runtime.design_strategy import (
 from backend.runtime.backends import is_structure_backend, resolve_ccd_before_gpu
 from backend.runtime.backends.base import BackendRunContext
 from backend.runtime.msa_pipeline import (
-    get_sequence_hash,
     request_msa_from_server,
     save_msa_result_to_file,
 )
@@ -142,11 +141,12 @@ from rdkit import Chem
 from backend.runtime.ccd import normalize_ccd_code
 from backend.runtime.custom_ccd_builder import _normalize_custom_ccd_molecules
 
-from backend.runtime.msa_pipeline import MSA_CACHE_CONFIG
+from backend.runtime.msa_pipeline import MSA_CACHE_CONFIG, msa_cache_path
 from backend.runtime.constraints_pipeline import (
+    _build_template_residue_maps,
+    _normalize_chain_id_list,
     build_alignment_indices,
     build_chain_sequence_map,
-    _normalize_chain_id_list,
 )
 
 IPSAE_PAE_CUTOFF = 12.0
@@ -320,99 +320,6 @@ def _is_docking_peptide_backend(raw: Any) -> bool:
 
 
 BICYCLIC_LINKER_ATOM_MAP: Dict[str, List[str]] = bicyclic_linkers.atom_map()
-
-
-def _build_template_residue_maps(yaml_data: Dict[str, Any]) -> Dict[str, Dict[int, int]]:
-    templates = yaml_data.get("templates")
-    if not isinstance(templates, list) or not templates:
-        return {}
-
-    chain_seq_map = build_chain_sequence_map(yaml_data)
-    if not chain_seq_map:
-        return {}
-
-    mapping_by_chain: Dict[str, Dict[int, int]] = {}
-    for entry in templates:
-        if not isinstance(entry, dict):
-            continue
-        template_path_raw = (entry.get("author_pdb")
-                             or entry.get("cif") or entry.get("mmcif")
-                             or entry.get("pdb"))
-        template_path_text = str(template_path_raw or "").strip()
-        if not template_path_text:
-            continue
-        template_path = Path(template_path_text)
-        if not template_path.exists():
-            continue
-        chain_ids = _normalize_chain_id_list(entry.get("chain_id") or entry.get("target_chain_ids"))
-        preferred_chain = str(entry.get("template_id") or entry.get("template_chain_id") or "").strip() or None
-        try:
-            template_chains = _load_template_chain_mappings(template_path, preferred_chain)
-        except Exception:
-            continue
-        if not template_chains:
-            continue
-
-        query_candidates = chain_ids or sorted(chain_seq_map)
-        for query_chain in query_candidates:
-            query_seq = str(chain_seq_map.get(query_chain) or "").strip()
-            if not query_seq:
-                continue
-            for template_chain_name, template_seq, residue_numbers in template_chains:
-                query_indices, template_indices = build_alignment_indices(query_seq, template_seq)
-                if not query_indices or not template_indices:
-                    continue
-                template_to_query = {int(t): int(q) + 1 for q, t in zip(query_indices, template_indices)}
-                residue_map: Dict[int, int] = {}
-                for template_idx, residue_number in enumerate(residue_numbers):
-                    mapped_pos = template_to_query.get(int(template_idx))
-                    if mapped_pos is not None:
-                        residue_map[int(residue_number)] = int(mapped_pos)
-                if not residue_map:
-                    continue
-                existing = mapping_by_chain.get(query_chain)
-                if not existing or len(residue_map) > len(existing):
-                    mapping_by_chain[query_chain] = residue_map
-                if not chain_ids:
-                    existing_by_name = mapping_by_chain.get(template_chain_name)
-                    if not existing_by_name or len(residue_map) > len(existing_by_name):
-                        mapping_by_chain[template_chain_name] = residue_map
-
-    return mapping_by_chain
-
-
-def _load_template_chain_mappings(
-    template_path: Path,
-    preferred_chain: Optional[str] = None,
-) -> List[Tuple[str, str, List[int]]]:
-    structure = gemmi.read_structure(str(template_path))
-    structure.setup_entities()
-    if len(structure) == 0:
-        return []
-    aa3_to1 = {
-        "ALA": "A", "ARG": "R", "ASN": "N", "ASP": "D", "CYS": "C", "GLN": "Q", "GLU": "E", "GLY": "G",
-        "HIS": "H", "ILE": "I", "LEU": "L", "LYS": "K", "MET": "M", "PHE": "F", "PRO": "P", "SER": "S",
-        "THR": "T", "TRP": "W", "TYR": "Y", "VAL": "V", "SEC": "U", "PYL": "O",
-    }
-    preferred = str(preferred_chain or "").strip()
-    chains: List[Tuple[str, str, List[int]]] = []
-    for chain in structure[0]:
-        seen: set[Tuple[int, str]] = set()
-        sequence_chars: List[str] = []
-        residue_numbers: List[int] = []
-        for residue in chain:
-            if residue.het_flag != "A":
-                continue
-            residue_key = (int(residue.seqid.num), str(residue.seqid.icode or "").strip())
-            if residue_key in seen:
-                continue
-            seen.add(residue_key)
-            residue_numbers.append(int(residue.seqid.num))
-            sequence_chars.append(aa3_to1.get(str(residue.name or "").strip().upper(), "X"))
-        if sequence_chars:
-            chains.append((str(chain.name or "").strip(), "".join(sequence_chars), residue_numbers))
-    chains.sort(key=lambda c: c[0] != preferred)
-    return chains
 
 
 def _linker_ccd_mols(codes: Iterable[str]) -> Dict[str, Chem.Mol]:
@@ -1444,23 +1351,16 @@ def _dpeptide_uploaded_target_structure(predict_args: Dict[str, Any], out_dir: P
 
 
 def _seed_single_sequence_binder_msas(sequences: List[str]) -> int:
-    cache_dir = MSA_CACHE_CONFIG["cache_dir"]
     if not MSA_CACHE_CONFIG.get("enable_cache", True):
         return 0
-    os.makedirs(cache_dir, exist_ok=True)
     seeded = 0
     for raw in sequences:
-        sequence = "".join(
-            aa if aa in "ACDEFGHIKLMNPQRSTVWY" else "A"
-            for aa in str(raw or "").strip().upper())
+        sequence = str(raw or "").strip().upper()
         if not sequence:
             continue
-        tier = "env" if len(sequence) >= 50 else "uniref"
-        h = get_sequence_hash(sequence)
-        cache_name = (f"msa_{h}.a3m" if tier == "env"
-                      else f"msa_{h}_{tier}.a3m")
-        path = os.path.join(cache_dir, cache_name)
-        if os.path.exists(path):
+        path = msa_cache_path(sequence, "auto")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists():
             continue
         tmp = f"{path}.seed.{os.getpid()}"
         with open(tmp, "w", encoding="utf-8") as fh:
@@ -1528,8 +1428,7 @@ def _dpeptide_predict_target_structure(
     from backend.worker.tasks import predict_task  # same entry used by routes
 
     try:
-        _h = get_sequence_hash(sequence)
-        _cached = os.path.join(MSA_CACHE_CONFIG["cache_dir"], f"msa_{_h}.a3m")
+        _cached = str(msa_cache_path(sequence, "auto"))
         if not (MSA_CACHE_CONFIG["enable_cache"]
                 and os.path.exists(_cached)
                 and _ensure_nonempty_a3m_file(_cached, sequence,
@@ -1649,7 +1548,8 @@ def _plain_positions_as_author_contacts(
             "Pocket positions outside the target sequence (1-"
             f"{chain_length}): {', '.join(str(p) for p in out_of_range)}"
         )
-    mapping_by_chain = _build_template_residue_maps(base_yaml_data)
+    mapping_by_chain = _build_template_residue_maps(
+        base_yaml_data.get("templates") or [], base_yaml_data)
     residue_map = None
     for key in (resolved_chain, str(resolved_chain).upper(), str(resolved_chain).lower()):
         residue_map = mapping_by_chain.get(key)
@@ -1731,7 +1631,8 @@ def _pocket_contacts_for_staged_space(
     if not author_contacts:
         return [], []
 
-    mapping_by_chain = _build_template_residue_maps(base_yaml_data)
+    mapping_by_chain = _build_template_residue_maps(
+        base_yaml_data.get("templates") or [], base_yaml_data)
     if not mapping_by_chain:
         if not chain_prefixed_given:
             return list(author_contacts), list(author_contacts)

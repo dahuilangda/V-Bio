@@ -127,17 +127,27 @@ class ProteinMsaPolicyTests(unittest.TestCase):
 
     @mock.patch("backend.runtime.msa_pipeline.request_msa_from_server",
                 return_value={"a3m_content": ">A\nACDEFG\n"})
-    def test_fetched_alignments_are_cached_by_sequence(self, request_msa: mock.Mock) -> None:
+    def test_fetched_alignments_are_cached_by_sequence_and_search_tier(self, request_msa: mock.Mock) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             cache_dir = Path(temp_dir) / "cache"
             config = {"enable_cache": True, "cache_dir": str(cache_dir)}
             with mock.patch.dict(MSA_CACHE_CONFIG, config, clear=False):
-                bundle = build_alignments(_EXTERNAL_MSA_YAML, temp_dir)
+                for msa_mode in ("uniref", "env"):
+                    work_dir = Path(temp_dir) / msa_mode
+                    work_dir.mkdir()
+                    build_alignments(_EXTERNAL_MSA_YAML, str(work_dir), msa_mode=msa_mode)
 
-            self.assertTrue(bundle.fetched)
-            self.assertEqual(bundle.paths, {"A": Path(temp_dir) / "A_msa.a3m"})
-            expected_path = cache_dir / f"msa_{get_sequence_hash('ACDEFG')}.a3m"
-            self.assertEqual(expected_path.read_text(), ">A\nACDEFG\n")
+            stem = f"msa_{get_sequence_hash('ACDEFG')}"
+            self.assertEqual((cache_dir / f"{stem}_uniref.a3m").read_text(), ">A\nACDEFG\n")
+            self.assertEqual((cache_dir / f"{stem}.a3m").read_text(), ">A\nACDEFG\n")
+            self.assertEqual(
+                [call.kwargs["msa_mode"] for call in request_msa.call_args_list], ["uniref", "env"])
+
+            again = Path(temp_dir) / "again"
+            again.mkdir()
+            with mock.patch.dict(MSA_CACHE_CONFIG, config, clear=False):
+                build_alignments(_EXTERNAL_MSA_YAML, str(again), msa_mode="uniref")
+            self.assertEqual(request_msa.call_count, 2)
 
     def test_provided_alignments_resolve_against_the_work_dir(self) -> None:
         provided = "version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: ACDEFG\n      msa: given.a3m\n"

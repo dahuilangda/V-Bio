@@ -176,6 +176,21 @@ def _release_active_msa_ticket(ticket_id: str) -> None:
         pass
 
 
+def resolve_msa_mode(sequence: str, msa_mode: str) -> str:
+    if msa_mode != "auto":
+        return msa_mode
+    normalized = "".join(
+        aa if aa in "ACDEFGHIKLMNPQRSTVWY" else "A"
+        for aa in str(sequence or "").strip().upper())
+    return "env" if len(normalized) >= 50 else "uniref"
+
+
+def msa_cache_path(sequence: str, msa_mode: str = "env") -> Path:
+    tier = resolve_msa_mode(sequence, msa_mode)
+    suffix = "" if tier == "env" else f"_{tier}"
+    return Path(MSA_CACHE_CONFIG["cache_dir"]) / f"msa_{get_sequence_hash(sequence)}{suffix}.a3m"
+
+
 def request_msa_from_server(
     sequence: str, timeout: Optional[int] = None, msa_mode: str = "auto",
 ) -> Optional[dict]:
@@ -184,14 +199,10 @@ def request_msa_from_server(
         effective_timeout = timeout if timeout and timeout > 0 else MSA_SERVER_TIMEOUT_SECONDS
         print(f"正在从 MSA 服务器请求多序列比对: {MSA_SERVER_URL}", file=sys.stderr)
         
+        msa_mode = resolve_msa_mode(sequence, msa_mode)
         if not sequence.startswith('>'):
             sequence = f">query\n{sequence}"
         
-        if msa_mode == "auto":
-            normalized = "".join(
-                aa if aa in "ACDEFGHIKLMNPQRSTVWY" else "A"
-                for aa in str(sequence or "").strip().upper())
-            msa_mode = "env" if len(normalized) >= 50 else "uniref"
         payload = {
             "q": sequence,
             "mode": msa_mode
@@ -437,7 +448,7 @@ def generate_msa_for_sequences(yaml_content: str, temp_dir: str, msa_mode: str =
 
             sequence_hash = get_sequence_hash(sequence)
             cache_dir = MSA_CACHE_CONFIG['cache_dir']
-            cached_msa_path = os.path.join(cache_dir, f"msa_{sequence_hash}.a3m")
+            cached_msa_path = str(msa_cache_path(sequence, msa_mode))
 
             if MSA_CACHE_CONFIG['enable_cache'] and os.path.exists(cached_msa_path):
                 print(f"找到缓存的 MSA 文件: {cached_msa_path}", file=sys.stderr)

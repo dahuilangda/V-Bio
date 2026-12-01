@@ -172,9 +172,17 @@ def _build_template_residue_maps(
 
     mapping_by_chain: Dict[str, Dict[int, int]] = {}
     for template in templates:
-        chain_ids = [str(chain) for chain in template.get("target_chain_ids") or []]
+        chain_ids = [
+            str(chain)
+            for chain in (template.get("target_chain_ids") or template.get("chain_id") or [])
+        ]
+        source = (template.get("author_path") or template.get("cif")
+                  or template.get("mmcif") or template.get("pdb"))
+        source_path = Path(str(source or "").strip())
+        if not source or not source_path.is_file():
+            continue
         template_chains = _load_template_chain_mappings(
-            Path(template["author_path"]), template.get("template_chain_id"))
+            source_path, template.get("template_chain_id") or template.get("template_id"))
         if not template_chains:
             continue
 

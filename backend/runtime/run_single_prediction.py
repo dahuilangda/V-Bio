@@ -84,7 +84,6 @@ from backend.runtime.msa_pipeline import (
     _ensure_nonempty_a3m_file,
     _get_redis_client_optional,
     build_alignments,
-    get_sequence_hash,
     request_msa_from_server,
     sanitize_a3m_file,
     save_msa_result_to_file,
@@ -790,35 +789,23 @@ def _clear_peptide_subtask_registry(parent_task_id: str) -> None:
 
 
 def _binder_msa_assignment(binder_sequence: str) -> str:
+    from backend.runtime.msa_pipeline import msa_cache_path
+
     sequence = str(binder_sequence or "").strip().upper()
     if not sequence:
         raise RuntimeError("binder MSA 预取收到空序列")
-    sequence_hash = get_sequence_hash(sequence)
-    normalized = "".join(
-        aa if aa in "ACDEFGHIKLMNPQRSTVWY" else "A"
-        for aa in sequence)
-    binder_tier = "env" if len(normalized) >= 50 else "uniref"
-    cache_dir = MSA_CACHE_CONFIG["cache_dir"]
-    os.makedirs(cache_dir, exist_ok=True)
-    cache_name = (f"msa_{sequence_hash}.a3m" if binder_tier == "env"
-                  else f"msa_{sequence_hash}_{binder_tier}.a3m")
-    cached_msa_path = os.path.join(cache_dir, cache_name)
-    if MSA_CACHE_CONFIG["enable_cache"] and os.path.exists(cached_msa_path):
-        sanitize_a3m_file(cached_msa_path, context="binder 缓存原文件")
-        if _ensure_nonempty_a3m_file(cached_msa_path, sequence, context="binder 缓存校验", header="binder"):
-            return cached_msa_path
-    msa_timeout = MSA_SERVER_TIMEOUT_SECONDS if MSA_SERVER_TIMEOUT_SECONDS > 0 else 600
-    binder_timeout = min(int(msa_timeout), 1800)
-    msa_result = request_msa_from_server(sequence, timeout=binder_timeout, msa_mode=binder_tier)
-    if not msa_result or not save_msa_result_to_file(msa_result, cached_msa_path):
-        raise RuntimeError(
-            f"binder MSA 搜索失败（{sequence[:12]}…, tier={binder_tier}）— "
-            "基础设施故障不降级;请检查 MSA 服务健康状态")
-    if not _ensure_nonempty_a3m_file(cached_msa_path, sequence, context="binder 下载写入", header="binder"):
-        raise RuntimeError(
-            f"binder MSA 写入校验失败（{sequence[:12]}…）— 硬失败,不降级")
-    print(f"binder MSA 就绪: {os.path.basename(cached_msa_path)} (tier={binder_tier})", file=sys.stderr)
-    return cached_msa_path
+    cached = msa_cache_path(sequence, "auto")
+    if MSA_CACHE_CONFIG["enable_cache"] and cached.is_file():
+        sanitize_a3m_file(str(cached), context="binder 缓存原文件")
+        if _ensure_nonempty_a3m_file(str(cached), sequence, context="binder 缓存校验", header="binder"):
+            return str(cached)
+    msa_result = request_msa_from_server(sequence, timeout=1800, msa_mode="auto")
+    if not msa_result or not save_msa_result_to_file(msa_result, str(cached)):
+        raise RuntimeError(f"binder MSA 搜索失败（{sequence[:12]}…）— 请检查 MSA 服务健康状态")
+    if not _ensure_nonempty_a3m_file(str(cached), sequence, context="binder 下载写入", header="binder"):
+        raise RuntimeError(f"binder MSA 写入校验失败（{sequence[:12]}…）")
+    print(f"binder MSA 就绪: {cached.name}", file=sys.stderr)
+    return str(cached)
 
 
 ENGAGE_MIN_CONTACTS = 8

@@ -10,7 +10,7 @@ from typing import Dict, List, Optional, Tuple
 import yaml
 
 from backend.runtime.af3_adapter import AF3Preparation, safe_filename, serialize_af3_json
-from backend.runtime.msa_pipeline import MSA_CACHE_CONFIG, get_sequence_hash
+from backend.runtime.msa_pipeline import MSA_CACHE_CONFIG, msa_cache_path
 from backend.runtime.protenix_adapter import serialize_protenix_json
 from backend.services.common_utils import ProteinMsaMode, extract_protein_msa_policies
 
@@ -71,8 +71,7 @@ def get_cached_a3m_files(yaml_content: str) -> list:
 
         print(f"查找缓存的a3m文件，蛋白质组分: {list(protein_sequences)}", file=sys.stderr)
         for protein_id, sequence in protein_sequences.items():
-            seq_hash = get_sequence_hash(sequence)
-            cache_file_path = cache_dir / f"msa_{seq_hash}.a3m"
+            cache_file_path = msa_cache_path(sequence, "env")
 
             if cache_file_path.is_file():
                 cached_a3m_files.append({

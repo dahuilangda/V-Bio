@@ -55,9 +55,9 @@ def test_skips_empty_and_normalizes(tmp_path, monkeypatch):
     monkeypatch.setitem(rsp.MSA_CACHE_CONFIG, "cache_dir", str(tmp_path))
     monkeypatch.setitem(rsp.MSA_CACHE_CONFIG, "enable_cache", True)
     assert rsp._seed_single_sequence_binder_msas(["", "   "]) == 0
-    rsp._seed_single_sequence_binder_msas(["TTFL-XU-WALLMS"])
-    h = hashlib.md5(_norm("TTFL-XU-WALLMS").encode()).hexdigest()
-    assert (tmp_path / f"msa_{h}_uniref.a3m").exists()
+    rsp._seed_single_sequence_binder_msas(["TTFLXUWALLMS"])
+    h = hashlib.md5("TTFLXUWALLMS".encode()).hexdigest()
+    assert (tmp_path / f"msa_{h}_uniref.a3m").read_text() == ">query\nTTFLXUWALLMS\n"
 
 
 def test_disabled_cache_is_a_noop(tmp_path, monkeypatch):
