@@ -73,6 +73,15 @@ class CcdCatalog(ABC):
         return remap
 
 
+class EmptyCcdCatalog(CcdCatalog):
+    def __init__(self, name: str) -> None:
+        super().__init__()
+        self.name = name
+
+    def read(self) -> frozenset[str]:
+        return frozenset()
+
+
 @lru_cache(maxsize=4)
 def _mmcif_component_ids(path: str, size: int, mtime_ns: int) -> frozenset:
     with open(path, errors="replace") as handle:

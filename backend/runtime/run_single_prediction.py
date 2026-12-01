@@ -1134,12 +1134,13 @@ def main():
             raise ValueError(
                 "D-peptide design runs the mirror/refine workflow and requires "
                 "the protenix2dock backend; use protenix only for L designs.")
-        if backend == "protenix2dock":
+        if backend == "protenix2dock" and str(
+                predict_args.get("workflow") or "prediction").strip().lower() != "prediction":
             backend = "protenix"
         elif backend == "boltz2dock":
             backend = "boltz"
-        if backend not in ("boltz", "alphafold3", "protenix", "nesso", "mol1",
-                           "rfd4", "esmfold2"):
+        if backend not in ("boltz", "alphafold3", "protenix", "protenix2dock", "nesso",
+                           "mol1", "rfd4", "esmfold2"):
             raise ValueError(f"Unsupported backend '{backend}'.")
         low_vram = resolve_low_vram(predict_args)
         workflow = str(predict_args.pop("workflow", "prediction")).strip().lower()
@@ -1237,7 +1238,7 @@ def main():
                 finally:
                     if peptide_parent_task_id:
                         _clear_peptide_subtask_registry(peptide_parent_task_id)
-            elif backend in ("alphafold3", "protenix"):
+            elif backend in ("alphafold3", "protenix", "protenix2dock"):
                 structure_backend(backend).execute(
                     PredictionRequest.from_yaml(processed_yaml),
                     BackendRunContext(

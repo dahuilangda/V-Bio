@@ -405,8 +405,8 @@ def register_prediction_routes(
         if backend in {'boltz2dock', 'boltz-2-dock'}:
             return jsonify({'error': "Backend 'boltz2dock' 已下线；肽设计请使用 Protenix2Dock。"}), 400
         elif backend in {'protenix2dock', 'protenix-2-dock'}:
-            if requested_workflow not in {'peptide_design', 'lead_optimization'}:
-                return jsonify({'error': "Backend 'protenix2dock' is only available for the peptide_design and lead_optimization workflows."}), 400
+            if requested_workflow not in {'prediction', 'peptide_design', 'lead_optimization'}:
+                return jsonify({'error': "Backend 'protenix2dock' is only available for the prediction, peptide_design and lead_optimization workflows."}), 400
             backend = 'protenix2dock'
         elif backend in {'mol1', 'mol-1'}:
             # mol-1-constraint 支持 pocket（SITE 条件）：口袋块由 runtime
@@ -675,7 +675,7 @@ def register_prediction_routes(
         if not is_structure_backend(scoring_backend):
             return jsonify({'error': f"'{scoring_backend}' is not a structure engine.", 'backend': backend}), 400
         try:
-            validate_prediction_input(scoring_backend, yaml_content, custom_ccd_molecules, template_inputs)
+            validate_prediction_input(scoring_backend, yaml_content, custom_ccd_molecules, template_inputs, workflow=workflow)
         except ValueError as input_error:
             return jsonify({'error': str(input_error), 'backend': backend}), 400
         if backend == 'esmfold2' and workflow == 'peptide_design':

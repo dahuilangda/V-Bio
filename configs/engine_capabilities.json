@@ -109,6 +109,7 @@
       "label": "Protenix2Dock",
       "status": "active",
       "workflows": [
+        "prediction",
         "peptide_design",
         "lead_optimization"
       ],

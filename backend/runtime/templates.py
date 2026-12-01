@@ -751,6 +751,7 @@ def build_templates(yaml_content: str, template_inputs: Optional[List[dict]], wo
             raise ValueError(f"模板 {name} 与目标链 {target_chain_ids[0]} 无法比对。")
 
         bundle.payloads.append({
+            "source_name": name,
             "target_chain_ids": target_chain_ids,
             "template_chain_id": template_chain_id,
             "mmcif": _force_af3_release_date_text(

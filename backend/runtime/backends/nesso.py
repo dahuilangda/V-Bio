@@ -4,12 +4,7 @@ from typing import ClassVar
 
 from backend.runtime.backends.base import BackendRunContext, CyclicMode, DeliveryMode, StructureBackend
 from backend.runtime.backends.request import PredictionRequest
-from backend.runtime.ccd import CcdCatalog
-
-
-class _NoResidueCatalog(CcdCatalog):
-    name = "nesso"
-    read = staticmethod(lambda: frozenset())
+from backend.runtime.ccd import CcdCatalog, EmptyCcdCatalog
 
 
 class NessoBackend(StructureBackend):
@@ -20,7 +15,7 @@ class NessoBackend(StructureBackend):
     supported_entity_kinds: ClassVar[frozenset[str]] = frozenset({"protein", "ligand"})
 
     def ccd_catalog(self) -> CcdCatalog:
-        return _NoResidueCatalog()
+        return EmptyCcdCatalog(self.name)
 
     def validate(self, request: PredictionRequest, custom_ccd_molecules=None) -> None:
         from backend.core.engine_capabilities import engine_modification_support

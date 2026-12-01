@@ -3706,7 +3706,7 @@ def run_peptide_design_backend(
             _candidate_ccd_probe_yaml(
                 base_yaml_data, binder_chain_id, binder_length,
                 fixed_modifications, unnatural_pool, amidated_ccds),
-            custom_molecules)
+            custom_molecules, workflow="peptide_design")
     _peptide_allowed_residues(natural_pool, design_mode)
     nonnatural_min = _read_int_option(options, "peptideNonNaturalMin", 0, min_value=0, max_value=binder_length)
     nonnatural_max = _read_int_option(options, "peptideNonNaturalMax", 0, min_value=0, max_value=binder_length)

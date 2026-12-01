@@ -4,7 +4,7 @@ import { ENGINES, engineOptionsFor, engineSupportsFeature } from './engineCapabi
 describe('engine capabilities', () => {
   it('offers only structure engines for prediction', () => {
     expect(engineOptionsFor({ workflow: 'prediction' }).map((option) => option.value).sort())
-      .toEqual(['alphafold3', 'boltz', 'esmfold2', 'mol1', 'protenix']);
+      .toEqual(['alphafold3', 'boltz', 'esmfold2', 'mol1', 'protenix', 'protenix2dock']);
   });
 
   it('keeps the design engine inside peptide design', () => {

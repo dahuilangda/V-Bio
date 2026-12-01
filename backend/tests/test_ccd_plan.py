@@ -253,8 +253,10 @@ class RegistryTests(unittest.TestCase):
         self.addCleanup(setattr, engine, "_catalog", None)
         with mock.patch.object(ProtenixBackend, "ccd_catalog", return_value=StubCatalog({"FME"})):
             with self.assertRaisesRegex(UserInputError, "ZAC"):
-                resolve_ccd_before_gpu("protenix2dock", request_with((3, "ZAC")).source_yaml, [])
-            resolution = resolve_ccd_before_gpu("protenix2dock", request_with((3, "FME")).source_yaml, [])
+                resolve_ccd_before_gpu("protenix2dock", request_with((3, "ZAC")).source_yaml, [],
+                                       workflow="peptide_design")
+            resolution = resolve_ccd_before_gpu("protenix2dock", request_with((3, "FME")).source_yaml, [],
+                                                workflow="peptide_design")
         self.assertEqual(resolution, {"molecules": [], "remap": {}})
 
 
