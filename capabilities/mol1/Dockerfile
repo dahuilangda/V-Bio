@@ -2,7 +2,7 @@
 # 构建（HTTP_PROXY 为构建期拉取 pip/apt 的代理，不影响运行时）:
 #   docker build --build-arg HTTP_PROXY=http://172.16.34.31:2080 \
 #     --build-arg HTTPS_PROXY=http://172.16.34.31:2080 \
-#     -t vbio-mol1-runtime:1.0.3 .
+#     -t vbio-mol1-runtime:1.0.4 .
 # 说明: 基础镜像为 runtime 版（无 nvcc），fused LayerNorm 扩展不可编译，
 # 引擎脚本以 LAYERNORM_TYPE=torch 运行 PyTorch 实现（与 boltz2score 的
 # --no_kernels 同理，24GB 卡上更稳）。
@@ -18,7 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         software-properties-common git curl ca-certificates gcc \
     && add-apt-repository -y ppa:deadsnakes/ppa \
     && apt-get update && apt-get install -y --no-install-recommends \
-        python3.12 python3.12-venv python3.12-dev libxrender1 libxext6 libsm6 \
+        python3.12 python3.12-venv python3.12-dev libxrender1 libxext6 libsm6 kalign \
     && rm -rf /var/lib/apt/lists/* \
     && curl -sS https://bootstrap.pypa.io/get-pip.py | python3.12
 

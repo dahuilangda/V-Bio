@@ -7,7 +7,7 @@ backend/tests/test_protenix_cyclic_relp.py 覆盖）。本文件钉住基线：
 运行环境需要 mol 依赖（torch/biotite）；完整运行：
     docker run --rm --entrypoint= -v /data/V-Bio:/workspace/vbio \\
         -e PYTHONPATH=/workspace/Mol-1 \\
-        vbio-mol1-runtime:1.0.3 \\
+        vbio-mol1-runtime:1.0.4 \\
         python3.12 -m pytest /workspace/vbio/capabilities/mol1/tests -v
 """
 import pytest

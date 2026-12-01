@@ -287,7 +287,7 @@ NOTIFY_DIGEST_WINDOW_SECONDS = _parse_int_env("NOTIFY_DIGEST_WINDOW_SECONDS", 90
 ESMFOLD2_DOCKER_IMAGE = os.environ.get(
     "ESMFOLD2_DOCKER_IMAGE", "vbio-esmfold2-runtime:latest")
 MOL1_DOCKER_IMAGE = os.environ.get(
-    "MOL1_DOCKER_IMAGE", "vbio-mol1-runtime:1.0.3"
+    "MOL1_DOCKER_IMAGE", "vbio-mol1-runtime:1.0.4"
 )
 MOL1_DATA_DIR = os.environ.get("MOL1_DATA_DIR", "/data/mol1")
 MOL1_COMMON_DIR = os.environ.get(

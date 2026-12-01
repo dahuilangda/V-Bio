@@ -39,7 +39,7 @@ docker run --rm --entrypoint= --gpus device=0 \
   -v /data/boltz_msa_cache:/data/msa_cache:ro \
   -v $INPUT_DIR:$INPUT_DIR:ro \
   -v $WORK:$WORK -v $OUT:$OUT --shm-size 16g \
-  vbio-mol1-runtime:1.0.3 \
+  vbio-mol1-runtime:1.0.4 \
   python3.12 /workspace/capabilities/mol1/mol1_predict.py \
     --yaml $INPUT_DIR/task.yaml --output-dir $OUT \
     --seed 101

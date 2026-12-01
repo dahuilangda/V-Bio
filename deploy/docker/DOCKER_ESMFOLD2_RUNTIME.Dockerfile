@@ -4,7 +4,7 @@
 # capability script is read through the /data/V-Bio mount at run time.
 # Build with proxy build-args when PyPI needs it:
 #   docker build --build-arg HTTP_PROXY=... --build-arg HTTPS_PROXY=...
-FROM vbio-mol1-runtime:1.0.3
+FROM vbio-mol1-runtime:1.0.4
 
 ARG HTTP_PROXY
 ARG HTTPS_PROXY
