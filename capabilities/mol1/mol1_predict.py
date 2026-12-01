@@ -364,7 +364,7 @@ def attach_templates(jobs: list[dict], manifest_path: Path) -> None:
             matches = [group for group in manifest if ids & set(group["target_chain_ids"])]
             if len(matches) != 1:
                 raise ValueError(f"templates match {len(matches)} groups for chains {sorted(ids)}")
-            entity["templatesPath"] = matches[0]["path"]
+            entity["templatesPath"] = str(manifest_path.parent / matches[0]["path"])
 
 
 def fill_missing_msa(jobs: list[dict], work_dir: Path,

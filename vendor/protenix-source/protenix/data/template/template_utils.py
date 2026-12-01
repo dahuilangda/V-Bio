@@ -853,6 +853,67 @@ class TemplateHitFeaturizer:
             if "release_date" in v
         }
 
+    def parse_json_templates(
+        self,
+        template_list: Sequence[Mapping[str, Any]],
+        query_sequence: str,
+    ) -> TemplateSearchResult:
+        """Featurizes templates supplied as mmCIF with an explicit residue mapping."""
+        features_list: List[Mapping[str, Any]] = []
+        hits: List[TemplateHit] = []
+        errors: List[str] = []
+        warnings: List[str] = []
+        for idx, template_info in enumerate(template_list):
+            mmcif_str = template_info.get("mmcif", "")
+            query_indices = list(template_info.get("queryIndices", []))
+            template_indices = list(template_info.get("templateIndices", []))
+            if not mmcif_str or len(query_indices) != len(template_indices):
+                errors.append(f"Invalid template info at index {idx}")
+                continue
+            try:
+                res = TemplateParser.parse(file_id=f"temp_{idx}", mmcif_string=mmcif_str)
+                mmcif_obj = res.mmcif_object
+                if not mmcif_obj or not mmcif_obj.chain_to_seqres:
+                    errors.append(f"No protein chain in mmCIF at index {idx}")
+                    continue
+                chain_id = next(iter(mmcif_obj.chain_to_seqres))
+                template_seq = mmcif_obj.chain_to_seqres[chain_id]
+                mapping = {int(q): int(t) for q, t in zip(query_indices, template_indices)}
+                feats, _ = self._hit_processor._extract_template_features(
+                    mmcif_obj,
+                    f"temp_{idx}",
+                    mapping,
+                    template_seq,
+                    query_sequence,
+                    chain_id,
+                    self._hit_processor._zero_center_positions,
+                )
+                feats["template_sum_probs"] = [1.0]
+                feats["template_release_date"] = np.array(
+                    mmcif_obj.header.get("release_date", "9999-12-31").encode(),
+                    dtype=object,
+                )
+                features_list.append(feats)
+                hits.append(
+                    TemplateHit(
+                        index=idx,
+                        name=f"temp_{idx}",
+                        aligned_cols=len(mapping),
+                        sum_probs=1.0,
+                        query=query_sequence,
+                        hit_sequence=template_seq,
+                        indices_query=list(range(len(query_sequence))),
+                        indices_hit=[
+                            mapping.get(q, -1) for q in range(len(query_sequence))
+                        ],
+                    )
+                )
+            except Exception as e:
+                errors.append(f"Failed to parse mmCIF at index {idx}: {e}")
+        return TemplateSearchResult(
+            features=features_list, hits=hits, errors=errors, warnings=warnings
+        )
+
     def get_templates(
         self,
         sequence_uid: str,

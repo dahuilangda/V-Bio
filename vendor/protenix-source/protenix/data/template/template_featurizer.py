@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import dataclasses
+import json
 import time
 from datetime import datetime, timedelta
 from os.path import exists as opexists, join as opjoin
@@ -709,24 +710,31 @@ class InferenceTemplateFeaturizer:
             templates = []
             if t_path and use_template and online_template_featurizer:
                 assert ctype == PROTEIN_CHAIN, "Only protein templates are supported."
-                with open(t_path, "r") as f:
-                    content = f.read()
-
-                if t_path.endswith(".hhr"):
-                    hits = HHRParser.parse(hhr_string=content)
-                elif t_path.endswith(".a3m"):
-                    hits = HmmsearchA3MParser.parse(
-                        query_seq=seq, a3m_str=content, skip_first=False
+                if t_path.endswith(".json"):
+                    with open(t_path, "r") as f:
+                        json_list = json.load(f)
+                    result = online_template_featurizer.parse_json_templates(
+                        json_list, seq
                     )
                 else:
-                    raise ValueError(f"Unsupported template format: {t_path}")
+                    with open(t_path, "r") as f:
+                        content = f.read()
 
-                result, _ = online_template_featurizer.get_templates(
-                    sequence_uid=seq,
-                    query_sequence=seq,
-                    hits=hits,
-                    max_template_date=None,
-                )
+                    if t_path.endswith(".hhr"):
+                        hits = HHRParser.parse(hhr_string=content)
+                    elif t_path.endswith(".a3m"):
+                        hits = HmmsearchA3MParser.parse(
+                            query_seq=seq, a3m_str=content, skip_first=False
+                        )
+                    else:
+                        raise ValueError(f"Unsupported template format: {t_path}")
+
+                    result, _ = online_template_featurizer.get_templates(
+                        sequence_uid=seq,
+                        query_sequence=seq,
+                        hits=hits,
+                        max_template_date=None,
+                    )
                 templates = result.features
                 logger.info(f"Found {len(templates)} templates for sequence {seq}")
 

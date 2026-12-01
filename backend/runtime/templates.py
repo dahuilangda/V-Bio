@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import re
 import sys
 from dataclasses import dataclass, field
@@ -741,6 +742,33 @@ def build_templates(yaml_content: str, template_inputs: Optional[List[dict]], wo
             bundle.document.append({"cif": str(cif_path), "author_pdb": author_path, "chain_id": target_chain_ids})
 
     return _dump(yaml_data), bundle
+
+
+def write_template_payloads(payloads: List[dict], work_dir) -> Path | None:
+    if not payloads:
+        return None
+    templates_dir = Path(work_dir) / "templates"
+    templates_dir.mkdir(parents=True, exist_ok=True)
+    groups: Dict[tuple, List[dict]] = {}
+    for payload in payloads:
+        groups.setdefault(tuple(payload["target_chain_ids"]), []).append(payload)
+    manifest = []
+    for index, (targets, group) in enumerate(groups.items()):
+        name = f"entity_{index:02d}.json"
+        (templates_dir / name).write_text(json.dumps(
+            [{key: payload[key] for key in ("mmcif", "queryIndices", "templateIndices")}
+             for payload in group]), encoding="utf-8")
+        manifest.append({"target_chain_ids": list(targets), "path": name})
+    manifest_path = templates_dir / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    return manifest_path
+
+
+def payload_path_for_chains(manifest: List[dict], chain_ids) -> str:
+    matches = [group["path"] for group in manifest if set(map(str, chain_ids)) & set(group["target_chain_ids"])]
+    if len(matches) != 1:
+        raise ValueError(f"templates match {len(matches)} groups for chains {sorted(map(str, chain_ids))}")
+    return matches[0]
 
 
 def with_document_templates(yaml_content: str, document: List[dict]) -> str:

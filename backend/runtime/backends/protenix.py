@@ -6,9 +6,8 @@ import shlex
 import shutil
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Optional
 
-import gemmi
 import yaml
 
 from backend.runtime.backends.base import (
@@ -19,132 +18,20 @@ from backend.runtime.backends.base import (
 )
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.ccd import CcdCatalog, MmcifCcdCatalog, apply_custom_ccd_code_remap
-from backend.runtime.templates import extract_chain_sequences_from_structure
+from backend.runtime.templates import payload_path_for_chains, write_template_payloads
 
 _PROTENIX_INPUT_CONTAINER_DIR = "/workspace/protenix_input"
-_PROTENIX_TEMPLATE_CONTAINER_DIR = f"{_PROTENIX_INPUT_CONTAINER_DIR}/template_mmcif"
 
 
-_PROTENIX_TEMPLATE_RELEASE_DATE = "2019-01-01"
-_PROTENIX_STD_AA_CHEM_COMP_TYPES = {
-    **{aa: "L-peptide linking" for aa in
-       ("ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "HIS", "ILE",
-        "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL")},
-    "GLY": "peptide linking",
-    "MSE": "L-peptide derivative",
-}
-
-
-def _complete_template_chem_comp_types(cif_text: str) -> str:
-    doc = gemmi.cif.read_string(cif_text)
-    block = doc.sole_block()
-    id_col = block.find_loop("_chem_comp.id")
-    type_col = block.find_loop("_chem_comp.type")
-    if id_col is None or type_col is None:
-        raise ValueError(
-            "模板 mmCIF 缺少 _chem_comp 注册元数据（id/type 列），"
-            "无法通过 Protenix 模板解析。")
-    if len(id_col) != len(type_col):
-        raise ValueError(
-            "模板 mmCIF 的 _chem_comp id/type 列长度不一致，文件已损坏。")
-    changed = False
-    for i in range(len(id_col)):
-        comp = str(id_col[i]).strip("'\"").upper()
-        if str(type_col[i]) in (".", "?"):
-            canonical = _PROTENIX_STD_AA_CHEM_COMP_TYPES.get(comp)
-            if canonical:
-                type_col[i] = gemmi.cif.quote(canonical)
-                changed = True
-    return doc.as_string() if changed else cif_text
-
-
-def _stage_templates(
-    template_payloads: List[dict],
-    protenix_json: Any,
-    protenix_input_dir: str,
-    prep: Any,
-) -> bool:
-    if not template_payloads:
-        return False
-    template_dir = os.path.join(protenix_input_dir, "template_mmcif")
-    os.makedirs(template_dir, exist_ok=True)
-    container_dir = _PROTENIX_TEMPLATE_CONTAINER_DIR
-
-    entity_chain_ids = prep.entity_chain_ids
-    entity_kinds = prep.entity_kinds
-    entity_seq_positions = prep.entity_seq_positions
-    root_item = protenix_json[0] if isinstance(protenix_json, list) else protenix_json
-    sequences = root_item.get("sequences") or []
-
-    available_chains = sorted({
-        str(c).upper()
-        for eidx, chains in entity_chain_ids.items()
-        if entity_kinds.get(eidx) == "protein"
-        for c in chains
-    })
-
-    release_dates_overlay: Dict[str, Dict[str, str]] = {}
-    hits_by_seq_pos: Dict[int, List[str]] = {}
-    for idx, payload in enumerate(template_payloads, start=1):
-        cif_text = str(payload.get("mmcif") or payload.get("cif") or "")
-        if not cif_text:
-            raise ValueError(
-                f"模板 #{idx} 内容为空：模板转换产物缺少 mmCIF 字段。")
-        synthetic_id = f"t{idx:03d}"
-        completed_cif = _complete_template_chem_comp_types(cif_text)
-        chain_sequences = extract_chain_sequences_from_structure(completed_cif, "cif")
-        template_chain = next(iter(chain_sequences), None)
-        template_seq = chain_sequences.get(template_chain, "") if template_chain else ""
-        if not template_seq:
-            raise ValueError(
-                f"模板 #{idx} ({synthetic_id}.cif) 未解析出蛋白链序列——"
-                "模板必须是含蛋白链的结构。")
-        target_chains = [
-            str(c).strip().upper()
-            for c in (payload.get("target_chain_ids") or [])
-        ]
-        linked_seq_positions = [
-            entity_seq_positions[eidx]
-            for eidx, chains in entity_chain_ids.items()
-            if entity_kinds.get(eidx) == "protein"
-            and entity_seq_positions.get(eidx) is not None
-            and any(str(c).strip().upper() in target_chains for c in chains)
-        ]
-        if not linked_seq_positions:
-            raise ValueError(
-                f"模板 #{idx} 的 target_chain_ids {target_chains} "
-                f"未匹配任何输入蛋白实体；可用蛋白链: {available_chains}。"
-                "请核对 template_meta 的 target_chain_ids。")
-        seq_len = len(template_seq)
-        hit_block = (
-            f">{synthetic_id}_{template_chain}/1-{seq_len} "
-            f"protein length:{seq_len} mol:protein\n"
-            f"{template_seq.upper()}\n"
-        )
-        release_dates_overlay[synthetic_id] = {
-            "release_date": _PROTENIX_TEMPLATE_RELEASE_DATE
-        }
-        for seq_pos in linked_seq_positions:
-            hits_by_seq_pos.setdefault(seq_pos, []).append(hit_block)
-
-        with open(os.path.join(template_dir, f"{synthetic_id}.cif"),
-                  "w", encoding="utf-8") as f:
-            f.write(completed_cif)
-
-    for seq_pos, hit_blocks in hits_by_seq_pos.items():
-        a3m_name = f"entity_{seq_pos:02d}_templates.a3m"
-        with open(os.path.join(template_dir, a3m_name),
-                  "w", encoding="ascii") as f:
-            f.write("".join(hit_blocks))
-        entry = sequences[seq_pos]
-        for kind, body in entry.items():
-            if "protein" in kind and isinstance(body, dict):
-                body["templatesPath"] = f"{container_dir}/{a3m_name}"
-
-    with open(os.path.join(protenix_input_dir, "template_release_dates.json"),
-              "w", encoding="utf-8") as f:
-        json.dump(release_dates_overlay, f, indent=1)
-    return True
+def _attach_templates(prep: ProtenixPreparation, manifest: list[dict]) -> None:
+    sequences = prep.payload[0]["sequences"]
+    for entity_index, chain_ids in prep.entity_chain_ids.items():
+        position = prep.entity_seq_positions.get(entity_index)
+        protein = sequences[position].get("proteinChain") if position is not None else None
+        if prep.entity_kinds.get(entity_index) == "protein" and isinstance(protein, dict):
+            protein["templatesPath"] = (
+                f"{_PROTENIX_INPUT_CONTAINER_DIR}/templates/"
+                f"{payload_path_for_chains(manifest, chain_ids)}")
 
 
 class ProtenixBackend(StructureBackend):
@@ -255,6 +142,13 @@ class ProtenixBackend(StructureBackend):
         protenix_common_dir = Path(str(PROTENIX_COMMON_CACHE_DIR).strip())
 
         prep = parse_yaml_for_protenix(yaml_content)
+        protenix_results_root = resolve_backend_results_root(self.name, ctx.task_id, temp_dir)
+        protenix_work_root = resolve_backend_work_root(protenix_results_root)
+        protenix_input_dir = str(protenix_work_root / "input")
+        if template_payloads:
+            _attach_templates(
+                prep, json.loads(
+                    write_template_payloads(template_payloads, Path(protenix_input_dir) / "templates").read_text()))
         protenix_json = prep.payload
         protein_entity_indices = {
             entity_index
@@ -278,8 +172,6 @@ class ProtenixBackend(StructureBackend):
         chain_msa_paths_local: dict = {}
         host_msa_paths_for_archive: dict = {}
 
-        protenix_results_root = resolve_backend_results_root(self.name, ctx.task_id, temp_dir)
-        protenix_work_root = resolve_backend_work_root(protenix_results_root)
         _validate_amidated_terminal_constraints(yaml_content, custom_molecules)
         linker_codes = [c for c in _detect_bicyclic_linker_codes(yaml_content)
                         if get_linker(c).protenix_overlay]
@@ -306,7 +198,6 @@ class ProtenixBackend(StructureBackend):
         else:
             print("Protenix 输入不需要外部 MSA 生成。", file=sys.stderr)
 
-        protenix_input_dir = str(protenix_work_root / "input")
         protenix_output_dir = str(protenix_results_root / "output")
         protenix_msa_dir = os.path.join(protenix_input_dir, "msa")
         os.makedirs(protenix_input_dir, exist_ok=True)
@@ -352,9 +243,6 @@ class ProtenixBackend(StructureBackend):
                 f"required={required_protein_entities}")
         if assigned_count:
             print(f"已为 {assigned_count} 个蛋白实体挂载 MSA", file=sys.stderr)
-
-        use_template = _stage_templates(
-            template_payloads, protenix_json, protenix_input_dir, prep)
 
         input_json_path = os.path.join(protenix_input_dir, "input.json")
         with open(input_json_path, "w", encoding="utf-8") as f:
@@ -470,13 +358,8 @@ class ProtenixBackend(StructureBackend):
             "--need_atom_confidence", "True",
             "--use_msa", "true" if effective_use_msa else "false",
         ])
-        if use_template:
-            docker_command.extend([
-                "--use_template", "True",
-                "--data.template.prot_template_mmcif_dir", _PROTENIX_TEMPLATE_CONTAINER_DIR,
-                "--data.template.release_dates_path",
-                f"{_PROTENIX_INPUT_CONTAINER_DIR}/template_release_dates.json",
-            ])
+        if template_payloads:
+            docker_command.extend(["--use_template", "True"])
         if seed is not None:
             docker_command.extend(["--seeds", str(int(seed))])
         if linker_codes and os.environ.get("PROTENIX_DISABLE_TFG", "") != "1":

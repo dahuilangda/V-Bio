@@ -148,34 +148,36 @@ def test_pocket_contacts_are_remapped_from_author_numbering(tmp_path):
     assert remapped["constraints"][0]["pocket"]["contacts"] == [["T", 1], ["T", 2]]
 
 
-def test_mol1_receives_one_template_file_per_target_group(tmp_path):
-    _, bundle = build_templates(_DOCUMENT, [_upload(), _upload(name="second.pdb")], str(tmp_path))
-    request = PredictionRequest.from_yaml(_DOCUMENT)
-    request.templates = bundle
+def test_payloads_are_written_once_per_target_group_with_paths_next_to_the_manifest(tmp_path):
+    from backend.runtime.templates import payload_path_for_chains, write_template_payloads
 
-    manifest_path = structure_backend("mol1")._write_templates(request, tmp_path / "mol1")
+    _, bundle = build_templates(_DOCUMENT, [_upload(), _upload(name="second.pdb")], str(tmp_path / "work"))
+
+    manifest_path = write_template_payloads(bundle.payloads, tmp_path / "work")
 
     manifest = json.loads(manifest_path.read_text())
-    assert [group["target_chain_ids"] for group in manifest] == [["T"]]
-    entries = json.loads(Path(manifest[0]["path"]).read_text())
+    assert [(group["target_chain_ids"], group["path"]) for group in manifest] == [(["T"], "entity_00.json")]
+    entries = json.loads((manifest_path.parent / "entity_00.json").read_text())
     assert [entry["queryIndices"] for entry in entries] == [[0, 1], [0, 1]]
+    assert payload_path_for_chains(manifest, ["T"]) == "entity_00.json"
+    assert write_template_payloads([], tmp_path / "work") is None
 
 
-def test_mol1_templates_path_follows_the_target_chains(tmp_path):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "capabilities" / "mol1"))
-    import mol1_predict
+def test_mol1_gives_single_sequence_chains_their_own_alignment_when_others_use_msa(tmp_path):
+    from backend.runtime.backends import structure_backend
+    from backend.runtime.backends.request import PredictionRequest
+    from backend.runtime.msa_pipeline import AlignmentBundle
 
-    jobs = [{"sequences": [{"proteinChain": {"id": ["A", "B"], "sequence": "NG"}},
-                           {"proteinChain": {"id": ["C"], "sequence": "NG"}}]}]
-    for index, targets in enumerate((["A"], ["C"])):
-        path = tmp_path / f"{index}.json"
-        path.write_text(json.dumps([{"mmcif": "x", "queryIndices": [0], "templateIndices": [0]}]))
-    (tmp_path / "manifest.json").write_text(json.dumps([
-        {"target_chain_ids": ["A"], "path": str(tmp_path / "0.json")},
-        {"target_chain_ids": ["C"], "path": str(tmp_path / "1.json")}]))
+    document = ("version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: NG\n      msa: empty\n"
+                "  - protein:\n      id: B\n      sequence: NG\n")
+    request = PredictionRequest.from_yaml(document)
+    request.alignments = AlignmentBundle(paths={"B": tmp_path / "B_msa.a3m"}, fetched=True)
+    (tmp_path / "B_msa.a3m").write_text(">query\nNG\n>other\nNG\n")
 
-    mol1_predict.attach_templates(jobs, tmp_path / "manifest.json")
+    manifest = json.loads(structure_backend("mol1")._write_alignments(request, tmp_path / "work").read_text())
 
-    chains = [entry["proteinChain"] for entry in jobs[0]["sequences"]]
-    assert chains[0]["templatesPath"] == str(tmp_path / "0.json")
-    assert chains[1]["templatesPath"] == str(tmp_path / "1.json")
+    assert [(entry["chain_id"], Path(entry["path"]).name) for entry in manifest] == [
+        ("B", "B.a3m"), ("A", "A.a3m")]
+    assert (tmp_path / "work" / "msa" / "A.a3m").read_text() == ">query\nNG\n"
+    assert (tmp_path / "work" / "msa" / "B.a3m").read_text() == ">query\nNG\n>other\nNG\n"
+    assert structure_backend("mol1")._write_alignments(PredictionRequest.from_yaml(document), tmp_path) is None
