@@ -266,6 +266,7 @@ class Af3Backend(StructureBackend):
             resolve_backend_work_root,
         )
         from backend.services.common_utils import ProteinMsaMode
+        from backend.services.result_archive import MOLECULE_RESIDUES_MEMBER
         from backend.worker.docker_cmd import (
             collect_gpu_device_group_ids,
             ensure_image,
@@ -548,8 +549,10 @@ class Af3Backend(StructureBackend):
         _append_custom_residues_ccd(extra_archive_files, user_ccd_text, ctx.temp_dir, "af3")
         if request.molecule_residues:
             residues_path = Path(input_dir) / "cyclic_residues.json"
-            residues_path.write_text(json.dumps(request.molecule_residues))
-            extra_archive_files.append((residues_path, "af3/cyclic_residues.json"))
+            residues_path.write_text(json.dumps({
+                prep.chain_id_label_map.get(chain_id, chain_id): sizes
+                for chain_id, sizes in request.molecule_residues.items()}))
+            extra_archive_files.append((residues_path, MOLECULE_RESIDUES_MEMBER))
 
         create_af3_archive(
             ctx.output_archive_path,

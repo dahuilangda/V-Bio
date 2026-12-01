@@ -36,6 +36,7 @@ _PROTENIX_SUMMARY_SAMPLE_RE = re.compile(r'_summary_confidence_sample_(\d+)\.jso
 _PEPTIDE_DESIGN_RANK_RE = re.compile(r'(?:^|/)rank_(\d+)(?:_|\.|$)', re.IGNORECASE)
 WORKER_LOST_GRACE_SECONDS = 300
 WORKER_LOST_MESSAGE = 'Worker exited before the task finished.'
+MOLECULE_RESIDUES_MEMBER = 'af3/cyclic_residues.json'
 
 
 def _normalize_json_value_for_output(value: Any) -> Any:
@@ -787,7 +788,7 @@ class ResultArchiveService:
 
     def build_or_get_view_archive(self, source_zip_path: str, preferred_structure_name: str | None = None) -> str:
         src_stat = os.stat(source_zip_path)
-        cache_schema_version = 'view-v19-residue-plddt'
+        cache_schema_version = 'view-v20-molecule-residues'
         preferred_structure_token = self._normalize_structure_name_token(preferred_structure_name or '')
         cache_seed = f'{cache_schema_version}|{source_zip_path}|{int(src_stat.st_mtime_ns)}|{src_stat.st_size}|{preferred_structure_token}'
         cache_key = hashlib.sha256(cache_seed.encode('utf-8')).hexdigest()[:24]
@@ -1609,6 +1610,12 @@ class ResultArchiveService:
         }
 
     @staticmethod
+    def _molecule_residue_sizes(src_zip) -> Dict[str, list]:
+        if MOLECULE_RESIDUES_MEMBER not in src_zip.namelist():
+            return {}
+        return json.loads(src_zip.read(MOLECULE_RESIDUES_MEMBER))
+
+    @staticmethod
     def _extract_residue_plddt_from_zip(src_zip) -> Optional[Dict[str, Any]]:
         names = [n for n in src_zip.namelist() if not n.endswith('/')]
         samples = ResultArchiveService._prediction_samples(src_zip, names)
@@ -1637,6 +1644,15 @@ class ResultArchiveService:
             chain: [round(sum(values) / len(values), 2) for values in residues.values()]
             for chain, residues in residues_by_chain.items() if residues
         }
+        for chain, sizes in ResultArchiveService._molecule_residue_sizes(src_zip).items():
+            values = values_by_chain.get(chain, [])
+            if sum(sizes) == len(values):
+                means = []
+                start = 0
+                for size in sizes:
+                    means.append(round(sum(values[start:start + size]) / size, 2))
+                    start += size
+                residue_series[chain] = means
         chain_means = {
             chain: round(sum(values) / len(values), 2) for chain, values in values_by_chain.items() if values
         }

@@ -5,7 +5,7 @@ import logging
 import threading
 import zipfile
 
-from backend.services.result_archive import ResultArchiveService
+from backend.services.result_archive import MOLECULE_RESIDUES_MEMBER, ResultArchiveService
 
 _CIF_TAGS = (
     'group_PDB', 'label_atom_id', 'label_comp_id', 'label_asym_id', 'label_seq_id',
@@ -42,12 +42,14 @@ def _service() -> ResultArchiveService:
     return service
 
 
-def _archive(tmp_path, cif) -> str:
+def _archive(tmp_path, cif, molecule_residues=None) -> str:
     path = tmp_path / 'result.zip'
     with zipfile.ZipFile(path, 'w') as zf:
         zf.writestr('data_model_0.cif', cif)
         zf.writestr('pae_data_model_0.npz', b'pae')
         zf.writestr('confidence_data_model_0.json', json.dumps(_SUMMARY))
+        if molecule_residues is not None:
+            zf.writestr(MOLECULE_RESIDUES_MEMBER, json.dumps(molecule_residues))
     return str(path)
 
 
@@ -93,3 +95,17 @@ def test_residue_plddt_averages_residue_atoms(tmp_path):
     compact = _service()._extract_compact_prediction_metrics_from_zip(_archive(tmp_path, cif))
     assert compact['residue_plddt_by_chain'] == {'B': [90.5]}
     assert compact['chain_mean_plddt'] == {'B': 90.5}
+
+
+def test_completed_molecule_residues_average_their_atoms(tmp_path):
+    ligand = [('HETATM', 'LIG', 'A', 1, plddt, '2') for plddt in (60.0, 80.0, 50.0)]
+    cif = _cif(ligand + [('ATOM', 'CYS', 'B', 1, 90.0, '1')], entities=_ENTITIES)
+    compact = _service()._extract_compact_prediction_metrics_from_zip(
+        _archive(tmp_path, cif, {"A": [2, 2, 2]}))
+    assert compact['residue_plddt_by_chain'] == {'B': [90.0], 'A': [60.0, 80.0, 50.0]}
+    assert compact['chain_mean_plddt']['A'] == 63.33
+
+    mismatched = _service()._extract_compact_prediction_metrics_from_zip(
+        _archive(tmp_path, cif, {"A": [5, 2]}))
+    assert 'A' not in mismatched['residue_plddt_by_chain']
+
