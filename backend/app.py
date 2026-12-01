@@ -23,6 +23,7 @@ from backend.routes.lead_opt import register_lead_opt_routes
 from backend.routes.lead_opt_halo import register_lead_opt_halo_routes
 from backend.routes.prediction import register_prediction_routes
 from backend.routes.export import register_export_routes
+from backend.routes.capabilities import register_capabilities_routes
 from backend.services.result_archive import ResultArchiveService
 from backend.services.common_utils import (
     extract_template_meta_from_yaml,
@@ -261,6 +262,8 @@ register_export_routes(
     select_queue_for_capability=_select_queue_for_capability,
     get_redis_client_fn=get_redis_client,
 )
+
+register_capabilities_routes(app, require_api_token=require_api_token, logger=logger)
 
 
 

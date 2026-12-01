@@ -1374,6 +1374,19 @@ def tasks_runtime_index() -> Tuple[Response, int]:
     return handle_tasks_runtime_index(gateway)
 
 
+from management_api.gateway_capabilities import handle_capabilities, handle_ccd_resolve  # noqa: E402
+
+
+@app.get("/vbio-api/capabilities")
+def capabilities() -> Tuple[Response, int]:
+    return handle_capabilities(gateway)
+
+
+@app.post("/vbio-api/ccd/resolve")
+def ccd_resolve() -> Tuple[Response, int]:
+    return handle_ccd_resolve(gateway)
+
+
 @app.post("/vbio-api/api/affinity/preview")
 def affinity_preview() -> Tuple[Response, int]:
     # Stateless structure preview (no task) — project-bound token, read-level.
