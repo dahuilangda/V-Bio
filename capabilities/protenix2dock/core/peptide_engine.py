@@ -17,6 +17,7 @@ from core.constraints import (
     compute_ligand_covalent_bands,
     compute_stereo_peptide_bonds,
     compute_vdw_shell_constraints,
+    closure_pairs,
     resolve_entity_atom_rows,
     restrict_to_closure,
 )
@@ -303,6 +304,15 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
         tfg_constraints.update(stereo)
         log.info("peptide-bond omega stereo constraints: %d trans quadruples "
                  "(X-Pro left free)", stereo["stereo_bond_orientation"].shape[0])
+    seam_pairs = closure_pairs(tfg_constraints)
+    if blind_peptide and tfg_constraints is not None:
+        # 盲样路径的 projected 通道会把 F/Y/W/H 侧链的环平面拖入船式构象
+        # （实测 0.41-0.53 A），因此只保留首尾闭环键及其两侧角约束；
+        # 无环化键时整个通道保持为空（energy-only 保留软位斥梯度）。
+        if restrict_to_closure(tfg_constraints):
+            log.info("blind peptide: ring closure kept as a projected bond")
+        else:
+            os.environ.setdefault("PROTENIX_TFG_ENERGY_ONLY", "1")
     if tfg_constraints is not None:
         tfg_npz = work_dir / "tfg_constraints.npz"
         np.savez(tfg_npz, **tfg_constraints,
@@ -323,15 +333,6 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
         init_mask[pep_rows] = 0.0
         log.info("blind peptide: %d peptide atoms start from pure noise "
                  "(full schedule)", int((mask[pep_rows] > 0).sum()))
-        # 盲样路径的 projected 通道会把 F/Y/W/H 侧链的环平面拖入船式构象
-        # （实测 0.41-0.53 A），因此只保留首尾闭环键及其两侧角约束；
-        # 无环化键时整个通道保持为空（energy-only 保留软位斥梯度）。
-        n_closure = restrict_to_closure(tfg_constraints)
-        if n_closure:
-            log.info("blind peptide: ring closure kept as a projected bond "
-                     "(%d pairs)", n_closure)
-        else:
-            os.environ.setdefault("PROTENIX_TFG_ENERGY_ONLY", "1")
 
     init_npz = work_dir / "init_coords.npz"
     np.savez(init_npz, coords=coords, mask=init_mask)
@@ -377,7 +378,7 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
         *((len(receptor_names) + 1,) if linker_entity is not None else ()),
     }
     _ccd_bands = compute_ccd_bond_bands(
-        info, coords, mask, free_entities=_free_entities)
+        info, coords, mask, free_entities=_free_entities, bonded_pairs=seam_pairs)
     staged_to_auto = {
         name: chr(ord("A") + i)
         for i, name in enumerate(entity_chain_names)

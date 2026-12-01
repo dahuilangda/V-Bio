@@ -578,3 +578,25 @@ def test_restrict_to_closure_keeps_only_the_seam_and_empties_a_linear_chain():
     assert restrict_to_closure(linear) == 0
     assert linear["pairwise_distance_index"].shape == (2, 0)
     assert restrict_to_closure(None) == 0
+
+
+def test_ring_closure_pairs_leave_the_intra_chain_clash_floor():
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from core.constraints import closure_pairs, compute_ccd_bond_bands
+    from core.input_prep import compute_free_chain_tfg_constraints
+
+    info, coords, mask = _cyclic_table()
+    seam = closure_pairs(compute_free_chain_tfg_constraints(info, coords, mask, free_entities={1}, cyclic_chains=True))
+    assert sorted(map(sorted, seam)) == [[9, 18], [9, 19], [9, 20], [10, 19]]
+
+    def clash(bonded):
+        import numpy as np
+        bands = compute_ccd_bond_bands(info, coords, mask, free_entities={1}, bonded_pairs=bonded)
+        index = np.asarray(bands[3])
+        return {frozenset(map(int, pair)) for pair in (index.T if index.shape[0] == 2 else index)}
+
+    guarded = clash([])
+    assert frozenset((9, 19)) in guarded and frozenset((9, 18)) in guarded
+    assert guarded - clash(seam) == {frozenset(pair) for pair in seam}

@@ -331,6 +331,14 @@ _PAIRWISE_KEYS = ("pairwise_distance_upper_bound", "pairwise_distance_lower_boun
                   "pairwise_distance_is_bond", "pairwise_distance_is_angle")
 
 
+def closure_pairs(constraints: dict[str, np.ndarray] | None) -> list[list[int]]:
+    """Atom rows of the ring-closure bond and its flanking angles."""
+    if constraints is None or len(constraints.get("closure_rows", ())) == 0:
+        return []
+    index = np.asarray(constraints["pairwise_distance_index"])
+    return index[:, np.asarray(constraints["closure_rows"], dtype=np.int64)].T.tolist()
+
+
 def restrict_to_closure(constraints: dict[str, np.ndarray] | None) -> int:
     """Reduce the projected channel to the ring-closure bond and its flanking
     angles; returns the number of pairs kept.
@@ -615,6 +623,7 @@ def compute_ccd_bond_bands(
     mask: np.ndarray,
     free_entities: set[int] | None = None,
     band: float = 0.04,
+    bonded_pairs: list[list[int]] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
     """Free-chain covalent bonds as tight rest-length bands.
 
@@ -965,7 +974,10 @@ def compute_ccd_bond_bands(
     _elem_arr = np.char.upper(np.asarray(info["elements"]).astype(str))
     # Intra-chain deep-burial guard: non-bonded heavy pairs |i-j|>=2 within a
     # free chain stay above ~2.4 A (adjacent residues are valence-close and
-    # belong to the bond bands; SG-SG may bond and is excluded).
+    # belong to the bond bands; SG-SG may bond and is excluded). A ring
+    # closure joins the terminal residues covalently: those pairs and their
+    # flanking angles belong to the bond bands, not to the clash floor.
+    _bonded = {(min(a, b), max(a, b)) for a, b in (bonded_pairs or [])}
     for _ia, a in enumerate(free_rows):
         for _ib, b in enumerate(free_rows):
             if _ib <= _ia:
@@ -973,6 +985,8 @@ def compute_ccd_bond_bands(
             if _asym_arr[a] != _asym_arr[b]:
                 continue
             if abs(int(_res_id_arr[a]) - int(_res_id_arr[b])) < 2:
+                continue
+            if (min(a, b), max(a, b)) in _bonded:
                 continue
             if _elem_arr[a] == "S" and _elem_arr[b] == "S":
                 continue
