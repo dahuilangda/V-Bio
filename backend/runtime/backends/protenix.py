@@ -204,8 +204,6 @@ class ProtenixBackend(StructureBackend):
             _linker_ccd_mols,
             _merge_custom_ccd_with_existing_cache,
             _normalize_protenix_output_permissions,
-            _PROTENIX_INPUT_CONTAINER_DIR,
-            _PROTENIX_TEMPLATE_CONTAINER_DIR,
             _raise_if_protenix_reported_error_without_structure,
             _require_complete_external_msa,
             _run_protenix_ipsae_postprocess,
