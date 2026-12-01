@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from backend.runtime.af3_adapter import build_af3_json, load_unpaired_msa, parse_yaml_for_af3
+from backend.runtime.af3_adapter import MolType, build_af3_json, load_unpaired_msa, parse_yaml_for_af3
 from backend.runtime.protenix_adapter import parse_yaml_for_protenix
 
 PROTEIN = "  - protein:\n      id: A\n      sequence: ACDEFG\n      msa: empty\n"
@@ -67,3 +67,77 @@ def test_protenix_and_af3_keep_the_same_chain_ids_for_every_entity():
     protenix_ids = [prep.entity_chain_ids[index] for index in sorted(prep.entity_chain_ids)]
 
     assert af3_ids == protenix_ids == [["A"], ["L"], ["NA"]]
+
+
+RICH = """version: 1
+name: my job!
+sequences:
+  - protein:
+      id: [A, B]
+      sequence: ACDEFG
+  - protein:
+      id: C
+      sequence: ACDEFG
+      msa: empty
+  - protein:
+      id: D
+      sequence: ACDEFG
+  - dna:
+      id: E
+      sequence: ACGT
+  - rna:
+      id: [F, G]
+      sequence: ACGU
+      msa: |
+        >x
+        ACGU
+  - ligand:
+      id: L#
+      smiles: CCO
+constraints:
+  - bond:
+      atom1: [A, 1, N]
+      atom2: [L_, 1, C1]
+"""
+
+
+def test_af3_groups_copies_by_sequence_and_msa_policy():
+    prep = parse_yaml_for_af3(RICH)
+
+    assert prep.query_sequences_unique == ["ACDEFG", "ACDEFG"]
+    assert prep.query_sequences_cardinality == [3, 1]
+    assert [mode.value for mode in prep.query_msa_modes] == ["external", "disabled"]
+    assert prep.query_group_to_chain_ids == {
+        "ACDEFG|msa=external": ["A", "B", "D"], "ACDEFG|msa=disabled": ["C"]}
+
+
+def test_af3_sanitizes_engine_labels_and_maps_them_back_to_the_user_chain_ids():
+    prep = parse_yaml_for_af3(RICH)
+
+    assert prep.jobname == "my_job_"
+    assert prep.chain_id_label_map == {
+        "A": "A", "B": "B", "C": "C", "D": "D", "E": "E", "F": "F", "G": "G", "L#": "L_", "L_": "L_"}
+    assert prep.header_labels == ["A", "B", "C", "D", "E", "F", "L_"]
+
+
+def test_af3_resolves_bond_atoms_through_the_label_map():
+    prep = parse_yaml_for_af3(RICH)
+
+    assert prep.bond_constraints == [(("A", 1, "N"), ("L_", 1, "C1"))]
+
+
+def test_af3_reads_a_provided_rna_alignment_and_keeps_nucleic_acids_as_molecules():
+    prep = parse_yaml_for_af3(RICH)
+
+    rna = next(m for m in prep.other_molecules if m.moltype is MolType.RNA)
+
+    assert rna.ids == ["F", "G"]
+    assert rna.payload == "ACGU"
+    assert rna.unpaired_msa == ">x\nACGU"
+
+
+def test_af3_refuses_a_chain_whose_alignment_is_missing():
+    prep = parse_yaml_for_af3(RICH)
+
+    with pytest.raises(RuntimeError, match="A, B, D"):
+        load_unpaired_msa(prep, {})
