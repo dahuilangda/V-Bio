@@ -306,7 +306,7 @@ BOLTZ2SCORE_REFINE_DIFFUSION_SAMPLES = 5
 
 def _truncate_text(value, limit: int, *, prefer_tail: bool = False) -> str:
     """Return a bounded-length string representation for Redis/Celery metadata."""
-    text = "" if value is None else str(value)
+    text = "" if value is None else str(value).replace("\x00", "")
     if limit <= 0 or len(text) <= limit:
         return text
 

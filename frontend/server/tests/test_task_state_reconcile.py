@@ -102,3 +102,34 @@ def test_reconcile_ignores_unknown_task_ids():
 
     assert store.reconcile_terminal_rows("proj-1", {"ghost": outcome("SUCCESS")}) == 0
     assert pg.patches == []
+
+
+def test_terminal_outcome_drops_nul_characters_postgres_cannot_store():
+    from management_api.task_store import terminal_outcome
+
+    result = terminal_outcome({
+        "state": "FAILURE",
+        "info": {
+            "exc_message": "bus error.\n\x00ERROR: Unexpected bus error",
+            "completed_at": " 2026-12-01T16:39:00Z ",
+        },
+    })
+
+    assert result == {
+        "state": "FAILURE",
+        "status_text": "",
+        "error_text": "bus error.\nERROR: Unexpected bus error",
+        "completed_at": "2026-12-01T16:39:00Z",
+    }
+
+
+def test_reconcile_writes_nul_free_error_text():
+    from management_api.task_store import terminal_outcome
+
+    store, pg = _make_store({"tid-1": {"task_id": "tid-1", "task_state": "QUEUED"}})
+
+    patched = store.reconcile_terminal_rows(
+        "proj-1", {"tid-1": terminal_outcome({"state": "FAILURE", "info": {"exc_message": "failed\x00"}})})
+
+    assert patched == 1
+    assert pg.patches[0][1]["error_text"] == "failed"

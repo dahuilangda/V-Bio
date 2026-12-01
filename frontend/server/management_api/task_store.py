@@ -22,15 +22,19 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _postgres_text(value: Any) -> str:
+    return str(value or "").replace("\x00", "").strip()
+
+
 def terminal_outcome(status: Dict[str, Any]) -> Dict[str, str]:
     info = status.get("info") if isinstance(status.get("info"), dict) else {}
     state = str(status.get("state") or "").strip().upper()
-    reason = str(info.get("exc_message") or info.get("message") or "").strip() if state == "FAILURE" else ""
+    reason = _postgres_text(info.get("exc_message") or info.get("message")) if state == "FAILURE" else ""
     return {
         "state": state,
-        "status_text": str(info.get("status") or "").strip(),
+        "status_text": _postgres_text(info.get("status")),
         "error_text": reason,
-        "completed_at": str(info.get("completed_at") or "").strip(),
+        "completed_at": _postgres_text(info.get("completed_at")),
     }
 
 
