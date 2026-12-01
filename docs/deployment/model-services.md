@@ -50,6 +50,7 @@ docker build -f deploy/docker/DOCKER_PROTENIX_V2_RUNTIME.Dockerfile -t vbio-prot
 docker build \
   --build-arg HTTP_PROXY=http://<proxy-host>:<proxy-port> \
   --build-arg HTTPS_PROXY=http://<proxy-host>:<proxy-port> \
+  --build-arg UBUNTU_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/ubuntu \
   -f deploy/docker/DOCKER_NESSO_RUNTIME.Dockerfile \
   -t vbio-nesso-runtime:1.0.0 .
 
