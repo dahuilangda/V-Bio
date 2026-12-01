@@ -19,7 +19,7 @@ cp deploy/docker/DOCKER_STACK_WORKER_CPU.env.example deploy/docker/DOCKER_STACK_
 | 服务 | 准备内容 | 关键变量 |
 | --- | --- | --- |
 | `boltz2` / `boltz2score` / `affinity` | 构建 `vbio-boltz2-runtime`；准备 `/data/boltz_cache`，包含 `boltz2_conf.ckpt`, `boltz2_aff.ckpt`, `ccd.pkl`, `mols.tar` | `BOLTZ2_DOCKER_IMAGE`, `BOLTZ2_HOST_CACHE_DIR` |
-| `alphafold3` | 拉取 AF3 镜像；准备模型目录和数据库目录 | `ALPHAFOLD3_DOCKER_IMAGE`, `ALPHAFOLD3_MODEL_DIR`, `ALPHAFOLD3_DATABASE_DIR`, `ALPHAFOLD3_ROOT_HOST` |
+| `alphafold3` | 拉取 AF3 镜像；准备模型目录和数据库目录 | `ALPHAFOLD3_DOCKER_IMAGE`, `ALPHAFOLD3_MODEL_DIR`, `ALPHAFOLD3_DATABASE_DIR`, `ALPHAFOLD3_JAX_CACHE_DIR`, `ALPHAFOLD3_ROOT_HOST` |
 | `protenix` | 构建 `vbio-protenix-v2-runtime:2.0.0`；准备源码、权重、common cache 和模块缓存目录 | `PROTENIX_DOCKER_IMAGE`, `PROTENIX_SOURCE_DIR`, `PROTENIX_MODEL_DIR`, `PROTENIX_COMMON_CACHE_DIR`, `PROTENIX_MODULE_CACHE_DIR` |
 | `nesso` | Virtual Screening 专用：构建固定 Nesso commit 的 `vbio-nesso-runtime:1.0.0`；准备持久化 Hugging Face/CCD cache | `NESSO_DOCKER_IMAGE`, `NESSO_HOST_CACHE_DIR`, `NESSO_MODEL_REVISION` |
 | ColabFold MSA | 启动独立 MSA 服务 | `MSA_SERVER_URL`, `COLABFOLD_JOBS_DIR` |
@@ -69,6 +69,7 @@ BOLTZ2_HOST_CACHE_DIR=/data/boltz_cache
 ALPHAFOLD3_DOCKER_IMAGE=jurgjn/alphafold3:v3.0.2
 ALPHAFOLD3_MODEL_DIR=/data/alphafold3/models
 ALPHAFOLD3_DATABASE_DIR=/data/alphafold3/databases
+ALPHAFOLD3_JAX_CACHE_DIR=/data/alphafold3/jax_cache
 ALPHAFOLD3_ROOT_HOST=/data/alphafold3
 
 PROTENIX_DOCKER_IMAGE=vbio-protenix-v2-runtime:2.0.0

@@ -260,6 +260,7 @@ BOLTZ2_CONTAINER_CACHE_DIR = os.environ.get("BOLTZ2_CONTAINER_CACHE_DIR", "/root
 ALPHAFOLD3_DOCKER_IMAGE = os.environ.get("ALPHAFOLD3_DOCKER_IMAGE", "jurgjn/alphafold3:v3.0.2")
 ALPHAFOLD3_MODEL_DIR = os.environ.get("ALPHAFOLD3_MODEL_DIR")
 ALPHAFOLD3_DATABASE_DIR = os.environ.get("ALPHAFOLD3_DATABASE_DIR")
+ALPHAFOLD3_JAX_CACHE_DIR = os.environ.get("ALPHAFOLD3_JAX_CACHE_DIR", "/data/alphafold3/jax_cache")
 ALPHAFOLD3_DOCKER_EXTRA_ARGS = os.environ.get("ALPHAFOLD3_DOCKER_EXTRA_ARGS", "")
 
 # 7. Protenix Docker 集成
@@ -285,6 +286,7 @@ SMTP_SENDER_NAME = os.environ.get("SMTP_SENDER_NAME", "V-Bio")
 NOTIFY_DIGEST_WINDOW_SECONDS = _parse_int_env("NOTIFY_DIGEST_WINDOW_SECONDS", 900)
 ESMFOLD2_DOCKER_IMAGE = os.environ.get(
     "ESMFOLD2_DOCKER_IMAGE", "vbio-esmfold2-runtime:latest")
+ESMFOLD2_HF_CACHE_DIR = os.environ.get("ESMFOLD2_HF_CACHE_DIR", "/data/esmfold2/hf_cache")
 MOL1_DOCKER_IMAGE = os.environ.get(
     "MOL1_DOCKER_IMAGE", "vbio-mol1-runtime:1.0.4"
 )

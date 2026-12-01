@@ -235,7 +235,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(catalogs["boltz"].volumes, (("/host/boltz", "/root/.boltz"),))
         self.assertEqual(catalogs["alphafold3"].volumes, ())
         self.assertEqual(catalogs["mol1"].volumes, (("/host/mol1/common/common", "/cache/common"),))
-        self.assertEqual(catalogs["esmfold2"].volumes, (("/data/esmfold2/hf_cache", "/root/.cache/huggingface"),))
+        self.assertEqual(catalogs["esmfold2"].volumes, ((config.ESMFOLD2_HF_CACHE_DIR, "/root/.cache/huggingface"),))
         self.assertEqual(catalogs["esmfold2"].env, {"HF_HOME": "/root/.cache/huggingface"})
 
         del settings["BOLTZ2_HOST_CACHE_DIR"]

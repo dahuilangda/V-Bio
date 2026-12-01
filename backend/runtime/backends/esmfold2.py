@@ -24,12 +24,6 @@ ESMFOLD2_HF_MOUNT = "/root/.cache/huggingface"
 _ESMFOLD2_CCD_READER = "from esm.models.esmfold2.conformers import load_ccd\ncodes = load_ccd()"
 
 
-def esmfold2_hf_cache_dir() -> str:
-    from backend.core.config import RESULTS_BASE_DIR
-
-    return str(Path(RESULTS_BASE_DIR).parent / "esmfold2" / "hf_cache")
-
-
 class EsmFold2Backend(StructureBackend):
     name = "esmfold2"
     cyclic_mode = CyclicMode.BOND
@@ -39,14 +33,14 @@ class EsmFold2Backend(StructureBackend):
     serializes_ccd_blocks = False
 
     def ccd_catalog(self) -> CcdCatalog:
-        from backend.core.config import ESMFOLD2_DOCKER_IMAGE
+        from backend.core.config import ESMFOLD2_DOCKER_IMAGE, ESMFOLD2_HF_CACHE_DIR
 
         env = {"HF_HOME": ESMFOLD2_HF_MOUNT}
         if os.environ.get("ESMFOLD2_WEIGHTS"):
             env["ESMFOLD2_WEIGHTS"] = os.environ["ESMFOLD2_WEIGHTS"]
         return ImageCcdCatalog(
             self.name, ESMFOLD2_DOCKER_IMAGE, "python3.12", _ESMFOLD2_CCD_READER,
-            volumes=[(esmfold2_hf_cache_dir(), ESMFOLD2_HF_MOUNT)], env=env)
+            volumes=[(ESMFOLD2_HF_CACHE_DIR, ESMFOLD2_HF_MOUNT)], env=env)
 
     def execute(self, request: PredictionRequest, ctx: BackendRunContext) -> None:
         request = self.prepare(request, ctx.options.get("custom_ccd_molecules"))
@@ -112,10 +106,10 @@ class EsmFold2Backend(StructureBackend):
 
     def _docker_command(self, image: str, yaml_path: str, output_dir: str,
                         seed: int) -> list:
-        from backend.core.config import RESULTS_BASE_DIR
+        from backend.core.config import ESMFOLD2_HF_CACHE_DIR, RESULTS_BASE_DIR
         from backend.runtime.backends.support import determine_docker_gpu_arg
 
-        hf_cache = esmfold2_hf_cache_dir()
+        hf_cache = ESMFOLD2_HF_CACHE_DIR
         os.makedirs(hf_cache, exist_ok=True)
         project_root = str(Path(__file__).resolve().parents[3])
         container_name = f"esmfold2-predict-{uuid.uuid4().hex[:12]}"

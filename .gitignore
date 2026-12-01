@@ -39,7 +39,6 @@ nohup.out
 results/
 exports/
 vbio_runs/
-.af3_jax_cache/
 .boltz_cache/
 boltz_central_results/
 

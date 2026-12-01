@@ -263,6 +263,7 @@ class Af3Backend(StructureBackend):
             ALPHAFOLD3_DATABASE_DIR,
             ALPHAFOLD3_DOCKER_EXTRA_ARGS,
             ALPHAFOLD3_DOCKER_IMAGE,
+            ALPHAFOLD3_JAX_CACHE_DIR,
             ALPHAFOLD3_MODEL_DIR,
             COLABFOLD_JOBS_DIR,
         )
@@ -426,19 +427,16 @@ class Af3Backend(StructureBackend):
                     af3_ccd_one_letter_overrides, sort_keys=True),
             ])
 
-        jax_cache_host_dir = os.environ.get("ALPHAFOLD3_JAX_CACHE_DIR")
+        jax_cache_host_dir = ALPHAFOLD3_JAX_CACHE_DIR
         if not jax_cache_host_dir:
-            jax_cache_host_dir = os.path.join(os.getcwd(), ".af3_jax_cache")
-        try:
-            os.makedirs(jax_cache_host_dir, exist_ok=True)
-            docker_command.extend([
-                "--env",
-                f"JAX_COMPILATION_CACHE_DIR={container_cache_dir}",
-                "--volume",
-                f"{jax_cache_host_dir}:{container_cache_dir}",
-            ])
-        except Exception as exc:
-            print(f"[WARN] 无法创建 JAX 编译缓存目录 {jax_cache_host_dir}: {exc}", file=sys.stderr)
+            raise FileNotFoundError("ALPHAFOLD3_JAX_CACHE_DIR 未配置，无法运行 AlphaFold3 容器。")
+        os.makedirs(jax_cache_host_dir, exist_ok=True)
+        docker_command.extend([
+            "--env",
+            f"JAX_COMPILATION_CACHE_DIR={container_cache_dir}",
+            "--volume",
+            f"{jax_cache_host_dir}:{container_cache_dir}",
+        ])
 
         if use_msa_server and COLABFOLD_JOBS_DIR and os.path.exists(COLABFOLD_JOBS_DIR):
             docker_command.extend([

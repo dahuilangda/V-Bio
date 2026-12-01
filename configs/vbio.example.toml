@@ -144,7 +144,7 @@ ALPHAFOLD3_DOCKER_IMAGE = "jurgjn/alphafold3:v3.0.2"
 ALPHAFOLD3_MODEL_DIR = ""
 ALPHAFOLD3_DATABASE_DIR = ""
 ALPHAFOLD3_DOCKER_EXTRA_ARGS = ""
-ALPHAFOLD3_JAX_CACHE_DIR = ""
+ALPHAFOLD3_JAX_CACHE_DIR = "/data/alphafold3/jax_cache"
 ALPHAFOLD3_VALIDATE_MAX_LINES = ""
 # AF3 CCD 单字母映射覆盖（JSON）
 VBIO_AF3_CCD_ONE_LETTER_OVERRIDES = ""
@@ -178,6 +178,7 @@ MOL1_ATOM_CONFIDENCE = ""
 
 [esmfold2]
 ESMFOLD2_DOCKER_IMAGE = "vbio-esmfold2-runtime:latest"
+ESMFOLD2_HF_CACHE_DIR = "/data/esmfold2/hf_cache"
 # 容器内 diffusion 样本数
 ESMFOLD2_SAMPLES = "5"
 # 权重仓（HF 标识或本地路径）
