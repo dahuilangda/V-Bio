@@ -6,11 +6,11 @@ Prepare, review, submit, and track V-Bio jobs from a workspace on your own machi
 
 | Workflow | Skill capabilities |
 | --- | --- |
-| Prediction | Prepare supported biomolecular inputs, submit structure prediction, and download results. |
+| Prediction | Prepare supported biomolecular inputs, including non-standard residues and cyclic chains, submit structure prediction, and download results. |
 | Virtual Screening | Submit a compound library against the configured target and retrieve screening results. |
 | Docking / Affinity | Submit a protein and ligand inputs for the project's supported scoring mode and download results. |
 
-The deployed Command Builder determines available methods and supported inputs. Peptide Designer and Lead Optimization are web workflows outside this client’s submission scope. Modified residues, cyclic topology, and stereochemistry require method-specific checks. [Capabilities and boundaries](vbio/references/capabilities.md) · [Input mapping](vbio/references/command-builder.md) · [Peptide compatibility](vbio/references/peptide-compatibility.md)
+The deployed Command Builder determines available methods and supported inputs; `capabilities` returns the feature and constraint matrix of every engine. Peptide Designer and Lead Optimization are web workflows outside this client’s submission scope. The platform validates the whole input at submission and rejects what the engine cannot use before a task exists. [Capabilities and boundaries](vbio/references/capabilities.md) · [Input mapping](vbio/references/command-builder.md) · [Peptide compatibility](vbio/references/peptide-compatibility.md) · [Engine input contract](vbio/references/engine-inputs.md)
 
 ## Install and connect
 
@@ -21,6 +21,22 @@ In V-Bio, open **API → Command Builder → Environment** to obtain the gateway
 ## Work with a draft
 
 Provide the research input and desired workflow. The assistant prepares a local draft, summarizes the choices, and explains what you can change or what is needed to submit. Local previews can run offline. Submitted jobs return a task ID. Use the same workspace to recover task records and download paths across sessions. [Draft interaction](vbio/references/conversation.md) · [Task follow-up](vbio/references/task-follow-up.md)
+
+## Non-standard residues and cyclic chains
+
+A non-standard residue is a SMILES definition. `residues` turns the SMILES into the definition the selected engine needs: it assigns the code, detects the backbone and validates the chemistry. A chain is closed head to tail with `cyclic: true`; each engine applies the topology its own way, which `capabilities` reports. Custom residues and cyclic topology submitted through the API appear in V-Bio the same way as inputs composed in the web editor.
+
+## Client commands
+
+| Command | Purpose |
+| --- | --- |
+| `project` | Verify the project, its workflow and the Submit permission of the token. |
+| `capabilities` | Read the features, constraints and cyclic mechanism of every engine. |
+| `residues` | Resolve SMILES into residue definitions for one engine. |
+| `submit` | Preview or submit a manifest. |
+| `tasks`, `status`, `wait` | Recover local records, read one task, follow it until it finishes. |
+| `results`, `metrics`, `screening` | Download the result archive, read compact metrics, read screening results. |
+| `stats` | Summarize every task recorded in the workspace. |
 
 ## Review workspace statistics
 

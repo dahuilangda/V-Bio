@@ -52,7 +52,8 @@ class TaskHistory:
 
     @contextmanager
     def database(self):
-        self.path.parent.mkdir(exist_ok=True)
+        if not self.path.parent.is_dir():
+            self.path.parent.mkdir(parents=True)
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS tasks (

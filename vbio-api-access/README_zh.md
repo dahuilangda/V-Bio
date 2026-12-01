@@ -6,11 +6,11 @@
 
 | 工作流 | 技能支持的操作 |
 | --- | --- |
-| 结构预测（Prediction） | 准备受支持的分子输入，提交结构预测任务并下载结果。 |
+| 结构预测（Prediction） | 准备受支持的分子输入（含非天然残基与环肽），提交结构预测任务并下载结果。 |
 | 虚拟筛选（Virtual Screening） | 针对项目已配置的靶标提交化合物库，并获取筛选结果。 |
 | 分子对接（Docking / Affinity） | 按项目支持的模式提交蛋白和配体输入，运行对接或评估已有构象，并下载结果。 |
 
-可用方法和输入组合以你的 V-Bio 部署中的 Command Builder 为准。多肽设计（Peptide Designer）和先导优化（Lead Optimization）通过 V-Bio 网页提交。涉及修饰残基、环化或立体化学时，需要核对所选方法能否保留这些特征。 [能力边界](vbio/references/capabilities.md) · [输入规则](vbio/references/command-builder.md) · [多肽兼容性](vbio/references/peptide-compatibility.md)
+可用方法和输入组合以你的 V-Bio 部署中的 Command Builder 为准。多肽设计（Peptide Designer）和先导优化（Lead Optimization）通过 V-Bio 网页提交。非天然残基与环化拓扑按引擎能力处理，提交时整份输入会被校验，引擎用不了的部分在任务创建前即被拒绝。 [能力边界](vbio/references/capabilities.md) · [输入规则](vbio/references/command-builder.md) · [多肽兼容性](vbio/references/peptide-compatibility.md) · [引擎输入契约](vbio/references/engine-inputs.md)
 
 ## 安装与连接
 
@@ -30,6 +30,22 @@ export VBIO_API_TOKEN
 ## 使用草稿
 
 告诉助手你想做什么，并提供序列、结构或其他输入。助手会在当前工作区生成草稿，用表格显示输入、方法、项目、状态和待确认的设置，并说明下一步能改什么或还缺什么。草稿可以离线查看。提交成功后会收到任务 ID。在同一个工作区开启新会话时，可以恢复本地任务记录和下载路径。 [草稿交互](vbio/references/conversation.md) · [任务跟踪](vbio/references/task-follow-up.md)
+
+## 非天然残基与环肽
+
+非天然残基以 SMILES 定义，`residues` 把 SMILES 转成所选引擎需要的定义：分配编码、识别骨架原子并校验化学结构。链上加 `cyclic: true` 即首尾成环，各引擎按自己的机制实现，`capabilities` 会报告该机制。经 API 提交的自定义残基与环肽，在 V-Bio 中的呈现与网页编辑器里组好的输入一致。
+
+## 客户端命令
+
+| 命令 | 用途 |
+| --- | --- |
+| `project` | 核对项目、工作流以及 token 的提交权限。 |
+| `capabilities` | 读取各引擎的能力、约束与成环机制。 |
+| `residues` | 把 SMILES 解析为指定引擎可用的残基定义。 |
+| `submit` | 预览或提交清单。 |
+| `tasks`、`status`、`wait` | 恢复本地记录、查询单个任务、跟踪到结束。 |
+| `results`、`metrics`、`screening` | 下载结果包、读取紧凑指标、读取筛选结果。 |
+| `stats` | 汇总工作区内的全部任务。 |
 
 ## 查看工作区统计
 

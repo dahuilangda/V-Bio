@@ -1,35 +1,38 @@
 # Peptide compatibility
 
-First determine whether the user wants to predict an existing peptide, evaluate an existing pose, or generate new candidates. Use the matching project workflow. The installed client can prepare supported existing inputs for Prediction or Affinity. Direct new design requests to Peptide Designer in the web app. The Command Builder submits exactly the project's own workflow: a Prediction project shows no design selectors, and a Peptide Designer project always submits the design workflow.
+First determine whether the user wants to predict an existing peptide, evaluate an existing pose, or generate new candidates. Use the matching project workflow. The client prepares supported existing inputs for Prediction or Affinity. Direct new design requests to Peptide Designer in the web app.
 
-## Design Strategy and Predict & Score
-
-**Design Strategy** selects the engine that proposes candidates. **Predict & Score** selects the engine that evaluates them. The two roles have separate eligibility rules. A backend available for ordinary Prediction may be absent from either design selector.
-
-The project UI filters each selector by active engine, workflow, role, chirality, and design mode. Those filters explain why switching chirality or topology can change the choices in both selectors. Treat the deployed project selectors and Submit configuration as the source for availability. An enabled choice alone does not establish support for a particular residue definition, constraint, or complete engine combination. If verification is needed, ask for the relevant non-secret settings or the names shown in the two selectors. Preserve the user's requested chemistry when explaining an unavailable combination.
-
-## Existing peptide inputs
+## What has to be established
 
 | Information | What to establish |
 | --- | --- |
-| Components | Determine the peptide chains and distinguish a short peptide, multiple chains, and multiple rings. |
-| Topology | Use the original evidence for connectivity. The Builder's per-component Cyclic control and its residue modification editor are separate. Cyclic alone does not specify bicyclic connectivity or a linker. |
-| Residue location | Identify the chain and terminal status or position. A structure residue label may differ from the one-based index in the submitted chain sequence. Resolve the mapping before editing. |
-| Residue identity | Use the exact residue definition supplied by the user or established by the source structure. Preserve stereochemistry. Resolve an ambiguous name before assigning a chemical component. |
+| Components | The peptide chains, and whether each is a short peptide, part of a larger protein, or a free ligand. |
+| Topology | The connectivity the user means: linear, a head-to-tail ring, side-chain links, linkers. A chain is cyclic only when its first and last residues are bonded. |
+| Residue location | Chain and position of every non-standard residue, counted from one in the submitted sequence. Residue numbers in an uploaded structure may differ; resolve the mapping before editing. |
+| Residue identity | The exact chemical definition: the CCD code of a standard component, or a stereochemically defined SMILES together with the standard residue it replaces. |
 
-### Set a noncanonical residue
+## Represent each decision
 
-For a supported existing-molecule Prediction, map the request to the protein component's residue modification in the YAML Builder. Select the residue position and whether it is internal, N-terminal, or C-terminal. Then use the appropriate source.
+- A chain of standard residues is its one-letter sequence.
+- A non-standard residue is a modification at its position. Its definition comes from `residues`, which returns what `custom_ccd_molecules` needs for the chosen engine; the [engine input contract](engine-inputs.md) lists the fields.
+- A head-to-tail ring is `cyclic: true` on the chain. The engine closes it; `capabilities` tells whether the engine takes rings and how the platform expresses one.
+- Links other than the chain backbone are bond constraints that name the two atoms.
 
-- **Built-in CCD** uses the exact chemical component supported by the Builder. Verify that the selected code represents the residue and stereochemistry the user intends.
-- **Custom SMILES** uses the user's existing residue definition. Verify that the Builder recognizes it as a residue and that the selected backend supports custom residue uploads. A Builder backbone check confirms only that aspect of the input.
+## Resolve what is missing
 
-If an exact built-in component is unavailable, offer the custom path for a supported existing input. Ask for the residue's existing stereochemically specified SMILES only if the definition is missing. If the user supplies an annotated structure instead, use it as evidence to identify the residue and verify its definition before choosing the input representation. V-Bio can build a custom component from an accepted definition for the prediction job. The custom path does not add an entry to the Built-in CCD selector.
+- Ask only for what remains unresolved and reuse the sequence, structure, and project information the user already gave.
+- When a residue is named but not defined, ask for its chemical definition, a CCD code or a SMILES. Do not infer a structure from a name.
+- When a name is ambiguous or the source is an annotated structure, identify the residue from that evidence before choosing its representation.
+- A whole-chain chirality label does not establish the stereochemistry of one modified residue; each SMILES carries its own.
+- Preserve the requested residues and topology. Offer a replacement only when the user chooses it.
 
-For a verified configuration, preserve the original chain and ensure each intended modification appears at its mapped position in the generated input. For a custom residue, the YAML modification and the submitted custom definition must reference the same component identifier. When using a Builder export, verify the matching custom definition is present in the Submit configuration. Keep the draft pending if the definition or upload was omitted, or if the backend supports standard CCD modifications but cannot accept the custom representation. Affinity uses its own structure and ligand file contract.
+## Explain availability
 
-### Guide the conversation
+- An engine whose `features.custom_ccd` is false cannot take non-standard residues; one whose `features.cyclic` is false cannot take a ring. Offer an engine that can.
+- Under `cyclic_mode` `molecule` the engine needs the structure of every residue in the ring: a standard residue, a SMILES definition, or a platform preset. A residue known only by a CCD code has to be supplied as SMILES.
+- A `molecule` engine refuses any further bond on the ring chain. Keep such a link for a `bond` or `native` engine.
+- When a method cannot take an input, name the requirement that rules it out and what can be checked next.
 
-Accept a description in plain language and reuse the sequence, structure, and project information the user already supplied. Ask only what remains unresolved. For a residue change, establish which residue, where it goes, and the source of its chemical definition. Request the original annotated structure or exact residue definition if the name is ambiguous. For a method question, explain which requirement rules out an option and what can be checked next. A whole-workflow chirality label does not establish the stereochemistry of an individual modified residue.
+## Show the draft
 
-Show only the requested topology, residue changes, selected method, and unresolved requirements in the draft table. Offer a relevant next action, such as supplying a missing definition or checking an available backend. Preserve the requested residue and topology unless the user explicitly chooses a replacement. Keep API fields and serialization details out of the normal reply.
+Show the requested topology, residue changes, selected method, and unresolved requirements. Offer the next action: supply a missing definition, check an engine, or approve the draft. Keep field names and serialization out of the reply unless the user asks for them.

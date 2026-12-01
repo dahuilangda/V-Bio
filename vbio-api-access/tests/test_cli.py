@@ -23,6 +23,10 @@ class Gateway(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
         content_type = self.headers["Content-Type"]
+        if content_type.startswith("application/json"):
+            self.server.json_bodies.append((self.path, body))
+            self.respond(*self.server.submit_response)
+            return
         message = BytesParser(policy=policy.default).parsebytes(
             f"Content-Type: {content_type}\r\n\r\n".encode() + body
         )
@@ -37,6 +41,8 @@ class Gateway(BaseHTTPRequestHandler):
         self.server.requests.append((self.path, self.headers["X-API-Token"]))
         if "/project?" in self.path:
             self.respond(200, b'{"project_id":"project+A","workflow":"prediction","can_submit":true}')
+        elif "/capabilities?" in self.path:
+            self.respond(200, json.dumps(self.server.capabilities).encode())
         elif "/view?" in self.path:
             self.respond(200, self.server.archive)
         elif "/status/" in self.path:
@@ -73,6 +79,8 @@ class ClientTest(unittest.TestCase):
         self.addCleanup(gateway.server_close)
         self.gateway = gateway
         gateway.requests = []
+        gateway.json_bodies = []
+        gateway.capabilities = {"engines": {"boltz": {"features": {"cyclic": True}, "cyclic_mode": "native"}}}
         gateway.submit_response = (202, b'{"task_id":"job-1"}')
         archive = io.BytesIO()
         with zipfile.ZipFile(archive, "w") as result:
@@ -195,6 +203,29 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(self.gateway.requests, [
             ("/vbio-api/project?project_id=project%2BA", TOKEN)
         ])
+
+    def test_capabilities_come_from_the_runtime(self):
+        self.assertEqual(json.loads(self.cli("capabilities").stdout), self.gateway.capabilities)
+        self.assertEqual(self.gateway.requests[-1], ("/vbio-api/capabilities?project_id=project%2BA", TOKEN))
+
+    def test_residues_are_resolved_for_the_engine(self):
+        molecules = [{"smiles": "NCC(=O)O", "base_residue": "G"}]
+        (self.root / "residues.json").write_text(json.dumps(molecules))
+        resolved = {"backend": "protenix", "molecules": [dict(molecules[0], ccd="U1A2B3C4", kind="residue")]}
+        self.gateway.submit_response = (200, json.dumps(resolved).encode())
+
+        self.assertEqual(json.loads(self.cli("residues", "residues.json", "--backend", "protenix").stdout), resolved)
+
+        path, body = self.gateway.json_bodies[-1]
+        self.assertEqual(path, "/vbio-api/ccd/resolve?project_id=project%2BA")
+        self.assertEqual(json.loads(body), {"backend": "protenix", "molecules": molecules})
+
+    def test_a_rejected_resolution_surfaces_the_engine_message(self):
+        (self.root / "residues.json").write_text(json.dumps([{"smiles": "CCO"}]))
+        self.gateway.submit_response = (400, b'{"error": "Custom residue must contain a terminal carboxyl group C(=O)O."}')
+        error = self.cli("residues", "residues.json", "--backend", "boltz", code=1).stderr
+        self.assertIn("HTTP 400. Custom residue must contain a terminal carboxyl", error)
+        self.assertNotIn("duplicate submission", error)
 
     def test_metrics_reads_compact_view_without_saving_an_archive(self):
         self.assertEqual(json.loads(self.cli("metrics", "job-1").stdout), {"metrics": None})

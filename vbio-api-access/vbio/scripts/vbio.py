@@ -202,11 +202,15 @@ def read_json(url, token, form=(), timeout=300):
             raise ValueError("Gateway response is not JSON. Check the Command Builder API base.") from None
 
 
+def project_query(project):
+    return urlencode({"project_id": project})
+
+
 def task_url(base, project, task_id, kind):
     segment = quote(task_id, safe="")
     prefix = "status" if kind == "status" else "results"
     suffix = f"/{kind}" if kind in {"screening", "view"} else ""
-    return f"{base}/{prefix}/{segment}{suffix}?{urlencode({'project_id': project})}"
+    return f"{base}/{prefix}/{segment}{suffix}?{project_query(project)}"
 
 
 def save_result(url, token, task_id, output, timeout=300):
@@ -450,6 +454,11 @@ def main():
     review.add_argument("--dry-run", action="store_true", help="Validate locally without a network request.")
     review.add_argument("--approved-preview", metavar="ID", help="Require an exact match to the reviewed preview.")
     commands.add_parser("project", help="Check the configured project and submission permission.")
+    commands.add_parser("capabilities", help="Read the features and constraints each engine supports.")
+    residues = commands.add_parser("residues", help="Resolve SMILES into residue definitions for one engine.")
+    residues.add_argument("molecules", type=Path,
+                          help="JSON list of objects with smiles and base_residue; ccd, kind, backbone and cTerminalAmidated are optional.")
+    residues.add_argument("--backend", required=True)
     commands.add_parser("tasks", help="List task records saved in this workspace.")
     stats = commands.add_parser("stats", help="Summarize every task recorded in this workspace.")
     stats.add_argument("--refresh", action="store_true",
@@ -501,8 +510,17 @@ def main():
         if not token or not token.isascii() or any(not 33 <= ord(char) <= 126 for char in token):
             raise ValueError("Set a valid VBIO_API_TOKEN in the harness environment.")
         if args.operation == "project":
-            query = urlencode({"project_id": project})
-            print(json.dumps(read_json(f"{base}/project?{query}", token), ensure_ascii=False))
+            print(json.dumps(read_json(f"{base}/project?{project_query(project)}", token), ensure_ascii=False))
+            return 0
+        if args.operation == "capabilities":
+            print(json.dumps(read_json(f"{base}/capabilities?{project_query(project)}", token), ensure_ascii=False))
+            return 0
+        if args.operation == "residues":
+            payload = {"backend": args.backend,
+                       "molecules": json.loads(args.molecules.read_text(encoding="utf-8"))}
+            resolved = read_json(f"{base}/ccd/resolve?{project_query(project)}", token,
+                                 ["--json", json.dumps(payload)])
+            print(json.dumps(resolved, ensure_ascii=False))
             return 0
         if args.operation == "stats":
             refresh_workspace(history, token)
