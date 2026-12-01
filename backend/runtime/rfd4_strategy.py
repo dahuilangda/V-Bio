@@ -94,24 +94,16 @@ def run_rfd4_backend(
     if proc.returncode != 0:
         raise RuntimeError(f"rfd4-generate exited {proc.returncode}")
 
-    archive_root = work_root / "archive"
-    archive_root.mkdir(parents=True, exist_ok=True)
-    for src in engine_out_dir.rglob("*.cif"):
-        dst = archive_root / src.relative_to(engine_out_dir)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-    if not any(archive_root.rglob("*.cif")):
+    if not any(engine_out_dir.rglob("*.cif")):
         raise RuntimeError(f"RFD4 生成未产出结构: {engine_out_dir} 不存在或为空")
-    summary_src = engine_out_dir / "summary.json"
-    if summary_src.exists():
-        shutil.copy2(summary_src, archive_root / "summary.json")
-    if os.path.exists(output_archive_path):
-        os.remove(output_archive_path)
-    with zipfile.ZipFile(output_archive_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for root, _dirs, files in os.walk(archive_root):
-            for file_name in files:
-                file_path = os.path.join(root, file_name)
-                zf.write(file_path, os.path.relpath(file_path, archive_root))
+    archive_root = work_root / "archive"
+    shutil.copytree(engine_out_dir, archive_root, dirs_exist_ok=True)
+    staging_path = f"{output_archive_path}.staging"
+    with zipfile.ZipFile(staging_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for file_path in sorted(archive_root.rglob("*")):
+            if file_path.is_file():
+                zf.write(file_path, file_path.relative_to(archive_root))
+    os.replace(staging_path, output_archive_path)
     print(f"RFD4 generation archive written: {output_archive_path}", file=sys.stderr)
 
 

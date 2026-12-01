@@ -223,7 +223,11 @@ def test_generation_output_stays_in_the_task_workspace(tmp_path, monkeypatch):
         commands.append(command)
         out_dir = Path(command[command.index("--out-dir") + 1])
         (out_dir / "design_0").mkdir(parents=True)
+        (out_dir / "inference_metrics").mkdir()
         (out_dir / "design_0" / "model_generated.cif").write_text(generated_cif())
+        (out_dir / "inference_metrics" / "per_example_metrics.csv").write_text("example_id\n")
+        (out_dir / "summary.json").write_text("{}")
+        (out_dir / "rfd4_spec_resolved.yaml").write_text("input: target.cif\n")
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(rfd4_strategy.subprocess, "run", fake_run)
@@ -243,4 +247,7 @@ def test_generation_output_stays_in_the_task_workspace(tmp_path, monkeypatch):
     assert f"{task_dir}:{task_dir}" in command
     assert all("/runs" not in part for part in command)
     with zipfile.ZipFile(archive) as zipped:
-        assert zipped.namelist() == ["design_0/model_generated.cif"]
+        assert zipped.namelist() == [
+            "design_0/model_generated.cif", "inference_metrics/per_example_metrics.csv",
+            "rfd4_spec_resolved.yaml", "summary.json"]
+    assert not archive.with_name(archive.name + ".staging").exists()
