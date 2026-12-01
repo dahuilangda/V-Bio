@@ -4,14 +4,6 @@ import { fetchLeadOptimizationHaloBackends, type LeadOptHaloBackend, type LeadOp
 import type { LeadOptHaloCandidate } from './hooks/useLeadOptHaloRun';
 import { Field } from '../../common/Field';
 
-/** Fallback while (or if) the backend listing is unavailable — must mirror
- * the backend's PredictOracle.SUPPORTED_BACKENDS ordering. */
-const HALO_BACKEND_FALLBACK: Array<{ value: LeadOptHaloBackend; label: string }> = [
-  { value: 'protenix2dock', label: 'Protenix2Dock' },
-  { value: 'boltz2dock', label: 'Boltz2Dock' },
-  { value: 'alphafold3', label: 'AlphaFold3' }
-];
-
 interface LeadOptHaloParamsPanelProps {
   isEditable: boolean;
   isRunning: boolean;
@@ -42,16 +34,17 @@ export function LeadOptHaloParamsPanel({
   runAction
 }: LeadOptHaloParamsPanelProps) {
   const disabled = !isEditable || isRunning || !isRunAllowed;
-  const [backendOptions, setBackendOptions] = useState(HALO_BACKEND_FALLBACK);
+  const [backendOptions, setBackendOptions] = useState<Array<{ value: LeadOptHaloBackend; label: string }>>([]);
+  const [backendsUnavailable, setBackendsUnavailable] = useState(false);
   useEffect(() => {
     let cancelled = false;
     fetchLeadOptimizationHaloBackends()
       .then((payload) => {
-        if (cancelled || !Array.isArray(payload.backends) || payload.backends.length === 0) return;
-        setBackendOptions(payload.backends.map((entry) => ({ value: entry.id as LeadOptHaloBackend, label: entry.label || entry.id })));
+        if (cancelled) return;
+        setBackendOptions(payload.backends.map((entry) => ({ value: entry.id, label: entry.label || entry.id })));
       })
       .catch(() => {
-        // Listing unavailable — the fallback mirrors the backend default.
+        if (!cancelled) setBackendsUnavailable(true);
       });
     return () => {
       cancelled = true;
@@ -62,10 +55,18 @@ export function LeadOptHaloParamsPanel({
       <div className="lead-opt-panel-title">Optimization</div>
       <div className="lead-opt-halo-grid">
         <Field label="Scoring backend">
-          <select value={backend} disabled={disabled} onChange={(e) => onBackendChange(e.target.value as LeadOptHaloBackend)}>
-            {backendOptions.map((option) => (
-              <option key={option.value} value={option.value}>{option.label}</option>
-            ))}
+          <select
+            value={backendOptions.some((option) => option.value === backend) ? backend : ''}
+            disabled={disabled || backendOptions.length === 0}
+            onChange={(e) => onBackendChange(e.target.value as LeadOptHaloBackend)}
+          >
+            {backendOptions.length === 0 ? (
+              <option value="">{backendsUnavailable ? 'Scoring engines unavailable' : 'Loading…'}</option>
+            ) : (
+              backendOptions.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))
+            )}
           </select>
         </Field>
         <Field label="Iterations (rounds)">

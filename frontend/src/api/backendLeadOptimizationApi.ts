@@ -66,7 +66,7 @@ export interface LeadOptReferencePreviewResponse {
 }
 
 export type LeadOptHaloMode = 'denovo' | 'fragment' | 'scaffold_hop';
-export type LeadOptHaloBackend = 'protenix2dock' | 'boltz2dock' | 'alphafold3';
+export type LeadOptHaloBackend = string;
 
 export interface LeadOptHaloBackendsResponse {
   backends: Array<{ id: string; label: string; default: boolean }>;

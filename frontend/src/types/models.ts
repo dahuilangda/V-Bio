@@ -215,7 +215,7 @@ export interface PredictionOptions {
   /** Derived pocket center "x,y,z" submitted with the run (empty = blind). */
   leadOptPocketCenter?: string;
   leadOptMode?: 'denovo' | 'fragment' | 'scaffold_hop';
-  leadOptBackend?: 'protenix2dock' | 'boltz2dock' | 'alphafold3';
+  leadOptBackend?: string;
   leadOptRounds?: number;
   leadOptBudgetPerRound?: number;
   leadOptScaffoldHopRatio?: number;

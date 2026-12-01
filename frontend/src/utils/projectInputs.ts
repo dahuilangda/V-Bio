@@ -603,8 +603,7 @@ function normalizeOptions(value: unknown): PredictionOptions {
   const peptideDockPocket = normalizeAffinityDockPocket(raw.peptideDockPocket ?? rawObj.peptide_dock_pocket);
   const leadOptDockPocket = normalizeAffinityDockPocket(raw.leadOptDockPocket ?? rawObj.lead_opt_dock_pocket);
   const leadOptMode = raw.leadOptMode === 'denovo' || raw.leadOptMode === 'scaffold_hop' ? raw.leadOptMode : 'fragment';
-  const leadOptBackend =
-    raw.leadOptBackend === 'boltz2dock' || raw.leadOptBackend === 'alphafold3' ? raw.leadOptBackend : 'protenix2dock';
+  const leadOptBackend = String(raw.leadOptBackend || 'protenix2dock');
   const leadOptRoundsRaw = Number(raw.leadOptRounds ?? rawObj.lead_opt_rounds);
   const leadOptRounds = Number.isFinite(leadOptRoundsRaw) ? Math.min(100, Math.max(1, Math.floor(leadOptRoundsRaw))) : 6;
   const leadOptBudgetRaw = Number(raw.leadOptBudgetPerRound ?? rawObj.lead_opt_budget_per_round);
