@@ -65,6 +65,7 @@ A template is an uploaded structure whose coordinates guide the engine for the c
 | `template_meta` | JSON list with one entry per file: `file_name`, `format` (`pdb` or `cif`), `template_chain_id` (the chain used; the first protein chain when omitted) and `target_chain_ids` (the document chains it applies to). |
 
 - `capabilities` reports whether an engine takes templates as `features.template`, and how the platform delivers one as `template_mode`: `document` writes it into the engine input, `payload` hands the engine the mmCIF with its residue mapping, `none` rejects it at submission. A supplied template is never filtered by the engine.
+- An engine may narrow its abilities for one workflow: read `features_by_workflow` and `constraints_by_workflow` for the workflow you submit, not the top-level `features` and `constraints`.
 - One template entry carries one protein chain. A structure with several chains needs one entry per chain used.
 - Every target chain must be a protein chain of the document. A target without a sequence receives the template sequence; otherwise the template is aligned to the target.
 - A file that cannot be read, carries no protein chain or names an unknown chain is rejected. Nothing is dropped without an error.
