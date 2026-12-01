@@ -63,11 +63,10 @@ A template is an uploaded structure whose coordinates guide the engine for the c
 | `template_files` | The structure files, one upload each, in PDB or mmCIF. |
 | `template_meta` | JSON list with one entry per file: `file_name`, `format` (`pdb` or `cif`), `template_chain_id` (the chain used; the first protein chain when omitted) and `target_chain_ids` (the document chains it applies to). |
 
-- `capabilities` reports whether an engine takes templates as `features.template`, and how the platform delivers one as `template_mode`: `document` writes it into the engine input, `payload` hands the engine an mmCIF with the residue mapping, `none` rejects it at submission.
+- `capabilities` reports whether an engine takes templates as `features.template`, and how the platform delivers one as `template_mode`: `document` writes it into the engine input, `payload` hands the engine the mmCIF with its residue mapping, `none` rejects it at submission. A supplied template is never filtered by the engine.
 - One template entry carries one protein chain. A structure with several chains needs one entry per chain used.
 - Every target chain must be a protein chain of the document. A target without a sequence receives the template sequence; otherwise the template is aligned to the target.
 - A file that cannot be read, carries no protein chain or names an unknown chain is rejected. Nothing is dropped without an error.
-- An engine keeps its own rules for a template it receives: Protenix discards one whose chain sequence is an exact copy of the target.
 
 ## Sequence alignment
 
@@ -75,7 +74,8 @@ Every protein chain declares its own policy with `msa`. No engine performs its o
 
 - A chain without `msa` is aligned by the platform's MSA server. Such a job needs a configured server; `msa_mode` selects the search (`uniref`, `env`, `auto`).
 - `msa: empty` runs the chain as a single sequence. It is the only way to request one, and short peptides are usually run this way.
-- An `msa` path names a precomputed A3M file on the server and is used as is.
+- An `msa` path names a precomputed A3M file on the server and is used as is; a file that does not exist is rejected.
+- Every chain keeps its own policy: an alignment is fetched only for chains without one. The policy is the same for every engine; `msa_mode` in `capabilities` only tells whether an engine reads the alignment from its input document or receives the file (`document`, `payload`).
 - Engines with `features.msa` false run single-sequence whatever the document declares.
 
 ## Results of modified chains
