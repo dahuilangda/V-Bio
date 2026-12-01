@@ -101,10 +101,10 @@ from backend.core.config import (
     PROTENIX_CONTAINER_CHECKPOINT_PATH,
     PROTENIX_COMMON_CACHE_DIR,
     PEPTIDE_GPU_ACQUIRE_TIMEOUT_SECONDS,
-    RESULTS_BASE_DIR,
     VBIO_API_TOKEN,
     VBIO_GATEWAY_URL,
 )
+from backend.runtime.storage import task_storage
 from backend.scheduling.capability_router import build_capability_queue
 from backend.services.common_utils import (
     ProteinMsaMode,
@@ -1304,9 +1304,11 @@ def _run_dpeptide_refine_stage(
         finalize_context(ctx)
         refine_task_id = str(getattr(ctx.get("async_result"), "id", "") or "")
         if refine_task_id:
-            shutil.rmtree(
-                os.path.join(RESULTS_BASE_DIR, "_runtime_tmp", f"dpeptide_task_{refine_task_id}"),
-                ignore_errors=True)
+            try:
+                task_storage().scratch.release(
+                    task_storage().scratch.task_path(refine_task_id, "dpeptide_task"))
+            except OSError as exc:
+                print(f"[WARN] 无法清理精修交接目录: {exc}", file=sys.stderr)
 
     candidate_pool.drain(
         [ctx for ctx in stage_contexts if ctx.get("dispatch") is not None],
@@ -1458,13 +1460,9 @@ def _dpeptide_predict_target_structure(
     )
 
     engine_cap = "protenix" if str(backend).startswith("protenix") else "boltz2"
-    results_base = Path(os.environ.get(
-        "RESULTS_BASE_DIR",
-        str(getattr(__import__("backend.core.config", fromlist=["RESULTS_BASE_DIR"]),
-                    "RESULTS_BASE_DIR", "/data/boltz_central_results")),
-    ))
+    results = task_storage().results
     result_roots = [
-        results_base / engine_cap / str(async_result.id),
+        results.path(engine_cap, str(async_result.id)),
     ]
 
     deadline = time.time() + int(
@@ -1495,7 +1493,7 @@ def _dpeptide_predict_target_structure(
                     if cif_pat.search(str(c)) and c.stat().st_size > 0)
         if cifs:
             return max(cifs, key=lambda p: p.stat().st_mtime)
-        zip_candidate = results_base / f"{async_result.id}_results.zip"
+        zip_candidate = results.archive_path(str(async_result.id))
         if zip_candidate.is_file():
             extracted = _extract_first_cif(zip_candidate)
             if extracted is not None:
@@ -2600,8 +2598,8 @@ def _dpeptide_collect_refine(
     refined_cif: Path,
     expect_blind: bool = False,
 ) -> Dict[str, Any]:
-    task_tmp = Path(RESULTS_BASE_DIR) / "_runtime_tmp" / \
-        f"dpeptide_task_{async_result.id}"
+    scratch = task_storage().scratch
+    task_tmp = scratch.task_path(str(async_result.id), "dpeptide_task")
     conf_path = task_tmp / "out" / "confidence.json"
     from backend.worker import tasks as _worker_tasks
 
@@ -2643,13 +2641,12 @@ def _dpeptide_collect_refine(
     runtime_task_id = str(os.environ.get("VBIO_TASK_ID") or "").strip().replace(":", "_")
     _cand_dir = Path(refined_cif).parent
     _gen_dir = _cand_dir.parent.name if _cand_dir.parent.name.startswith("gen_") else ""
+    keep_name = f"dpeptide_keep_{runtime_task_id or 'local'}"
     if _gen_dir:
-        keep_dir = Path(RESULTS_BASE_DIR) / "_runtime_tmp" / \
-            f"dpeptide_keep_{runtime_task_id or 'local'}_{_gen_dir}_{_cand_dir.name}"
+        keep_name = f"{keep_name}_{_gen_dir}_{_cand_dir.name}"
     else:
-        keep_dir = Path(RESULTS_BASE_DIR) / "_runtime_tmp" / \
-            f"dpeptide_keep_{runtime_task_id or 'local'}_{_cand_dir.name}"
-    keep_dir.mkdir(parents=True, exist_ok=True)
+        keep_name = f"{keep_name}_{_cand_dir.name}"
+    keep_dir = task_storage().scratch.ensure(keep_name)
     shutil.copyfile(staged_path, keep_dir / "staged.pdb")
     structure_dir = Path(str(metrics.get("structure_dir") or ""))
     if not str(structure_dir):
@@ -3267,7 +3264,7 @@ def _pocket_collect_refine(
 
 
 def _lpeptide_keep_dir(parent_task_id: str) -> Path:
-    return Path(RESULTS_BASE_DIR) / "_runtime_tmp" / f"lpeptide_keep_{parent_task_id}"
+    return task_storage().scratch.path(f"lpeptide_keep_{parent_task_id}")
 
 
 def _persist_lpeptide_structure_keep(
@@ -3733,7 +3730,7 @@ def run_peptide_design_backend(
     all_results: List[Dict[str, Any]] = []
     peptide_started_at = time.time()
 
-    _ckpt_root = Path(RESULTS_BASE_DIR) / "_runtime_tmp" / "peptide_checkpoints"
+    _ckpt_root = task_storage().scratch.path("peptide_checkpoints")
     _ckpt_path = _ckpt_root / f"{os.environ.get('VBIO_TASK_ID') or 'local'}.json"
     _start_generation = 1
 
@@ -5082,7 +5079,7 @@ def run_peptide_design_backend(
                         f"dpeptide_keep_{parent_task_id}_{gen_dir}_{cand_dir.name}",
                         f"dpeptide_keep_{parent_task_id}_{cand_dir.name}",
                     ):
-                        keep_dir = Path(RESULTS_BASE_DIR) / "_runtime_tmp" / pattern
+                        keep_dir = task_storage().scratch.path(pattern)
                         if not keep_dir.is_dir():
                             continue
                         if refined_ref and (keep_dir / Path(refined_ref).name).is_file():

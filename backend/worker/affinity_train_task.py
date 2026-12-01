@@ -18,6 +18,7 @@ from celery.exceptions import Ignore
 
 from backend.core import config
 from backend.core.celery_app import celery_app
+from backend.runtime.storage import task_storage
 from gpu_manager import get_redis_client, release_gpu
 
 import logging
@@ -157,7 +158,7 @@ def affinity_train_task(self, train_args: dict):
             )
 
         tracker.update_status("processing_output", "Packaging training artifacts")
-        output_archive_path = os.path.join(task_temp_dir, f"{task_id}_results.zip")
+        output_archive_path = os.path.join(task_temp_dir, task_storage().results.archive_name(task_id))
         with zipfile.ZipFile(output_archive_path, "w") as zipf:
             for fname in (
                 "protenix_affinity_head.pt",

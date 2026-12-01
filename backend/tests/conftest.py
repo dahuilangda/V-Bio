@@ -12,3 +12,15 @@ def isolate_brokers(monkeypatch):
     monkeypatch.setattr(celery_module.celery_app, "send_task", blocked)
     monkeypatch.setattr(celery_module.celery_app.control, "revoke", blocked)
     monkeypatch.setattr(Connection, "connect", blocked)
+
+
+@pytest.fixture(autouse=True)
+def isolate_storage(monkeypatch, tmp_path_factory):
+    from backend.core import config
+
+    root = tmp_path_factory.mktemp("storage")
+    monkeypatch.setattr(config, "RESULTS_BASE_DIR", str(root / "results"))
+    monkeypatch.setattr(config, "EXPORTS_BASE_DIR", str(root / "results" / "exports"))
+    monkeypatch.setattr(config, "WORKER_SHARED_TMP_ROOT", "")
+    monkeypatch.setattr(config, "VBIO_ASSET_DIR", str(root / "assets"))
+    monkeypatch.setattr(config, "VBIO_RUNS_DIR", str(root / "runs"))

@@ -174,7 +174,7 @@ def test_refine_handoff_directory_is_removed_once_the_candidate_is_finalized(tmp
     handoff = tmp_path / "_runtime_tmp" / "dpeptide_task_refine-1"
     (handoff / "out").mkdir(parents=True)
     (handoff / "out" / "confidence.json").write_text("{}")
-    monkeypatch.setattr(peptide_design_backend, "RESULTS_BASE_DIR", str(tmp_path))
+    monkeypatch.setattr("backend.core.config.RESULTS_BASE_DIR", str(tmp_path))
     finalized = []
     results = []
 

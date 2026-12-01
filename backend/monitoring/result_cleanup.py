@@ -2,20 +2,20 @@
 
 central 服务的任务结果会持续累积且没有按期清理机制：结果 zip 平铺在
 RESULTS_BASE_DIR 根目录、每个任务还有 <RESULTS_BASE_DIR>/<backend>/<task_id>/ 的
-中间结果树，lead_optimization 输出与泄漏的运行时临时目录同样只增不减。
+中间结果树与泄漏的运行时临时目录同样只增不减。
 
 本模块按统一规则清理这些任务产物：
 
-- 仅识别 UUID 命名路径（<task_id>_*.zip、<backend>/<task_id>/、
-  <LEAD_OPTIMIZATION_OUTPUT_DIR>/<task_id>/），避免误删无关文件；
+- 仅识别 UUID 命名路径（<task_id>_*.zip、<backend>/<task_id>/），避免误删无关文件；
 - 到期判据为文件/目录 mtime 距今超过保留期（默认 90 天）；
 - 运行/排队中的任务（monitor_tasks_current.state_bucket in ('queued','running')）
   一律跳过，由 monitor 服务传入活动 task_id 集合；
-- 非任务产物目录（exports/、_runtime_tmp/ 自身）保留；_runtime_tmp 下的子目录
-  按同样规则清理（泄漏的临时任务目录）。
+- 非任务产物目录（exports/、_quarantined_uploads/、临时根自身）保留；临时根下的
+  子目录按同样规则清理（泄漏的临时任务目录）。
 
-由 monitor 服务按 RESULTS_CLEANUP_INTERVAL_SECONDS 定期执行，也可作为 CLI
-手动触发（--dry-run 预览 / --run 删除）。
+结果根与临时根由 backend.runtime.storage 解析。由 monitor 服务按
+RESULTS_CLEANUP_INTERVAL_SECONDS 定期执行，也可作为 CLI 手动触发
+（--dry-run 预览 / --run 删除）。
 """
 from __future__ import annotations
 
@@ -32,24 +32,30 @@ from typing import Optional, Set, Union
 
 from backend.core.config import (
     VBIO_MSA_CACHE_DIR,
-    LEAD_OPTIMIZATION_OUTPUT_DIR,
     MSA_CACHE_RETENTION_DAYS,
-    RESULTS_BASE_DIR,
     RESULTS_RETENTION_DAYS,
 )
+from backend.runtime.storage import ResultsArea, ScratchArea, task_storage
 
 LOGGER = logging.getLogger(__name__)
 
 # *_keep_* 导出回退目录在标准保留期之外的额外宽限天数。
 KEEP_GRACE_DAYS = 30
-# Extra grace days for _runtime_tmp intermediate work trees, beyond the
+# Extra grace days for the scratch work trees, beyond the
 # archive retention. This tree dominates disk usage (single trees reach
 # several GB), so it tightens independently of the archive retention.
 RUNTIME_TMP_EXTRA_DAYS = 14
 
-# backend 结果根目录下的保留名目录：exports 已有自身的文件 TTL 清理，_runtime_tmp
-# 作为容器目录跳过（其子目录仍会单独按 mtime 清理）。
-_RESERVED_ROOT_DIRS = frozenset({"exports", "_runtime_tmp"})
+_EXPORTS_DIR = "exports"
+
+
+def _reserved_root_dirs(results_base: Path, scratch: Path) -> Set[str]:
+    """结果根目录下不按 backend 容器目录扫描的保留名：exports 已有自身的文件 TTL
+    清理，隔离上传区与临时根作为容器目录跳过（临时根的子目录仍会单独按 mtime 清理）。"""
+    names = {_EXPORTS_DIR, ResultsArea.QUARANTINE_DIR}
+    if scratch.parent == results_base:
+        names.add(scratch.name)
+    return names
 
 _UUID_RE = uuid.UUID
 
@@ -119,10 +125,10 @@ def _dir_size(path: Path) -> int:
     return total
 
 
-def _path_collector(results_base: Path, lead_opt_root: Optional[Path], min_mtime: float, active: Set[str]):
+def _path_collector(results_base: Path, scratch: Path, min_mtime: float, active: Set[str]):
     """产出 (path, is_dir, task_id) 的过期候选。"""
-    now_ms = time.time()
     results_base = Path(results_base)
+    reserved = _reserved_root_dirs(results_base, Path(scratch))
     if results_base.is_dir():
         try:
             with os.scandir(results_base) as it:
@@ -141,7 +147,7 @@ def _path_collector(results_base: Path, lead_opt_root: Optional[Path], min_mtime
                         continue
                     # 非保留名的子目录：UUID 命名视为中间结果树（兼容平放），否则按
                     # backend 容器目录进入其下扫描 <task_id> 中间结果树
-                    if not entry.is_dir(follow_symlinks=False) or name in _RESERVED_ROOT_DIRS:
+                    if not entry.is_dir(follow_symlinks=False) or name in reserved:
                         continue
                     if _is_uuid_text(name):
                         try:
@@ -165,16 +171,15 @@ def _path_collector(results_base: Path, lead_opt_root: Optional[Path], min_mtime
         except OSError:
             LOGGER.exception("扫描结果根目录失败: %s", results_base)
 
-    # _runtime_tmp 泄漏的临时任务目录（不再要求 UUID 目录名，按 mtime 整体清理）
+    scratch = Path(scratch)
     # *_keep_* 目录（dpeptide_keep_/lpeptide_keep_）是导出回退的恢复产物，删掉
     # 它们会让断点续跑后的归档重新退回"无结构"，因此给予远超任务生命周期的
     # 额外宽限（KEEP_GRACE_DAYS），仅在彻底陈旧后才回收，避免无限累积。
-    runtime_tmp = results_base / "_runtime_tmp"
     runtime_min_mtime = min_mtime - RUNTIME_TMP_EXTRA_DAYS * 86400.0
     keep_min_mtime = runtime_min_mtime - KEEP_GRACE_DAYS * 86400.0
-    if runtime_tmp.is_dir():
+    if scratch.is_dir():
         try:
-            with os.scandir(runtime_tmp) as it:
+            with os.scandir(scratch) as it:
                 for entry in it:
                     if not entry.is_dir(follow_symlinks=False):
                         continue
@@ -191,23 +196,7 @@ def _path_collector(results_base: Path, lead_opt_root: Optional[Path], min_mtime
                         if task_id is None or task_id not in active:
                             yield Path(entry.path), True, task_id
         except OSError:
-            LOGGER.exception("扫描运行时临时目录失败: %s", runtime_tmp)
-
-    # lead optimization 输出目录
-    lead = Path(lead_opt_root) if lead_opt_root is not None else Path(LEAD_OPTIMIZATION_OUTPUT_DIR)
-    if lead.is_dir() and lead.resolve() != results_base.resolve():
-        try:
-            with os.scandir(lead) as it:
-                for entry in it:
-                    if not entry.is_dir(follow_symlinks=False) or not _is_uuid_text(entry.name):
-                        continue
-                    try:
-                        if entry.stat().st_mtime <= min_mtime and entry.name not in active:
-                            yield Path(entry.path), True, entry.name
-                    except OSError:
-                        continue
-        except OSError:
-            LOGGER.exception("扫描 lead optimization 输出目录失败: %s", lead)
+            LOGGER.exception("扫描运行时临时目录失败: %s", scratch)
 
 
 def active_task_ids_from_monitor(db_url: Optional[str] = None, *, timeout: float = 5.0) -> Set[str]:
@@ -294,7 +283,7 @@ def purge_stale_task_results(
     retention_days: Optional[int] = None,
     *,
     results_base_dir: Union[str, Path, None] = None,
-    lead_opt_output_dir: Union[str, Path, None] = None,
+    scratch_dir: Union[str, Path, None] = None,
     active_task_ids: Optional[Set[str]] = None,
     dry_run: bool = False,
 ) -> CleanupStats:
@@ -304,20 +293,28 @@ def purge_stale_task_results(
     """
     retention_days = RESULTS_RETENTION_DAYS if retention_days is None else int(retention_days)
     active = set(active_task_ids) if active_task_ids is not None else active_task_ids_from_monitor()
-    results_base = Path(results_base_dir) if results_base_dir is not None else Path(RESULTS_BASE_DIR)
-    lead_opt = Path(lead_opt_output_dir) if lead_opt_output_dir is not None else Path(LEAD_OPTIMIZATION_OUTPUT_DIR)
+    if results_base_dir is None and scratch_dir is None:
+        storage = task_storage()
+        results_base, scratch = storage.results.root(), storage.scratch.root()
+    else:
+        results_base = (
+            Path(results_base_dir) if results_base_dir is not None
+            else task_storage().results.root())
+        scratch = (
+            Path(scratch_dir) if scratch_dir is not None
+            else results_base / ScratchArea.DEFAULT_DIRNAME)
 
     min_mtime = time.time() - retention_days * 86400.0
     stats = CleanupStats()
     LOGGER.info(
         "任务结果清理开始（retention_days=%s, dry_run=%s, 活动任务=%d）：%s、%s",
-        retention_days, dry_run, len(active), results_base, lead_opt,
+        retention_days, dry_run, len(active), results_base, scratch,
     )
 
     seen: Set[Path] = set()
     candidates = []
-    for path, is_dir, task_id in _path_collector(results_base, lead_opt, min_mtime, active):
-        # 结果根目录与 lead_opt 目录在异常配置下可能重叠，按解析后的绝对路径去重
+    for path, is_dir, task_id in _path_collector(results_base, scratch, min_mtime, active):
+        # 结果根目录与临时根在异常配置下可能重叠，按解析后的绝对路径去重
         resolved = path.resolve()
         if resolved in seen:
             continue
@@ -370,7 +367,7 @@ def purge_stale_task_results(
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m backend.monitoring.result_cleanup",
-        description="清理超过保留期的 V-Bio 任务结果文件（zip / 中间树 / lead_opt 输出 / 泄漏临时目录）。",
+        description="清理超过保留期的 V-Bio 任务结果文件（zip / 中间树 / 泄漏临时目录）。",
     )
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--dry-run", action="store_true", help="只统计可删除项与预计释放空间，不删除")

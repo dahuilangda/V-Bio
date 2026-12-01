@@ -23,7 +23,11 @@ CENTRAL_API_URL = "http://localhost:5000"
 FRONTEND_URL = ""
 # 结果存储根目录
 RESULTS_BASE_DIR = "/data/boltz_central_results"
-# 任务结果保留天数（zip、中间结果树、lead_opt 输出统一 GC）
+# 能力资产根目录（HALO 先验与语料等，按能力分子目录，只读使用）
+VBIO_ASSET_DIR = "/data/vbio_assets"
+# 离线工具运行输出根目录
+VBIO_RUNS_DIR = "/data/vbio_runs"
+# 任务结果保留天数（zip、中间结果树统一 GC）
 RESULTS_RETENTION_DAYS = 90
 # 结果定期清理开关与间隔秒（monitor 启动先跑一轮）
 RESULTS_CLEANUP_ENABLED = true
@@ -34,8 +38,6 @@ EXPORT_JOB_TTL_SECONDS = 172800
 EXPORT_FILE_TTL_SECONDS = 172800
 EXPORT_MAX_TASK_ROWS = 50000
 EXPORT_REQUEST_MAX_BYTES = 67108864
-# lead optimization 输出目录
-LEAD_OPTIMIZATION_OUTPUT_DIR = "/data/boltz_lead_optimization_results"
 # MSA(a3m) 序列缓存目录与保留天数（缓存可重建）
 VBIO_MSA_CACHE_DIR = "/data/boltz_msa_cache"
 MSA_CACHE_RETENTION_DAYS = 90

@@ -44,7 +44,6 @@ class ResultCleanupTest(unittest.TestCase):
         _set_mtime(fresh_zip, 1)
 
         stats = purge_stale_task_results(retention_days=90, results_base_dir=self.root,
-                                         lead_opt_output_dir=self.root / "nonexistent",
                                          active_task_ids=set(), dry_run=False)
 
         self.assertFalse(old_zip.exists(), "超过保留期的 zip 应被删除")
@@ -62,7 +61,6 @@ class ResultCleanupTest(unittest.TestCase):
         _set_mtime(just_within, 90 - 0.5)   # 新于保留期
 
         purge_stale_task_results(retention_days=90, results_base_dir=self.root,
-                                 lead_opt_output_dir=self.root / "nonexistent",
                                  active_task_ids=set(), dry_run=False)
 
         self.assertFalse(boundary.exists())
@@ -81,7 +79,6 @@ class ResultCleanupTest(unittest.TestCase):
         _set_mtime(fresh_tree, 5)
 
         stats = purge_stale_task_results(retention_days=90, results_base_dir=self.root,
-                                         lead_opt_output_dir=self.root / "nonexistent",
                                          active_task_ids=set(), dry_run=False)
 
         self.assertFalse(old_tree.exists(), "超龄中间结果树应整体删除")
@@ -107,7 +104,6 @@ class ResultCleanupTest(unittest.TestCase):
         _set_mtime(non_task_zip, 200)
 
         purge_stale_task_results(retention_days=90, results_base_dir=self.root,
-                                 lead_opt_output_dir=self.root / "nonexistent",
                                  active_task_ids=set(), dry_run=False)
 
         self.assertTrue(exports.exists(), "exports 目录自身应跳过（已有自身的 TTL 机制）")
@@ -126,7 +122,6 @@ class ResultCleanupTest(unittest.TestCase):
         _set_mtime(leaked_fresh, 3)
 
         stats = purge_stale_task_results(retention_days=90, results_base_dir=self.root,
-                                         lead_opt_output_dir=self.root / "nonexistent",
                                          active_task_ids=set(), dry_run=False)
 
         self.assertFalse(leaked_old.exists())
@@ -146,30 +141,49 @@ class ResultCleanupTest(unittest.TestCase):
         _set_mtime(keep_beyond_grace, 200)   # 远超保留期+宽限,应回收
 
         stats = purge_stale_task_results(retention_days=90, results_base_dir=self.root,
-                                         lead_opt_output_dir=self.root / "nonexistent",
                                          active_task_ids=set(), dry_run=False)
 
         self.assertTrue(keep_within_grace.exists(), "宽限内的 keep 目录应受保护")
         self.assertFalse(keep_beyond_grace.exists(), "远超宽限的 keep 目录应被回收")
         self.assertEqual(stats.deleted_dirs, 1)
 
-    def test_lead_opt_output_dirs(self) -> None:
-        with tempfile.TemporaryDirectory() as lead_tmp:
-            lead_root = Path(lead_tmp) / "lead_opt"
-            old_dir = lead_root / _make_task_uuid()
-            fresh_dir = lead_root / "keep_me"  # 非 UUID
-            old_dir.mkdir(parents=True)
-            fresh_dir.mkdir(parents=True)
-            _set_mtime(old_dir, 150)
-            _set_mtime(fresh_dir, 150)
+    def test_scratch_root_outside_results_is_swept(self) -> None:
+        scratch = self.root / "shared_tmp"
+        leaked = scratch / f"boltz_task_{_make_task_uuid()}_abcdef"
+        leaked.mkdir(parents=True)
+        _set_mtime(leaked, 200)
 
-            stats = purge_stale_task_results(retention_days=90, results_base_dir=self.root,
-                                             lead_opt_output_dir=lead_root,
-                                             active_task_ids=set(), dry_run=False)
+        stats = purge_stale_task_results(retention_days=90, results_base_dir=self.root,
+                                         scratch_dir=scratch, active_task_ids=set(), dry_run=False)
 
-            self.assertFalse(old_dir.exists())
-            self.assertTrue(fresh_dir.exists(), "lead_opt 下非 UUID 目录不应删除")
-            self.assertEqual(stats.deleted_dirs, 1)
+        self.assertFalse(leaked.exists())
+        self.assertTrue(scratch.exists(), "临时根自身应保留")
+        self.assertEqual(stats.deleted_dirs, 1)
+
+    def test_quarantined_uploads_are_reserved(self) -> None:
+        quarantine = self.root / "_quarantined_uploads"
+        old = quarantine / f"{_make_task_uuid()}_results.zip"
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b"x")
+        _set_mtime(old, 200)
+
+        purge_stale_task_results(retention_days=90, results_base_dir=self.root,
+                                 active_task_ids=set(), dry_run=False)
+
+        self.assertTrue(old.exists(), "上传隔离区由人工处理，不参与自动清理")
+
+    def test_roots_default_to_the_configured_storage(self) -> None:
+        from backend.runtime.storage import task_storage
+
+        storage = task_storage()
+        stale = storage.results.archive_path(_make_task_uuid())
+        stale.parent.mkdir(parents=True, exist_ok=True)
+        stale.write_bytes(b"x")
+        _set_mtime(stale, 200)
+
+        purge_stale_task_results(retention_days=90, active_task_ids=set(), dry_run=False)
+
+        self.assertFalse(stale.exists())
 
     def test_active_task_protection(self) -> None:
         active_id = _make_task_uuid()
@@ -181,7 +195,6 @@ class ResultCleanupTest(unittest.TestCase):
         _set_mtime(old_tree, 200)
 
         stats = purge_stale_task_results(retention_days=90, results_base_dir=self.root,
-                                         lead_opt_output_dir=self.root / "nonexistent",
                                          active_task_ids={active_id}, dry_run=False)
 
         self.assertTrue(old_zip.exists(), "排队/运行中任务的结果不应被删除")
@@ -196,7 +209,6 @@ class ResultCleanupTest(unittest.TestCase):
         _set_mtime(old_zip, 200)
 
         stats = purge_stale_task_results(retention_days=90, results_base_dir=self.root,
-                                         lead_opt_output_dir=self.root / "nonexistent",
                                          active_task_ids=set(), dry_run=True)
 
         self.assertTrue(old_zip.exists(), "dry-run 不应删除任何文件")
@@ -207,7 +219,6 @@ class ResultCleanupTest(unittest.TestCase):
     def test_missing_roots_no_error(self) -> None:
         stats = purge_stale_task_results(retention_days=90,
                                          results_base_dir=self.root / "missing_base",
-                                         lead_opt_output_dir=self.root / "missing_lead",
                                          active_task_ids=set(), dry_run=False)
         self.assertEqual(stats.deleted_files, 0)
         self.assertEqual(stats.deleted_dirs, 0)
@@ -220,7 +231,6 @@ class ResultCleanupTest(unittest.TestCase):
         _set_mtime(leaked, 200)
 
         purge_stale_task_results(retention_days=90, results_base_dir=self.root,
-                                 lead_opt_output_dir=self.root / "nonexistent",
                                  active_task_ids={active_id}, dry_run=False)
 
         self.assertTrue(leaked.exists())

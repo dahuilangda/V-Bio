@@ -3,7 +3,6 @@ import os
 import signal
 import sys
 import traceback
-import tempfile
 import json
 import math
 import subprocess
@@ -30,6 +29,7 @@ from backend.core.errors import DomainError, TransientError
 from backend.runtime import candidate_pool
 from backend.runtime.backends import resolve_ccd_before_gpu
 from backend.runtime.docker_exec import remove_container
+from backend.runtime.storage import task_storage
 from backend.worker.docker_cmd import (
     collect_gpu_device_group_ids,
     docker_args_has_flag,
@@ -108,33 +108,10 @@ def _raise_if_task_cancelled(self: Any, redis_client: Any, task_id: str) -> None
     raise Ignore()
 
 
-def _resolve_worker_temp_root() -> str:
-    """Resolve a host-visible temp root for Docker-outside-of-Docker workflows.
-
-    Staging lives under RESULTS_BASE_DIR so worker paths match the host
-    daemon view.
-    """
-    raw_root = str(os.environ.get("WORKER_SHARED_TMP_ROOT", "") or "").strip()
-    if raw_root:
-        return raw_root
-    results_base_dir = Path(str(getattr(config, "RESULTS_BASE_DIR", "") or "")).expanduser()
-    if not str(results_base_dir).strip():
-        results_base_dir = Path('/data/boltz_central_results')
-    return str(results_base_dir / '_runtime_tmp')
-
-
-def _mk_task_temp_dir(prefix: str) -> str:
-    temp_root = _resolve_worker_temp_root()
-    os.makedirs(temp_root, exist_ok=True)
-    return tempfile.mkdtemp(prefix=prefix, dir=temp_root)
-
-
 def _quarantine_result_archive(task_id: str, archive_path: str) -> str:
     try:
-        quarantine_root = os.path.join(os.path.dirname(_resolve_worker_temp_root()),
-                                       "_quarantined_uploads")
-        os.makedirs(quarantine_root, exist_ok=True)
-        target = os.path.join(quarantine_root, f"{task_id}_{os.path.basename(archive_path)}")
+        quarantine_root = task_storage().results.quarantine_dir()
+        target = os.path.join(str(quarantine_root), f"{task_id}_{os.path.basename(archive_path)}")
         shutil.move(archive_path, target)
         logger.warning(
             f"Task {task_id}: result archive quarantined at {target} after upload failure.")
@@ -150,7 +127,7 @@ def _discard_task_workspace(task_id: str, temp_dir: str, archive_path: str, uplo
     if not uploaded and archive_path and os.path.exists(archive_path):
         _quarantine_result_archive(task_id, archive_path)
     try:
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        task_storage().scratch.release(Path(temp_dir))
         logger.info(f"Task {task_id}: Cleaned up temporary directory '{temp_dir}'.")
     except OSError as cleanup_exc:
         logger.warning(f"Task {task_id}: temp dir cleanup failed ({cleanup_exc}).")
@@ -1215,8 +1192,8 @@ def predict_task(self, predict_args: dict):
             logger.info(f"Task {task_id}: Acquired GPU {gpu_id}. Creating temporary directory.")
             tracker.update_status("gpu_acquired", f"Using GPU {gpu_id}")
         
-        task_temp_dir = _mk_task_temp_dir(prefix=f"boltz_task_{task_id}_")
-        output_archive_path = os.path.join(task_temp_dir, f"{task_id}_results.zip")
+        task_temp_dir = str(task_storage().scratch.task_dir(task_id, "boltz_task"))
+        output_archive_path = os.path.join(task_temp_dir, task_storage().results.archive_name(task_id))
         predict_args['output_archive_path'] = output_archive_path
         predict_args['task_id'] = task_id
         if is_peptide_design:
@@ -1452,7 +1429,7 @@ def predict_task(self, predict_args: dict):
         
         if task_temp_dir and os.path.exists(task_temp_dir):
             try:
-                shutil.rmtree(task_temp_dir)
+                task_storage().scratch.release(Path(task_temp_dir))
                 logger.info(f"Task {task_id}: Cleaned up temporary directory '{task_temp_dir}'.")
             except OSError as cleanup_exc:
                 logger.warning(f"Task {task_id}: temp dir cleanup failed ({cleanup_exc}).")
@@ -1683,7 +1660,7 @@ def boltz2score_task(self, score_args: dict):
         logger.info(f"Task {task_id}: Acquired GPU {gpu_id}. Creating temporary directory.")
         tracker.update_status("gpu_acquired", f"Using GPU {gpu_id}")
 
-        task_temp_dir = _mk_task_temp_dir(prefix=f"boltz2score_task_{task_id}_")
+        task_temp_dir = str(task_storage().scratch.task_dir(task_id, "boltz2score_task"))
         input_filename = None
         input_file_path = None
         extra_archive_files = []
@@ -1986,7 +1963,7 @@ def boltz2score_task(self, score_args: dict):
             _update_gpu_runtime_ewma(task_capability, time.time() - gpu_acquired_at)
             gpu_acquired_at = 0.0
 
-        output_archive_path = os.path.join(task_temp_dir, f"{task_id}_results.zip")
+        output_archive_path = os.path.join(task_temp_dir, task_storage().results.archive_name(task_id))
         with zipfile.ZipFile(output_archive_path, 'w', compression=zipfile.ZIP_DEFLATED) as zipf:
             for root, _, files in os.walk(output_dir):
                 rel_root = os.path.relpath(root, output_dir)
@@ -2056,7 +2033,7 @@ def boltz2score_task(self, score_args: dict):
 
         if task_temp_dir and os.path.exists(task_temp_dir):
             try:
-                shutil.rmtree(task_temp_dir)
+                task_storage().scratch.release(Path(task_temp_dir))
                 logger.info(f"Task {task_id}: Cleaned up temporary directory '{task_temp_dir}'.")
             except OSError as cleanup_exc:
                 logger.warning(f"Task {task_id}: temp dir cleanup failed ({cleanup_exc}).")

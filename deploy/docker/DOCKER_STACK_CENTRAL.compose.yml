@@ -53,7 +53,6 @@ services:
     volumes:
       - ${VBIO_HOST_ROOT:-/data/V-Bio}:${VBIO_HOST_ROOT:-/data/V-Bio}
       - ${RESULTS_BASE_DIR:-/data/boltz_central_results}:${RESULTS_BASE_DIR:-/data/boltz_central_results}
-      - ${LEAD_OPTIMIZATION_OUTPUT_DIR:-/data/boltz_lead_optimization_results}:${LEAD_OPTIMIZATION_OUTPUT_DIR:-/data/boltz_lead_optimization_results}
       - ${VBIO_MSA_CACHE_DIR:-/data/boltz_msa_cache}:${VBIO_MSA_CACHE_DIR:-/data/boltz_msa_cache}
     command: >-
       bash -lc "cd ${VBIO_HOST_ROOT:-/data/V-Bio} && python -m backend.scripts.runtime_entrypoint monitor"

@@ -70,6 +70,7 @@ def run_rfd4_backend(
     gpu_arg = determine_docker_gpu_arg(os.environ.get("CUDA_VISIBLE_DEVICES"))
     container_name = f"rfd4-generate-{uuid.uuid4().hex[:12]}"
     run_token = safe_runtime_token(task_id or Path(temp_dir).name)
+    engine_out_dir = Path(temp_dir) / "rfd4_output"
     command = [
         "docker", "run", "--rm", "--name", container_name,
         "--label", f"boltz.task_id={run_token}",
@@ -77,13 +78,13 @@ def run_rfd4_backend(
         "-e", "HF_HOME=/workspace/hf_cache",
         "-e", "HF_ENDPOINT=https://hf-mirror.com",
         "-v", f"{RFD4_DATA_DIR}/hf_cache:/workspace/hf_cache",
-        "-v", f"{RFD4_DATA_DIR}/runs:/workspace/runs",
+        "-v", f"{temp_dir}:{temp_dir}",
         "-v", f"{input_dir}:/workspace/input:ro",
         "-w", "/workspace",
         "--entrypoint", "python3",
         image, "/app/rfd4_generate.py",
         "--spec", "/workspace/input/rfd4_spec.yaml",
-        "--out-dir", f"/workspace/runs/{run_token}",
+        "--out-dir", str(engine_out_dir),
         "--num-designs", str(int(num_designs) if num_designs else RFD4_NUM_DESIGNS),
         "--seed", str(seed_value),
         "--timeout-min", "120",
@@ -95,15 +96,12 @@ def run_rfd4_backend(
 
     archive_root = work_root / "archive"
     archive_root.mkdir(parents=True, exist_ok=True)
-    engine_out_dir = Path(RFD4_DATA_DIR) / "runs" / run_token
     for src in engine_out_dir.rglob("*.cif"):
         dst = archive_root / src.relative_to(engine_out_dir)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
     if not any(archive_root.rglob("*.cif")):
-        raise RuntimeError(
-            f"RFD4 生成未产出结构: {engine_out_dir} 不存在或为空"
-            "（检查 worker 容器是否挂载 RFD4_DATA_DIR）")
+        raise RuntimeError(f"RFD4 生成未产出结构: {engine_out_dir} 不存在或为空")
     summary_src = engine_out_dir / "summary.json"
     if summary_src.exists():
         shutil.copy2(summary_src, archive_root / "summary.json")

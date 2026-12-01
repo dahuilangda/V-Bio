@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any, List, Optional
 
-from backend.core.config import RESULTS_BASE_DIR
+from backend.runtime.storage import task_storage
 
 
 def discover_cuda_devices() -> List[str]:
@@ -64,16 +64,11 @@ def safe_runtime_token(raw: Any) -> str:
 
 def resolve_backend_results_root(backend: str, task_id: Optional[str],
                                  temp_dir: str) -> Path:
-    backend_token = str(backend or "unknown").strip().lower() or "unknown"
+    backend_token = str(backend or "").strip().lower() or "unknown"
     runtime_token = safe_runtime_token(
         task_id or os.environ.get("VBIO_TASK_ID") or Path(temp_dir).name)
-    base_dir = Path(str(RESULTS_BASE_DIR or "/data/boltz_central_results")).expanduser()
-    root = base_dir / backend_token / runtime_token
-    root.mkdir(parents=True, exist_ok=True)
-    return root
+    return task_storage().results.task_dir(backend_token, runtime_token)
 
 
 def resolve_backend_work_root(results_root: Path) -> Path:
-    work_root = results_root / "runtime"
-    work_root.mkdir(parents=True, exist_ok=True)
-    return work_root
+    return task_storage().results.work_dir(results_root)

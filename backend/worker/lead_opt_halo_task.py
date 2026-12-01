@@ -10,8 +10,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-import shutil
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -19,6 +17,7 @@ from typing import Any
 from backend.core import config
 from backend.core.celery_app import celery_app
 from backend.routes.lead_opt_helpers import reference_ligand_sdf
+from backend.runtime.storage import task_storage
 from gpu_manager import get_redis_client
 
 logger = logging.getLogger(__name__)
@@ -36,16 +35,17 @@ def lead_optimization_halo_task(self, optimization_args: dict):
     task_id = self.request.id
     redis_client = get_redis_client()
     tracker = _tasks.TaskProgressTracker(task_id, redis_client)
-    task_temp_dir: str | None = None
+    storage = task_storage()
+    task_temp_dir = str(storage.scratch.task_dir(task_id, "halo_task"))
+    run_dir = Path(task_temp_dir) / "run"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    archive_path = str(
+        Path(task_temp_dir) / storage.results.archive_name(task_id, "lead_optimization_results"))
+    uploaded = False
 
     try:
         tracker.start_heartbeat()
         tracker.update_status("running", "Preparing HALO optimization inputs.")
-
-        output_root = Path(getattr(config, "LEAD_OPTIMIZATION_OUTPUT_DIR", "/data/boltz_lead_optimization_results"))
-        task_temp_dir = str(output_root / f"halo_task_{task_id}")
-        run_dir = Path(task_temp_dir) / "run"
-        run_dir.mkdir(parents=True, exist_ok=True)
 
         staged: dict[str, str] = {}
         for key, default_name in (("protein", "target.pdb"), ("reference_sdf", "reference.sdf")):
@@ -161,15 +161,15 @@ def lead_optimization_halo_task(self, optimization_args: dict):
         except Exception as exc:
             logger.warning("HALO results artifact write failed for %s: %s", task_id, exc)
 
-        archive_path = Path(getattr(config, "RESULTS_BASE_DIR", "/data/boltz_central_results")) / f"{task_id}_lead_optimization_results.zip"
         with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for member in sorted(run_dir.rglob("*")):
                 if member.is_file() and member.suffix in {".csv", ".json", ".jsonl", ".png", ".sdf", ".yaml"} and "oracle_work" not in member.parts:
                     zf.write(member, member.relative_to(run_dir))
 
         upload_response = _tasks.upload_result_to_central_api(
-            task_id, str(archive_path), archive_path.name
+            task_id, archive_path, Path(archive_path).name
         )
+        uploaded = True
         tracker.update_status(
             "success",
             "HALO optimization complete.",
@@ -186,7 +186,7 @@ def lead_optimization_halo_task(self, optimization_args: dict):
             "status": "success",
             "task_id": task_id,
             "summary": summary,
-            "result_file": archive_path.name,
+            "result_file": Path(archive_path).name,
         }
     except Exception as exc:
         logger.exception("HALO lead-optimization task %s failed", task_id)
@@ -195,6 +195,5 @@ def lead_optimization_halo_task(self, optimization_args: dict):
         # tasks polling as "waiting in queue" forever.
         raise
     finally:
-        if task_temp_dir and os.path.exists(task_temp_dir):
-            shutil.rmtree(task_temp_dir, ignore_errors=True)
+        _tasks._discard_task_workspace(task_id, task_temp_dir, archive_path, uploaded)
         tracker.stop_heartbeat()

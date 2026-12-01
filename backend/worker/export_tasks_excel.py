@@ -36,6 +36,7 @@ from celery.result import AsyncResult
 from backend.core import config
 from backend.core.celery_app import celery_app
 from backend.services.export_job_store import ExportJobStore
+from backend.runtime.storage import ResultsArea
 from gpu_manager import get_redis_client
 
 LOGGER = logging.getLogger(__name__)
@@ -69,7 +70,7 @@ class ExportArchiveIndex:
     called (used for tasks observed finishing mid-export).
     """
 
-    _CANDIDATE_SUFFIXES = ("_results.zip", "_affinity_results.zip", "_lead_optimization_results.zip")
+    _CANDIDATE_SUFFIXES = tuple(ResultsArea.archive_suffix(kind) for kind in ResultsArea.ARCHIVE_KINDS)
 
     def __init__(self, base_dir: str) -> None:
         self.base_dir = base_dir

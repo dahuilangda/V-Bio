@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from pathlib import Path
 import shlex
 import subprocess
 import zipfile
@@ -22,6 +21,7 @@ from celery.exceptions import Ignore
 
 from backend.core import config
 from backend.core.celery_app import celery_app
+from backend.runtime.storage import task_storage
 from gpu_manager import get_gpu_total_memory_mib, get_redis_client, release_gpu
 
 import logging
@@ -134,8 +134,7 @@ def protenix2dock_task(self, score_args: dict):
         tracker.update_status("running", f"Acquired GPU {gpu_id}. Starting protenix2dock.", payload={"progress": {"progress_percent": 10.0}})
         _tasks._raise_if_task_cancelled(self, redis_client, task_id)
 
-        task_temp_dir = str(Path(config.RESULTS_BASE_DIR) / "_runtime_tmp" / f"p2d_task_{task_id}")
-        os.makedirs(task_temp_dir, exist_ok=True)
+        task_temp_dir = str(task_storage().scratch.task_dir(task_id, "p2d_task", unique=False))
         output_dir = os.path.join(task_temp_dir, "output")
         work_dir = os.path.join(task_temp_dir, "work")
         os.makedirs(output_dir, exist_ok=True)
@@ -323,9 +322,7 @@ def protenix2dock_task(self, score_args: dict):
             # The design loop polls {task_tmp}/out/confidence.json where
             # task_tmp = .../dpeptide_task_<celery id>; build the contract in
             # that exact location.
-            contract_root = str(
-                Path(config.RESULTS_BASE_DIR) / "_runtime_tmp" / f"dpeptide_task_{task_id}")
-            os.makedirs(contract_root, exist_ok=True)
+            contract_root = str(task_storage().scratch.task_dir(task_id, "dpeptide_task", unique=False))
             out_root = os.path.join(contract_root, "out")
             tag = str(score_args.get("staged_filename") or "d_space_staged").strip() or "staged"
             structure_dir = os.path.join(out_root, "fixed", tag)
@@ -445,7 +442,7 @@ def protenix2dock_task(self, score_args: dict):
                 json.dump(payload, fh)
             logger.info("Task %s: dpeptide contract written (best iptm=%.3f).", task_id, best_iptm)
 
-        output_archive_path = os.path.join(task_temp_dir, f"{task_id}_results.zip")
+        output_archive_path = os.path.join(task_temp_dir, task_storage().results.archive_name(task_id))
         # Archive layout uses the `protenix/output/` prefix: the frontend result
         # bundle parser's protenix branch keys on that path (summary-confidence
         # sample selection + structure matching + plddt/ipTM/IPSAE display).

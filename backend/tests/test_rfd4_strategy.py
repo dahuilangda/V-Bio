@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 import json
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -13,6 +15,7 @@ from backend.runtime import candidate_pool, rfd4_strategy, run_single_prediction
 from backend.runtime.design_strategy import Candidate, Rfd4Strategy
 
 TARGET = [{"name": "target.cif", "content": "data_target\n"}]
+_TARGET_PDB = 'ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00 20.00           N\nATOM      2  CA  ALA A   1       1.458   0.000   0.000  1.00 20.00           C\nATOM      3  C   ALA A   1       2.516   0.000   0.000  1.00 20.00           C\nATOM      4  O   ALA A   1       3.640   0.000   0.000  1.00 20.00           O\nATOM      5  N   ALA A   2       3.800   0.000   0.000  1.00 20.00           N\nATOM      6  CA  ALA A   2       5.258   0.000   0.000  1.00 20.00           C\nATOM      7  C   ALA A   2       6.316   0.000   0.000  1.00 20.00           C\nATOM      8  O   ALA A   2       7.440   0.000   0.000  1.00 20.00           O\nATOM      9  N   ALA A   3       7.600   0.000   0.000  1.00 20.00           N\nATOM     10  CA  ALA A   3       9.058   0.000   0.000  1.00 20.00           C\nATOM     11  C   ALA A   3      10.116   0.000   0.000  1.00 20.00           C\nATOM     12  O   ALA A   3      11.240   0.000   0.000  1.00 20.00           O\nEND\n'
 
 
 def generated_cif(residues=("CYS", "ALA", "NLE", "CYS", "GLY", "CYS")) -> str:
@@ -208,3 +211,36 @@ def test_bicyclic_candidate_without_three_anchors_is_skipped(tmp_path, dispatche
     strategy = make_strategy(tmp_path, design_mode="bicyclic")
     assert [c.sequence for c in strategy.propose(1, [], 2)] == ["CALCGC"]
     assert "恰好 3 个 Cys 锚点" in capsys.readouterr().err
+
+
+def test_generation_output_stays_in_the_task_workspace(tmp_path, monkeypatch):
+    commands = []
+    monkeypatch.setattr("backend.worker.docker_cmd.ensure_image", lambda image: None)
+    monkeypatch.setattr(rfd4_strategy, "ensure_image", lambda image: None)
+    monkeypatch.setattr(rfd4_strategy, "determine_docker_gpu_arg", lambda visible: "device=0")
+
+    def fake_run(command, check=False):
+        commands.append(command)
+        out_dir = Path(command[command.index("--out-dir") + 1])
+        (out_dir / "design_0").mkdir(parents=True)
+        (out_dir / "design_0" / "model_generated.cif").write_text(generated_cif())
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(rfd4_strategy.subprocess, "run", fake_run)
+    task_dir = tmp_path / "task"
+    task_dir.mkdir()
+    archive = tmp_path / "generation.zip"
+    target = [{"file_name": "target.pdb", "format": "pdb",
+               "content_base64": base64.b64encode(_TARGET_PDB.encode()).decode()}]
+
+    rfd4_strategy.run_rfd4_backend(
+        temp_dir=str(task_dir),
+        yaml_content="version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: AAA\n",
+        output_archive_path=str(archive), template_inputs=target, task_id="task-1", num_designs=1)
+
+    command = commands[0]
+    assert command[command.index("--out-dir") + 1] == str(task_dir / "rfd4_output")
+    assert f"{task_dir}:{task_dir}" in command
+    assert all("/runs" not in part for part in command)
+    with zipfile.ZipFile(archive) as zipped:
+        assert zipped.namelist() == ["design_0/model_generated.cif"]

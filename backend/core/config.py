@@ -202,11 +202,10 @@ EXPORT_MAX_TASK_ROWS = _parse_int_env("EXPORT_MAX_TASK_ROWS", 50000, minimum=1)
 # 导出请求 JSON body 上限；与 MAX_UPLOAD_BYTES 对齐（1.3 万行导出约 40-52MB）。
 EXPORT_REQUEST_MAX_BYTES = _parse_int_env("EXPORT_REQUEST_MAX_BYTES", 64 * 1024 * 1024, minimum=1024 * 1024)
 
-# Lead Optimization 输出目录（任务完成后打包上传）
-LEAD_OPTIMIZATION_OUTPUT_DIR = os.environ.get(
-    "LEAD_OPTIMIZATION_OUTPUT_DIR",
-    "/data/boltz_lead_optimization_results"
-)
+# 任务存储根（backend/runtime/storage 统一解析；临时目录默认 <RESULTS_BASE_DIR>/_runtime_tmp）
+WORKER_SHARED_TMP_ROOT = os.environ.get("WORKER_SHARED_TMP_ROOT", "")
+VBIO_ASSET_DIR = os.environ.get("VBIO_ASSET_DIR", "/data/vbio_assets")
+VBIO_RUNS_DIR = os.environ.get("VBIO_RUNS_DIR", "/data/vbio_runs")
 
 # 任务结果保留与定期清理
 # 超期结果按 mtime 判定删除；运行/排队中的任务不受影响。

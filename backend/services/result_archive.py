@@ -25,6 +25,7 @@ import gemmi
 from celery.result import AsyncResult
 from werkzeug.utils import secure_filename
 from backend.services.common_utils import coerce_bool, to_finite_float
+from backend.runtime.storage import ResultsArea
 
 
 _BOLTZ_WATER_RESNAMES = frozenset({'HOH', 'WAT', 'H2O', 'DOD'})
@@ -121,11 +122,7 @@ class ResultArchiveService:
         if cached is not None and cached[1] > now:
             return cached[0]
 
-        candidates = [
-            f'{task_id}_results.zip',
-            f'{task_id}_affinity_results.zip',
-            f'{task_id}_lead_optimization_results.zip',
-        ]
+        candidates = list(ResultsArea.archive_names(task_id))
         resolved = None
         for name in candidates:
             candidate_path = os.path.join(base_dir, name)
