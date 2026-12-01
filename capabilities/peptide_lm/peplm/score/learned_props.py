@@ -16,10 +16,11 @@ from pathlib import Path
 
 import numpy as np
 
+from peplm.paths import asset_path
 from peplm.residues import NATURAL_AA, NCAA_TOKENS
 from peplm.vocab import parse_tokens
 
-_MODEL_PATH = Path(__file__).resolve().parents[2] / "runs" / "pepgpt_props.pkl"
+_MODEL_PATH = asset_path("pepgpt_props.pkl")
 _ORDER = list(NATURAL_AA) + NCAA_TOKENS + ["L"]
 
 
@@ -55,7 +56,7 @@ def train_heads(out_path: str | None = None):
     import joblib
     from sklearn.ensemble import GradientBoostingClassifier
 
-    root = Path(__file__).resolve().parents[2]
+    data_dir = asset_path("data_pepgpt")
     sets: dict[str, list[tuple[np.ndarray, int]]] = {}
 
     def add(name, rows, pos):
@@ -69,9 +70,9 @@ def train_heads(out_path: str | None = None):
                     continue
                 sets.setdefault(name, []).append((_features(toks), pos))
 
-    hemo = (root / "runs/data_pepgpt/hemo_train.csv").read_text().splitlines()[1:]
-    nf = (root / "runs/data_pepgpt/nf_train.csv").read_text().splitlines()[1:]
-    sol = (root / "runs/data_pepgpt/sol_train.txt").read_text().splitlines()
+    hemo = (data_dir / "hemo_train.csv").read_text().splitlines()[1:]
+    nf = (data_dir / "nf_train.csv").read_text().splitlines()[1:]
+    sol = (data_dir / "sol_train.txt").read_text().splitlines()
     hets = [l.split(",")[0] for l in hemo if l.strip()]
     nfs = [l.split(",")[0] for l in nf if l.strip()]
     sols = [l.split(",")[0] for l in sol if l.strip()]

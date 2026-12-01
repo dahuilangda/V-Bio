@@ -1,8 +1,8 @@
-"""Run-output location policy for offline (non-web) peptide_lm tooling.
+"""Location policy for peptide_lm data.
 
-Web-app task results live under the platform storage; the offline CLIs
-(closed loop, benchmarks) write run outputs to the same storage's run-output
-area, outside the repo.
+Weights, corpora and trained heads are capability assets under the platform
+asset root, run outputs go to the run-output area, and learned ESM3 adapters
+are service state shared across restarts. Nothing is stored in the repository.
 """
 from __future__ import annotations
 
@@ -10,7 +10,25 @@ from pathlib import Path
 
 from backend.runtime.storage import task_storage
 
+CAPABILITY = "peptide_lm"
+
+
+def asset_dir() -> Path:
+    return task_storage().assets.capability(CAPABILITY)
+
+
+def asset_path(*parts: str) -> Path:
+    return asset_dir().joinpath(*parts)
+
+
+def esm3_checkpoint() -> Path:
+    return asset_path("esm3_sm_open_v1.pth")
+
+
+def esm3_adapter_dir(project_id: str, adapter_key: str) -> Path:
+    return task_storage().state.keyed_dir("esm3_adapters", project_id, adapter_key)
+
 
 def default_run_dir(name: str) -> Path:
     """Default run directory for a tool, namespaced under the run-output area."""
-    return task_storage().run_output.run_dir("peptide_lm", name)
+    return task_storage().run_output.run_dir(CAPABILITY, name)

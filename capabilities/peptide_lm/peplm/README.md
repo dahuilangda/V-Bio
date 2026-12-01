@@ -54,11 +54,12 @@ Key design points:
 
 | Artifact | Role |
 |---|---|
-| `models/external/pepmlm650/` | PepMLM-650M (ChatterjeeLab, Nat Biotech 2025): the receptor-conditioned prior — one-shot parallel decoding from the all-mask tail, pseudo-PPL ranking, elite refinement. Required whenever a target receptor is supplied; no substitute/fallback exists. |
-| `models/ss_track.pt` | Tier-1 prior with the additive SS track — used when the caller supplies an SS profile (`peptideSSProfile`) |
-| `models/prior.pt` | Base Tier-1 prior (no SS track) — property-tag conditioned generation, FIM editing, GRPO policy anchor |
+| `pepmlm650/` | PepMLM-650M (ChatterjeeLab, Nat Biotech 2025): the receptor-conditioned prior — one-shot parallel decoding from the all-mask tail, pseudo-PPL ranking, elite refinement. Required whenever a target receptor is supplied; no substitute/fallback exists. |
+| `ss_track.pt` | Tier-1 prior with the additive SS track — used when the caller supplies an SS profile (`peptideSSProfile`) |
+| `prior.pt` | Base Tier-1 prior (no SS track) — property-tag conditioned generation, FIM editing, GRPO policy anchor |
 
-Checkpoint lineage and training mixtures: `models/MANIFEST.json`.
+Names are relative to `<VBIO_ASSET_DIR>/peptide_lm` (see `peplm/paths.py`);
+lineage and training mixtures: `models/MANIFEST.json`.
 
 SS-track alignment: position *i* predicts token *i+1*, so position *i*'s
 embedding carries the SS label of token *i+1* (left shift). This alignment
@@ -75,18 +76,17 @@ cd capabilities/peptide_lm
 
 # 1) Tier-1 corpus (UniRef90 chopped + PDB binders + PeptideGPT; FIM 50%,
 #    modality + NCAA augmentation) — see module docstring for sources
-python -m peplm.data.build_corpus --n_segments 12000000 --out_dir runs/data
+python -m peplm.data.build_corpus --n_segments 12000000
 
 # 2) Tier-1 pretraining (modern architecture)
-python scripts/train_tier1.py --data runs/data --out models --arch modern \
-    --device cuda:0 --epochs 2 --ncaa_aug 0.10
+#    (training loops live in `peplm/models/train.py`; there is no CLI)
 
 # 3) SS-conditioned fine-tune: warm-start from the Tier-1 prior with the
 #    ss_track left-shift objective (see models/MANIFEST.json for the
 #    training mixture).
 
 # 4) receptor-conditioned prior: the official PepMLM-650M needs no
-#    training — place its HF files in models/external/pepmlm650/.
+#    training — place its HF files in <VBIO_ASSET_DIR>/peptide_lm/pepmlm650/.
 ```
 
 ## Inference API
@@ -95,7 +95,9 @@ python scripts/train_tier1.py --data runs/data --out models --arch modern \
 import sys; sys.path.insert(0, "/data/V-Bio/capabilities/peptide_lm")
 from peplm.models.train import load_prior
 
-model, vocab = load_prior("models/prior.pt", device="cpu")
+from peplm.paths import asset_path
+
+model, vocab = load_prior(str(asset_path("prior.pt")), device="cpu")
 
 # conditional sampling under a decode-time constraint plan
 tokens = model.sample_with_prompt(

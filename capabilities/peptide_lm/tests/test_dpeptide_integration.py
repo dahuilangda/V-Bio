@@ -114,15 +114,16 @@ class TestChiralityOptionParsing:
         st = gemmi.Structure()
         model = gemmi.Model("1")
         chain = gemmi.Chain("A")
-        for i, name in enumerate(("N", "CA", "C")):
+        for i in range(3):
             res = gemmi.Residue()
             res.name = "GLY"
             res.seqid = gemmi.SeqId(i + 5, " ")  # author numbering offset
-            atom = gemmi.Atom()
-            atom.name = name
-            atom.element = gemmi.Element("C")
-            atom.pos = gemmi.Position(i * 10.0, 1.0, 2.0)
-            res.add_atom(atom)
+            for j, name in enumerate(("N", "CA", "C")):
+                atom = gemmi.Atom()
+                atom.name = name
+                atom.element = gemmi.Element("N" if name == "N" else "C")
+                atom.pos = gemmi.Position(i * 10.0 + j, 1.0, 2.0)
+                res.add_atom(atom)
             chain.add_residue(res)
         model.add_chain(chain)
         st.add_model(model)
@@ -147,22 +148,14 @@ class TestFrontendContract:
     apiAccessHelpers.normalizePredictionBackend)."""
 
     def test_normalize_prediction_backend(self):
-        import subprocess
-        import json
-
-        code = (
-            "const m = require('/data/V-Bio/frontend/src/pages/apiAccessHelpers.ts');"
-        )
-        # simple textual contract check instead of a JS runtime
-        src = Path("/data/V-Bio/frontend/src/pages/apiAccessHelpers.ts").read_text()
-        assert "'boltz2dock'" in src and "'protenix2dock'" in src
-        assert "return 'boltz2dock'" in src and "return 'protenix2dock'" in src
+        from pathlib import Path as _P
+        src = (_P(__file__).resolve().parents[3] / "frontend" / "src" / "pages" / "apiAccessHelpers.ts").read_text()
+        # boltz2dock is retired; protenix2dock is the only docking token
+        assert "'boltz2dock'" not in src
+        assert "'protenix2dock'" in src and "return 'protenix2dock'" in src
 
     def test_ui_options_present(self):
-        src = Path(
-            "/data/V-Bio/frontend/src/pages/projectDetail/WorkflowRuntimeSettingsSection.tsx"
-        ).read_text()
-        assert "value: 'boltz2dock', label: 'Boltz2Dock'" in src
-        assert "value: 'protenix2dock', label: 'Protenix2Dock'" in src
+        from pathlib import Path as _P
+        src = (_P(__file__).resolve().parents[3] / "frontend" / "src" / "pages" / "projectDetail" / "WorkflowRuntimeSettingsSection.tsx").read_text()
         assert "Peptide Chirality" in src
         assert "D-peptide" in src

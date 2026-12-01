@@ -82,11 +82,9 @@ class _StubPolicy:
 
 @pytest.fixture()
 def learn_env(monkeypatch, tmp_path):
-    """加载 worker 模块并注入桩 policy 与隔离的 adapter 根。"""
+    """加载 worker 模块并注入桩 policy。"""
     import importlib
 
-    # 桩掉 torch 之外的宿主依赖: worker 模块顶层只依赖 torch/peplm 路径
-    monkeypatch.setenv("ESM3_ADAPTER_ROOT", str(tmp_path / "adapters"))
     spec = importlib.util.spec_from_file_location(
         "esm3_gpu_worker_under_test",
         PEPLM_ROOT / "peplm" / "integrate" / "_esm3_gpu_worker.py")
@@ -97,7 +95,6 @@ def learn_env(monkeypatch, tmp_path):
 
     policy = _StubPolicy()
     monkeypatch.setattr(mod, "policy", policy)
-    monkeypatch.setattr(mod, "_ensure_adapter_loaded", lambda key: None)
     return mod, policy
 
 
@@ -127,6 +124,7 @@ def test_learn_takes_gradient_and_uses_kl(learn_env, tmp_path):
         }),
         "receptor_sequence": "MKVL",
         "adapter_key": "peptide-l-test",
+        "adapter_dir": str(tmp_path / "adapter-out"),
         "new_adapter_dir": str(tmp_path / "adapter-out"),
         "epochs": 2,
     }

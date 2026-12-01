@@ -25,12 +25,11 @@ import torch
 
 from peplm.integrate.ss_modes import normalize_mode, resolve_ss_profile
 from peplm.models.esm3_policy import ESM3Policy
+from peplm.paths import esm3_checkpoint
 
 # GRPO training state, keyed by adapter key ("peptide-l"/"peptide-d"/...):
 # - persistent AdamW per key (state survives between learn calls)
 # - which adapter currently weights the live policy (L/D tasks hot-swap)
-_ADAPTERS_ROOT = Path(os.environ.get(
-    "ESM3_ADAPTER_ROOT", str(PEPLM_ROOT / "adapters")))
 _adapter_optimizers: dict = {}
 _opt_last_use: dict = {}
 _adapter_dirty = False
@@ -44,17 +43,7 @@ def _log(message: str) -> None:
     print(f"[esm3-gpu] {message}", file=sys.stderr, flush=True)
 
 
-def _ensure_adapter_loaded(key: str) -> None:
-    global _loaded_adapter_key
-    if _loaded_adapter_key == key:
-        return
-    adapter_path = _ADAPTERS_ROOT / key
-    if adapter_path.exists():
-        policy.load_adapter(adapter_path)
-    _loaded_adapter_key = key
-
-
-def _sync_adapter(key: str, adapter_dir: str | None = None) -> None:
+def _sync_adapter(key: str, adapter_dir: str) -> None:
     """保证常驻 policy 的权重 == 磁盘上 key 的 adapter(加载即权威)。
 
     - key 变化(跨任务)或 learn 刚保存过(dirty)→ 从磁盘原位重载;
@@ -65,7 +54,7 @@ def _sync_adapter(key: str, adapter_dir: str | None = None) -> None:
     global _loaded_adapter_key, _adapter_dirty
     if _loaded_adapter_key == key and not _adapter_dirty:
         return
-    path = Path(adapter_dir) if adapter_dir else (_ADAPTERS_ROOT / key)
+    path = Path(adapter_dir)
     if path.exists():
         from peft import load_peft_weights
         from peft.utils import set_peft_model_state_dict
@@ -135,7 +124,7 @@ def _propose(req: dict) -> dict:
     n = int(req.get("n_samples", 48))
     keep = int(req.get("n_keep", 16))
     excluded = _excluded_aas(req)
-    _sync_adapter(str(req.get("adapter_key") or "default"), req.get("adapter_dir"))
+    _sync_adapter(str(req.get("adapter_key") or "default"), req["adapter_dir"])
     cond = _conditioning(req)
     CHUNK = 8
     seqs = []
@@ -188,7 +177,7 @@ def _refill(req: dict) -> dict:
     if not parent or not positions:
         return {"error": "parent_sequence and remask_positions required"}
 
-    _sync_adapter(str(req.get("adapter_key") or "default"), req.get("adapter_dir"))
+    _sync_adapter(str(req.get("adapter_key") or "default"), req["adapter_dir"])
     parent_tokens = policy.encode_peptide(parent, len(parent))
     if parent_tokens is None:
         return {"error": "failed to tokenize parent"}
@@ -222,7 +211,7 @@ def _refill(req: dict) -> dict:
 
 
 def _perplexity(req: dict) -> dict:
-    _sync_adapter(str(req.get("adapter_key") or "default"), req.get("adapter_dir"))
+    _sync_adapter(str(req.get("adapter_key") or "default"), req["adapter_dir"])
     seq = req.get("peptide_sequence", "")
     score = policy.score_sequence(
         req.get("receptor_sequence", ""),
@@ -296,7 +285,7 @@ def _learn(req: dict) -> dict:
     micro_batch = max(1, int(req.get("micro_batch", 4)))
 
     key = str(req.get("adapter_key") or "default")
-    _sync_adapter(key, req.get("adapter_dir"))
+    _sync_adapter(key, req["adapter_dir"])
     opt = _optimizer_for(key)
 
     rec_seq = req.get("receptor_sequence", "")
@@ -361,7 +350,7 @@ def _learn(req: dict) -> dict:
             steps += 1
             last_loss = float(mb_loss.detach())
 
-    save_dir = Path(req.get("new_adapter_dir") or (_ADAPTERS_ROOT / key))
+    save_dir = Path(req["new_adapter_dir"])
     save_dir.mkdir(parents=True, exist_ok=True)
     policy.save_adapter(save_dir)
     _loaded_adapter_key = key
@@ -392,7 +381,7 @@ def main() -> None:
     # would raise "invalid device ordinal".
     device = "cuda:0"
     policy = ESM3Policy(
-        checkpoint=PEPLM_ROOT / "models/external/esm3_sm_open_v1.pth",
+        checkpoint=esm3_checkpoint(),
         device=device,
         dtype=torch.bfloat16,
     )
@@ -412,7 +401,7 @@ def main() -> None:
         try:
             if mode in ("propose", "refill") and req.get("adapter_key"):
                 _sync_adapter(str(req.get("adapter_key") or "default"),
-                              req.get("adapter_dir"))
+                              req["adapter_dir"])
             handler = HANDLERS.get(mode)
             if handler is None:
                 resp = {"ok": False, "error": f"unknown mode: {mode}"}

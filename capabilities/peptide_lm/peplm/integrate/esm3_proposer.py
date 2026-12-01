@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import random
 import time
 import urllib.error
@@ -33,6 +32,7 @@ except ImportError:
 
 from peplm import sequence_quality
 from peplm.integrate.ss_modes import normalize_mode
+from peplm.paths import esm3_adapter_dir
 
 _RETRY_ATTEMPTS = 2
 _RETRY_DELAY_S = 3
@@ -165,15 +165,11 @@ class ESM3Proposer:
         target_tag = hashlib.md5(
             (receptor_sequence or "").encode()).hexdigest()[:8] or "notarget"
         # adapter 按 项目/靶点 隔离存储: 不同项目、不同靶点绝不共享权重,
-        # 且持久化在结果盘(_runtime_adapters, 不进 git), 服务重启存活。
+        # 持久化在平台状态区，服务重启存活。
         self.project_id = str(project_id or "").strip() or "default"
         target_tag = f"{self.project_id}-{target_tag}"
         self.adapter_key = f"peptide-{chir}-{target_tag}"
-        adapter_root = Path(os.environ.get(
-            "ESM3_ADAPTER_ROOT",
-            "/data/boltz_central_results/_runtime_adapters",
-        ))
-        self.adapter_dir = adapter_root / self.project_id / self.adapter_key
+        self.adapter_dir = esm3_adapter_dir(self.project_id, self.adapter_key)
         # structure_mode travels with every request; the service builds
         # the ss8 template at each call's actual peptide length (hairpin
         # turns must sit mid-chain, so a length-mismatched static string
@@ -439,6 +435,7 @@ class ESM3Proposer:
                 "receptor_sequence": self.receptor_sequence,
                 "rollouts": rollouts,
                 "adapter_key": self.adapter_key,
+                "adapter_dir": str(self.adapter_dir),
                 # the service saves the LoRA here after applying the update;
                 # it also lazy-loads this path before the next propose/learn
                 "new_adapter_dir": str(self.adapter_dir),

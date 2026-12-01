@@ -22,7 +22,7 @@
 | 组件 | 重载代码的方式 | 检查点 |
 |---|---|---|
 | celery workers（docker） | `bash backend/run.sh restart <targets>` | — |
-| **ESM3 HTTP 服务（宿主机常驻）** | `bash deploy/restart_esm3_service.sh` | 改 `peplm/integrate/**` 后**必须**跑，否则旧策略静默服役 |
+| **ESM3 HTTP 服务（compose 服务 esm3-service）** | `bash backend/run.sh restart esm3` | 改 `peplm/integrate/**` 后**必须**跑，否则旧策略静默服役 |
 | GPU worker 派生的候选容器 | 每次任务新起容器，天然新代码 | — |
 | 前端 | `bash frontend/run.sh restart` | dist-served 累积式，旧 tab 不坏 |
 

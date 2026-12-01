@@ -53,32 +53,28 @@ python -m pytest tests/ -q
 #    当前版本 https://ftp.uniprot.org/pub/databases/uniprot/current_release/uniref/uniref90/uniref90.fasta.gz
 #    （与生产语料完全对齐用 previous_releases/release-2022_05/uniref/
 #    的 uniref2022_05.tar.gz）。
-#    产出 runs/data/uniref_train.txt / uniref_val.txt，其中 822MB 的
-#    训练切分不进 git，可随时用本命令重建。
-python -m peplm.data.build_corpus --n_segments 12000000 --out_dir runs/data
-python scripts/train_tier1.py --data runs/data --out models --arch modern \
-    --device cuda:0 --epochs 2 --ncaa_aug 0.10
+#    产出写入 <VBIO_RUNS_DIR>/peptide_lm/data（uniref_train.txt 约 822MB）。
+python -m peplm.data.build_corpus --n_segments 12000000
 
-# 3) 闭环设计（直链/环肽/双环肽；boltz 或 protenix 后端；任意用户残基）
-#    --run_dir 缺省写入统一运行输出根（VBIO_RUNS_DIR，默认 /data/vbio_runs）。
-python scripts/run_closed_loop.py --target mdm2 --gpus 0 1 2 3 \
-    --prior models/prior.pt --rounds 8
-python scripts/run_closed_loop.py --protein <SEQ> --design_mode bicyclic \
-    --cys_positions 7 --bicyclic_layout first_last --linker SEZ \
-    --peptide_len 12 25 --ncaa 0 3 --backend protenix --gpus 1 2 3 \
-    --user_residue my_residues.json --rounds 12
-
-# 4) 基准：PeptideLM vs V-Bio 生产 GA（同 oracle 同预算）
-python scripts/run_benchmark.py --targets mdm2 keap1 bclxl --arm lm --gpus 1 2 3 ...
-python scripts/summarize_bench.py /data/vbio_runs/peptide_lm/bench*/report.json
+# 3) ESM3 闭环设计（--run_dir 缺省写入 <VBIO_RUNS_DIR>/peptide_lm）
+python scripts/run_esm3_loop.py --protein <SEQ> --peptide_len 15 --cyclic --rounds 8
 ```
+
+## 数据位置
+
+源码树内不存放数据，位置由 `backend/runtime/storage` 统一解析（`peplm/paths.py`）：
+
+| 内容 | 位置 |
+| --- | --- |
+| ESM3 权重 `esm3_sm_open_v1.pth`、ESM SDK 数据 `esm3_sdk/data/`、PepMLM-650M `pepmlm650/`、Tier-1 先验 `prior.pt` / `ss_track.pt`、SFT 配对 `binder_receptor_pairs.jsonl`、性质头 `pepgpt_props.pkl` 及训练集 `data_pepgpt/`、PDB binder 挖掘结果 `data_pdb/` | `<VBIO_ASSET_DIR>/peptide_lm`（默认 `/data/vbio_assets/peptide_lm`），清单见 `models/MANIFEST.json` |
+| GRPO 学习态 LoRA adapter | `<VBIO_STATE_DIR>/esm3_adapters/<project>/<key>/`（默认 `<RESULTS_BASE_DIR>/_runtime_state/...`），ESM3 服务读写，跨重启存活 |
+| 语料、基准、闭环运行输出 | `<VBIO_RUNS_DIR>/peptide_lm`（默认 `/data/vbio_runs/peptide_lm`） |
 
 ## 生产接入（默认引擎）
 
-backend 肽设计路径**只**使用 PeptideLM（`peplm/integrate/backend_proposer.py`）。
-提供受体序列时，生产管线由 **PepMLM-650M**（ChatterjeeLab, Nat Biotech 2025，
-`models/external/pepmlm650/`）承担。研究管线（`peplm/models/esm3_policy.py`）
-提供 ESM3-open-1.4B + LoRA + GRPO 在线强化学习路径（`peplm/loop/esm3_loop.py`，
+backend 肽设计路径通过 ESM3 HTTP 服务（`peplm/integrate/_esm3_http_service.py`，
+compose 服务 `esm3-service`）使用 `ESM3Proposer`（`peplm/integrate/esm3_proposer.py`）：
+ESM3-open-1.4B + LoRA + GRPO 在线强化学习（`peplm/loop/esm3_loop.py`，
 驱动 `scripts/run_esm3_loop.py`）：d2 逐步 PPO 比率、Dr.GRPO 优势、k3 KL 锚定
 adapter-disabled 基座。奖励为轮内相对 z-score（冷启动策略的全部候选都过不了任何
 绝对门——常数奖励使组优势恒零，实测确认），训练信号用稠密界面 PAE，ipSAE 作
@@ -103,8 +99,7 @@ protenix2dock 肽模式盲对接（溶剂侧锚盒定位 + 2.6Å 深埋护栏 + 
 对 NCAA 移动不敏感——因此各流用保留配额而非纯 PPL 竞争）。无受体时走
 Tier-1 属性先验（性质标签 + SS 条件化 + FIM 编辑 + NCAA 点移动，每代
 GRPO 在线学习）。两条路径失败即上报（无回退无兜底）；打分/调度/进度
-上报复用现有管线。详见
-[docs/BACKEND_INTEGRATION.md](docs/BACKEND_INTEGRATION.md)。
+上报复用现有管线。详见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ## 与现有系统的关系
 

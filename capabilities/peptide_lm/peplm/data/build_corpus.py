@@ -17,6 +17,7 @@ from pathlib import Path
 
 from peplm.props.descriptors import solubility_score, \
     synthesizability_score
+from peplm.paths import asset_path, default_run_dir
 from peplm.props.liability import liability_score
 from peplm.vocab import parse_tokens
 
@@ -207,10 +208,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--uniref", default="/data/alphafold3/databases/uniref90_2022_05.fa")
     ap.add_argument("--n_segments", type=int, default=12_000_000)
-    ap.add_argument("--out_dir", default="runs/data")
+    ap.add_argument("--out_dir", default=str(default_run_dir("data")))
     ap.add_argument("--fim_rate", type=float, default=0.5)
     ap.add_argument("--workers", type=int, default=48)
-    ap.add_argument("--calib_cache", default="runs/data/cuts.json")
+    ap.add_argument("--calib_cache", default=str(default_run_dir("data") / "cuts.json"))
     args = ap.parse_args()
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -266,8 +267,8 @@ def main():
             fixed.append(l)
     lines = fixed
     # binder + property corpora
-    binder = load_binder_lines(Path(__file__).resolve().parents[2] / "runs" / "data_pdb", 6, cuts, rng, args.fim_rate)
-    pepgpt = load_pepgpt_lines(Path(__file__).resolve().parents[2] / "runs" / "data_pepgpt", cuts, rng, args.fim_rate)
+    binder = load_binder_lines(asset_path("data_pdb"), 6, cuts, rng, args.fim_rate)
+    pepgpt = load_pepgpt_lines(asset_path("data_pepgpt"), cuts, rng, args.fim_rate)
     print(f"[corpus] uniref {len(lines)}, binder {len(binder)}, pepgpt {len(pepgpt)}")
     lines = lines + binder + pepgpt
     rng.shuffle(lines)

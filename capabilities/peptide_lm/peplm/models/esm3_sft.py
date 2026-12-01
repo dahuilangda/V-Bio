@@ -12,8 +12,9 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 
-PEPTIDELM_ROOT = Path(__file__).resolve().parents[2]
-PAIRS = PEPTIDELM_ROOT / "models/binder_receptor_pairs.jsonl"
+from peplm.paths import asset_path
+
+PAIRS = asset_path("binder_receptor_pairs.jsonl")
 
 AA20 = set("ACDEFGHIKLMNPQRSTVWY")
 

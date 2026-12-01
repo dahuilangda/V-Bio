@@ -15,8 +15,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-PEPTIDELM_ROOT = Path(__file__).resolve().parents[2]
-ESM3_WEIGHTS = PEPTIDELM_ROOT / "models/external/esm3_sm_open_v1.pth"
+from peplm.paths import esm3_checkpoint
 
 AA20 = set("ACDEFGHIKLMNPQRSTVWY")
 
@@ -84,12 +83,11 @@ class ESM3Policy(torch.nn.Module):
         from esm.tokenization import get_esm3_model_tokenizers
         from esm.utils.constants.models import ESM3_OPEN_SMALL
 
-        ckpt = Path(checkpoint) if checkpoint else ESM3_WEIGHTS
+        ckpt = Path(checkpoint) if checkpoint else esm3_checkpoint()
         if not ckpt.exists():
             raise FileNotFoundError(
-                f"ESM3 weights not found: {ckpt}. Provision "
-                "models/external/esm3_sm_open_v1.pth first (see "
-                "models/MANIFEST.json).")
+                f"ESM3 weights not found: {ckpt}. Provision esm3_sm_open_v1.pth "
+                "under the peptide_lm asset directory (see models/MANIFEST.json).")
         self.toks = get_esm3_model_tokenizers(ESM3_OPEN_SMALL)
         base = ESM3(
             d_model=1536, n_heads=24, v_heads=256, n_layers=48,

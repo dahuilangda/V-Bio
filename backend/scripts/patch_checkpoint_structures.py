@@ -12,20 +12,25 @@ it the highest-ipTM sample ships (a row stands for its best refine).
 Usage: patch_checkpoint_structures.py <checkpoint.json> <since ISO> <target_seq_prefix>
 Writes <checkpoint.json>.patched.
 """
+import datetime
 import glob
 import json
 import os
 import sys
-import datetime
+from pathlib import Path
 
-sys.path.insert(0, "/data/V-Bio/capabilities/peptide_lm")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "capabilities" / "peptide_lm"))
+
 import gemmi  # noqa: E402
+
+from backend.runtime.storage import task_storage  # noqa: E402
 
 T2O = {'ALA': 'A', 'ARG': 'R', 'ASN': 'N', 'ASP': 'D', 'CYS': 'C', 'GLN': 'Q',
        'GLU': 'E', 'GLY': 'G', 'HIS': 'H', 'ILE': 'I', 'LEU': 'L', 'LYS': 'K',
        'MET': 'M', 'PHE': 'F', 'PRO': 'P', 'SER': 'S', 'THR': 'T', 'TRP': 'W',
        'TYR': 'Y', 'VAL': 'V'}
-BASE = "/data/boltz_central_results/_runtime_tmp"
+BASE = str(task_storage().scratch.root())
 
 
 def chain_seqs(cif_path):

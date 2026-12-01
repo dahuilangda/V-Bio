@@ -57,12 +57,6 @@ capabilities/designer/temp_design_run_*
 *.safetensors
 *.ckpt
 capabilities/peptide_lm/models/*.jsonl
-capabilities/peptide_lm/models/external/
-capabilities/peptide_lm/models/cache/
-capabilities/peptide_lm/hub/
-capabilities/peptide_lm/adapters/
-capabilities/peptide_lm/runs/
-capabilities/peptide_lm/esm3_local/data
 
 # ---------------------------------------------------------------- colabfold 服务
 capabilities/colabfold_server/databases/
@@ -110,7 +104,6 @@ capabilities/protenix2dock/RANKL_*.pdb
 backend/runtime/RANKL_*.pdb
 backend/runtime/CD73_*.pdb
 backend/runtime/psslm_data/rankl_cyclic_final.yaml
-capabilities/peptide_lm/peplm/bench/esm3_policy_smoke.py
 
 # ---------------------------------------------------------------- IDE / OS
 .vscode/

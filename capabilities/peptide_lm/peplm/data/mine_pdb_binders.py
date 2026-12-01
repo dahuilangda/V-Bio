@@ -15,6 +15,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from peplm.paths import asset_path
+
 SEARCH_URL = "https://search.rcsb.org/rcsbsearch/v2/query"  # RCSB search API
 GRAPHQL_URL = "https://data.rcsb.org/graphql"
 
@@ -187,7 +189,7 @@ def extract(entries: list[dict]) -> tuple[set[str], list[tuple[str, str]]]:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out_dir", default="runs/data_pdb")
+    ap.add_argument("--out_dir", default=str(asset_path("data_pdb")))
     args = ap.parse_args()
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)

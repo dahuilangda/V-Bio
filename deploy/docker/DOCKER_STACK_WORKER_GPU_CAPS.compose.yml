@@ -49,9 +49,8 @@ services:
       - /usr/bin/python3.12:/usr/bin/python3.12:ro
       - /usr/lib/python3.12:/usr/lib/python3.12:ro
       - /data/Boltz2Score/.venv:/data/Boltz2Score/.venv
-      - /home/dahuilangda/.cache/huggingface:/home/dahuilangda/.cache/huggingface
-      - /home/dahuilangda/miniforge3:/home/dahuilangda/miniforge3:ro
-    working_dir: /data/V-Bio/capabilities/peptide_lm/esm3_local
+      - ${VBIO_ASSET_DIR:-/data/vbio_assets}:${VBIO_ASSET_DIR:-/data/vbio_assets}:ro
+    working_dir: ${VBIO_ASSET_DIR:-/data/vbio_assets}/peptide_lm/esm3_sdk
     build:
       context: .
       dockerfile: DOCKER_ESM3_RUNTIME.Dockerfile

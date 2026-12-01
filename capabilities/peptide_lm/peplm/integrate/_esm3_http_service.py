@@ -13,7 +13,6 @@ Lifecycle knobs (env):
   ESM3_IDLE_RELEASE_SECONDS  idle window before unload+release (default 600)
   ESM3_GPU_ACQUIRE_TIMEOUT   pool acquire budget per load (default 900)
   ESM3_GPU_ID                UNPOOLED emergency card if the pool is unreachable
-  ESM3_ADAPTER_ROOT          LoRA adapter storage root
 """
 from __future__ import annotations
 

@@ -29,7 +29,7 @@ python3 configs/load_vbio_config.py --check      # 校验键名
 | `RESULTS_RETENTION_DAYS` | 任务结果保留天数，默认 `90`（约 3 个月）。超过该期限的任务结果（结果 zip、中间结果树、泄漏的临时目录）会被自动删除。 |
 | `RESULTS_CLEANUP_ENABLED` | 结果清理开关，默认开启（`1/true/yes/on`）。 |
 | `RESULTS_CLEANUP_INTERVAL_SECONDS` | 结果清理执行间隔（秒），默认 `21600`（6 小时）；monitor 服务启动后会先执行一轮。 |
-| `VBIO_ASSET_DIR` | 能力资产根目录，默认 `/data/vbio_assets`，按能力分子目录（如 `halo/`），worker 只读挂载。 |
+| `VBIO_ASSET_DIR` | 能力资产根目录，默认 `/data/vbio_assets`，按能力分子目录（`halo/`、`peptide_lm/`），worker 与 ESM3 服务只读挂载。 |
 | `VBIO_RUNS_DIR` | 离线工具（`halo.cli`、peptide_lm 脚本）运行输出根目录，默认 `/data/vbio_runs`。 |
 | `VBIO_STATE_DIR` | 服务间共享的持久运行状态根目录（ESM3 学习态 adapter），留空时用 `<RESULTS_BASE_DIR>/_runtime_state`。 |
 | `VBIO_MSA_CACHE_DIR` | MSA(a3m) 序列缓存目录，默认 `/data/boltz_msa_cache`。 |

@@ -8,6 +8,7 @@ import urllib.request
 from pathlib import Path
 
 from peplm.data.mine_pdb_binders import parse_pdb_seqres
+from peplm.paths import default_run_dir
 
 TARGETS = {
     # MDM2 : p53 transactivation domain (1YCR) — stapled-peptide literature
@@ -18,7 +19,7 @@ TARGETS = {
     # BCL-xL : Bak BH3 (1BXL) — apoptosis PPI target
     "bclxl": {"pdb": "1BXL", "receptor_chain": "A", "peptide_chain": "B"},
 }
-CACHE = Path(__file__).resolve().parents[2] / "runs" / "pdb_cache"
+CACHE = default_run_dir("pdb_cache")
 
 
 def load_target(name: str) -> dict:

@@ -115,7 +115,7 @@ def test_placement_mask():
         assert sum(1 for x in res if x.startswith("[")) <= 2 or len(res) == 0
 
 
-def test_fixed_residues_and_lengths():
+def test_fixed_residues_and_lengths(tmp_path):
     """User-pinned residues survive every operator; fixed length respected."""
     torch.manual_seed(3)
     import random as _r
@@ -137,11 +137,11 @@ def test_fixed_residues_and_lengths():
                      elite_size=4, design_mode="bicyclic",
                      cys_positions=(8,), fixed_residues=tuple(fixed), seed=2)
     loop = PeptideLoop(cfg, "MTEITAAMVKELRESTGAGMMDCKNALSET", m, DEFAULT_VOCAB,
-                       MockPeptideOracle(), run_dir="tests/_tmp_fix",
+                       MockPeptideOracle(), run_dir=str(tmp_path / "loop"),
                        log=lambda *a: None)
     loop.run()
     rows = [json.loads(l)
-            for l in Path("tests/_tmp_fix/scored.jsonl").read_text().splitlines()
+            for l in (tmp_path / "loop" / "scored.jsonl").read_text().splitlines()
             if l.strip()]
     seqs = [r["seq"] for r in rows]
     assert seqs, "no scored candidates"
@@ -151,9 +151,6 @@ def test_fixed_residues_and_lengths():
         assert res[0] == "C" and res[-1] == "C", f"anchors: {s}"
         assert res[4] == "[AIB]", f"pinned residue lost: {s}"
         assert res.count("C") == 3, f"cys count: {s}"
-    import shutil
-
-    shutil.rmtree("tests/_tmp_fix", ignore_errors=True)
 
 
 def test_constraint_plan_decode_time():
@@ -258,14 +255,16 @@ def test_extract_pae_from_saved_outputs():
         extract_protenix_pae,
     )
 
-    rec = sorted(glob.glob("runs/bench_leadopt/bclxl_lm/oracle/**/predictions/0000",
+    from peplm.paths import default_run_dir
+
+    rec = sorted(glob.glob(str(default_run_dir("bench_leadopt") / "bclxl_lm/oracle/**/predictions/0000"),
                            recursive=True))
     if rec:
         pae = extract_boltz_pae(rec[0], n_binder=16)
         assert pae is not None and pae.matrix.shape[1] == 16
         assert pae.min_ipae < pae.mean_ipae
     preds = sorted(glob.glob(
-        "runs/cd73_protenix/oracle/**/output/cand*/seed_*/predictions",
+        str(default_run_dir("cd73_protenix") / "oracle/**/output/cand*/seed_*/predictions"),
         recursive=True))
     if preds:
         import json as _json
@@ -500,14 +499,14 @@ def test_grpo_improves_mock_objective():
     assert after_mean >= base_mean - 0.05  # shouldn't collapse
 
 
-def test_closed_loop_mock():
+def test_closed_loop_mock(tmp_path):
     torch.manual_seed(0)
     prior = _tiny_prior()
     cfg = LoopConfig(n_rounds=2, n_agent=12, n_edit=4, n_mut=4,
                      oracle_budget=6, len_range=(8, 18), ncaa_range=(0, 4),
                      device="cpu", use_surrogate=False, elite_size=4)
     loop = PeptideLoop(cfg, "MKTLLILAVF", prior, DEFAULT_VOCAB,
-                       MockPeptideOracle(), run_dir="tests/_tmp_loop",
+                       MockPeptideOracle(), run_dir=str(tmp_path / "loop"),
                        log=lambda *a: None)
     # seed an elite so the edit channel has a parent
     seed = Candidate(tokens=parse_tokens("<lin>ETFSDLWKLLPEN"), origin="seed")
@@ -515,10 +514,6 @@ def test_closed_loop_mock():
     res = loop.run()
     assert res["rounds"], "loop produced no rounds"
     assert loop.rounds_log[-1]["pool"] > 0
-    # cleanup
-    import shutil
-
-    shutil.rmtree("tests/_tmp_loop", ignore_errors=True)
 
 
 if __name__ == "__main__":

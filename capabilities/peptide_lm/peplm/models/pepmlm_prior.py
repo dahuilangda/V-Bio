@@ -12,8 +12,9 @@ from typing import Optional
 import torch
 import torch.nn.functional as F
 
-PEPTIDELM_ROOT = Path(__file__).resolve().parents[2]
-PEPMLM650_DIR = PEPTIDELM_ROOT / "models/external/pepmlm650"
+from peplm.paths import asset_path
+
+PEPMLM650_DIR = asset_path("pepmlm650")
 
 AA_TOKENS = set("ACDEFGHIKLMNPQRSTVWY")
 

@@ -64,18 +64,17 @@ def _post_predict(client, token: str, backend: str = "", workflow: str = "",
 
 
 class TestPredictRouteRealApp:
-    def test_rejects_boltz2dock_for_prediction_workflow(self, flask_app, api_token):
-        # Docking engines are whitelisted for peptide_design ONLY.
+    def test_retired_boltz2dock_is_rejected(self, flask_app, api_token):
         with flask_app.test_client() as c:
             resp = _post_predict(c, api_token, backend="boltz2dock", workflow="prediction")
         assert resp.status_code == 400
-        assert b"peptide_design" in resp.data
+        assert "已下线" in resp.get_json()["error"]
 
-    def test_rejects_protenix2dock_for_prediction_workflow(self, flask_app, api_token):
+    def test_protenix2dock_prediction_requires_receptor_templates(self, flask_app, api_token):
         with flask_app.test_client() as c:
             resp = _post_predict(c, api_token, backend="protenix2dock", workflow="prediction")
         assert resp.status_code == 400
-        assert b"peptide_design" in resp.data
+        assert "需要为受体链上传模板结构" in resp.get_json()["error"]
 
     def test_missing_yaml_file_part(self, flask_app, api_token):
         with flask_app.test_client() as c:
@@ -94,14 +93,13 @@ class TestPredictRouteRealApp:
         ]
         with flask_app.test_client() as c:
             resp = _post_predict(
-                c, api_token, backend="boltz2dock", workflow="peptide_design",
+                c, api_token, backend="protenix2dock", workflow="peptide_design",
                 extra_form={
                     "custom_ccd_molecules": __import__("json").dumps(custom_ccd_molecules),
                 },
             )
         assert resp.status_code == 400
-        assert b"Custom CCD rejected" in resp.data
-        assert b"FRAG1" in resp.data
+        assert "FRAG1" in resp.get_json()["error"]
 
     def test_unauthenticated_request_is_forbidden(self, flask_app):
         with flask_app.test_client() as c:
