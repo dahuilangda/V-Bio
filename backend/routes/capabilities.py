@@ -7,7 +7,12 @@ from typing import Any, Callable
 from flask import jsonify, request
 from rdkit import Chem
 
-from backend.core.engine_capabilities import ENGINES, active_engine_ids
+from backend.core.engine_capabilities import (
+    ENGINES,
+    active_engine_ids,
+    engine_constraints_by_workflow,
+    engine_features_by_workflow,
+)
 from backend.runtime.backends import is_structure_backend, structure_backend
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.custom_ccd_builder import _find_residue_backbone_topology, _normalize_custom_ccd_molecules
@@ -16,6 +21,8 @@ from backend.runtime.custom_ccd_builder import _find_residue_backbone_topology, 
 def engine_capabilities(name: str) -> dict:
     engine = dict(ENGINES[name])
     engine.update(engine_delivery(name))
+    engine["features_by_workflow"] = engine_features_by_workflow(name)
+    engine["constraints_by_workflow"] = engine_constraints_by_workflow(name)
     return engine
 
 

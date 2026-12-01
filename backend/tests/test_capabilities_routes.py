@@ -42,6 +42,16 @@ class CapabilitiesTests(unittest.TestCase):
         self.assertEqual({name for name, engine in engines.items() if 'prediction' in engine['workflows']},
                          {"boltz", "alphafold3", "protenix", "protenix2dock", "mol1", "esmfold2"})
 
+    def test_capabilities_report_the_effective_features_and_constraints_per_workflow(self):
+        engine = client().get('/capabilities').get_json()['engines']['protenix2dock']
+        self.assertEqual(engine['features_by_workflow']['prediction'],
+                         {'pocket': False, 'custom_ccd': False, 'msa': True, 'ncaa': False, 'cyclic': True,
+                          'template': True, 'affinity': 'postprocess'})
+        self.assertEqual(engine['features_by_workflow']['peptide_design'], engine['features'])
+        self.assertEqual(engine['constraints_by_workflow'],
+                         {'prediction': {'bond': 'hard'}, 'peptide_design': {'bond': 'hard', 'pocket': 'native'},
+                          'lead_optimization': {'bond': 'hard', 'pocket': 'native'}})
+
 class ResolveTests(unittest.TestCase):
     def test_a_smiles_becomes_a_complete_residue_definition(self):
         molecules = client().post('/ccd/resolve', json={

@@ -75,6 +75,17 @@ def engine_modification_support(backend: str, workflow: str | None = None) -> di
     }
 
 
+def engine_features_by_workflow(backend: str) -> dict[str, dict]:
+    engine = get_engine(backend) or {}
+    return {workflow: engine_features(backend, workflow) for workflow in engine.get("workflows") or []}
+
+
+def engine_constraints_by_workflow(backend: str) -> dict[str, dict]:
+    engine = get_engine(backend) or {}
+    return {workflow: get_engine(backend, workflow).get("constraints") or {}
+            for workflow in engine.get("workflows") or []}
+
+
 def engines_for_workflow(workflow: str) -> list[str]:
     return sorted(
         name for name, engine in ENGINES.items()
