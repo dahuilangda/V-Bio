@@ -160,6 +160,18 @@ class ResultCleanupTest(unittest.TestCase):
         self.assertTrue(scratch.exists(), "临时根自身应保留")
         self.assertEqual(stats.deleted_dirs, 1)
 
+    def test_shared_state_directory_is_reserved(self) -> None:
+        state = self.root / "_runtime_state" / "esm3_adapters"
+        old = state / "project" / "key"
+        old.mkdir(parents=True)
+        (old / "adapter_model.safetensors").write_bytes(b"x")
+        _set_mtime(old, 400)
+
+        purge_stale_task_results(retention_days=90, results_base_dir=self.root,
+                                 active_task_ids=set(), dry_run=False)
+
+        self.assertTrue(old.exists(), "服务共享的持久状态不参与结果清理")
+
     def test_quarantined_uploads_are_reserved(self) -> None:
         quarantine = self.root / "_quarantined_uploads"
         old = quarantine / f"{_make_task_uuid()}_results.zip"

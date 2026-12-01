@@ -206,6 +206,7 @@ EXPORT_REQUEST_MAX_BYTES = _parse_int_env("EXPORT_REQUEST_MAX_BYTES", 64 * 1024 
 WORKER_SHARED_TMP_ROOT = os.environ.get("WORKER_SHARED_TMP_ROOT", "")
 VBIO_ASSET_DIR = os.environ.get("VBIO_ASSET_DIR", "/data/vbio_assets")
 VBIO_RUNS_DIR = os.environ.get("VBIO_RUNS_DIR", "/data/vbio_runs")
+VBIO_STATE_DIR = os.environ.get("VBIO_STATE_DIR", "")
 
 # 任务结果保留与定期清理
 # 超期结果按 mtime 判定删除；运行/排队中的任务不受影响。

@@ -69,6 +69,14 @@ class ScratchArea(StorageArea):
         raise NotImplementedError
 
 
+class StateArea(StorageArea):
+    DEFAULT_DIRNAME = "_runtime_state"
+
+    @abstractmethod
+    def keyed_dir(self, namespace: str, *parts: str) -> Path:
+        raise NotImplementedError
+
+
 class AssetArea(StorageArea):
     @abstractmethod
     def capability(self, name: str) -> Path:
@@ -99,6 +107,11 @@ class TaskStorage(ABC):
     @property
     @abstractmethod
     def assets(self) -> AssetArea:
+        raise NotImplementedError
+
+    @property
+    @abstractmethod
+    def state(self) -> StateArea:
         raise NotImplementedError
 
     @property

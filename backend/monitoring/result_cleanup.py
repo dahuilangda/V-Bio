@@ -35,7 +35,7 @@ from backend.core.config import (
     MSA_CACHE_RETENTION_DAYS,
     RESULTS_RETENTION_DAYS,
 )
-from backend.runtime.storage import ResultsArea, ScratchArea, task_storage
+from backend.runtime.storage import ResultsArea, ScratchArea, StateArea, task_storage
 
 LOGGER = logging.getLogger(__name__)
 
@@ -53,8 +53,9 @@ def _reserved_root_dirs(results_base: Path, scratch: Path) -> Set[str]:
     """结果根目录下不按 backend 容器目录扫描的保留名：exports 已有自身的文件 TTL
     清理，隔离上传区与临时根作为容器目录跳过（临时根的子目录仍会单独按 mtime 清理）。"""
     names = {_EXPORTS_DIR, ResultsArea.QUARANTINE_DIR}
-    if scratch.parent == results_base:
-        names.add(scratch.name)
+    for area_dir in (scratch, Path(task_storage().state.root())):
+        if area_dir.parent == results_base:
+            names.add(area_dir.name)
     return names
 
 _UUID_RE = uuid.UUID

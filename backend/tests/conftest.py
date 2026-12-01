@@ -24,3 +24,4 @@ def isolate_storage(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(config, "WORKER_SHARED_TMP_ROOT", "")
     monkeypatch.setattr(config, "VBIO_ASSET_DIR", str(root / "assets"))
     monkeypatch.setattr(config, "VBIO_RUNS_DIR", str(root / "runs"))
+    monkeypatch.setattr(config, "VBIO_STATE_DIR", "")

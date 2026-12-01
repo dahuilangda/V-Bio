@@ -11,7 +11,7 @@ from backend.runtime.storage import LocalTaskStorage, task_storage
 
 def _roots():
     current = task_storage()
-    return tuple(area.root() for area in (current.results, current.scratch, current.assets, current.run_output))
+    return tuple(area.root() for area in (current.results, current.scratch, current.state, current.assets, current.run_output))
 
 
 def test_roots_follow_configuration(monkeypatch, tmp_path):
@@ -19,7 +19,22 @@ def test_roots_follow_configuration(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "VBIO_ASSET_DIR", str(tmp_path / "a"))
     monkeypatch.setattr(config, "VBIO_RUNS_DIR", str(tmp_path / "o"))
 
-    assert _roots() == (tmp_path / "r", tmp_path / "r" / "_runtime_tmp", tmp_path / "a", tmp_path / "o")
+    assert _roots() == (tmp_path / "r", tmp_path / "r" / "_runtime_tmp", tmp_path / "r" / "_runtime_state",
+                        tmp_path / "a", tmp_path / "o")
+
+
+def test_state_root_moves_with_its_own_setting(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "RESULTS_BASE_DIR", str(tmp_path / "r"))
+    monkeypatch.setattr(config, "VBIO_STATE_DIR", str(tmp_path / "state"))
+
+    assert task_storage().state.root() == tmp_path / "state"
+
+
+def test_shared_state_is_addressed_by_namespace_without_creation():
+    state = task_storage().state
+
+    assert state.keyed_dir("esm3_adapters", "project", "peptide-l-key") == state.root() / "esm3_adapters" / "project" / "peptide-l-key"
+    assert not state.root().exists()
 
 
 def test_shared_tmp_root_moves_the_scratch_area_out_of_results(monkeypatch, tmp_path):
@@ -157,3 +172,12 @@ def test_uploaded_workspace_is_discarded_without_quarantine():
     assert not scratch.exists()
     assert not results.path(results.QUARANTINE_DIR).exists()
     tasks._discard_task_workspace("job-2", "", "", uploaded=False)
+
+
+def test_shared_state_inside_results_is_reserved_from_cleanup():
+    from backend.monitoring.result_cleanup import _reserved_root_dirs
+
+    storage = task_storage()
+    storage.state.keyed_dir("esm3_adapters", "p", "k").mkdir(parents=True)
+
+    assert "_runtime_state" in _reserved_root_dirs(storage.results.root(), storage.scratch.root())

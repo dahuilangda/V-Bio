@@ -3,6 +3,7 @@ from backend.runtime.storage.base import (
     ResultsArea,
     RunOutputArea,
     ScratchArea,
+    StateArea,
     StorageArea,
     TaskStorage,
 )
@@ -11,6 +12,7 @@ from backend.runtime.storage.local import (
     LocalResultsArea,
     LocalRunOutputArea,
     LocalScratchArea,
+    LocalStateArea,
     LocalTaskStorage,
     task_storage,
 )
@@ -21,10 +23,12 @@ __all__ = [
     "LocalResultsArea",
     "LocalRunOutputArea",
     "LocalScratchArea",
+    "LocalStateArea",
     "LocalTaskStorage",
     "ResultsArea",
     "RunOutputArea",
     "ScratchArea",
+    "StateArea",
     "StorageArea",
     "TaskStorage",
     "task_storage",

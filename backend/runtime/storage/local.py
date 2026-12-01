@@ -9,6 +9,7 @@ from backend.runtime.storage.base import (
     ResultsArea,
     RunOutputArea,
     ScratchArea,
+    StateArea,
     StorageArea,
     TaskStorage,
 )
@@ -41,6 +42,11 @@ class LocalScratchArea(LocalArea, ScratchArea):
             shutil.rmtree(path)
 
 
+class LocalStateArea(LocalArea, StateArea):
+    def keyed_dir(self, namespace: str, *parts: str) -> Path:
+        return self.path(namespace, *parts)
+
+
 class LocalAssetArea(LocalArea, AssetArea):
     def capability(self, name: str) -> Path:
         return self.path(name)
@@ -52,9 +58,11 @@ class LocalRunOutputArea(LocalArea, RunOutputArea):
 
 
 class LocalTaskStorage(TaskStorage):
-    def __init__(self, *, results: Path, scratch: Path, assets: Path, run_output: Path) -> None:
+    def __init__(self, *, results: Path, scratch: Path, state: Path, assets: Path,
+                 run_output: Path) -> None:
         self._results = LocalResultsArea(results)
         self._scratch = LocalScratchArea(scratch)
+        self._state = LocalStateArea(state)
         self._assets = LocalAssetArea(assets)
         self._run_output = LocalRunOutputArea(run_output)
 
@@ -65,6 +73,10 @@ class LocalTaskStorage(TaskStorage):
     @property
     def scratch(self) -> ScratchArea:
         return self._scratch
+
+    @property
+    def state(self) -> StateArea:
+        return self._state
 
     @property
     def assets(self) -> AssetArea:
@@ -82,10 +94,12 @@ def task_storage() -> TaskStorage:
     if not results:
         raise RuntimeError("RESULTS_BASE_DIR is not configured.")
     shared_tmp = str(config.WORKER_SHARED_TMP_ROOT or "").strip()
+    state_dir = str(config.VBIO_STATE_DIR or "").strip()
     results_path = Path(results)
     return LocalTaskStorage(
         results=results_path,
         scratch=Path(shared_tmp) if shared_tmp else results_path / ScratchArea.DEFAULT_DIRNAME,
+        state=Path(state_dir) if state_dir else results_path / StateArea.DEFAULT_DIRNAME,
         assets=Path(str(config.VBIO_ASSET_DIR).strip()),
         run_output=Path(str(config.VBIO_RUNS_DIR).strip()),
     )

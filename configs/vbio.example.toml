@@ -27,6 +27,8 @@ RESULTS_BASE_DIR = "/data/boltz_central_results"
 VBIO_ASSET_DIR = "/data/vbio_assets"
 # 离线工具运行输出根目录
 VBIO_RUNS_DIR = "/data/vbio_runs"
+# 服务间共享的持久运行状态根目录（ESM3 学习态 adapter），留空时用 <RESULTS_BASE_DIR>/_runtime_state
+VBIO_STATE_DIR = ""
 # 任务结果保留天数（zip、中间结果树统一 GC）
 RESULTS_RETENTION_DAYS = 90
 # 结果定期清理开关与间隔秒（monitor 启动先跑一轮）
