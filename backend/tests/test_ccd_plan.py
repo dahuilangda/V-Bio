@@ -246,7 +246,9 @@ class RegistryTests(unittest.TestCase):
         self.assertTrue(is_structure_backend("boltz2dock"))
         self.assertTrue(is_structure_backend("nesso"))
         self.assertFalse(is_structure_backend("esm3"))
-        self.assertEqual(resolve_ccd_before_gpu("nesso", "sequences: []", []), {"molecules": [], "remap": {}})
+        self.assertEqual(
+            resolve_ccd_before_gpu("nesso", "version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: ACDE\n", []),
+            {"molecules": [], "remap": {}})
         engine = structure_backend("protenix2dock")
         self.addCleanup(setattr, engine, "_catalog", None)
         with mock.patch.object(ProtenixBackend, "ccd_catalog", return_value=StubCatalog({"FME"})):

@@ -5,6 +5,7 @@ from typing import Any, Iterator
 
 import yaml
 
+ENTITY_KINDS = frozenset({"protein", "rna", "dna", "ligand", "ion"})
 STANDARD_RESIDUES = frozenset("ACDEFGHIKLMNPQRSTVWY")
 NUCLEOTIDES = frozenset("ACGTU")
 
@@ -49,6 +50,10 @@ class PredictionRequest:
     templates: object | None = None
     alignments: object | None = None
 
+    @classmethod
+    def empty(cls) -> "PredictionRequest":
+        return cls(entities=[], bonds=[], other_constraints=[], source_yaml="")
+
     def entity_by_chain(self, chain: str) -> SequenceEntity | None:
         return next((e for e in self.entities if e.chain_id == chain), None)
 
@@ -66,20 +71,23 @@ class PredictionRequest:
 
     @classmethod
     def from_yaml(cls, yaml_text: str) -> "PredictionRequest":
-        data = yaml.safe_load(yaml_text) or {}
+        data = yaml.safe_load(yaml_text)
+        if not isinstance(data, dict):
+            raise ValueError("the document must be a mapping with a sequences list")
         entities: list[SequenceEntity] = []
         bonds: list[BondSpec] = []
         other: list[dict] = []
 
-        for item in data.get("sequences") or []:
-            if not isinstance(item, dict):
-                continue
-            for kind in ("protein", "rna", "dna", "ligand", "ion"):
-                entity = item.get(kind)
-                if not isinstance(entity, dict):
-                    continue
-                entities.append(_parse_entity(kind, entity))
-                break
+        sequences = data.get("sequences")
+        if not isinstance(sequences, list) or not sequences:
+            raise ValueError("the document needs a non-empty sequences list")
+        for position, item in enumerate(sequences, start=1):
+            if not isinstance(item, dict) or len(item) != 1 or not isinstance(next(iter(item.values())), dict):
+                raise ValueError(f"sequences[{position}] must hold exactly one entity")
+            kind, body = next(iter(item.items()))
+            if kind not in ENTITY_KINDS:
+                raise ValueError(f"sequences[{position}]: unknown entity type '{kind}'")
+            entities.append(_parse_entity(kind, body))
 
         for constraint in data.get("constraints") or []:
             if not isinstance(constraint, dict):

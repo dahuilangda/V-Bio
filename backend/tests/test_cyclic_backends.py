@@ -189,7 +189,7 @@ class Af3InputTests(unittest.TestCase):
         self.assertEqual(len(prep.other_molecules), 1)
 
     def test_an_empty_input_is_still_rejected(self):
-        with self.assertRaisesRegex(ValueError, "at least one sequence entry"):
+        with self.assertRaisesRegex(ValueError, "non-empty sequences list"):
             parse_yaml_for_af3("version: 1\nsequences: []\n")
 
     def test_a_chain_without_msa_gets_the_query_alone(self):

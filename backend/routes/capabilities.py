@@ -56,7 +56,7 @@ def register_capabilities_routes(app, require_api_token: Callable, logger: loggi
             return jsonify({'error': 'molecules must be a list.'}), 400
         try:
             resolved = [resolve_molecule(molecule) for molecule in molecules]
-            structure_backend(backend).validate_ccd_input(PredictionRequest.from_yaml('sequences: []'), resolved)
+            structure_backend(backend).validate_ccd_input(PredictionRequest.empty(), resolved)
         except ValueError as exc:
             return jsonify({'error': str(exc), 'backend': backend}), 400
         return jsonify({'backend': backend, 'molecules': resolved})

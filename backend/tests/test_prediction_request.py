@@ -39,3 +39,22 @@ def test_a_declared_modification_is_the_way_to_name_a_non_standard_residue():
     request = PredictionRequest.from_yaml(text)
 
     assert [(m.position, m.ccd) for m in request.entities[0].modifications] == [(3, "MSE")]
+
+
+@pytest.mark.parametrize("document, message", [
+    ("version: 1\nsequences: []\n", "non-empty sequences list"),
+    ("version: 1\n", "non-empty sequences list"),
+    (document(PROTEIN, "  - drug:\n      id: D\n      smiles: CCO\n"), r"sequences\[2\]: unknown entity type 'drug'"),
+    ("version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: ACDE\n    ligand:\n      id: B\n      smiles: CCO\n", "exactly one entity"),
+    ("version: 1\nsequences:\n  - ACDEFG\n", "exactly one entity"),
+    ("- ACDEFG\n- GHIKLM\n", "must be a mapping"),
+])
+def test_malformed_sequence_lists_are_rejected(document, message):
+    with pytest.raises(ValueError, match=message):
+        PredictionRequest.from_yaml(document)
+
+
+def test_an_empty_request_exists_for_code_that_only_needs_an_engine_check():
+    request = PredictionRequest.empty()
+
+    assert (request.entities, request.bonds, request.other_constraints) == ([], [], [])
