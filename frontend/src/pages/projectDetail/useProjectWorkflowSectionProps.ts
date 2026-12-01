@@ -602,7 +602,7 @@ export function useProjectWorkflowSectionProps({
         proteinTemplates,
         isProteinMsaAllowed: !isNessoBackend && (!projectBackend || engineSupportsFeature(projectBackend, 'msa')),
         isProteinCyclicAllowed: !projectBackend || engineSupportsFeature(projectBackend, 'cyclic'),
-        isProteinTemplatesAllowed: !isNessoBackend,
+        isProteinTemplatesAllowed: !projectBackend || engineSupportsFeature(projectBackend, 'template'),
         customResidueLibrary,
         onCustomResidueLibraryChange,
         onProteinTemplateChange,

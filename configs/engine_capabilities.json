@@ -20,7 +20,8 @@
         "custom_ccd": true,
         "msa": true,
         "cyclic": true,
-        "ncaa": true
+        "ncaa": true,
+        "template": true
       },
       "constraints": {
         "bond": "soft",
@@ -53,7 +54,8 @@
         "custom_ccd": true,
         "msa": true,
         "cyclic": true,
-        "ncaa": true
+        "ncaa": true,
+        "template": true
       },
       "constraints": {
         "bond": "hard"
@@ -86,7 +88,8 @@
         "custom_ccd": true,
         "msa": true,
         "cyclic": true,
-        "ncaa": true
+        "ncaa": true,
+        "template": true
       },
       "constraints": {
         "bond": "hard",
@@ -121,7 +124,8 @@
         "custom_ccd": true,
         "msa": true,
         "cyclic": true,
-        "ncaa": true
+        "ncaa": true,
+        "template": true
       },
       "constraints": {
         "bond": "hard",
@@ -153,7 +157,8 @@
         "custom_ccd": true,
         "msa": true,
         "cyclic": true,
-        "ncaa": true
+        "ncaa": true,
+        "template": true
       },
       "constraints": {
         "bond": "hard",
@@ -188,7 +193,8 @@
         "custom_ccd": true,
         "msa": false,
         "cyclic": true,
-        "ncaa": true
+        "ncaa": true,
+        "template": false
       },
       "constraints": {
         "bond": "hard"
@@ -221,7 +227,8 @@
         "custom_ccd": false,
         "msa": false,
         "cyclic": false,
-        "ncaa": true
+        "ncaa": true,
+        "template": false
       }
     },
     "rfd4": {
@@ -244,7 +251,8 @@
         "custom_ccd": false,
         "msa": false,
         "cyclic": false,
-        "ncaa": true
+        "ncaa": true,
+        "template": false
       },
       "constraints": {}
     },
@@ -261,7 +269,8 @@
         "custom_ccd": false,
         "msa": false,
         "cyclic": false,
-        "ncaa": false
+        "ncaa": false,
+        "template": false
       },
       "constraints": {}
     },
@@ -281,7 +290,8 @@
         "custom_ccd": true,
         "msa": true,
         "cyclic": true,
-        "ncaa": false
+        "ncaa": false,
+        "template": true
       }
     },
     "mol1dock": {
@@ -300,7 +310,8 @@
         "custom_ccd": false,
         "msa": true,
         "cyclic": false,
-        "ncaa": false
+        "ncaa": false,
+        "template": false
       }
     }
   }

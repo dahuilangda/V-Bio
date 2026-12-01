@@ -12,10 +12,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.runtime.run_single_prediction import (
+from backend.runtime.backends.protenix import (
     _PROTENIX_TEMPLATE_RELEASE_DATE,
-    _stage_protenix_user_templates,
+    _stage_templates,
 )
+from backend.runtime.templates import convert_structure_to_single_chain_mmcif
 
 
 def _prep(entity_chain_ids, entity_seq_positions):
@@ -31,15 +32,11 @@ def _single_chain_cif(tmp_path, chain_id: str = "A", n_res: int = 12) -> str:
     """Template cif via the production conversion path (PDB → single-chain mmCIF).
 
     Uses convert_structure_to_single_chain_mmcif — the exact converter
-    prepare_template_payloads runs — so the fixture exercises the same
+    build_templates runs — so the fixture exercises the same
     '.'-typed chem_comp output that production staging must complete.
     PDB ATOM lines follow strict fixed columns (name 13-16, resName 18-20,
     chainID 22, resSeq 23-26, xyz 31-54).
     """
-    from backend.runtime.run_single_prediction import (
-        convert_structure_to_single_chain_mmcif,
-    )
-
     lines = []
     for i in range(1, n_res + 1):
         lines.append(
@@ -81,7 +78,7 @@ def staged(tmp_path):
         _payload(tmp_path, "A"),
         _payload(tmp_path, "A", n_res=10),
     ]
-    staged_ok = _stage_protenix_user_templates(
+    staged_ok = _stage_templates(
         payloads, protenix_json, str(tmp_path), prep
     )
     return staged_ok, protenix_json, tmp_path
@@ -145,7 +142,7 @@ def test_unmatched_target_chain_raises(tmp_path):
     ]
     prep = _prep({0: ["A"]}, {0: 0})
     with pytest.raises(ValueError, match="未匹配任何输入蛋白实体"):
-        _stage_protenix_user_templates(
+        _stage_templates(
             [{"target_chain_ids": ["Z"], "mmcif": _single_chain_cif(tmp_path)}],
             protenix_json,
             str(tmp_path),
@@ -163,7 +160,7 @@ def test_empty_payload_raises(tmp_path):
         {"name": "task", "sequences": [{"proteinChain": {"sequence": "A" * 5}}]}
     ]
     with pytest.raises(ValueError, match="内容为空"):
-        _stage_protenix_user_templates(
+        _stage_templates(
             [{"target_chain_ids": ["A"], "mmcif": ""}],
             protenix_json,
             str(tmp_path),
@@ -176,7 +173,7 @@ def test_empty_payloads_noop(tmp_path):
         {"name": "task", "sequences": [{"proteinChain": {"sequence": "A" * 5}}]}
     ]
     assert (
-        _stage_protenix_user_templates(
+        _stage_templates(
             [], protenix_json, str(tmp_path), _prep({0: ["A"]}, {0: 0})
         )
         is False

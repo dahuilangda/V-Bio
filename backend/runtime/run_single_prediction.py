@@ -12,7 +12,6 @@ import shlex
 import time
 import tarfile
 import re
-import base64
 import copy
 import pickle
 from pathlib import Path
@@ -33,10 +32,6 @@ from backend.worker.docker_cmd import (
     _docker_warn,
     readable_docker_failure_diagnosis,
 )
-from backend.runtime.design_constants import (
-    AMINO_ACID_MAPPING,
-    ONE_TO_THREE_AMINO_ACID,
-)
 from backend.core.config import (
     MSA_SERVER_URL,
     MSA_SERVER_TIMEOUT_SECONDS,
@@ -49,10 +44,6 @@ from backend.services.common_utils import (
 from backend.runtime.linker_measurement import (
     BICYCLIC_LINKER_ATOM_MAP,
 )
-_PROTENIX_INPUT_CONTAINER_DIR = "/workspace/protenix_input"
-
-_PROTENIX_TEMPLATE_CONTAINER_DIR = f"{_PROTENIX_INPUT_CONTAINER_DIR}/template_mmcif"
-
 _PROTENIX_CCD_CIF = "components.cif"
 
 _PROTENIX_CCD_PKL = "components.cif.rdkit_mol.pkl"
@@ -64,47 +55,6 @@ _PROTENIX_SUMMARY_CONF_RE = re.compile(r"_summary_confidence_sample_(\d+)\.json$
 
 
 _BOLTZ_RESULT_CONF_RE = re.compile(r"^confidence_(.+)_model_(\d+)\.json$", re.IGNORECASE)
-
-def build_chain_sequence_map(yaml_data: dict) -> Dict[str, str]:
-    mapping: Dict[str, str] = {}
-    for item in yaml_data.get("sequences", []):
-        if not isinstance(item, dict):
-            continue
-        protein = item.get("protein") or item.get("proteinChain")
-        if protein is None or not isinstance(protein, dict):
-            continue
-        seq = protein.get("sequence", "")
-        ids = protein.get("id") or protein.get("chain_id")
-        if isinstance(ids, list):
-            chain_ids = ids
-        else:
-            chain_ids = [ids] if ids is not None else []
-        if not chain_ids:
-            continue
-        for chain_id in chain_ids:
-            mapping[chain_id] = seq
-    return mapping
-
-
-def build_alignment_indices(query_seq: str, template_seq: str) -> Tuple[List[int], List[int]]:
-    if not query_seq or not template_seq:
-        return [], []
-
-    aligner = Align.PairwiseAligner()
-    aligner.mode = "global"
-    alignment = aligner.align(query_seq, template_seq)[0]
-    query_indices: List[int] = []
-    template_indices: List[int] = []
-
-    for query_block, template_block in zip(alignment.aligned[0], alignment.aligned[1]):
-        q_start, q_end = query_block
-        t_start, t_end = template_block
-        length = min(q_end - q_start, t_end - t_start)
-        for offset in range(length):
-            query_indices.append(int(q_start + offset))
-            template_indices.append(int(t_start + offset))
-
-    return query_indices, template_indices
 
 
 from backend.runtime.constraints_pipeline import _normalize_chain_id_list
@@ -119,6 +69,7 @@ from backend.runtime.rfd4_strategy import (
 )
 from backend.runtime import candidate_pool
 from backend.runtime.backends import resolve_ccd_before_gpu, structure_backend
+from backend.runtime.templates import build_templates, with_document_templates
 from backend.runtime.backends.base import BackendRunContext
 from backend.runtime.backends.request import PredictionRequest
 
@@ -157,362 +108,6 @@ def build_af3_model_seeds(seed: Optional[int], count: int = AF3_DEFAULT_MODEL_SE
     if count <= 1:
         return [base_seed]
     return [base_seed + offset for offset in range(count)]
-
-
-def _ensure_af3_required_fields(cif_text: str) -> str:
-    try:
-        doc = gemmi.cif.read_string(cif_text)
-        if len(doc) == 0:
-            return cif_text
-        block = doc.sole_block()
-
-        atom_site_loop = block.find_loop("_atom_site")
-        if not atom_site_loop:
-            return cif_text
-
-        tags = atom_site_loop.tags
-        has_model_num = "_atom_site.pdbx_PDB_model_num" in tags
-
-        if not has_model_num:
-            lines = cif_text.splitlines()
-            result_lines = []
-            in_atom_site_loop = False
-            atom_site_tags_found = False
-            model_num_idx = -1
-
-            for i, line in enumerate(lines):
-                stripped = line.strip()
-
-                if stripped.startswith("loop_"):
-                    j = i + 1
-                    atom_site_tags = []
-                    while j < len(lines) and lines[j].strip().startswith("_"):
-                        atom_site_tags.append(lines[j].strip())
-                        j += 1
-
-                    if atom_site_tags and any(t.startswith("_atom_site.") for t in atom_site_tags):
-                        in_atom_site_loop = True
-                        atom_site_tags_found = True
-
-                        insert_idx = -1
-                        for idx, tag in enumerate(atom_site_tags):
-                            if tag == "_atom_site.group_PDB":
-                                insert_idx = idx + 1
-                                break
-                            elif tag == "_atom_site.id" and insert_idx == -1:
-                                insert_idx = idx
-                                break
-
-                        result_lines.append(line)
-                        for k, tag in enumerate(atom_site_tags):
-                            if k == insert_idx:
-                                result_lines.append("_atom_site.pdbx_PDB_model_num")
-                                model_num_idx = insert_idx
-                            result_lines.append(lines[i + 1 + k])
-
-                        if insert_idx == -1:
-                            result_lines.append("_atom_site.pdbx_PDB_model_num")
-                            model_num_idx = len(atom_site_tags)
-
-                        continue
-
-                if in_atom_site_loop and atom_site_tags_found:
-                    if not stripped.startswith("_") and stripped and not stripped.startswith("loop_") and not stripped.startswith("data_"):
-                        parts = stripped.split()
-                        if model_num_idx >= 0 and model_num_idx < len(parts) + 1:
-                            parts.insert(model_num_idx, "1")
-                            result_lines.append(" ".join(parts))
-                        else:
-                            result_lines.append(line)
-                        continue
-                    elif stripped.startswith("_") or stripped.startswith("loop_") or stripped.startswith("data_"):
-                        in_atom_site_loop = False
-                        atom_site_tags_found = False
-                        model_num_idx = -1
-
-                result_lines.append(line)
-
-            return "\n".join(result_lines) + ("\n" if result_lines else "")
-
-        return cif_text
-    except Exception:
-        return cif_text
-
-
-def prepare_template_payloads(
-    yaml_content: str,
-    template_inputs: Optional[List[dict]],
-    temp_dir: str,
-) -> Tuple[str, List[dict]]:
-    if not template_inputs:
-        return yaml_content, []
-
-    yaml_data = yaml.safe_load(yaml_content) or {}
-    had_templates = bool(yaml_data.get("templates"))
-    chain_seq_map = build_chain_sequence_map(yaml_data)
-    boltz_templates = list(yaml_data.get("templates", []) or [])
-    if boltz_templates:
-        normalized = []
-        for entry in boltz_templates:
-            if not isinstance(entry, dict):
-                continue
-            path_ref = entry.get("cif") or entry.get("mmcif") or entry.get("pdb")
-            if not path_ref:
-                continue
-            path = Path(str(path_ref))
-            resolved: Optional[Path] = None
-            if path.is_absolute():
-                if path.exists():
-                    resolved = path
-            else:
-                if path.exists():
-                    resolved = path.resolve()
-                else:
-                    candidate = Path(temp_dir) / path
-                    if candidate.exists():
-                        resolved = candidate
-            if not resolved:
-                continue
-            updated = dict(entry)
-            if "pdb" in updated:
-                updated["pdb"] = str(resolved)
-            else:
-                updated.pop("pdb", None)
-                if "cif" in updated:
-                    updated["cif"] = str(resolved)
-                    updated.pop("mmcif", None)
-                elif "mmcif" in updated:
-                    updated["mmcif"] = str(resolved)
-            normalized.append(updated)
-        boltz_templates = normalized
-    af3_templates: List[dict] = []
-
-    templates_dir = Path(temp_dir) / "templates"
-    for idx, template in enumerate(template_inputs):
-        content_b64 = template.get("content_base64")
-        if not content_b64:
-            print("[WARN] 模板内容为空，跳过。", file=sys.stderr)
-            continue
-        try:
-            raw_bytes = base64.b64decode(content_b64)
-        except Exception:
-            print("[WARN] 模板内容解码失败，跳过。", file=sys.stderr)
-            continue
-        text = raw_bytes.decode("utf-8", errors="replace")
-        fmt = (template.get("format") or "pdb").lower()
-        file_name = template.get("file_name") or template.get("filename") or f"template_{idx}.{fmt}"
-        template_chain_id = template.get("template_chain_id")
-
-        if fmt == "pdb":
-            chain_sequences, first_chain = _extract_chain_sequences_from_pdb_text(text)
-        else:
-            chain_sequences = extract_chain_sequences_from_structure(text, fmt)
-            first_chain = next(iter(chain_sequences.keys()), None)
-        if not chain_sequences:
-            print("[WARN] 模板未解析出蛋白质链，跳过。", file=sys.stderr)
-            continue
-        if template_chain_id not in chain_sequences:
-            template_chain_id = first_chain or next(iter(chain_sequences.keys()))
-        template_seq = chain_sequences.get(template_chain_id, "")
-
-        templates_dir.mkdir(parents=True, exist_ok=True)
-        raw_path = templates_dir / file_name
-        try:
-            raw_path.write_bytes(raw_bytes)
-        except Exception as exc:
-            print(f"[WARN] 保存模板文件失败 {raw_path}: {exc}", file=sys.stderr)
-            continue
-        author_path = templates_dir / f"{Path(file_name).stem}_author{Path(file_name).suffix or '.cif'}"
-        try:
-            author_path.write_bytes(raw_bytes)
-        except Exception as exc:
-            print(f"[WARN] 保存原始模板失败 {author_path}: {exc}", file=sys.stderr)
-
-        if fmt == "pdb":
-            filtered_path = templates_dir / f"{Path(file_name).stem}_chain{template_chain_id}.pdb"
-            try:
-                _write_filtered_pdb_by_chain(text, str(template_chain_id or ""), filtered_path)
-                raw_path = filtered_path
-            except Exception as exc:
-                print(f"[WARN] 过滤 PDB 模板失败 {raw_path}: {exc}", file=sys.stderr)
-
-        cif_stem = Path(file_name).stem or f"template_{idx}"
-        cif_path = templates_dir / f"{cif_stem}.cif"
-        try:
-            cif_path, cif_text, resolved_chain_id, cif_template_seq = convert_structure_to_single_chain_mmcif(
-                raw_path, str(template_chain_id or ""), cif_path
-            )
-        except Exception as exc:
-            print(f"[WARN] 模板转换失败，已跳过 {file_name}: {exc}", file=sys.stderr)
-            continue
-        if cif_template_seq:
-            template_seq = cif_template_seq
-            template_chain_id = resolved_chain_id
-
-        target_chain_ids = template.get("target_chain_ids") or []
-        if target_chain_ids and template_seq:
-            for item in yaml_data.get("sequences", []):
-                if "protein" not in item:
-                    continue
-                protein = item.get("protein", {})
-                ids = protein.get("id")
-                if isinstance(ids, list):
-                    ids_list = ids
-                else:
-                    ids_list = [ids] if ids is not None else []
-                if not set(ids_list).intersection(target_chain_ids):
-                    continue
-                if not protein.get("sequence"):
-                    protein["sequence"] = template_seq
-            chain_seq_map = build_chain_sequence_map(yaml_data)
-        if target_chain_ids:
-            query_seq = chain_seq_map.get(target_chain_ids[0], "")
-        else:
-            query_seq = ""
-
-        query_indices, template_indices = build_alignment_indices(query_seq, template_seq)
-
-        boltz_entry: Dict[str, Any] = {"cif": str(cif_path)}
-        boltz_entry["author_pdb"] = str(author_path)
-        if target_chain_ids:
-            boltz_entry["chain_id"] = target_chain_ids if len(target_chain_ids) > 1 else target_chain_ids[0]
-        boltz_templates.append(boltz_entry)
-
-        if query_indices and template_indices:
-            af3_source_text = cif_text
-            af3_mmcif = _sanitize_release_date_text_with_gemmi(
-                af3_source_text,
-                release_date=None,
-                include_loops=True,
-            )
-            af3_mmcif = _force_af3_release_date_text(af3_mmcif, None)
-            af3_templates.append({
-                "target_chain_ids": target_chain_ids,
-                "mmcif": af3_mmcif,
-                "queryIndices": query_indices,
-                "templateIndices": template_indices,
-            })
-
-    if boltz_templates or had_templates:
-        yaml_data["templates"] = boltz_templates
-    elif "templates" in yaml_data:
-        yaml_data.pop("templates", None)
-    yaml_content = yaml.safe_dump(
-        yaml_data,
-        sort_keys=False,
-        default_flow_style=False,
-    )
-
-    return yaml_content, af3_templates
-
-
-def prepare_yaml_template_payloads(yaml_content: str, temp_dir: str) -> List[dict]:
-    yaml_data = yaml.safe_load(yaml_content) or {}
-    template_entries = yaml_data.get("templates") or []
-    if not isinstance(template_entries, list) or not template_entries:
-        return []
-
-    chain_seq_map = build_chain_sequence_map(yaml_data)
-    if not chain_seq_map:
-        return []
-
-    af3_templates: List[dict] = []
-    templates_dir = Path(temp_dir) / "templates_from_yaml"
-
-    for idx, entry in enumerate(template_entries):
-        if not isinstance(entry, dict):
-            continue
-        cif_ref = entry.get("cif") or entry.get("mmcif") or entry.get("pdb")
-        if not cif_ref:
-            continue
-        cif_path = Path(str(cif_ref))
-        if not cif_path.is_absolute():
-            candidate = Path(temp_dir) / cif_path
-            if candidate.exists():
-                cif_path = candidate
-        if not cif_path.exists():
-            print(f"[WARN] 模板 CIF 文件不存在，跳过: {cif_path}", file=sys.stderr)
-            continue
-        suffix = cif_path.suffix.lower()
-        fmt = "cif" if suffix in (".cif", ".mmcif") else "pdb"
-        try:
-            text = cif_path.read_text()
-        except Exception as exc:
-            print(f"[WARN] 读取模板文件失败 {cif_path}: {exc}", file=sys.stderr)
-            continue
-
-        template_chain_id = entry.get("template_id") or entry.get("template_chain_id")
-        if isinstance(template_chain_id, (list, tuple)):
-            template_chain_id = template_chain_id[0] if template_chain_id else None
-        target_chain_ids = _normalize_chain_id_list(
-            entry.get("chain_id") or entry.get("target_chain_ids") or entry.get("chain_ids")
-        )
-        if not target_chain_ids and chain_seq_map:
-            target_chain_ids = [next(iter(chain_seq_map.keys()))]
-
-        if fmt == "pdb":
-            chain_sequences, first_chain = _extract_chain_sequences_from_pdb_text(text)
-        else:
-            chain_sequences = extract_chain_sequences_from_structure(text, fmt)
-            first_chain = next(iter(chain_sequences.keys()), None)
-        if not chain_sequences:
-            continue
-        if template_chain_id not in chain_sequences:
-            template_chain_id = first_chain or next(iter(chain_sequences.keys()))
-        template_seq = chain_sequences.get(template_chain_id, "")
-
-        cif_text: Optional[str] = None
-        cif_out = templates_dir / f"template_yaml_{idx}.cif"
-        try:
-            if fmt == "pdb":
-                filtered_path = templates_dir / f"template_yaml_{idx}_chain{template_chain_id}.pdb"
-                _write_filtered_pdb_by_chain(text, str(template_chain_id or ""), filtered_path)
-                source_path = filtered_path
-            else:
-                source_path = cif_path
-            _, cif_text, resolved_chain_id, cif_template_seq = convert_structure_to_single_chain_mmcif(
-                source_path, str(template_chain_id or ""), cif_out
-            )
-            if cif_template_seq:
-                template_seq = cif_template_seq
-                template_chain_id = resolved_chain_id
-        except Exception as exc:
-            if fmt in ("cif", "mmcif") and text:
-                print(f"[WARN] 转换模板失败，改用原始 mmCIF: {cif_path} ({exc})", file=sys.stderr)
-                cif_text = text
-            else:
-                print(f"[WARN] 转换模板为单链 mmCIF 失败 {cif_path}: {exc}", file=sys.stderr)
-                continue
-
-        query_seq = chain_seq_map.get(target_chain_ids[0], "") if target_chain_ids else ""
-        query_indices, template_indices = build_alignment_indices(query_seq, template_seq)
-        if not query_indices or not template_indices:
-            continue
-
-        af3_mmcif = _sanitize_release_date_text_with_gemmi(
-            cif_text or "",
-            release_date=None,
-            include_loops=True,
-        )
-        af3_mmcif = _force_af3_release_date_text(af3_mmcif, None)
-        af3_templates.append({
-            "target_chain_ids": target_chain_ids,
-            "mmcif": af3_mmcif,
-            "queryIndices": query_indices,
-            "templateIndices": template_indices,
-        })
-
-    return af3_templates
-
-
-_PROTENIX_TEMPLATE_RELEASE_DATE = "2019-01-01"
-_PROTENIX_STD_AA_CHEM_COMP_TYPES = {
-    **{aa: "L-peptide linking" for aa in
-       ("ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "HIS", "ILE",
-        "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL")},
-    "GLY": "peptide linking",
-    "MSE": "L-peptide derivative",
-}
 
 
 def validate_af3_database_files(database_dir: str) -> None:
@@ -594,8 +189,6 @@ from backend.runtime.protenix_adapter import (
     apply_protein_msa_paths,
     parse_yaml_for_protenix,
 )
-from Bio import Align
-import gemmi
 from rdkit import Chem
 from backend.runtime.custom_ccd_builder import (
     _append_custom_residues_ccd,
@@ -627,659 +220,6 @@ def _assert_msa_server_configured(backend: str) -> str:
 
 AF3_VALIDATE_MAX_LINES = os.environ.get("ALPHAFOLD3_VALIDATE_MAX_LINES")
 AF3_VALIDATE_MAX_LINES = int(AF3_VALIDATE_MAX_LINES) if AF3_VALIDATE_MAX_LINES else 200000
-DEFAULT_TEMPLATE_RELEASE_DATE = "1987-11-16"
-_RELEASE_DATE_PAIR_TAGS = (
-    "_pdbx_database_status.recvd_initial_deposition_date",
-    "_pdbx_database_status.date_of_initial_deposition",
-    "_pdbx_database_status.date_of_release",
-)
-_REVISION_DATE_TAG = "_pdbx_audit_revision_history.revision_date"
-_CIF_RELEASE_DATE_TAGS = _RELEASE_DATE_PAIR_TAGS + (
-    "_pdbx_audit_revision_history.revision_date",
-    "_database_PDB_rev.date_original",
-    "_database_PDB_rev.date",
-)
-_RELEASE_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-
-
-def _is_valid_release_date(value: Optional[str]) -> bool:
-    if not value:
-        return False
-    return _RELEASE_DATE_RE.match(str(value).strip()) is not None
-
-
-def _sanitize_date_tags(block: gemmi.cif.Block, date_value: str) -> None:
-    date_value = date_value if _is_valid_release_date(date_value) else DEFAULT_TEMPLATE_RELEASE_DATE
-    for item in block:
-        try:
-            tag, val = item.pair
-        except Exception:
-            tag = None
-            val = None
-        if tag and "date" in str(tag).lower():
-            if not _is_valid_release_date(val):
-                block.set_pair(tag, date_value)
-        loop = getattr(item, "loop", None)
-        if not loop:
-            continue
-        date_cols = [idx for idx, tag_name in enumerate(loop.tags) if "date" in tag_name.lower()]
-        if not date_cols:
-            continue
-        for row_idx in range(loop.length()):
-            for col_idx in date_cols:
-                current = loop[row_idx, col_idx]
-                if not _is_valid_release_date(current):
-                    loop[row_idx, col_idx] = date_value
-
-
-def _remove_loops_with_prefix(block: gemmi.cif.Block, prefixes: Tuple[str, ...]) -> None:
-    items = list(block)
-    for item in items:
-        loop = getattr(item, "loop", None)
-        if not loop:
-            continue
-        tags = [tag.lower() for tag in loop.tags]
-        for prefix in prefixes:
-            if any(tag.startswith(prefix.lower()) for tag in tags):
-                try:
-                    item.erase()
-                except Exception:
-                    pass
-                break
-
-
-def _extract_release_date_from_cif(path: Path) -> Optional[str]:
-    try:
-        doc = gemmi.cif.read(str(path))
-    except Exception:
-        return None
-    if len(doc) == 0:
-        return None
-    block = doc.sole_block()
-    for tag in _CIF_RELEASE_DATE_TAGS:
-        try:
-            value = block.find_value(tag)
-        except Exception:
-            value = ""
-        if value and value not in (".", "?"):
-            text = str(value).strip()
-            if _is_valid_release_date(text):
-                return text
-    return None
-
-
-def _ensure_release_date(
-    block: gemmi.cif.Block,
-    release_date: Optional[str],
-    include_loops: bool = False,
-) -> None:
-    date_value = release_date if _is_valid_release_date(release_date) else DEFAULT_TEMPLATE_RELEASE_DATE
-
-    for tag in _RELEASE_DATE_PAIR_TAGS:
-        block.set_pair(tag, date_value)
-
-    if include_loops:
-        _remove_loops_with_prefix(block, ("_pdbx_audit_revision_history.", "_database_PDB_rev."))
-        audit_loop = block.init_loop(
-            "_pdbx_audit_revision_history.",
-            [
-                "revision_ordinal",
-                "data_content_type",
-                "major_revision",
-                "minor_revision",
-                "revision_date",
-            ],
-        )
-        audit_loop.add_row(["1", "Structure model", "1", "0", date_value])
-
-        db_loop = block.init_loop(
-            "_database_PDB_rev.",
-            [
-                "num",
-                "date",
-                "date_original",
-            ],
-        )
-        db_loop.add_row(["1", date_value, date_value])
-    else:
-        _remove_loops_with_prefix(block, ("_pdbx_audit_revision_history.", "_database_PDB_rev."))
-        block.set_pair(_REVISION_DATE_TAG, date_value)
-
-
-def _inject_release_date_text(
-    cif_text: str,
-    release_date: Optional[str],
-    include_loops: bool = False,
-) -> str:
-    date_value = release_date if _is_valid_release_date(release_date) else DEFAULT_TEMPLATE_RELEASE_DATE
-    lines = cif_text.splitlines()
-    updated_lines: List[str] = []
-    saw_valid_pair = False
-    for line in lines:
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            updated_lines.append(line)
-            continue
-        replaced = False
-        for tag in _RELEASE_DATE_PAIR_TAGS:
-            if stripped.startswith(tag):
-                parts = stripped.split()
-                if len(parts) >= 2 and _is_valid_release_date(parts[1]):
-                    saw_valid_pair = True
-                else:
-                    line = f"{tag} {date_value}"
-                    replaced = True
-                break
-        updated_lines.append(line)
-    if saw_valid_pair:
-        return "\n".join(updated_lines) + ("\n" if updated_lines else "")
-
-    out_lines = updated_lines
-    insert_at = 1 if out_lines and out_lines[0].lower().startswith("data_") else 0
-    injection = [
-        f"_pdbx_database_status.recvd_initial_deposition_date {date_value}",
-        f"_pdbx_database_status.date_of_initial_deposition {date_value}",
-        f"_pdbx_database_status.date_of_release {date_value}",
-        f"{_REVISION_DATE_TAG} {date_value}",
-        "",
-    ]
-    if include_loops:
-        injection = [
-            f"_pdbx_database_status.recvd_initial_deposition_date {date_value}",
-            f"_pdbx_database_status.date_of_initial_deposition {date_value}",
-            f"_pdbx_database_status.date_of_release {date_value}",
-            "loop_",
-            "_pdbx_audit_revision_history.revision_ordinal",
-            "_pdbx_audit_revision_history.data_content_type",
-            "_pdbx_audit_revision_history.major_revision",
-            "_pdbx_audit_revision_history.minor_revision",
-            "_pdbx_audit_revision_history.revision_date",
-            f"1 'Structure model' 1 0 {date_value}",
-            "loop_",
-            "_database_PDB_rev.num",
-            "_database_PDB_rev.date",
-            "_database_PDB_rev.date_original",
-            f"1 {date_value} {date_value}",
-            "",
-        ]
-    merged = out_lines[:insert_at] + injection + out_lines[insert_at:]
-    return "\n".join(merged) + ("\n" if merged and not merged[-1].endswith("\n") else "")
-
-
-def _force_af3_release_date_text(cif_text: str, release_date: Optional[str] = None) -> str:
-    date_value = release_date if _is_valid_release_date(release_date) else DEFAULT_TEMPLATE_RELEASE_DATE
-    stripped = _strip_problem_loops_text(
-        cif_text,
-        ("_pdbx_audit_revision_history.", "_database_PDB_rev."),
-    )
-    lines = stripped.splitlines()
-    cleaned: List[str] = []
-    for line in lines:
-        stripped_line = line.strip()
-        if stripped_line.startswith(_REVISION_DATE_TAG):
-            continue
-        cleaned.append(line)
-
-    for tag in _RELEASE_DATE_PAIR_TAGS:
-        replaced = False
-        for idx, line in enumerate(cleaned):
-            if line.strip().startswith(tag):
-                cleaned[idx] = f"{tag} {date_value}"
-                replaced = True
-                break
-        if not replaced:
-            insert_at = 1 if cleaned and cleaned[0].lower().startswith("data_") else 0
-            cleaned.insert(insert_at, f"{tag} {date_value}")
-
-    insert_at = 1 if cleaned and cleaned[0].lower().startswith("data_") else 0
-    audit_loop = [
-        "loop_",
-        "_pdbx_audit_revision_history.revision_ordinal",
-        "_pdbx_audit_revision_history.data_content_type",
-        "_pdbx_audit_revision_history.major_revision",
-        "_pdbx_audit_revision_history.minor_revision",
-        "_pdbx_audit_revision_history.revision_date",
-        f"1 'Structure model' 1 0 {date_value}",
-        "",
-    ]
-    merged = cleaned[:insert_at] + audit_loop + cleaned[insert_at:]
-    return "\n".join(merged) + ("\n" if merged else "")
-
-
-def _strip_problem_loops_text(cif_text: str, prefixes: Tuple[str, ...]) -> str:
-    lines = cif_text.splitlines()
-    out_lines: List[str] = []
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        stripped = line.strip()
-        if stripped.lower() == "loop_":
-            tag_lines = []
-            j = i + 1
-            while j < len(lines) and lines[j].strip().startswith("_"):
-                tag_lines.append(lines[j].strip())
-                j += 1
-            if tag_lines and any(
-                any(tag.lower().startswith(prefix.lower()) for tag in tag_lines)
-                for prefix in prefixes
-            ):
-                k = j
-                while k < len(lines):
-                    row_stripped = lines[k].strip()
-                    if not row_stripped:
-                        k += 1
-                        continue
-                    if row_stripped.startswith("_") or row_stripped.lower() == "loop_" or row_stripped.lower().startswith("data_"):
-                        break
-                    k += 1
-                i = k
-                continue
-            out_lines.append(line)
-            i += 1
-            continue
-        out_lines.append(line)
-        i += 1
-    return "\n".join(out_lines) + ("\n" if out_lines else "")
-
-
-def _sanitize_release_date_text_with_gemmi(
-    cif_text: str,
-    release_date: Optional[str],
-    include_loops: bool = False,
-) -> str:
-    try:
-        doc = gemmi.cif.read_string(cif_text)
-        if len(doc) == 0:
-            return _inject_release_date_text(cif_text, release_date, include_loops=include_loops)
-        block = doc.sole_block()
-        _ensure_release_date(block, release_date, include_loops=include_loops)
-        date_value = release_date if _is_valid_release_date(release_date) else DEFAULT_TEMPLATE_RELEASE_DATE
-        _sanitize_date_tags(block, date_value)
-        return doc.as_string()
-    except Exception:
-        stripped = _strip_problem_loops_text(
-            cif_text,
-            ("_pdbx_audit_revision_history.", "_database_PDB_rev."),
-        )
-        return _inject_release_date_text(stripped, release_date, include_loops=include_loops)
-
-
-def extract_chain_sequences_from_structure(content: str, fmt: str) -> Dict[str, str]:
-    fmt = (fmt or "").lower()
-    if fmt == "pdb":
-        structure = gemmi.read_pdb_string(content)
-    elif fmt in {"cif", "mmcif"}:
-        document = gemmi.cif.read_string(content)
-        if len(document) == 0:
-            return {}
-        structure = gemmi.make_structure_from_block(document.sole_block())
-    else:
-        raise ValueError(f"Unsupported structure format: {fmt}")
-
-    sequences: Dict[str, str] = {}
-    if len(structure) == 0:
-        return sequences
-
-    for chain in structure[0]:
-        seq_chars: List[str] = []
-        for residue in chain:
-            aa = _pdb_resname_to_one_letter(residue.name)
-            if aa is None:
-                continue
-            seq_chars.append(aa)
-        if seq_chars:
-            sequences[chain.name] = "".join(seq_chars)
-    return sequences
-
-
-def _pdb_resname_to_one_letter(resname: str) -> Optional[str]:
-    resname = resname.strip().upper()
-    if not resname:
-        return None
-    if resname in AMINO_ACID_MAPPING:
-        return AMINO_ACID_MAPPING[resname]
-    info = gemmi.find_tabulated_residue(resname)
-    if getattr(info, "found", False) and getattr(info, "is_amino_acid", False):
-        code = getattr(info, "one_letter_code", "") or getattr(info, "fasta_code", "")
-        if not code or code == "?" or len(code) != 1:
-            code = "X"
-        return code
-    return None
-
-
-def _extract_chain_sequences_from_pdb_text(pdb_text: str) -> Tuple[Dict[str, str], Optional[str]]:
-    sequences: Dict[str, List[str]] = {}
-    last_res_id: Dict[str, Tuple[str, str]] = {}
-    first_chain: Optional[str] = None
-    for line in pdb_text.splitlines():
-        if not (line.startswith("ATOM  ") or line.startswith("HETATM")):
-            continue
-        if len(line) < 26:
-            continue
-        chain_id = line[21].strip() or "_"
-        if first_chain is None:
-            first_chain = chain_id
-        resname = line[17:20].strip().upper()
-        resseq = line[22:26].strip()
-        icode = line[26].strip() if len(line) > 26 else ""
-        res_id = (resseq, icode)
-        if last_res_id.get(chain_id) == res_id:
-            continue
-        last_res_id[chain_id] = res_id
-        aa = _pdb_resname_to_one_letter(resname)
-        if aa is None:
-            continue
-        sequences.setdefault(chain_id, []).append(aa)
-    seq_map = {cid: "".join(seq) for cid, seq in sequences.items() if seq}
-    return seq_map, first_chain
-
-
-def _write_filtered_pdb_by_chain(pdb_text: str, chain_id: str, output_path: Path) -> None:
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    selected = chain_id or "_"
-    out_lines: List[str] = []
-    in_model = False
-    saw_model = False
-    for line in pdb_text.splitlines():
-        if line.startswith("MODEL"):
-            if saw_model:
-                break
-            in_model = True
-            saw_model = True
-            out_lines.append(line)
-            continue
-        if line.startswith("ENDMDL"):
-            if in_model:
-                out_lines.append(line)
-            break
-        if line.startswith(("ATOM  ", "HETATM", "TER")):
-            if len(line) < 22:
-                continue
-            line_chain = line[21].strip() or "_"
-            if line_chain != selected:
-                continue
-            if line.startswith("HETATM"):
-                resname = line[17:20].strip().upper() if len(line) >= 20 else ""
-                if _pdb_resname_to_one_letter(resname) is None:
-                    continue
-            out_lines.append(line)
-            continue
-        if not saw_model and line.startswith((
-            "HEADER", "TITLE ", "COMPND", "SOURCE", "KEYWDS", "EXPDTA",
-            "AUTHOR", "REVDAT", "JRNL  ", "REMARK", "DBREF ", "SEQRES",
-        )):
-            out_lines.append(line)
-    if not out_lines:
-        out_lines = pdb_text.splitlines()
-    output_path.write_text("\n".join(out_lines) + "\n")
-
-
-def _canonicalize_template_residue_name(resname: str) -> Optional[str]:
-    name = (resname or "").strip().upper()
-    if not name:
-        return None
-    if name in AMINO_ACID_MAPPING:
-        return name
-    if name == "MSE":
-        return "MET"
-    info = gemmi.find_tabulated_residue(name)
-    if getattr(info, "found", False) and getattr(info, "is_amino_acid", False):
-        code = (getattr(info, "one_letter_code", "") or getattr(info, "fasta_code", "") or "").strip().upper()
-        if len(code) == 1 and code in ONE_TO_THREE_AMINO_ACID:
-            return ONE_TO_THREE_AMINO_ACID[code]
-        return None
-    return None
-
-
-def _sanitize_template_chain_residues(chain: gemmi.Chain) -> Tuple[int, int]:
-    removed = 0
-    renamed = 0
-    for idx in range(len(chain) - 1, -1, -1):
-        residue = chain[idx]
-        normalized_name = _canonicalize_template_residue_name(residue.name)
-        if normalized_name is None:
-            del chain[idx]
-            removed += 1
-            continue
-        if residue.name != normalized_name:
-            chain[idx].name = normalized_name
-            renamed += 1
-    return removed, renamed
-
-
-def _build_single_chain_structure(
-    source_path: Path,
-    chain_id: str,
-) -> Tuple[gemmi.Structure, str]:
-    structure = gemmi.read_structure(str(source_path))
-    if len(structure) == 0:
-        raise ValueError("No model found in template structure.")
-
-    while len(structure) > 1:
-        del structure[1]
-
-    model = structure[0]
-    chain_ids = [c.name for c in model]
-    selected_chain = chain_id if chain_id in chain_ids else (chain_ids[0] if chain_ids else None)
-    if not selected_chain:
-        raise ValueError("No chain found in template structure.")
-
-    for chain in list(model):
-        if chain.name != selected_chain:
-            model.remove_chain(chain.name)
-
-    structure.remove_waters()
-    structure.remove_hydrogens()
-    structure.remove_alternative_conformations()
-    structure.remove_empty_chains()
-
-    chain = model[selected_chain]
-    removed_count, renamed_count = _sanitize_template_chain_residues(chain)
-    if removed_count or renamed_count:
-        print(
-            f"[WARN] 模板链 {selected_chain} 已清理残基：移除 {removed_count} 个，标准化 {renamed_count} 个。",
-            file=sys.stderr,
-        )
-    if len(chain) == 0:
-        raise ValueError(
-            f"Template chain '{selected_chain}' has no supported amino-acid residues after cleanup."
-        )
-
-    for residue_index, residue in enumerate(chain, start=1):
-        residue.seqid = gemmi.SeqId(residue_index, ' ')
-        residue.label_seq = residue_index
-
-    structure.clear_sequences()
-    structure.setup_entities()
-    residue_names = [gemmi.Entity.first_mon(res.name) for res in chain]
-    subchains = {res.subchain for res in chain}
-    for entity in structure.entities:
-        if any(sc in entity.subchains for sc in subchains):
-            entity.full_sequence = list(residue_names)
-
-    try:
-        structure.assign_label_seq_id()
-    except Exception:
-        pass
-
-    return structure, selected_chain
-
-
-def _extract_sequence_from_mmcif_text(cif_text: str, chain_id: Optional[str]) -> str:
-    try:
-        sequences = extract_chain_sequences_from_structure(cif_text, "cif")
-    except Exception:
-        return ""
-    if not sequences:
-        return ""
-    if chain_id and chain_id in sequences:
-        return sequences[chain_id]
-    return next(iter(sequences.values()))
-
-
-def convert_structure_to_single_chain_mmcif(
-    source_path: Path,
-    chain_id: str,
-    output_path: Path,
-) -> Tuple[Path, str, str, str]:
-    structure, selected_chain = _build_single_chain_structure(source_path, chain_id)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    release_date: Optional[str] = None
-    if source_path.suffix.lower() in {".cif", ".mmcif"}:
-        release_date = _extract_release_date_from_cif(source_path)
-    doc = structure.make_mmcif_document()
-    try:
-        block = doc.sole_block()
-        _ensure_release_date(block, release_date)
-    except Exception:
-        pass
-    cif_text = doc.as_string()
-    cif_text = _ensure_af3_required_fields(cif_text)
-    cif_text = _sanitize_release_date_text_with_gemmi(
-        cif_text,
-        release_date,
-        include_loops=False,
-    )
-    output_path.write_text(cif_text)
-    template_seq = _extract_sequence_from_mmcif_text(cif_text, selected_chain)
-    return output_path, cif_text, selected_chain, template_seq
-
-
-def _complete_template_chem_comp_types(cif_text: str) -> str:
-    doc = gemmi.cif.read_string(cif_text)
-    block = doc.sole_block()
-    id_col = block.find_loop("_chem_comp.id")
-    type_col = block.find_loop("_chem_comp.type")
-    if id_col is None or type_col is None:
-        raise ValueError(
-            "模板 mmCIF 缺少 _chem_comp 注册元数据（id/type 列），"
-            "无法通过 Protenix 模板解析。")
-    if len(id_col) != len(type_col):
-        raise ValueError(
-            "模板 mmCIF 的 _chem_comp id/type 列长度不一致，文件已损坏。")
-    changed = False
-    for i in range(len(id_col)):
-        comp = str(id_col[i]).strip("'\"").upper()
-        if str(type_col[i]) in (".", "?"):
-            canonical = _PROTENIX_STD_AA_CHEM_COMP_TYPES.get(comp)
-            if canonical:
-                type_col[i] = gemmi.cif.quote(canonical)
-                changed = True
-    return doc.as_string() if changed else cif_text
-
-
-def _stage_protenix_user_templates(
-    template_payloads: List[dict],
-    protenix_json: Any,
-    protenix_input_dir: str,
-    prep: Any,
-) -> bool:
-    if not template_payloads:
-        return False
-    template_dir = os.path.join(protenix_input_dir, "template_mmcif")
-    os.makedirs(template_dir, exist_ok=True)
-    container_dir = _PROTENIX_TEMPLATE_CONTAINER_DIR
-
-    entity_chain_ids = prep.entity_chain_ids
-    entity_kinds = prep.entity_kinds
-    entity_seq_positions = prep.entity_seq_positions
-    root_item = protenix_json[0] if isinstance(protenix_json, list) else protenix_json
-    sequences = root_item.get("sequences") or []
-
-    available_chains = sorted({
-        str(c).upper()
-        for eidx, chains in entity_chain_ids.items()
-        if entity_kinds.get(eidx) == "protein"
-        for c in chains
-    })
-
-    release_dates_overlay: Dict[str, Dict[str, str]] = {}
-    hits_by_seq_pos: Dict[int, List[str]] = {}
-    for idx, payload in enumerate(template_payloads, start=1):
-        cif_text = str(payload.get("mmcif") or payload.get("cif") or "")
-        if not cif_text:
-            raise ValueError(
-                f"模板 #{idx} 内容为空：模板转换产物缺少 mmCIF 字段。")
-        synthetic_id = f"t{idx:03d}"
-        completed_cif = _complete_template_chem_comp_types(cif_text)
-        chain_sequences = extract_chain_sequences_from_structure(completed_cif, "cif")
-        template_chain = next(iter(chain_sequences), None)
-        template_seq = chain_sequences.get(template_chain, "") if template_chain else ""
-        if not template_seq:
-            raise ValueError(
-                f"模板 #{idx} ({synthetic_id}.cif) 未解析出蛋白链序列——"
-                "模板必须是含蛋白链的结构。")
-        target_chains = [
-            str(c).strip().upper()
-            for c in (payload.get("target_chain_ids") or [])
-        ]
-        linked_seq_positions = [
-            entity_seq_positions[eidx]
-            for eidx, chains in entity_chain_ids.items()
-            if entity_kinds.get(eidx) == "protein"
-            and entity_seq_positions.get(eidx) is not None
-            and any(str(c).strip().upper() in target_chains for c in chains)
-        ]
-        if not linked_seq_positions:
-            raise ValueError(
-                f"模板 #{idx} 的 target_chain_ids {target_chains} "
-                f"未匹配任何输入蛋白实体；可用蛋白链: {available_chains}。"
-                "请核对 template_meta 的 target_chain_ids。")
-        seq_len = len(template_seq)
-        hit_block = (
-            f">{synthetic_id}_{template_chain}/1-{seq_len} "
-            f"protein length:{seq_len} mol:protein\n"
-            f"{template_seq.upper()}\n"
-        )
-        release_dates_overlay[synthetic_id] = {
-            "release_date": _PROTENIX_TEMPLATE_RELEASE_DATE
-        }
-        for seq_pos in linked_seq_positions:
-            hits_by_seq_pos.setdefault(seq_pos, []).append(hit_block)
-
-        with open(os.path.join(template_dir, f"{synthetic_id}.cif"),
-                  "w", encoding="utf-8") as f:
-            f.write(completed_cif)
-
-    for seq_pos, hit_blocks in hits_by_seq_pos.items():
-        a3m_name = f"entity_{seq_pos:02d}_templates.a3m"
-        with open(os.path.join(template_dir, a3m_name),
-                  "w", encoding="ascii") as f:
-            f.write("".join(hit_blocks))
-        entry = sequences[seq_pos]
-        for kind, body in entry.items():
-            if "protein" in kind and isinstance(body, dict):
-                body["templatesPath"] = f"{container_dir}/{a3m_name}"
-
-    with open(os.path.join(protenix_input_dir, "template_release_dates.json"),
-              "w", encoding="utf-8") as f:
-        json.dump(release_dates_overlay, f, indent=1)
-    return True
-
-
-def validate_template_paths(yaml_content: str) -> None:
-    yaml_data = yaml.safe_load(yaml_content) or {}
-    template_entries = yaml_data.get("templates") or []
-    if not isinstance(template_entries, list) or not template_entries:
-        return
-
-    missing: List[str] = []
-    for entry in template_entries:
-        if not isinstance(entry, dict):
-            continue
-        path_ref = entry.get("cif") or entry.get("mmcif") or entry.get("pdb")
-        if not path_ref:
-            continue
-        path = Path(str(path_ref))
-        if not path.exists():
-            missing.append(str(path))
-
-    if missing:
-        missing_list = "\n".join(f"- {p}" for p in missing)
-        raise FileNotFoundError(
-            "模板文件不存在，已中止任务。请重新上传模板文件或移除 YAML 中的 templates 条目。\n"
-            f"缺失文件列表:\n{missing_list}"
-        )
 
 
 def resolve_low_vram(predict_args: Optional[Dict[str, Any]]) -> bool:
@@ -2275,22 +1215,20 @@ def main():
 
         with tempfile.TemporaryDirectory(dir=runtime_temp_parent) as temp_dir:
             processed_yaml = yaml_content
-            af3_template_payloads: List[dict] = []
-            if template_inputs and (backend in ("boltz", "alphafold3", "protenix") or workflow == "peptide_design"):
+            templates = None
+            if template_inputs or (yaml.safe_load(yaml_content) or {}).get("templates"):
                 template_backend = "boltz" if workflow == "peptide_design" else backend
                 template_work_root = _resolve_backend_work_root(
                     _resolve_backend_results_root(template_backend, runtime_task_id, temp_dir)
                 )
-                processed_yaml, af3_template_payloads = prepare_template_payloads(
-                    yaml_content,
-                    template_inputs,
-                    str(template_work_root),
-                )
+                processed_yaml, templates = build_templates(
+                    yaml_content, template_inputs, str(template_work_root))
             if workflow == "peptide_design":
+                if templates:
+                    processed_yaml = with_document_templates(processed_yaml, templates.document)
                 peptide_design_mode = _normalize_peptide_design_mode(
                     peptide_design_options.get("peptideDesignMode") or peptide_design_options.get("peptide_design_mode")
                 )
-                validate_template_paths(processed_yaml)
                 peptide_parent_task_id = str(runtime_task_id or os.environ.get("VBIO_TASK_ID") or "").strip()
                 proposer_backend_sel = str(
                     peptide_design_options.get("peptideProposerBackend")
@@ -2330,11 +1268,6 @@ def main():
                     if peptide_parent_task_id:
                         _clear_peptide_subtask_registry(peptide_parent_task_id)
             elif backend in ("alphafold3", "protenix"):
-                if not af3_template_payloads:
-                    af3_template_payloads = prepare_yaml_template_payloads(
-                        processed_yaml,
-                        str(_resolve_backend_work_root(_resolve_backend_results_root(backend, runtime_task_id, temp_dir))),
-                    )
                 structure_backend(backend).execute(
                     PredictionRequest.from_yaml(processed_yaml),
                     BackendRunContext(
@@ -2347,7 +1280,7 @@ def main():
                             "low_vram": low_vram,
                             "custom_ccd_molecules": custom_ccd_molecules,
                             "ccd_resolution": ccd_resolution,
-                            "template_payloads": af3_template_payloads,
+                            "templates": templates,
                             "msa_mode": str(predict_args.get("msa_mode") or "auto"),
                         },
                     ),
@@ -2380,12 +1313,11 @@ def main():
                             "use_msa_server": use_msa_server,
                             "custom_ccd_molecules": custom_ccd_molecules,
                             "ccd_resolution": ccd_resolution,
+                            "templates": templates,
                         },
                     ),
                 )
             elif backend == "esmfold2":
-                if template_inputs:
-                    raise ValueError("ESMFold2 does not support template files.")
                 if custom_ccd_molecules:
                     processed_yaml = _embed_custom_ccd_into_yaml(processed_yaml, custom_ccd_molecules)
                 structure_backend("esmfold2").execute(
@@ -2405,7 +1337,6 @@ def main():
             else:
                 if seed is not None:
                     predict_args["seed"] = seed
-                validate_template_paths(processed_yaml)
                 structure_backend("boltz").execute(
                     PredictionRequest.from_yaml(processed_yaml),
                     BackendRunContext(
@@ -2421,6 +1352,7 @@ def main():
                             "low_vram": low_vram,
                             "custom_ccd_molecules": custom_ccd_molecules,
                             "ccd_resolution": ccd_resolution,
+                            "templates": templates,
                         },
                     ),
                 )

@@ -639,16 +639,6 @@ def register_prediction_routes(
                 'backend': backend,
             }), 400
 
-        if is_structure_backend(backend):
-            try:
-                if requested_workflow == 'prediction':
-                    validate_prediction_input(backend, yaml_content, custom_ccd_molecules)
-                else:
-                    structure_backend(backend).validate_ccd_input(
-                        PredictionRequest.from_yaml(yaml_content), custom_ccd_molecules)
-            except ValueError as input_error:
-                return jsonify({'error': str(input_error), 'backend': backend}), 400
-
         if requested_workflow == 'prediction' and not is_structure_backend(backend):
             return jsonify({'error': f"'{backend}' is not a structure prediction engine.",
                             'backend': backend}), 400
@@ -689,16 +679,19 @@ def register_prediction_routes(
                 'content_base64': base64.b64encode(content_bytes).decode('utf-8'),
             })
 
-        if backend == 'nesso' and template_inputs:
-            return jsonify({
-                'error': 'Nesso does not support structure template uploads.',
-                'backend': backend,
-            }), 400
-        if backend == 'esmfold2' and template_inputs:
-            return jsonify({
-                'error': 'ESMFold2 does not support structure template uploads.',
-                'backend': backend,
-            }), 400
+        if template_inputs and not engine_supports_feature(backend, 'template'):
+            return jsonify({'error': f"{backend} does not support structure template uploads.",
+                            'backend': backend}), 400
+        if is_structure_backend(backend):
+            try:
+                if requested_workflow == 'prediction':
+                    validate_prediction_input(
+                        backend, yaml_content, custom_ccd_molecules, template_inputs)
+                else:
+                    structure_backend(backend).validate_ccd_input(
+                        PredictionRequest.from_yaml(yaml_content), custom_ccd_molecules)
+            except ValueError as input_error:
+                return jsonify({'error': str(input_error), 'backend': backend}), 400
         if backend == 'esmfold2' and workflow == 'peptide_design':
             opts = peptide_design_options if isinstance(peptide_design_options, dict) else {}
             if opts.get('peptidePocketResidues') or opts.get('peptidePocketCenter'):

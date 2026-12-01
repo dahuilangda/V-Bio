@@ -23,6 +23,7 @@ export interface EngineFeatures {
   msa: boolean;
   ncaa: boolean;
   cyclic: boolean;
+  template: boolean;
 }
 
 export interface EngineCapability {

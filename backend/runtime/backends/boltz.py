@@ -8,7 +8,12 @@ from typing import Optional
 
 import yaml
 
-from backend.runtime.backends.base import BackendRunContext, CyclicMode, StructureBackend
+from backend.runtime.backends.base import (
+    BackendRunContext,
+    CyclicMode,
+    StructureBackend,
+    TemplateMode,
+)
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.ccd import CcdCatalog, ImageCcdCatalog, apply_custom_ccd_code_remap
 
@@ -29,6 +34,8 @@ def _boltz_cache_dirs() -> tuple[str, str]:
 class BoltzBackend(StructureBackend):
     name = "boltz"
     cyclic_mode = CyclicMode.NATIVE
+
+    template_mode = TemplateMode.DOCUMENT
     injects_referenced_presets = True
     validates_ccd_mmcif = True
 
@@ -55,15 +62,19 @@ class BoltzBackend(StructureBackend):
         )
         yaml_text = normalize_ligand_chain_collisions(request.source_yaml)
         validate_unique_sequence_chain_ids(yaml_text)
-        yaml_text = remap_constraints_by_template_alignment(yaml_text)
+        if request.templates:
+            yaml_text = remap_constraints_by_template_alignment(yaml_text, request.templates.payloads)
         validate_unique_sequence_chain_ids(yaml_text)
         yaml_text = sanitize_constraints_for_chain_lengths(yaml_text)
         _validate_amidated_terminal_constraints(
             yaml_text, request.custom_ccd_molecules)
-        return PredictionRequest.from_yaml(yaml_text)
+        prepared = PredictionRequest.from_yaml(yaml_text)
+        prepared.templates = request.templates
+        return prepared
 
     def execute(self, request: PredictionRequest, ctx: BackendRunContext) -> None:
-        request = self.prepare(request, ctx.options.get("custom_ccd_molecules"))
+        request = self.prepare(
+            request, ctx.options.get("custom_ccd_molecules"), ctx.options.get("templates"))
         normalized_yaml = request.source_yaml
 
         from backend.core.config import (

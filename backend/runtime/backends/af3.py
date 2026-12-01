@@ -6,7 +6,12 @@ import shlex
 import sys
 from pathlib import Path
 
-from backend.runtime.backends.base import BackendRunContext, CyclicMode, StructureBackend
+from backend.runtime.backends.base import (
+    BackendRunContext,
+    CyclicMode,
+    StructureBackend,
+    TemplateMode,
+)
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.ccd import CcdCatalog, ImageCcdCatalog, apply_custom_ccd_code_remap
 
@@ -203,6 +208,8 @@ except Exception:
 class Af3Backend(StructureBackend):
     name = "alphafold3"
     cyclic_mode = CyclicMode.MOLECULE
+
+    template_mode = TemplateMode.PAYLOAD
     validates_ccd_mmcif = True
 
     def ccd_catalog(self) -> CcdCatalog:
@@ -219,7 +226,8 @@ class Af3Backend(StructureBackend):
         return request
 
     def execute(self, request: PredictionRequest, ctx: BackendRunContext) -> None:
-        request = self.prepare(request, ctx.options.get("custom_ccd_molecules"))
+        request = self.prepare(
+            request, ctx.options.get("custom_ccd_molecules"), ctx.options.get("templates"))
         yaml_content = request.source_yaml
         yaml_data = self._load_yaml_for_affinity(yaml_content)
 
@@ -230,11 +238,9 @@ class Af3Backend(StructureBackend):
             _detect_bicyclic_linker_codes,
             _docker_warn,
             _extract_user_ccd_one_letter_overrides,
-            _force_af3_release_date_text,
             _linker_ccd_mmcif_bundle,
             _require_complete_external_msa,
             _run_af3_ipsae_postprocess,
-            _sanitize_release_date_text_with_gemmi,
             _validate_amidated_terminal_constraints,
             MSA_CACHE_CONFIG,
             build_af3_fasta,
@@ -274,8 +280,7 @@ class Af3Backend(StructureBackend):
         )
 
         seed = ctx.seed or 101
-        template_payloads = (ctx.options.get("template_payloads")
-                             if isinstance(ctx.options.get("template_payloads"), list) else None)
+        template_payloads = request.templates.payloads if request.templates else []
         low_vram = bool(ctx.options.get("low_vram", False))
 
         ccd = self.ccd_resolution(request, ctx.options)
@@ -347,34 +352,21 @@ class Af3Backend(StructureBackend):
         af3_ccd_one_letter_overrides = _extract_user_ccd_one_letter_overrides(user_ccd_text)
 
         if template_payloads:
-            for tpl in template_payloads:
-                mmcif_text = tpl.get("mmcif")
-                if mmcif_text:
-                    tpl["mmcif"] = _sanitize_release_date_text_with_gemmi(
-                        mmcif_text, None, include_loops=True)
-                    tpl["mmcif"] = _force_af3_release_date_text(tpl["mmcif"], None)
             for entry in af3_json.get("sequences", []):
                 protein = entry.get("protein")
                 if not isinstance(protein, dict):
                     continue
                 ids = protein.get("id", [])
-                if isinstance(ids, str):
-                    ids = [ids]
-                for tpl in template_payloads:
-                    target_ids = tpl.get("target_chain_ids") or []
-                    if not target_ids:
-                        continue
-                    if not set(ids).intersection(target_ids):
-                        continue
-                    if not tpl.get("queryIndices") or not tpl.get("templateIndices"):
-                        continue
-                    protein.setdefault("templates", []).append({
-                        "mmcif": tpl["mmcif"],
-                        "queryIndices": tpl["queryIndices"],
-                        "templateIndices": tpl["templateIndices"],
-                    })
-                    protein.setdefault("unpairedMsa", "")
-                    protein.setdefault("pairedMsa", "")
+                ids = [ids] if isinstance(ids, str) else ids
+                matched = [tpl for tpl in template_payloads if set(ids) & set(tpl["target_chain_ids"])]
+                if not matched:
+                    continue
+                protein["templates"] = [
+                    {"mmcif": tpl["mmcif"], "queryIndices": tpl["queryIndices"],
+                     "templateIndices": tpl["templateIndices"]}
+                    for tpl in matched]
+                protein.setdefault("unpairedMsa", "")
+                protein.setdefault("pairedMsa", "")
 
         input_dir = str(af3_work_root / "input")
         output_dir = str(af3_results_root / "output")

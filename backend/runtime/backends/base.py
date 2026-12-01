@@ -41,6 +41,12 @@ class CyclicMode(str, Enum):
     MOLECULE = "molecule"
 
 
+class TemplateMode(str, Enum):
+    DOCUMENT = "document"
+    PAYLOAD = "payload"
+    NONE = "none"
+
+
 def _referenced_ccd_codes(request: PredictionRequest) -> set[str]:
     codes = {normalize_ccd_code(m.ccd) for entity in request.entities for m in entity.modifications}
     codes |= {normalize_ccd_code(c) for entity in request.entities for c in entity.ccd}
@@ -62,6 +68,7 @@ class StructureBackend(ABC):
     injects_referenced_presets: ClassVar[bool] = False
     validates_ccd_mmcif: ClassVar[bool] = False
     cyclic_mode: ClassVar[CyclicMode]
+    template_mode: ClassVar[TemplateMode]
     _catalog: CcdCatalog | None = None
 
     @classmethod
@@ -176,11 +183,40 @@ class StructureBackend(ABC):
         request.molecule_residues = residues
         return request
 
-    def prepare(self, request: PredictionRequest, custom_ccd_molecules=None) -> PredictionRequest:
+    def validate_templates(self, request: PredictionRequest, template_inputs=()) -> None:
+        from backend.runtime.constraints_pipeline import build_chain_sequence_map
+
+        uploads = list(template_inputs or [])
+        if not uploads:
+            return
+        chains = set(build_chain_sequence_map(yaml.safe_load(request.source_yaml) or {}))
+        for upload in uploads:
+            targets = [str(chain) for chain in upload.get("target_chain_ids") or []]
+            if not targets:
+                raise UserInputError(f"模板 {upload.get('file_name')} 未指定目标链。")
+            unknown = [chain for chain in targets if chain not in chains]
+            if unknown:
+                raise UserInputError(f"模板 {upload.get('file_name')} 的目标链 {unknown} 不在输入的蛋白序列中。")
+
+    def resolve_templates(self, request: PredictionRequest, templates) -> PredictionRequest:
+        if not templates or self.template_mode is not TemplateMode.DOCUMENT:
+            return request
+        from backend.runtime.templates import with_document_templates
+
+        document = PredictionRequest.from_yaml(
+            with_document_templates(request.source_yaml, templates.document))
+        document.templates = templates
+        return document
+
+    def prepare(self, request: PredictionRequest, custom_ccd_molecules=None, templates=None) -> PredictionRequest:
         from backend.runtime.custom_ccd_builder import _normalize_custom_ccd_molecules
 
+        if templates and templates.payloads and self.template_mode is TemplateMode.NONE:
+            raise UserInputError(f"{self.name} 不支持结构模板。")
         molecules = _normalize_custom_ccd_molecules(custom_ccd_molecules or [])
         request = self.resolve_cyclic(request, molecules)
+        request.templates = templates
+        request = self.resolve_templates(request, templates)
         self.validate(request, molecules)
         return self.post_validate(request)
 

@@ -276,9 +276,11 @@ def _load_template_chain_mappings(
     return chains
 
 
-def _build_template_residue_maps(yaml_data: Dict[str, Any]) -> Dict[str, Dict[int, int]]:
-    templates = yaml_data.get("templates")
-    if not isinstance(templates, list) or not templates:
+def _build_template_residue_maps(
+    templates: List[dict],
+    yaml_data: Dict[str, Any],
+) -> Dict[str, Dict[int, int]]:
+    if not templates:
         return {}
 
     chain_seq_map = build_chain_sequence_map(yaml_data)
@@ -286,29 +288,14 @@ def _build_template_residue_maps(yaml_data: Dict[str, Any]) -> Dict[str, Dict[in
         return {}
 
     mapping_by_chain: Dict[str, Dict[int, int]] = {}
-    for entry in templates:
-        if not isinstance(entry, dict):
-            continue
-        template_path_raw = (entry.get("author_pdb")
-                             or entry.get("cif") or entry.get("mmcif")
-                             or entry.get("pdb"))
-        template_path_text = str(template_path_raw or "").strip()
-        if not template_path_text:
-            continue
-        template_path = Path(template_path_text)
-        if not template_path.exists():
-            continue
-        chain_ids = _normalize_chain_id_list(entry.get("chain_id") or entry.get("target_chain_ids"))
-        preferred_chain = str(entry.get("template_id") or entry.get("template_chain_id") or "").strip() or None
-        try:
-            template_chains = _load_template_chain_mappings(template_path, preferred_chain)
-        except Exception:
-            continue
+    for template in templates:
+        chain_ids = [str(chain) for chain in template.get("target_chain_ids") or []]
+        template_chains = _load_template_chain_mappings(
+            Path(template["author_path"]), template.get("template_chain_id"))
         if not template_chains:
             continue
 
-        query_candidates = chain_ids or sorted(chain_seq_map)
-        for query_chain in query_candidates:
+        for query_chain in chain_ids or sorted(chain_seq_map):
             query_seq = str(chain_seq_map.get(query_chain) or "").strip()
             if not query_seq:
                 continue
@@ -335,7 +322,7 @@ def _build_template_residue_maps(yaml_data: Dict[str, Any]) -> Dict[str, Dict[in
     return mapping_by_chain
 
 
-def remap_constraints_by_template_alignment(yaml_content: str) -> str:
+def remap_constraints_by_template_alignment(yaml_content: str, templates: Optional[List[dict]] = None) -> str:
     try:
         yaml_data = yaml.safe_load(yaml_content) or {}
     except Exception:
@@ -347,7 +334,7 @@ def remap_constraints_by_template_alignment(yaml_content: str) -> str:
     if not isinstance(constraints, list) or not constraints:
         return yaml_content
 
-    mapping_by_chain = _build_template_residue_maps(yaml_data)
+    mapping_by_chain = _build_template_residue_maps(templates or [], yaml_data)
 
     if not mapping_by_chain:
         return yaml_content

@@ -1,3 +1,4 @@
+import { engineSupportsFeature } from '../config/engineCapabilities';
 import type { InputComponent, PredictionSubmitInput } from '../types/models';
 import { normalizeComponentSequence } from '../utils/projectInputs';
 import { buildVirtualScreeningYaml, validateVirtualScreeningSmiles } from '../utils/virtualScreening';
@@ -112,7 +113,7 @@ export async function submitPrediction(input: PredictionSubmitInput): Promise<st
     }
     yaml = screening.yaml;
   }
-  const supportsTemplates = backend !== 'nesso';
+  const supportsTemplates = engineSupportsFeature(backend, 'template');
   const templateUploads = supportsTemplates && Array.isArray(input.templateUploads) ? input.templateUploads : [];
   const yamlTemplates = templateUploads.map((item) => ({
     fileName: item.fileName,

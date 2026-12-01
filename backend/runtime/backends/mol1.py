@@ -12,7 +12,12 @@ from pathlib import Path
 
 import yaml
 
-from backend.runtime.backends.base import BackendRunContext, CyclicMode, StructureBackend
+from backend.runtime.backends.base import (
+    BackendRunContext,
+    CyclicMode,
+    StructureBackend,
+    TemplateMode,
+)
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.ccd import CcdCatalog, ImageCcdCatalog, apply_custom_ccd_code_remap
 
@@ -26,6 +31,8 @@ class Mol1Backend(StructureBackend):
     name = "mol1"
     cyclic_mode = CyclicMode.BOND
 
+    template_mode = TemplateMode.PAYLOAD
+
     def ccd_catalog(self) -> CcdCatalog:
         from backend.core.config import MOL1_COMMON_DIR, MOL1_DOCKER_IMAGE
         return ImageCcdCatalog(
@@ -34,7 +41,8 @@ class Mol1Backend(StructureBackend):
             volumes=[(MOL1_COMMON_DIR, MOL1_COMMON_MOUNT)])
 
     def execute(self, request: PredictionRequest, ctx: BackendRunContext) -> None:
-        request = self.prepare(request, ctx.options.get("custom_ccd_molecules"))
+        request = self.prepare(
+            request, ctx.options.get("custom_ccd_molecules"), ctx.options.get("templates"))
         yaml_content = request.source_yaml
 
         from backend.core.config import MOL1_DOCKER_IMAGE, RESULTS_BASE_DIR
@@ -108,6 +116,9 @@ class Mol1Backend(StructureBackend):
             command.append("--no-msa")
         if constraints_path:
             command += ["--constraints-json", str(constraints_path)]
+        templates_manifest = self._write_templates(request, work_root)
+        if templates_manifest:
+            command += ["--templates-manifest", str(templates_manifest)]
         ipsae_enabled = False
         if str(os.environ.get("MOL1_ATOM_CONFIDENCE", "")).strip().lower() in ("1", "true", "yes"):
             command.append("--atom-confidence")
@@ -125,6 +136,26 @@ class Mol1Backend(StructureBackend):
 
         self._write_archive(work_root, output_dir, yaml_content,
                             ctx.output_archive_path)
+
+    def _write_templates(self, request: PredictionRequest, work_root) -> Path | None:
+        payloads = request.templates.payloads if request.templates else []
+        if not payloads:
+            return None
+        templates_dir = Path(work_root) / "templates"
+        templates_dir.mkdir(parents=True, exist_ok=True)
+        groups: dict[tuple[str, ...], list[dict]] = {}
+        for payload in payloads:
+            groups.setdefault(tuple(payload["target_chain_ids"]), []).append(payload)
+        manifest = []
+        for index, (targets, group) in enumerate(groups.items()):
+            path = templates_dir / f"entity_{index:02d}.json"
+            path.write_text(json.dumps([
+                {key: payload[key] for key in ("mmcif", "queryIndices", "templateIndices")}
+                for payload in group]), encoding="utf-8")
+            manifest.append({"target_chain_ids": list(targets), "path": str(path)})
+        manifest_path = templates_dir / "manifest.json"
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        return manifest_path
 
     def _assert_msa_server_configured(self) -> str:
         from backend.runtime.run_single_prediction import _assert_msa_server_configured

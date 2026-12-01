@@ -28,10 +28,12 @@ def is_structure_backend(name: str) -> bool:
     return _canonical(name) in _REGISTRY
 
 
-def validate_prediction_input(backend: str, yaml_content: str, custom_ccd_molecules) -> PredictionRequest:
+def validate_prediction_input(backend: str, yaml_content: str, custom_ccd_molecules,
+                              template_inputs=None) -> PredictionRequest:
     engine = structure_backend(backend)
     request = PredictionRequest.from_yaml(yaml_content)
     engine.validate_ccd_input(request, custom_ccd_molecules)
+    engine.validate_templates(request, template_inputs)
     return engine.prepare(request, custom_ccd_molecules)
 
 

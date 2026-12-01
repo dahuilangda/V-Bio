@@ -7,10 +7,10 @@ from pathlib import Path
 
 import gemmi
 
-from backend.runtime.run_single_prediction import (
+from backend.runtime.templates import (
+    build_templates,
     convert_structure_to_single_chain_mmcif,
     extract_chain_sequences_from_structure,
-    prepare_template_payloads,
 )
 
 
@@ -77,7 +77,7 @@ sequences:
 """
 
         with tempfile.TemporaryDirectory() as temp_dir:
-            _, templates = prepare_template_payloads(
+            _, bundle = build_templates(
                 yaml_content,
                 [
                     {
@@ -91,10 +91,10 @@ sequences:
                 temp_dir,
             )
 
-        self.assertEqual(len(templates), 1)
-        self.assertEqual(templates[0]["target_chain_ids"], ["T"])
-        self.assertEqual(templates[0]["queryIndices"], [0, 1])
-        self.assertEqual(templates[0]["templateIndices"], [0, 1])
+        self.assertEqual(len(bundle.payloads), 1)
+        self.assertEqual(bundle.payloads[0]["target_chain_ids"], ["T"])
+        self.assertEqual(bundle.payloads[0]["queryIndices"], [0, 1])
+        self.assertEqual(bundle.payloads[0]["templateIndices"], [0, 1])
 
 
 if __name__ == "__main__":

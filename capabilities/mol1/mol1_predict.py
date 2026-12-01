@@ -353,6 +353,20 @@ def attach_cached_msa(jobs: list[dict], msa_cache_dir: str | None) -> None:
                 entity["unpairedMsaPath"] = str(path)
 
 
+def attach_templates(jobs: list[dict], manifest_path: Path) -> None:
+    manifest = json.loads(manifest_path.read_text())
+    for job in jobs:
+        for entry in job["sequences"]:
+            entity = entry.get("proteinChain")
+            if not entity or not entity.get("id"):
+                continue
+            ids = set(map(str, entity["id"]))
+            matches = [group for group in manifest if ids & set(group["target_chain_ids"])]
+            if len(matches) != 1:
+                raise ValueError(f"templates match {len(matches)} groups for chains {sorted(ids)}")
+            entity["templatesPath"] = matches[0]["path"]
+
+
 def fill_missing_msa(jobs: list[dict], work_dir: Path,
                      msa_server_url: str | None) -> None:
     """为缺 MSA 的受体链跑 colabfold 搜索并回填路径。
@@ -419,7 +433,8 @@ def patch_msa_server(url: str | None) -> None:
 
 def run_inference(input_json: Path, output_dir: Path, seed: int,
                   checkpoint_dir: str, use_msa: bool = True,
-                  samples: int = 5, atom_confidence: bool = False) -> None:
+                  samples: int = 5, atom_confidence: bool = False,
+                  use_template: bool = False) -> None:
     # mol-1-constraint 为默认推理模型：接受与 base 完全相同的 job 格式，
     # 额外支持 site/contact/exclusion 条件（无约束时等价 base，已实测）。
     # constraint 分支的 cpred 子命令承载该模型（pred 只认 mol-1-base）。
@@ -430,7 +445,8 @@ def run_inference(input_json: Path, output_dir: Path, seed: int,
            "--seeds", str(seed),
            "--load_checkpoint_path", str(checkpoint),
            "--use_msa", "true" if use_msa else "false",
-           "--sample", str(samples)]
+           "--sample", str(samples),
+           "--use_template", "true" if use_template else "false"]
     if atom_confidence:
         cmd += ["--need_atom_confidence", "true"]
     result = subprocess.run(cmd, check=False, timeout=7200)
@@ -517,6 +533,8 @@ def main() -> None:
     ap.add_argument("--constraints-json", type=str, default=None,
                     help="Mol-1-constraint 约束对象 JSON（site/contact/exclusion）；"
                          "设置后切换 mol-1-constraint 模型并合并进每个 job")
+    ap.add_argument("--templates-manifest", type=str, default=None,
+                    help="模板清单 JSON：每组含 target_chain_ids 与 AF3 格式的模板 JSON 路径")
     args = ap.parse_args()
 
     output_dir = Path(args.output_dir)
@@ -547,12 +565,15 @@ def main() -> None:
     if not args.no_msa:
         attach_cached_msa(jobs, args.msa_cache_dir)
         fill_missing_msa(jobs, work_dir, args.msa_server_url)
+    if args.templates_manifest:
+        attach_templates(jobs, Path(args.templates_manifest))
 
     input_json = work_dir / "mol1_input.json"
     input_json.write_text(json.dumps(jobs, ensure_ascii=False, indent=1))
 
     run_inference(input_json, output_dir, args.seed, args.checkpoint_dir,
-                  use_msa=not args.no_msa, atom_confidence=args.atom_confidence)
+                  use_msa=not args.no_msa, atom_confidence=args.atom_confidence,
+                  use_template=bool(args.templates_manifest))
 
     summaries, skipped = collect_summaries(output_dir)
 

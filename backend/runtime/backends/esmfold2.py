@@ -11,7 +11,12 @@ from pathlib import Path
 
 import yaml
 
-from backend.runtime.backends.base import BackendRunContext, CyclicMode, StructureBackend
+from backend.runtime.backends.base import (
+    BackendRunContext,
+    CyclicMode,
+    StructureBackend,
+    TemplateMode,
+)
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.ccd import CcdCatalog, ImageCcdCatalog, apply_custom_ccd_code_remap
 
@@ -28,6 +33,8 @@ def esmfold2_hf_cache_dir() -> str:
 class EsmFold2Backend(StructureBackend):
     name = "esmfold2"
     cyclic_mode = CyclicMode.BOND
+
+    template_mode = TemplateMode.NONE
     serializes_ccd_blocks = False
 
     def ccd_catalog(self) -> CcdCatalog:

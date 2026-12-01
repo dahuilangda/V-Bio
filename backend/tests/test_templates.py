@@ -1,0 +1,171 @@
+from __future__ import annotations
+
+import base64
+import json
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from backend.core.errors import UserInputError
+from backend.runtime.backends import structure_backend
+from backend.runtime.backends.request import PredictionRequest
+from backend.runtime.constraints_pipeline import remap_constraints_by_template_alignment
+from backend.runtime.templates import build_templates, with_document_templates
+
+_PDB_OFFSET = """\
+ATOM      1  N   ASN A 241      11.104  13.207   9.551  1.00 20.00           N
+ATOM      2  CA  ASN A 241      12.560  13.207   9.551  1.00 20.00           C
+ATOM      3  C   ASN A 241      13.020  14.650   9.551  1.00 20.00           C
+ATOM      4  O   ASN A 241      12.300  15.600   9.551  1.00 20.00           O
+ATOM      5  N   GLY A 242      14.300  14.800   9.551  1.00 20.00           N
+ATOM      6  CA  GLY A 242      14.900  16.120   9.551  1.00 20.00           C
+ATOM      7  C   GLY A 242      16.410  16.050   9.551  1.00 20.00           C
+ATOM      8  O   GLY A 242      17.020  15.000   9.551  1.00 20.00           O
+TER
+END
+"""
+_DOCUMENT = "version: 1\nsequences:\n  - protein:\n      id: T\n      sequence: NG\n"
+
+
+def _upload(name="template.pdb", targets=("T",), content=_PDB_OFFSET, **extra):
+    return {"file_name": name, "format": "pdb", "target_chain_ids": list(targets),
+            "content_base64": base64.b64encode(content.encode()).decode(), **extra}
+
+
+def test_an_upload_becomes_one_payload_and_one_document_entry(tmp_path):
+    document, bundle = build_templates(_DOCUMENT, [_upload()], str(tmp_path))
+
+    assert "templates" not in yaml.safe_load(document)
+    payload = bundle.payloads[0]
+    assert (payload["target_chain_ids"], payload["template_chain_id"]) == (["T"], "A")
+    assert (payload["queryIndices"], payload["templateIndices"]) == ([0, 1], [0, 1])
+    assert "_atom_site.label_seq_id" in payload["mmcif"]
+    assert Path(payload["cif_path"]).is_file() and Path(payload["author_path"]).is_file()
+    assert bundle.document == [{"cif": payload["cif_path"], "author_pdb": payload["author_path"],
+                                "chain_id": ["T"]}]
+
+
+def test_a_declared_entry_names_the_targets_of_its_upload(tmp_path):
+    declared = _DOCUMENT + "templates:\n  - pdb: template.pdb\n    chain_id: T\n"
+    upload = _upload()
+    del upload["target_chain_ids"]
+
+    _, bundle = build_templates(declared, [upload], str(tmp_path))
+
+    assert [payload["target_chain_ids"] for payload in bundle.payloads] == [["T"]]
+    assert bundle.document[0]["chain_id"] == ["T"]
+
+
+def test_a_declared_file_on_disk_keeps_its_entry_and_is_aligned(tmp_path):
+    source = tmp_path / "source.pdb"
+    source.write_text(_PDB_OFFSET)
+    declared = _DOCUMENT + f"templates:\n  - pdb: {source.name}\n    chain_id: T\n"
+
+    document, bundle = build_templates(declared, [], str(tmp_path))
+
+    assert bundle.document == [{"pdb": str(source), "chain_id": "T"}]
+    assert bundle.payloads[0]["author_path"] == str(source)
+    assert bundle.payloads[0]["queryIndices"] == [0, 1]
+
+
+def test_a_declared_file_that_exists_nowhere_fails(tmp_path):
+    declared = _DOCUMENT + "templates:\n  - cif: missing.cif\n    chain_id: T\n"
+
+    with pytest.raises(FileNotFoundError, match="missing.cif"):
+        build_templates(declared, [], str(tmp_path))
+
+
+
+
+
+@pytest.mark.parametrize("targets, message", [((), "未指定目标链"), (("Z",), "不在输入的蛋白序列中")])
+def test_targets_must_name_an_input_protein_chain(tmp_path, targets, message):
+    with pytest.raises(ValueError, match=message):
+        build_templates(_DOCUMENT, [_upload(targets=targets)], str(tmp_path))
+
+
+def test_a_target_without_sequence_takes_it_from_the_template(tmp_path):
+    document, bundle = build_templates(
+        "version: 1\nsequences:\n  - protein:\n      id: T\n", [_upload()], str(tmp_path))
+
+    assert yaml.safe_load(document)["sequences"][0]["protein"]["sequence"] == "NG"
+    assert bundle.payloads[0]["queryIndices"] == [0, 1]
+
+
+def test_document_templates_are_written_for_the_engine_that_reads_them():
+    document = with_document_templates(_DOCUMENT, [{"cif": "/tmp/a.cif", "chain_id": ["T"]}])
+    assert yaml.safe_load(document)["templates"] == [{"cif": "/tmp/a.cif", "chain_id": ["T"]}]
+    assert with_document_templates(_DOCUMENT, []) == _DOCUMENT
+
+
+def test_submit_rejects_templates_an_engine_cannot_take_or_that_miss_their_chain():
+    esmfold2 = structure_backend("esmfold2")
+    request = PredictionRequest.from_yaml(_DOCUMENT)
+    with pytest.raises(UserInputError, match="不支持结构模板"):
+        esmfold2.prepare(request, [], type("Bundle", (), {"payloads": [{}]})())
+
+    protenix = structure_backend("protenix")
+    with pytest.raises(UserInputError, match="未指定目标链"):
+        protenix.validate_templates(request, [_upload(targets=())])
+    with pytest.raises(UserInputError, match="目标链 \\['Z'\\]"):
+        protenix.validate_templates(request, [_upload(targets=("Z",))])
+    protenix.validate_templates(request, [_upload()])
+
+
+def test_the_document_engine_receives_templates_in_its_input(tmp_path):
+    _, bundle = build_templates(_DOCUMENT, [_upload()], str(tmp_path))
+    request = PredictionRequest.from_yaml(_DOCUMENT)
+
+    prepared = structure_backend("boltz").prepare(request, [], bundle)
+
+    assert yaml.safe_load(prepared.source_yaml)["templates"] == bundle.document
+    assert prepared.templates is bundle
+    assert "templates" not in yaml.safe_load(
+        structure_backend("alphafold3").prepare(request, [], bundle).source_yaml)
+
+
+def test_pocket_contacts_are_remapped_from_author_numbering(tmp_path):
+    document = (
+        "version: 1\nsequences:\n  - protein:\n      id: T\n      sequence: NG\n"
+        "  - ligand:\n      id: L\n      smiles: CCO\n"
+        "constraints:\n  - pocket:\n      binder: L\n      contacts: [[T, 241], [T, 242]]\n")
+    _, bundle = build_templates(document, [_upload()], str(tmp_path))
+
+    remapped = yaml.safe_load(remap_constraints_by_template_alignment(document, bundle.payloads))
+
+    assert remapped["constraints"][0]["pocket"]["contacts"] == [["T", 1], ["T", 2]]
+
+
+def test_mol1_receives_one_template_file_per_target_group(tmp_path):
+    _, bundle = build_templates(_DOCUMENT, [_upload(), _upload(name="second.pdb")], str(tmp_path))
+    request = PredictionRequest.from_yaml(_DOCUMENT)
+    request.templates = bundle
+
+    manifest_path = structure_backend("mol1")._write_templates(request, tmp_path / "mol1")
+
+    manifest = json.loads(manifest_path.read_text())
+    assert [group["target_chain_ids"] for group in manifest] == [["T"]]
+    entries = json.loads(Path(manifest[0]["path"]).read_text())
+    assert [entry["queryIndices"] for entry in entries] == [[0, 1], [0, 1]]
+
+
+def test_mol1_templates_path_follows_the_target_chains(tmp_path):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "capabilities" / "mol1"))
+    import mol1_predict
+
+    jobs = [{"sequences": [{"proteinChain": {"id": ["A", "B"], "sequence": "NG"}},
+                           {"proteinChain": {"id": ["C"], "sequence": "NG"}}]}]
+    for index, targets in enumerate((["A"], ["C"])):
+        path = tmp_path / f"{index}.json"
+        path.write_text(json.dumps([{"mmcif": "x", "queryIndices": [0], "templateIndices": [0]}]))
+    (tmp_path / "manifest.json").write_text(json.dumps([
+        {"target_chain_ids": ["A"], "path": str(tmp_path / "0.json")},
+        {"target_chain_ids": ["C"], "path": str(tmp_path / "1.json")}]))
+
+    mol1_predict.attach_templates(jobs, tmp_path / "manifest.json")
+
+    chains = [entry["proteinChain"] for entry in jobs[0]["sequences"]]
+    assert chains[0]["templatesPath"] == str(tmp_path / "0.json")
+    assert chains[1]["templatesPath"] == str(tmp_path / "1.json")
