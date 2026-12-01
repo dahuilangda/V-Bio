@@ -69,6 +69,16 @@ A template is an uploaded structure whose coordinates guide the engine for the c
 - Every target chain must be a protein chain of the document. A target without a sequence receives the template sequence; otherwise the template is aligned to the target.
 - A file that cannot be read, carries no protein chain or names an unknown chain is rejected. Nothing is dropped without an error.
 
+## Scaffold prediction
+
+In the `prediction` workflow `protenix2dock` uses templates as a rigid scaffold rather than as features: every templated protein chain is held at the uploaded coordinates and the one chain without a template is generated from noise around it. This keeps a receptor in the uploaded conformation instead of relaxing it towards the model's prior.
+
+- Exactly one protein chain has no template; it is the binder.
+- A receptor sequence must match its template chain residue by residue. Non-standard residues come from the structure, so `modifications` and `custom_ccd_molecules` are rejected.
+- Receptor templates come from one file, with a distinct `template_chain_id` per receptor chain.
+- Chain ids are single letters or digits, only protein chains are accepted, and only the binder may be `cyclic: true`.
+- The archive follows the `protenix/output/` layout; coordinates are centred on the receptor centroid with its orientation preserved.
+
 ## Sequence alignment
 
 Every protein chain declares its own policy with `msa`. No engine performs its own database search.
