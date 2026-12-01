@@ -5,7 +5,7 @@ from abc import ABC, abstractmethod
 from collections import Counter
 from enum import Enum
 from dataclasses import dataclass, field
-from typing import Any, ClassVar, Iterable, Mapping
+from typing import Any, Callable, ClassVar, Iterable, Mapping
 
 import yaml
 
@@ -73,6 +73,7 @@ class StructureBackend(ABC):
     template_mode: ClassVar[DeliveryMode]
     msa_mode: ClassVar[DeliveryMode]
     scores_affinity: ClassVar[bool] = False
+    chain_id_rule: ClassVar[tuple[Callable[[str], bool], str] | None] = None
     _catalog: CcdCatalog | None = None
 
     @classmethod
@@ -262,6 +263,11 @@ class StructureBackend(ABC):
         if unsupported:
             raise ValueError(
                 f"constraints {unsupported} are not supported by the {self.name} backend")
+        if self.chain_id_rule is not None:
+            accepts, requirement = self.chain_id_rule
+            rejected = sorted({chain for entity in request.entities for chain in entity.ids if not accepts(chain)})
+            if rejected:
+                raise UserInputError(f"{self.name} 要求链 id {requirement}，以下不符合: {', '.join(rejected)}")
         self.validate_modifications(request, custom_ccd_molecules)
 
     def validate_modifications(self, request: PredictionRequest,

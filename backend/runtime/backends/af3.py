@@ -212,6 +212,7 @@ class Af3Backend(StructureBackend):
     template_mode = DeliveryMode.PAYLOAD
     msa_mode = DeliveryMode.PAYLOAD
     scores_affinity = True
+    chain_id_rule = (staticmethod(lambda chain_id: chain_id.isalpha() and not chain_id.islower()), "为大写字母")
     validates_ccd_mmcif = True
 
     def ccd_catalog(self) -> CcdCatalog:

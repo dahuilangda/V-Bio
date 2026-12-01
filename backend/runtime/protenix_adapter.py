@@ -34,16 +34,6 @@ class ProtenixPreparation:
     entity_msa_modes: Dict[int, ProteinMsaMode]
 
 
-def _ensure_unique_label(label: str, used: set[str]) -> str:
-    candidate = label or "CHAIN"
-    if candidate not in used:
-        return candidate
-    suffix = 2
-    while f"{candidate}_{suffix}" in used:
-        suffix += 1
-    return f"{candidate}_{suffix}"
-
-
 def _sanitize_label(label: Optional[str], fallback: str) -> str:
     text = (label or "").strip()
     if not text:
@@ -56,6 +46,8 @@ def _sanitize_label(label: Optional[str], fallback: str) -> str:
             safe.append("_")
     sanitized = "".join(safe)
     return sanitized or fallback
+
+
 
 
 def _normalize_ids(raw_ids_value: Any) -> Optional[List[str]]:
@@ -223,7 +215,6 @@ def parse_yaml_for_protenix(
     input_name = data.get("name") or data.get("title") or default_input_name
     input_name = _sanitize_label(str(input_name), default_input_name)
 
-    used_chain_ids: set[str] = set()
     chain_assignments: Dict[str, ChainAssignment] = {}
     chain_alias_map: Dict[str, str] = {}
     entity_chain_ids: Dict[int, List[str]] = {}
@@ -234,23 +225,12 @@ def parse_yaml_for_protenix(
     sequences_payload: List[Dict[str, Any]] = []
     entity_index = 0
 
-    def prepare_chain_ids(raw_ids: List[str], fallback_prefix: str) -> List[str]:
-        ids: List[str] = []
-        for candidate in raw_ids:
-            fallback = f"{fallback_prefix}_{len(ids) + 1}"
-            sanitized = _sanitize_label(candidate, fallback)
-            sanitized = _ensure_unique_label(sanitized, used_chain_ids)
-            used_chain_ids.add(sanitized)
-            raw_text = str(candidate).strip()
-            if raw_text:
-                chain_alias_map[raw_text] = sanitized
-                chain_alias_map[raw_text.upper()] = sanitized
-                chain_alias_map[raw_text.lower()] = sanitized
-            chain_alias_map[sanitized] = sanitized
-            chain_alias_map[sanitized.upper()] = sanitized
-            chain_alias_map[sanitized.lower()] = sanitized
-            ids.append(sanitized)
-        return ids
+    def prepare_chain_ids(raw_ids: List[str]) -> List[str]:
+        for chain_id in raw_ids:
+            chain_alias_map[chain_id] = chain_id
+            chain_alias_map[chain_id.upper()] = chain_id
+            chain_alias_map[chain_id.lower()] = chain_id
+        return list(raw_ids)
 
     for entity in request.entities:
         entity_type = entity.kind
@@ -266,7 +246,7 @@ def parse_yaml_for_protenix(
             sequence = str(info.get("sequence", "")).strip().upper()
             if not sequence:
                 raise ValueError("Protein entries must include a non-empty sequence.")
-            chain_ids = prepare_chain_ids(raw_ids_list, "CHAIN")
+            chain_ids = prepare_chain_ids(raw_ids_list)
             payload: Dict[str, Any] = {
                 "sequence": sequence,
                 "count": len(chain_ids),
@@ -292,7 +272,7 @@ def parse_yaml_for_protenix(
             sequence = str(info.get("sequence", "")).strip().upper()
             if not sequence:
                 raise ValueError("DNA entries must include a non-empty sequence.")
-            chain_ids = prepare_chain_ids(raw_ids_list, "DNA")
+            chain_ids = prepare_chain_ids(raw_ids_list)
             payload = {
                 "sequence": sequence,
                 "count": len(chain_ids),
@@ -307,7 +287,7 @@ def parse_yaml_for_protenix(
             sequence = str(info.get("sequence", "")).strip().upper()
             if not sequence:
                 raise ValueError("RNA entries must include a non-empty sequence.")
-            chain_ids = prepare_chain_ids(raw_ids_list, "RNA")
+            chain_ids = prepare_chain_ids(raw_ids_list)
             payload = {
                 "sequence": sequence,
                 "count": len(chain_ids),
@@ -319,7 +299,7 @@ def parse_yaml_for_protenix(
             entity_kinds[entity_index] = "rna"
 
         elif entity_type == "ligand":
-            chain_ids = prepare_chain_ids(raw_ids_list, "LIG")
+            chain_ids = prepare_chain_ids(raw_ids_list)
             ligand_text: Optional[str] = None
             ligand_from_ccd = "ccd" in info or "ccdCodes" in info
             if ligand_from_ccd:

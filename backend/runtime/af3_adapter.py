@@ -39,16 +39,6 @@ class MoleculeComponent:
     unpaired_msa: Optional[str] = None
 
 
-def _ensure_unique_label(label: str, used: Set[str]) -> str:
-    candidate = label or "CHAIN"
-    if candidate not in used:
-        return candidate
-    suffix = 2
-    while f"{candidate}_{suffix}" in used:
-        suffix += 1
-    return f"{candidate}_{suffix}"
-
-
 def _coerce_int(value: Union[str, int], context: str) -> int:
     try:
         return int(value)
@@ -96,7 +86,6 @@ class AF3Utils:
         query_sequence_keys: Optional[List[str]] = None,
         query_modifications: Optional[List[List[Dict[str, object]]]] = None,
     ) -> None:
-        self._id_counter = 1
         sequence_id_map = sequence_id_map or {}
         content = self.make_af3_input(
             name,
@@ -113,16 +102,6 @@ class AF3Utils:
         if extra_molecules:
             content = self.add_extra_molecules(content, extra_molecules)
         self.content = content
-
-    def _int_id_to_str_id(self, i: int) -> str:
-        if i <= 0:
-            raise ValueError(f"int_id_to_str_id: Only positive integers allowed, got {i}")
-        i = i - 1  # convert to zero-based
-        output = []
-        while i >= 0:
-            output.append(chr(i % 26 + ord("A")))
-            i = i // 26 - 1
-        return "".join(output)
 
     def make_af3_input(
         self,
@@ -152,9 +131,6 @@ class AF3Utils:
                     raise ValueError(f"Duplicate chain ID detected: {normalized}")
                 used_ids.add(normalized)
                 chain_ids.append(normalized)
-            if len(chain_ids) < expected_copies:
-                generated = self._generate_unique_ids(expected_copies - len(chain_ids), used_ids)
-                chain_ids.extend(generated)
             protein_entry: Dict[str, object] = {
                 "protein": {
                     "id": chain_ids,
@@ -208,8 +184,6 @@ class AF3Utils:
 
         for molecule in molecules:
             desired = ensure_unique(molecule.ids)
-            if not desired:
-                desired = self._generate_unique_ids(1, used_ids)
             moldict: Dict[str, Dict[str, object]] = {molecule.moltype.upperclass: {"id": desired}}
             payload = molecule.payload
             af3code = molecule.moltype.af3code
@@ -228,17 +202,6 @@ class AF3Utils:
 
         self._used_ids = used_ids
         return content
-
-    def _generate_unique_ids(self, count: int, used_ids: Set[str]) -> List[str]:
-        generated: List[str] = []
-        while len(generated) < count:
-            candidate = self._int_id_to_str_id(self._id_counter)
-            self._id_counter += 1
-            if candidate in used_ids or candidate in generated:
-                continue
-            generated.append(candidate)
-        used_ids.update(generated)
-        return generated
 
 
 @dataclass
@@ -281,6 +244,16 @@ def _sanitize_label(label: Optional[str], fallback: str) -> str:
             safe.append("_")
     sanitized = "".join(safe)
     return sanitized or fallback
+
+
+
+def _engine_chain_id(chain_id: str) -> str:
+    from backend.runtime.backends.af3 import Af3Backend
+
+    if not Af3Backend.chain_id_rule[0](chain_id):
+        raise ValueError(
+            f"AlphaFold3 requires upper-case letters as chain ids; '{chain_id}' is not one.")
+    return chain_id
 
 
 def _normalize_protein_modifications(raw_modifications: object, sequence_length: int) -> List[Dict[str, object]]:
@@ -350,7 +323,8 @@ def parse_yaml_for_af3(
     request = PredictionRequest.from_yaml(yaml_content)
 
     jobname = data.get("name") or data.get("title") or default_jobname
-    jobname = _sanitize_label(str(jobname), default_jobname)
+    jobname = str(jobname).lower().replace(" ", "_")
+    jobname = "".join(ch for ch in jobname if ch.isalnum() or ch in "_-.") or default_jobname
 
     used_chain_ids: Set[str] = set()
     proteins: List[ProteinComponent] = []
@@ -371,20 +345,11 @@ def parse_yaml_for_af3(
     chain_id_to_msa_value: Dict[str, Any] = {}
     query_msa_modes: List[ProteinMsaMode] = []
 
-    def prepare_chain_ids(raw_ids: List[str], fallback_prefix: str) -> List[str]:
-        sanitized_ids: List[str] = []
-        for candidate in raw_ids:
-            fallback = f"{fallback_prefix}_{len(sanitized_ids) + 1}"
-            sanitized = _sanitize_label(candidate, fallback)
-            sanitized = _ensure_unique_label(sanitized, used_chain_ids)
-            used_chain_ids.add(sanitized)
-            existing = chain_id_label_map.get(candidate)
-            if existing and existing != sanitized:
-                raise ValueError(f"Duplicate chain ID '{candidate}' detected in YAML input.")
-            chain_id_label_map[candidate] = sanitized
-            chain_id_label_map[sanitized] = sanitized
-            sanitized_ids.append(sanitized)
-        return sanitized_ids
+    def prepare_chain_ids(raw_ids: List[str]) -> List[str]:
+        ids = [_engine_chain_id(chain_id) for chain_id in raw_ids]
+        for chain_id in ids:
+            chain_id_label_map[chain_id] = chain_id
+        return ids
 
     for entity in request.entities:
         entity_type = entity.kind
@@ -402,7 +367,7 @@ def parse_yaml_for_af3(
             modifications = _normalize_protein_modifications(info.get("modifications"), len(sequence))
             msa_value = info.get("msa")
             msa_mode = classify_protein_msa(msa_value)
-            sanitized_ids = prepare_chain_ids(raw_ids_list, "CHAIN")
+            sanitized_ids = prepare_chain_ids(raw_ids_list)
             proteins.append(ProteinComponent(ids=sanitized_ids, sequence=sequence, modifications=modifications))
 
             group_key = _protein_group_key(sequence, modifications, msa_mode, msa_value)
@@ -431,7 +396,7 @@ def parse_yaml_for_af3(
             if not sequence:
                 raise ValueError(f"{entity_type.upper()} entries require a sequence.")
             moltype = MolType.DNA if entity_type == "dna" else MolType.RNA
-            sanitized_ids = prepare_chain_ids(raw_ids_list, entity_type.upper())
+            sanitized_ids = prepare_chain_ids(raw_ids_list)
 
             rna_unpaired_msa: Optional[str] = None
             if moltype == MolType.RNA:
@@ -489,7 +454,7 @@ def parse_yaml_for_af3(
             else:
                 raise ValueError("Ligand entries must define either 'ccd' (or 'ccdCodes') or 'smiles'.")
 
-            sanitized_ids = prepare_chain_ids(raw_ids_list, "LIG")
+            sanitized_ids = prepare_chain_ids(raw_ids_list)
             other_molecules.append(
                 MoleculeComponent(moltype=moltype, payload=payload, ids=sanitized_ids)
             )
