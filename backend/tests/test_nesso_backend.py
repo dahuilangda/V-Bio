@@ -418,6 +418,7 @@ class NessoRuntimeTests(_EnsureImageStubMixin, unittest.TestCase):
             command = docker_commands[0]
             self.assertIn("test-nesso:latest", command)
             self.assertEqual(command[command.index("--gpus") + 1], "device=2")
+            self.assertEqual(command[command.index("--shm-size") + 1], "16g")
             self.assertEqual(command[command.index("--seed") + 1], "17")
             predict_index = command.index("predict")
             self.assertEqual(command[predict_index + 1], "/workspace/task/inputs")
@@ -454,6 +455,27 @@ class NessoRuntimeTests(_EnsureImageStubMixin, unittest.TestCase):
             self.assertFalse(screening["structure_available"])
             self.assertEqual(manifest["workflow"], "virtual_screening")
             self.assertEqual(manifest["compound_count"], 2)
+
+    def test_an_explicit_ipc_setting_replaces_the_default_shared_memory_size(self) -> None:
+        commands: list[list[str]] = []
+
+        def capture(command: list[str], log_path: Path) -> None:
+            commands.append(command)
+            raise RuntimeError("stopped after the docker command")
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(nesso_backend, "NESSO_DOCKER_EXTRA_ARGS", "--ipc=host"),
+            mock.patch.object(nesso_backend, "NESSO_HOST_CACHE_DIR", directory),
+            mock.patch.object(nesso_backend.subprocess, "run"),
+            mock.patch.object(nesso_backend, "_run_docker_command", side_effect=capture),
+            self.assertRaisesRegex(RuntimeError, "stopped after the docker command"),
+        ):
+            nesso_backend.run_nesso_backend(directory, VALID_SCREENING_INPUT, f"{directory}/out.zip")
+
+        command = commands[0]
+        self.assertIn("--ipc=host", command)
+        self.assertNotIn("--shm-size", command)
 
     def test_fails_atomically_when_batch_outputs_are_missing_or_unexpected(self) -> None:
         for mode in ("missing", "unexpected"):

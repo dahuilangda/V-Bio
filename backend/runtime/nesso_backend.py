@@ -21,6 +21,7 @@ from backend.core.config import (
     NESSO_CONTAINER_CACHE_DIR,
     NESSO_DOCKER_EXTRA_ARGS,
     NESSO_DOCKER_IMAGE,
+    NESSO_DOCKER_SHM_SIZE,
     NESSO_HOST_CACHE_DIR,
     NESSO_MODEL_REVISION,
     NESSO_NO_KERNELS,
@@ -719,6 +720,10 @@ def run_nesso_backend(
     ]
     if not _docker_args_has_flag(extra_args, "--runtime"):
         command.extend(["--runtime", "nvidia"])
+    shm_size = str(NESSO_DOCKER_SHM_SIZE or "").strip()
+    if shm_size and not _docker_args_has_flag(extra_args, "--shm-size") \
+            and not _docker_args_has_flag(extra_args, "--ipc"):
+        command.extend(["--shm-size", shm_size])
     command.extend(
         [
             "--gpus",
