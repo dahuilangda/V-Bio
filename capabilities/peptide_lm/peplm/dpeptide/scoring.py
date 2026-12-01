@@ -15,14 +15,9 @@ from .docking import install_fixed_receptor_sampler, set_fixed_receptor_config
 
 def _boltz_root() -> Path:
     """Boltz-2 package root: the platform's own boltz2score venv site-packages."""
-    import os
-    import sysconfig
+    from peplm.paths import boltz2score_site_packages
 
-    venv_site = (
-        Path(__file__).resolve().parents[3]
-        / "boltz2score" / ".venv" / "lib"
-        / f"python{sysconfig.get_python_version()}" / "site-packages")
-    return Path(os.environ.get("DPEPTIDE_BOLTZ_ROOT", venv_site))
+    return boltz2score_site_packages()
 
 
 def _boltz_cache() -> Path:

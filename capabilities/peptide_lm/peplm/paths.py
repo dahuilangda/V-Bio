@@ -32,3 +32,21 @@ def esm3_adapter_dir(project_id: str, adapter_key: str) -> Path:
 def default_run_dir(name: str) -> Path:
     """Default run directory for a tool, namespaced under the run-output area."""
     return task_storage().run_output.run_dir(CAPABILITY, name)
+
+
+def boltz2score_venv() -> Path:
+    from backend.core import config
+
+    return Path(config.BOLTZ2SCORE_VENV_DIR)
+
+
+def boltz2score_python() -> Path:
+    return boltz2score_venv() / "bin" / "python"
+
+
+def boltz2score_site_packages() -> Path:
+    venv = boltz2score_venv()
+    versions = sorted(venv.glob("lib/python3.*"))
+    if len(versions) != 1:
+        raise RuntimeError(f"{venv} 必须恰好包含一个 lib/python3.* 目录")
+    return versions[0] / "site-packages"

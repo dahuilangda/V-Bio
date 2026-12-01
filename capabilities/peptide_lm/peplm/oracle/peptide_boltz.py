@@ -19,12 +19,11 @@ import yaml
 
 from peplm.candidate import Candidate
 from peplm.oracle.ccdcache import prepare_run_cache
+from peplm.paths import boltz2score_python
 from peplm.vocab import to_modifications
 
 # Boltz-2 runs in the platform's own boltz2score runtime (pinned install);
 # no external project paths.
-BOLTZ_PY = str(Path(__file__).resolve().parents[3]
-               / "boltz2score" / ".venv" / "bin" / "python")
 
 BICYCLIC_LINKER_ATOM_MAP = {
     "ZBR": ["C7", "C8", "C9"],
@@ -319,7 +318,7 @@ class PeptideBoltzOracle:
                 build_complex_yaml(self.target_sequence, cand,
                                    bicyclic=self.bicyclic))
         cmd = [
-            BOLTZ_PY, "-m", "boltz.main", "predict", str(yaml_dir),
+            str(boltz2score_python()), "-m", "boltz.main", "predict", str(yaml_dir),
             "--out_dir", str(out_dir / "out"),
             "--cache", str(self.cache),
             "--model", self.model,

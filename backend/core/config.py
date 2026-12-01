@@ -329,6 +329,8 @@ NESSO_DOCKER_IMAGE = os.environ.get("NESSO_DOCKER_IMAGE", "vbio-nesso-runtime:1.
 NESSO_DOCKER_EXTRA_ARGS = os.environ.get("NESSO_DOCKER_EXTRA_ARGS", "")
 NESSO_DOCKER_SHM_SIZE = os.environ.get("NESSO_DOCKER_SHM_SIZE", "16g")
 NESSO_HOST_CACHE_DIR = os.environ.get("NESSO_HOST_CACHE_DIR", "/data/nesso_cache")
+# Boltz2Score 的 Python 环境（离线 oracle 与 D 肽打分库的 site-packages），位于源码树之外
+BOLTZ2SCORE_VENV_DIR = os.environ.get("BOLTZ2SCORE_VENV_DIR", "/data/Boltz2Score/.venv")
 NESSO_CONTAINER_CACHE_DIR = os.environ.get("NESSO_CONTAINER_CACHE_DIR", "/workspace/nesso-cache")
 NESSO_MODEL_REVISION = os.environ.get("NESSO_MODEL_REVISION", "v1.0.0")
 NESSO_NO_KERNELS = os.environ.get("NESSO_NO_KERNELS", "true")
