@@ -287,8 +287,23 @@ def parse_ligand_smiles_map_from_form(request_obj: Any) -> Dict[str, str]:
     return output
 
 
+def _parse_custom_ccd_molecules(raw_value: Any) -> Dict[str, Dict[str, Any]]:
+    try:
+        molecules = json.loads(raw_value) if isinstance(raw_value, str) else raw_value
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(molecules, list):
+        return {}
+    definitions = {}
+    for molecule in molecules:
+        ccd = str(molecule.get("ccd") or "").strip().upper() if isinstance(molecule, dict) else ""
+        if ccd:
+            definitions[ccd] = molecule
+    return definitions
+
+
 def _parse_protein_modifications(
-    entry_value: Dict[str, Any], sequence: str, component_id: str
+    entry_value: Dict[str, Any], sequence: str, component_id: str, custom_by_code: Dict[str, Dict[str, Any]]
 ) -> List[Dict[str, Any]]:
     raw_modifications = entry_value.get("modifications")
     if not isinstance(raw_modifications, list):
@@ -305,11 +320,11 @@ def _parse_protein_modifications(
         ccd = str(raw.get("ccd") or "").strip().upper()
         if position < 1 or (length and position > length) or not ccd:
             continue
+        custom = custom_by_code.get(ccd)
         residue_at_position = sequence[position - 1].upper() if position <= length else ""
-        base_residue = (
-            str(raw.get("baseResidue") or raw.get("base_residue") or "").strip().upper()[:1]
-            or residue_at_position
-        )
+        declared_base = str(
+            (custom or {}).get("baseResidue") or (custom or {}).get("base_residue")
+            or raw.get("baseResidue") or raw.get("base_residue") or "").strip().upper()[:1]
         modifications.append({
             "id": f"{component_id}-mod-{position}",
             "position": position,
@@ -318,9 +333,15 @@ def _parse_protein_modifications(
                 else "c_term" if length and position == length
                 else "internal"
             ),
-            "baseResidue": base_residue,
+            "baseResidue": declared_base or residue_at_position,
             "ccd": ccd,
-            "inputMethod": "ccd",
+            "inputMethod": "jsme" if custom else "ccd",
+            **({
+                "label": str(custom.get("label") or "Custom residue"),
+                "smiles": str(custom.get("smiles") or ""),
+                "backbone": custom.get("backbone"),
+                "cTerminalAmidated": bool(custom.get("cTerminalAmidated")),
+            } if custom else {}),
         })
     return modifications
 
@@ -373,6 +394,9 @@ def build_prediction_task_snapshot_from_yaml(request_obj: Any, logger: Any) -> D
             logger.warning("Failed to parse compounds_file for task snapshot backfill: %s", exc)
 
 
+    custom_by_code = _parse_custom_ccd_molecules(
+        getattr(request_obj, "form", {}).get("custom_ccd_molecules"))
+
     components: List[Dict[str, Any]] = []
     first_protein_sequence = ""
     first_ligand_sequence = ""
@@ -423,7 +447,8 @@ def build_prediction_task_snapshot_from_yaml(request_obj: Any, logger: Any) -> D
             component["cyclic"] = bool(entry_value.get("cyclic", False))
             msa_value = entry_value.get("msa")
             component["useMsa"] = not (isinstance(msa_value, str) and msa_value.strip().lower() == "empty")
-            modifications = _parse_protein_modifications(entry_value, sequence, component_id)
+            modifications = _parse_protein_modifications(
+                entry_value, sequence, component_id, custom_by_code)
             if modifications:
                 component["modifications"] = modifications
             if sequence and not first_protein_sequence:

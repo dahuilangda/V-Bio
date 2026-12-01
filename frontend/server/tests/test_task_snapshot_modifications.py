@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -41,14 +42,23 @@ sequences:
 """
 
 
-def _snapshot(yaml_text: str) -> dict:
+CUSTOM_MOLECULES = json.dumps([
+    {
+        "ccd": "HYPX",
+        "smiles": "O=C(O)[C@@H]1C[C@@H](O)CN1",
+        "baseResidue": "P",
+        "label": "Custom residue",
+        "kind": "residue",
+        "backbone": {"c": 1, "n": 8, "o": 0, "ca": 3, "oxt": 2},
+        "cTerminalAmidated": False,
+    }
+])
+
+
+def _snapshot(yaml_text: str, form: dict | None = None) -> dict:
     app = Flask(__name__)
-    with app.test_request_context(
-        "/predict",
-        method="POST",
-        data={"yaml_file": (io.BytesIO(yaml_text.encode("utf-8")), "input.yaml")},
-        content_type="multipart/form-data",
-    ):
+    data = {"yaml_file": (io.BytesIO(yaml_text.encode("utf-8")), "input.yaml"), **(form or {})}
+    with app.test_request_context("/predict", method="POST", data=data, content_type="multipart/form-data"):
         return build_prediction_task_snapshot_from_yaml(request, mock.Mock())
 
 
@@ -77,6 +87,39 @@ class ProteinModificationSnapshotTests(unittest.TestCase):
                 },
             ],
         )
+
+    def test_custom_residue_definitions_are_snapshotted_with_their_smiles(self) -> None:
+        yaml_text = (
+            "version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: IWGIGCNP\n"
+            "      modifications:\n        - position: 8\n          ccd: hypx\n"
+        )
+        component = _snapshot(yaml_text, {"custom_ccd_molecules": CUSTOM_MOLECULES})["components"][0]
+        self.assertEqual(component["modifications"], [{
+            "id": "yaml-protein-1-mod-8",
+            "position": 8,
+            "terminal": "c_term",
+            "baseResidue": "P",
+            "ccd": "HYPX",
+            "inputMethod": "jsme",
+            "label": "Custom residue",
+            "smiles": "O=C(O)[C@@H]1C[C@@H](O)CN1",
+            "backbone": {"c": 1, "n": 8, "o": 0, "ca": 3, "oxt": 2},
+            "cTerminalAmidated": False,
+        }])
+
+    def test_codes_without_a_definition_stay_built_in(self) -> None:
+        yaml_text = (
+            "version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: GAG\n"
+            "      modifications:\n        - position: 2\n          ccd: NLE\n"
+        )
+        modification = _snapshot(yaml_text, {"custom_ccd_molecules": CUSTOM_MOLECULES})["components"][0]["modifications"][0]
+        self.assertEqual((modification["ccd"], modification["inputMethod"]), ("NLE", "ccd"))
+
+    def test_malformed_definitions_do_not_break_the_snapshot(self) -> None:
+        for form_value in ("not json", json.dumps({"ccd": "HYPX"})):
+            with self.subTest(form_value=form_value):
+                components = _snapshot(MODIFIED_YAML, {"custom_ccd_molecules": form_value})["components"]
+                self.assertTrue(all("modifications" not in item or item["modifications"] for item in components))
 
     def test_components_without_modifications_have_no_key(self) -> None:
         components = _snapshot(MODIFIED_YAML)["components"]
