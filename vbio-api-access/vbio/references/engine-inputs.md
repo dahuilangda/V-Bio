@@ -6,9 +6,10 @@ The contract every structure engine accepts through API Access. The Command Buil
 
 A Prediction input is a YAML document with `version: 1` and a `sequences` list. Each list item holds exactly one entity under one key: `protein`, `dna`, `rna`, `ligand` or `ion`.
 
-- `id` is the chain label other fields refer to. A list of labels requests identical copies, one per label.
+- `id` is the chain label other fields refer to; every entity needs one and each label is used once. A list of labels requests identical copies, one per label. An engine may restrict the form of a label, stated in `capabilities` as `chain_id_requirement`; a label that breaks it is rejected at submission.
 - A protein, DNA or RNA entity carries a `sequence`. Protein sequences use the one-letter codes of the twenty standard residues; every other residue is expressed as a modification, never as a non-standard letter.
-- A ligand carries either `smiles` or `ccd`. A bare ion is a ligand whose `ccd` is its element symbol.
+- A ligand carries either `smiles` or `ccd`, never both. An ion carries its element symbol as `ccd`.
+- Any other entity key, an empty list or an item that holds more than one entity is rejected when the document is parsed.
 - Optional top-level keys are `constraints` and `properties`. Form fields carry what the document cannot: `custom_ccd_molecules`, `template_files` with `template_meta`.
 
 ## Non-standard residues
@@ -77,6 +78,10 @@ Every protein chain declares its own policy with `msa`. No engine performs its o
 - An `msa` path names a precomputed A3M file on the server and is used as is; a file that does not exist is rejected.
 - Every chain keeps its own policy: an alignment is fetched only for chains without one. The policy is the same for every engine; `msa_mode` in `capabilities` only tells whether an engine reads the alignment from its input document or receives the file (`document`, `payload`).
 - Engines with `features.msa` false run single-sequence whatever the document declares.
+
+## Affinity
+
+`properties` with an `affinity` entry asks for a binding prediction of one ligand chain. `capabilities` reports how an engine handles it as `features.affinity`: `native` means the engine scores it itself, `postprocess` means the platform scores the predicted structure with a second model, `none` means the engine does not take the request.
 
 ## Results of modified chains
 
