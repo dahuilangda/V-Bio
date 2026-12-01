@@ -44,8 +44,6 @@ boltz_central_results/
 
 # ---------------------------------------------------------------- 本地数据
 AF3Score/
-capabilities/boltz2score/data/
-capabilities/boltz2score/.venv/
 capabilities/designer/temp_design_run_*
 
 # ---------------------------------------------------------------- 模型权重

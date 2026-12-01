@@ -38,16 +38,20 @@ Optional affinity assets:
 
 ## Quick Start
 
-The example inputs under `data/` are ordinary prepared structures (PDB down-
-loaded from the RCSB, ligands as SDF); substitute any protein–ligand pair of
-your own.
+The example inputs under `/data/vbio_assets/boltz2score/` are ordinary prepared
+structures (PDB downloaded from the RCSB, ligands as SDF); substitute any
+protein–ligand pair of your own. Benchmark inputs (prepared target, ligands,
+activity table, published baseline CSVs) live in that asset directory; the
+benchmark scripts write mode outputs and comparisons to
+`/data/vbio_runs/boltz2score/benchmarks/<target>/` and nothing into the
+repository.
 
 ### Score only
 
 ```bash
 python boltz2score.py \
-  --protein_file data/cdk8/5hnb-chainA-prepared.pdb \
-  --ligand_file data/cdk8/ligands.sdf \
+  --protein_file /data/vbio_assets/boltz2score/cdk8/5hnb-chainA-prepared.pdb \
+  --ligand_file /data/vbio_assets/boltz2score/cdk8/ligands.sdf \
   --output_dir results/cdk8_score \
   --compute_ipsae
 ```
@@ -57,8 +61,8 @@ python boltz2score.py \
 ```bash
 python boltz2score.py \
   --mode pose \
-  --protein_file data/cdk8/5hnb-chainA-prepared.pdb \
-  --ligand_file data/cdk8/ligands.sdf \
+  --protein_file /data/vbio_assets/boltz2score/cdk8/5hnb-chainA-prepared.pdb \
+  --ligand_file /data/vbio_assets/boltz2score/cdk8/ligands.sdf \
   --output_dir results/cdk8_pose \
   --compute_ipsae
 ```
@@ -68,8 +72,8 @@ python boltz2score.py \
 ```bash
 python boltz2score.py \
   --mode refine \
-  --protein_file data/cdk8/5hnb-chainA-prepared.pdb \
-  --ligand_file data/cdk8/ligands.sdf \
+  --protein_file /data/vbio_assets/boltz2score/cdk8/5hnb-chainA-prepared.pdb \
+  --ligand_file /data/vbio_assets/boltz2score/cdk8/ligands.sdf \
   --output_dir results/cdk8_refine \
   --compute_ipsae
 ```
@@ -79,8 +83,8 @@ python boltz2score.py \
 ```bash
 python boltz2score.py \
   --mode interface \
-  --protein_file data/cdk8/5hnb-chainA-prepared.pdb \
-  --ligand_file data/cdk8/ligands.sdf \
+  --protein_file /data/vbio_assets/boltz2score/cdk8/5hnb-chainA-prepared.pdb \
+  --ligand_file /data/vbio_assets/boltz2score/cdk8/ligands.sdf \
   --output_dir results/cdk8_interface \
   --compute_ipsae
 ```
@@ -137,8 +141,8 @@ python boltz2score.py \
 
 ```bash
 python boltz2score.py \
-  --protein_file data/cdk8/5hnb-chainA-prepared.pdb \
-  --ligand_file data/cdk8/ligands.sdf \
+  --protein_file /data/vbio_assets/boltz2score/cdk8/5hnb-chainA-prepared.pdb \
+  --ligand_file /data/vbio_assets/boltz2score/cdk8/ligands.sdf \
   --output_dir results/cdk8_affinity \
   --enable_affinity \
   --target_chain A \
@@ -154,8 +158,8 @@ To run the confidence head only (skip the affinity head entirely), omit `--enabl
 
 ```bash
 python boltz2score.py \
-  --protein_file data/cdk8/5hnb-chainA-prepared.pdb \
-  --ligand_file data/cdk8/ligands.sdf \
+  --protein_file /data/vbio_assets/boltz2score/cdk8/5hnb-chainA-prepared.pdb \
+  --ligand_file /data/vbio_assets/boltz2score/cdk8/ligands.sdf \
   --output_dir results/cdk8_confidence \
   --compute_ipsae
 ```
@@ -166,8 +170,8 @@ To run the affinity head only (skip the confidence head), use `--enable_affinity
 
 ```bash
 python boltz2score.py \
-  --protein_file data/cdk8/5hnb-chainA-prepared.pdb \
-  --ligand_file data/cdk8/ligands.sdf \
+  --protein_file /data/vbio_assets/boltz2score/cdk8/5hnb-chainA-prepared.pdb \
+  --ligand_file /data/vbio_assets/boltz2score/cdk8/ligands.sdf \
   --output_dir results/cdk8_affinity_only \
   --enable_affinity \
   --target_chain A \
@@ -291,7 +295,7 @@ Lower-level refinement flags are still available for method work:
 - `utils/`: ligand handling, diagnostics, writer compatibility, refinement helpers, and flexible-docking utilities
 - `metrics/`: metric calculation modules
 - `tools/`: helper scripts
-- `data/`: benchmark and plotting scripts
+- `benchmarks/`: benchmark and plotting scripts
 
 ## Notes
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import math
 import re
+import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -13,6 +14,17 @@ from matplotlib import font_manager
 import numpy as np
 import pandas as pd
 import seaborn as sns
+
+
+PLATFORM_ROOT = Path(__file__).resolve().parents[3]
+if str(PLATFORM_ROOT) not in sys.path:
+    sys.path.insert(0, str(PLATFORM_ROOT))
+
+
+def benchmarks_run_root() -> Path:
+    from backend.runtime.storage import task_storage
+
+    return task_storage().run_output.run_dir("boltz2score", "benchmarks")
 
 
 def _preferred_font_family() -> str:
@@ -545,8 +557,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--input_root",
         type=str,
-        default="data",
-        help="Root containing benchmark compare outputs, or a specific mode_benchmark_compare directory.",
+        default=None,
+        help="Root containing benchmark compare outputs, or a specific mode_benchmark_compare directory. "
+        "Default: <VBIO_RUNS_DIR>/boltz2score/benchmarks",
     )
     parser.add_argument(
         "--output_dir",
@@ -565,7 +578,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = build_parser().parse_args()
-    input_root = Path(args.input_root).expanduser().resolve()
+    input_root = Path(args.input_root or benchmarks_run_root()).expanduser().resolve()
     compare_dirs = discover_compare_dirs(input_root)
     if not compare_dirs:
         raise FileNotFoundError(f"No benchmark compare outputs found under {input_root}")

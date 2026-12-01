@@ -20,8 +20,10 @@ from rdkit.Chem import Descriptors
 import torch
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
+PLATFORM_ROOT = Path(__file__).resolve().parents[3]
+for root in (PLATFORM_ROOT, REPO_ROOT):
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
 
 SUPPORTED_ACTIVITY_KINDS = ("IC50", "KI", "KD", "EC50")
 DEFAULT_MODE_ORDER = ("score", "pose", "refine", "interface")
@@ -113,6 +115,18 @@ def default_gpu_ids(limit: int = 4) -> tuple[int, ...]:
     return tuple(range(min(limit, torch.cuda.device_count())))
 
 
+def benchmark_roots() -> tuple[Path, Path]:
+    from backend.runtime.storage import task_storage
+
+    storage = task_storage()
+    return (storage.assets.capability("boltz2score"),
+            storage.run_output.run_dir("boltz2score", "benchmarks"))
+
+
+def benchmark_run_dir(benchmark_dir: Path) -> Path:
+    return benchmark_roots()[1] / benchmark_dir.name
+
+
 def discover_benchmark_dirs(root_path: Path) -> list[Path]:
     if (root_path / "ligands.sdf").exists():
         return [root_path]
@@ -123,32 +137,16 @@ def discover_benchmark_dirs(root_path: Path) -> list[Path]:
     )
 
 
-def default_mode_candidates(benchmark_dir: Path, mode_name: str) -> list[Path]:
-    benchmark_name = benchmark_dir.name
-    repo_results = REPO_ROOT / "results"
-    return [
-        benchmark_dir / "boltz2score_modes" / mode_name,
-        repo_results / f"{benchmark_name}_{mode_name}",
-        repo_results / benchmark_name / mode_name,
-        benchmark_dir / mode_name,
-        benchmark_dir / f"{benchmark_name}_{mode_name}",
-        benchmark_dir / "results" / mode_name,
-        benchmark_dir / "results" / f"{benchmark_name}_{mode_name}",
-    ]
+def generated_mode_output_dir(benchmark_dir: Path, mode_name: str) -> Path:
+    return benchmark_run_dir(benchmark_dir) / "boltz2score_modes" / mode_name
 
 
 def resolve_default_modes_for_benchmark(benchmark_dir: Path) -> list[tuple[str, Path]]:
-    resolved: list[tuple[str, Path]] = []
-    for mode_name in DEFAULT_MODE_ORDER:
-        for candidate in default_mode_candidates(benchmark_dir, mode_name):
-            if candidate.exists():
-                resolved.append((mode_name, candidate.resolve()))
-                break
-    return resolved
-
-
-def generated_mode_output_dir(benchmark_dir: Path, mode_name: str) -> Path:
-    return benchmark_dir / "boltz2score_modes" / mode_name
+    resolved = [
+        (mode_name, generated_mode_output_dir(benchmark_dir, mode_name))
+        for mode_name in DEFAULT_MODE_ORDER
+    ]
+    return [(mode_name, path) for mode_name, path in resolved if path.exists()]
 
 
 def expected_ligand_ids_from_sdf(sdf_path: Path) -> set[str]:
@@ -836,8 +834,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--benchmark_dir",
         type=str,
-        default="data",
-        help="Benchmark directory, or a root containing multiple benchmark subdirectories. Default: data",
+        default=None,
+        help="Benchmark directory, or a root containing multiple benchmark subdirectories. "
+        "Default: the boltz2score asset directory",
     )
     parser.add_argument(
         "--mode",
@@ -849,7 +848,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--output_dir",
         type=str,
         default=None,
-        help="Output directory. Default: <benchmark_dir>/mode_benchmark_compare",
+        help="Output directory. Default: <VBIO_RUNS_DIR>/boltz2score/benchmarks/<target>/mode_benchmark_compare",
     )
     parser.add_argument(
         "--temperature_kelvin",
@@ -904,7 +903,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = build_parser().parse_args()
-    benchmark_root = Path(args.benchmark_dir).expanduser().resolve()
+    benchmark_root = Path(args.benchmark_dir or benchmark_roots()[0]).expanduser().resolve()
     if not benchmark_root.exists():
         raise FileNotFoundError(f"Benchmark directory not found: {benchmark_root}")
 
@@ -930,7 +929,7 @@ def main() -> None:
             else (
                 batch_output_root
                 if batch_output_root is not None
-                else (benchmark_dir / "mode_benchmark_compare")
+                else (benchmark_run_dir(benchmark_dir) / "mode_benchmark_compare")
             )
         )
         output_dir.mkdir(parents=True, exist_ok=True)
