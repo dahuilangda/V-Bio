@@ -5,6 +5,9 @@ from typing import Any, Iterator
 
 import yaml
 
+STANDARD_RESIDUES = frozenset("ACDEFGHIKLMNPQRSTVWY")
+NUCLEOTIDES = frozenset("ACGTU")
+
 
 @dataclass
 class Modification:
@@ -87,6 +90,7 @@ class PredictionRequest:
             else:
                 other.append(constraint)
 
+        _validate_entities(entities)
         return cls(entities=entities, bonds=bonds, other_constraints=other,
                    source_yaml=yaml_text,
                    custom_ccd_molecules=data.get("custom_ccd_molecules")
@@ -118,6 +122,28 @@ class PredictionRequest:
         if self.custom_ccd_molecules:
             data["custom_ccd_molecules"] = self.custom_ccd_molecules
         return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+
+
+def _validate_entities(entities: list[SequenceEntity]) -> None:
+    seen: set[str] = set()
+    for entity in entities:
+        if not entity.ids:
+            raise ValueError(f"{entity.kind} entity needs a chain id")
+        clash = sorted(seen.intersection(entity.ids))
+        if clash:
+            raise ValueError(f"chain id {', '.join(clash)} is used more than once")
+        seen.update(entity.ids)
+        alphabet = {"protein": STANDARD_RESIDUES, "dna": frozenset("ACGT"), "rna": NUCLEOTIDES}.get(entity.kind)
+        if alphabet:
+            unknown = sorted(set(entity.sequence.upper()) - alphabet)
+            if unknown:
+                raise ValueError(
+                    f"chain {entity.chain_id}: non-standard residue {''.join(unknown)}; "
+                    "protein modifications are declared per position")
+        if entity.kind == "ligand":
+            sources = [name for name in ("smiles", "ccd") if getattr(entity, name)]
+            if len(sources) != 1:
+                raise ValueError(f"ligand chain {entity.chain_id} needs exactly one of smiles or ccd")
 
 
 def cyclic_proteins(data: dict) -> Iterator[tuple[dict, dict, list, int]]:

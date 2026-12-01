@@ -52,17 +52,11 @@ class BoltzBackend(StructureBackend):
             volumes=[(host_cache_dir, container_cache_dir)])
 
     def post_validate(self, request: PredictionRequest) -> PredictionRequest:
-        from backend.runtime.constraints_pipeline import (
-            normalize_ligand_chain_collisions,
-            sanitize_constraints_for_chain_lengths,
-            validate_unique_sequence_chain_ids,
-        )
+        from backend.runtime.constraints_pipeline import sanitize_constraints_for_chain_lengths
         from backend.runtime.run_single_prediction import (
             _validate_amidated_terminal_constraints,
         )
-        yaml_text = normalize_ligand_chain_collisions(request.source_yaml)
-        validate_unique_sequence_chain_ids(yaml_text)
-        yaml_text = sanitize_constraints_for_chain_lengths(yaml_text)
+        yaml_text = sanitize_constraints_for_chain_lengths(request.source_yaml)
         _validate_amidated_terminal_constraints(
             yaml_text, request.custom_ccd_molecules)
         return self._document(request, yaml_text)
