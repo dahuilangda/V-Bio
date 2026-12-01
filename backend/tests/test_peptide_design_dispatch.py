@@ -43,7 +43,7 @@ def stop_before_environment_setup(monkeypatch):
 
 
 TARGET_YAML = "version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: NLYIQWLKDGGPSSGRPPPS\n"
-NLE = {"ccd": "NLE", "smiles": "N[C@@H](CCCCC)C(=O)O", "kind": "residue", "base_residue": "L"}
+NLE = {"ccd": "NLE", "smiles": "N[C@@H](CCCC)C(=O)O", "kind": "residue", "base_residue": "L"}
 ENGINES = ("protenix2dock", "mol1")
 
 

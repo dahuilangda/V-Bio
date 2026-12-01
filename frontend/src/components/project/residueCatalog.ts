@@ -40,7 +40,7 @@ export const NATURAL_AMINO_ACID_RESIDUES: ResidueCatalogEntry[] = [
 
 export const BUILT_IN_PROTEIN_MODIFICATIONS: ResidueCatalogEntry[] = [
   { ccd: 'AIB', label: 'alpha-aminoisobutyric acid', baseResidue: 'A', group: 'Common non-natural', smiles: 'NC(C)(C)C(=O)O' },
-  { ccd: 'NLE', label: 'norleucine', baseResidue: 'L', group: 'Common non-natural', smiles: 'N[C@@H](CCCCC)C(=O)O' },
+  { ccd: 'NLE', label: 'norleucine', baseResidue: 'L', group: 'Common non-natural', smiles: 'N[C@@H](CCCC)C(=O)O' },
   { ccd: 'NVA', label: 'norvaline', baseResidue: 'V', group: 'Common non-natural', smiles: 'N[C@@H](CCC)C(=O)O' },
   { ccd: 'ORN', label: 'ornithine', baseResidue: 'K', group: 'Common non-natural', smiles: 'N[C@@H](CCCN)C(=O)O' },
   { ccd: 'CIT', label: 'citrulline', baseResidue: 'R', group: 'Common non-natural', smiles: 'N[C@@H](CCCNC(N)=O)C(=O)O' },

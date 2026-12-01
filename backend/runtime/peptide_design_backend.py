@@ -682,7 +682,7 @@ PEPTIDE_PRESET_BASE_RESIDUE = {
 
 PEPTIDE_PRESET_CUSTOM_CCD_MOLECULES = {
     "AIB": {"smiles": "NC(C)(C)C(=O)O", "label": "alpha-aminoisobutyric acid"},
-    "NLE": {"smiles": "N[C@@H](CCCCC)C(=O)O", "label": "norleucine"},
+    "NLE": {"smiles": "N[C@@H](CCCC)C(=O)O", "label": "norleucine"},
     "NVA": {"smiles": "N[C@@H](CCC)C(=O)O", "label": "norvaline"},
     "ORN": {"smiles": "N[C@@H](CCCN)C(=O)O", "label": "ornithine"},
     "CIT": {"smiles": "N[C@@H](CCCNC(N)=O)C(=O)O", "label": "citrulline"},

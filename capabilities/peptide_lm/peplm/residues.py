@@ -74,7 +74,7 @@ PKA_C_TERM = 2.3
 # placement: any | n_term | c_term | terminal
 NCAA_PRESETS: dict[str, dict] = {
     "AIB":  {"smiles": "NC(C)(C)C(=O)O", "base": "A", "label": "alpha-aminoisobutyric acid"},
-    "NLE":  {"smiles": "N[C@@H](CCCCC)C(=O)O", "base": "L", "label": "norleucine"},
+    "NLE":  {"smiles": "N[C@@H](CCCC)C(=O)O", "base": "L", "label": "norleucine"},
     "NVA":  {"smiles": "N[C@@H](CCC)C(=O)O", "base": "V", "label": "norvaline"},
     "ORN":  {"smiles": "N[C@@H](CCCN)C(=O)O", "base": "K", "label": "ornithine"},
     "CIT":  {"smiles": "N[C@@H](CCCNC(N)=O)C(=O)O", "base": "R", "label": "citrulline"},

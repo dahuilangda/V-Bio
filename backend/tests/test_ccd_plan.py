@@ -200,7 +200,7 @@ class PlanTests(unittest.TestCase):
         request = request_with((4, "NLE"))
         resolution = engine.resolve_ccd_codes(request, engine.validate_ccd_input(request, []))
         self.assertEqual(resolution.remap, {"NLE": "Z001"})
-        self.assertEqual(resolution.molecules[0]["smiles"], "N[C@@H](CCCCC)C(=O)O")
+        self.assertEqual(resolution.molecules[0]["smiles"], "N[C@@H](CCCC)C(=O)O")
 
     def test_resolution_reuses_the_result_computed_before_gpu_allocation(self):
         catalog = StubCatalog({"GLA"})
