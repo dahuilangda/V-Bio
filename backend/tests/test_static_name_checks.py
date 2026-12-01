@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import builtins
+import importlib
 import inspect
 import symtable
 from pathlib import Path
@@ -256,3 +257,27 @@ def test_structure_backends_only_call_methods_they_define():
         }
         missing = sorted(name for name in called if not hasattr(engine, name))
         assert not missing, f"{type(engine).__name__}: {missing}"
+
+
+def test_calls_in_runtime_modules_match_the_signatures_they_call():
+    import inspect
+
+    from backend.runtime import backends
+
+    for path in list(Path(backends.__file__).parent.glob("*.py")) + [Path(inspect.getfile(backends))]:
+        tree = ast.parse(path.read_text())
+        module = importlib.import_module(f"backend.runtime.backends.{path.stem}")
+        definitions = {
+            node.name: node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+        }
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in definitions):
+                continue
+            definition = definitions[node.func.id]
+            positional = len(definition.args.posonlyargs) + len(definition.args.args)
+            keywords = {arg.arg for arg in definition.args.args + definition.args.kwonlyargs}
+            supplied = len(node.args) + len([k for k in node.keywords if k.arg in keywords])
+            has_var = definition.args.vararg is not None or definition.args.kwarg is not None
+            assert has_var or supplied <= positional, f"{path.name}:{node.lineno} {node.func.id}() takes {positional}"

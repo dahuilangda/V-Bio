@@ -23,15 +23,18 @@ from backend.runtime.templates import payload_path_for_chains, write_template_pa
 _PROTENIX_INPUT_CONTAINER_DIR = "/workspace/protenix_input"
 
 
-def _attach_templates(prep: ProtenixPreparation, manifest: list[dict]) -> None:
+def _attach_templates(
+    prep: ProtenixPreparation, manifest_path: Path, host_input_dir: str,
+) -> None:
+    manifest = json.loads(manifest_path.read_text())
+    container_dir = Path(_PROTENIX_INPUT_CONTAINER_DIR) / manifest_path.parent.relative_to(host_input_dir)
     sequences = prep.payload[0]["sequences"]
     for entity_index, chain_ids in prep.entity_chain_ids.items():
         position = prep.entity_seq_positions.get(entity_index)
         protein = sequences[position].get("proteinChain") if position is not None else None
         if prep.entity_kinds.get(entity_index) == "protein" and isinstance(protein, dict):
-            protein["templatesPath"] = (
-                f"{_PROTENIX_INPUT_CONTAINER_DIR}/templates/"
-                f"{payload_path_for_chains(manifest, chain_ids)}")
+            protein["templatesPath"] = str(
+                container_dir / payload_path_for_chains(manifest, chain_ids))
 
 
 class ProtenixBackend(StructureBackend):
@@ -135,10 +138,9 @@ class ProtenixBackend(StructureBackend):
         protenix_work_root = resolve_backend_work_root(protenix_results_root)
         protenix_input_dir = str(protenix_work_root / "input")
         protenix_output_dir = str(protenix_results_root / "output")
-        if template_payloads:
-            _attach_templates(
-                prep, json.loads(
-                    write_template_payloads(template_payloads, Path(protenix_input_dir) / "templates").read_text()))
+        templates_manifest = write_template_payloads(template_payloads, protenix_input_dir)
+        if templates_manifest:
+            _attach_templates(prep, templates_manifest, protenix_input_dir)
         protenix_json = prep.payload
         protein_entity_indices = {
             entity_index

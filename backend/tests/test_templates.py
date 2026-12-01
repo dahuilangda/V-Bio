@@ -163,19 +163,6 @@ def test_payloads_are_written_once_per_target_group_with_paths_next_to_the_manif
     assert write_template_payloads([], tmp_path / "work") is None
 
 
-def test_protenix_points_each_protein_entity_at_its_template_file(tmp_path):
-    from backend.runtime.backends.protenix import _attach_templates
-    from backend.runtime.protenix_adapter import parse_yaml_for_protenix
-
-    document = ("version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: NG\n"
-                "  - ligand:\n      id: L\n      smiles: CCO\n")
-    prep = parse_yaml_for_protenix(document)
-    _attach_templates(prep, [{"target_chain_ids": ["A"], "path": "entity_00.json"}])
-
-    protein = next(entry["proteinChain"] for entry in prep.payload[0]["sequences"] if "proteinChain" in entry)
-    assert protein["templatesPath"] == "/workspace/protenix_input/templates/entity_00.json"
-
-
 def test_mol1_gives_single_sequence_chains_their_own_alignment_when_others_use_msa(tmp_path):
     from backend.runtime.backends import structure_backend
     from backend.runtime.backends.request import PredictionRequest
@@ -206,3 +193,21 @@ def test_mol1_pocket_contacts_take_the_binder_and_source_chains(tmp_path):
     assert json.loads(path.read_text()) == {"site": {
         "source_chains": ["A"], "partner_chains": ["B"], "residue_ids": [["A", 1]]}}
     assert structure_backend("mol1")._write_pocket_site_constraints(tmp_path, document, None) is None
+
+
+def test_protenix_template_paths_are_relative_to_the_mounted_input_dir(tmp_path):
+    from backend.runtime.backends.protenix import _attach_templates
+    from backend.runtime.protenix_adapter import parse_yaml_for_protenix
+    from backend.runtime.templates import write_template_payloads
+
+    host_input = tmp_path / "input"
+    manifest_path = write_template_payloads(
+        [{"target_chain_ids": ["A"], "mmcif": "x", "queryIndices": [0], "templateIndices": [0]}], str(host_input))
+    document = "version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: NG\n"
+    prep = parse_yaml_for_protenix(document)
+
+    _attach_templates(prep, manifest_path, str(host_input))
+
+    protein = prep.payload[0]["sequences"][0]["proteinChain"]
+    assert protein["templatesPath"] == "/workspace/protenix_input/templates/entity_00.json"
+    assert (manifest_path.parent / "entity_00.json").is_file()
