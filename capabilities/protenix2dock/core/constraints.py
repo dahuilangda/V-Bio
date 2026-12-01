@@ -113,6 +113,8 @@ def compute_free_chain_tfg_constraints(
     lower: list[float] = []
     is_bond: list[int] = []
     is_angle: list[int] = []
+    closure_rows: list[int] = []
+    closure_atoms: set[int] = set()
 
     for asym_v, rids in order.items():
         residues: list[tuple[int, str, dict[str, int]]] = []
@@ -221,6 +223,8 @@ def compute_free_chain_tfg_constraints(
                 # true amide bond with the peptide rest length; flanking
                 # angles auto-generate from the neighbours pass below
                 bond(c_last, n_first, rest=AMIDE)
+                closure_atoms = {c_last, n_first}
+                closure_rows.append(len(index) - 1)
         # disulfide: CYS SG-SG within bonding distance is chemistry
         sg_atoms = [(rid, atoms['SG']) for rid, comp, atoms in residues
                     if comp == 'CYS' and 'SG' in atoms]
@@ -279,6 +283,8 @@ def compute_free_chain_tfg_constraints(
                 lower.append(max(rest - band, 0.5))
                 is_bond.append(0)
                 is_angle.append(1)
+                if shared in closure_atoms and (i in closure_atoms or j in closure_atoms):
+                    closure_rows.append(len(index) - 1)
 
     # intra-chain steric floor: non-bonded heavy-atom pairs from
     # residues >= 2 apart get a repulsive lower bound. Without this the
@@ -317,7 +323,30 @@ def compute_free_chain_tfg_constraints(
         "pairwise_distance_lower_bound": np.asarray(lower, dtype=np.float32),
         "pairwise_distance_is_bond": np.asarray(is_bond, dtype=np.float32),
         "pairwise_distance_is_angle": np.asarray(is_angle, dtype=np.float32),
+        "closure_rows": np.asarray(closure_rows, dtype=np.int64),
     }
+
+
+_PAIRWISE_KEYS = ("pairwise_distance_upper_bound", "pairwise_distance_lower_bound",
+                  "pairwise_distance_is_bond", "pairwise_distance_is_angle")
+
+
+def restrict_to_closure(constraints: dict[str, np.ndarray] | None) -> int:
+    """Reduce the projected channel to the ring-closure bond and its flanking
+    angles; returns the number of pairs kept.
+
+    The blind peptide route must not project the free chain's full bond and
+    angle set (the minimum-norm solve buckles aromatic side-chain rings), but
+    the head-tail amide bond is backbone-only chemistry and has to stay a hard
+    constraint, or the ring never closes.
+    """
+    if constraints is None or "closure_rows" not in constraints:
+        return 0
+    rows = constraints.pop("closure_rows")
+    constraints["pairwise_distance_index"] = constraints["pairwise_distance_index"][:, rows]
+    for key in _PAIRWISE_KEYS:
+        constraints[key] = constraints[key][rows]
+    return int(len(rows))
 
 
 

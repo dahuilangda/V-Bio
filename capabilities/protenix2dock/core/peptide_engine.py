@@ -18,6 +18,7 @@ from core.constraints import (
     compute_stereo_peptide_bonds,
     compute_vdw_shell_constraints,
     resolve_entity_atom_rows,
+    restrict_to_closure,
 )
 from core.input_prep import build_peptide_complex_input, resolve_msa
 from core.runner import run_protenix
@@ -283,9 +284,12 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
             tfg_constraints = {k: v for k, v in vdw.items()}
         else:
             tfg_constraints = {
-                k: np.concatenate([tfg_constraints[k], vdw[k]],
-                                  axis=1 if k == "pairwise_distance_index" else 0)
-                for k in vdw
+                **{k: v for k, v in tfg_constraints.items() if k not in vdw},
+                **{
+                    k: np.concatenate([tfg_constraints[k], vdw[k]],
+                                      axis=1 if k == "pairwise_distance_index" else 0)
+                    for k in vdw
+                },
             }
         log.info("inter-chain VDW shell: %d lower-bound pairs (floor 3.1 A)",
                  vdw["pairwise_distance_lower_bound"].shape[0])
@@ -319,10 +323,15 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
         init_mask[pep_rows] = 0.0
         log.info("blind peptide: %d peptide atoms start from pure noise "
                  "(full schedule)", int((mask[pep_rows] > 0).sum()))
-        # 盲样路径固定为 energy-only TFG：projected 通道会把 F/Y/W/H 侧链
-        # 的环平面拖入船式构象（实测 0.41-0.53 A）；energy-only 保留软
-        # 位斥梯度，维持轻度埋藏侧链的展开姿态。
-        os.environ.setdefault("PROTENIX_TFG_ENERGY_ONLY", "1")
+        # 盲样路径的 projected 通道会把 F/Y/W/H 侧链的环平面拖入船式构象
+        # （实测 0.41-0.53 A），因此只保留首尾闭环键及其两侧角约束；
+        # 无环化键时整个通道保持为空（energy-only 保留软位斥梯度）。
+        n_closure = restrict_to_closure(tfg_constraints)
+        if n_closure:
+            log.info("blind peptide: ring closure kept as a projected bond "
+                     "(%d pairs)", n_closure)
+        else:
+            os.environ.setdefault("PROTENIX_TFG_ENERGY_ONLY", "1")
 
     init_npz = work_dir / "init_coords.npz"
     np.savez(init_npz, coords=coords, mask=init_mask)

@@ -513,3 +513,68 @@ def test_ccd_bond_bands_carry_peptide_link_geometry():
     # C(1)-N(2) 必须是酰胺 1.33(距离启发循环不得抢先注册 1.65 的采样自证值)
     amide = band_for(2, 4)
     assert amide is not None and amide[0] <= 1.37 and amide[1] <= 1.45, amide
+
+
+def _cyclic_table():
+    """Chain A (entity 0): pinned backbone; chain B (entity 1): three ALA
+    residues with N, CA, C, O each."""
+    import numpy as np
+
+    names = ["N", "CA", "C"] * 3 + ["N", "CA", "C", "O"] * 3
+    asym = [1] * 9 + [2] * 12
+    res_id = [1, 1, 1, 2, 2, 2, 3, 3, 3] + [r for r in (1, 2, 3) for _ in range(4)]
+    xyz = [(float(i * 1.5), 0.0, 0.0) for i in range(21)]
+    info = {
+        "asym": np.asarray(asym),
+        "res_id": np.asarray(res_id),
+        "atom_names": np.asarray(names),
+        "elements": np.asarray([name[0] for name in names]),
+        "comp_ids": np.asarray(["ALA"] * 21),
+        "asym_to_entity": {1: 0, 2: 1},
+        "entity_chain_names": ["A", "B"],
+    }
+    return info, np.asarray(xyz, dtype=np.float32), np.ones(21, dtype=np.float32)
+
+
+def test_ring_closure_is_tracked_as_a_bond_with_flanking_angles():
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from core.input_prep import compute_free_chain_tfg_constraints
+
+    info, coords, mask = _cyclic_table()
+    out = compute_free_chain_tfg_constraints(info, coords, mask, free_entities={1}, cyclic_chains=True)
+    index = out["pairwise_distance_index"]
+    rows = list(map(int, out["closure_rows"]))
+    pairs = {frozenset((int(index[0, r]), int(index[1, r]))): r for r in rows}
+
+    seam = pairs[frozenset((19, 9))]
+    assert out["pairwise_distance_is_bond"][seam] == 1
+    assert float(out["pairwise_distance_lower_bound"][seam]) == pytest.approx(1.18)
+    assert float(out["pairwise_distance_upper_bound"][seam]) == pytest.approx(1.48)
+    for flanking in (frozenset((9, 18)), frozenset((9, 20)), frozenset((19, 10))):
+        assert out["pairwise_distance_is_angle"][pairs[flanking]] == 1
+    assert len(rows) == 4
+
+
+def test_restrict_to_closure_keeps_only_the_seam_and_empties_a_linear_chain():
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from core.constraints import restrict_to_closure
+    from core.input_prep import compute_free_chain_tfg_constraints
+
+    info, coords, mask = _cyclic_table()
+    cyclic = compute_free_chain_tfg_constraints(info, coords, mask, free_entities={1}, cyclic_chains=True)
+    before = cyclic["pairwise_distance_index"].shape[1]
+    kept = dict(cyclic)
+
+    assert restrict_to_closure(kept) == 4
+    assert kept["pairwise_distance_index"].shape == (2, 4)
+    assert "closure_rows" not in kept and cyclic["pairwise_distance_index"].shape[1] == before
+
+    linear = compute_free_chain_tfg_constraints(info, coords, mask, free_entities={1})
+    assert len(linear["closure_rows"]) == 0
+    assert restrict_to_closure(linear) == 0
+    assert linear["pairwise_distance_index"].shape == (2, 0)
+    assert restrict_to_closure(None) == 0
