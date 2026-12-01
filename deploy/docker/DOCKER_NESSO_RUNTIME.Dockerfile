@@ -5,7 +5,7 @@ ARG HTTPS_PROXY
 ARG NO_PROXY
 ARG NESSO_REPOSITORY=https://github.com/recursionpharma/nesso.git
 ARG NESSO_COMMIT=8001d5e1e18b2d1f8ee0d6d56bf39072d9249ac1
-ARG TORCH_VERSION=2.5.1
+ARG TORCH_VERSION=2.6.0
 ARG PYTORCH_INDEX_URL=https://download.pytorch.org/whl/cu124
 ARG UBUNTU_MIRROR=http://archive.ubuntu.com/ubuntu
 
@@ -45,6 +45,7 @@ RUN git init /opt/nesso \
     && git -C /opt/nesso checkout --detach FETCH_HEAD \
     && test "$(git -C /opt/nesso rev-parse HEAD)" = "${NESSO_COMMIT}" \
     && python -m pip install /opt/nesso \
+    && python -c "from transformers.utils import requires_backends; requires_backends('nesso', ['torch'])" \
     && nesso --help >/dev/null
 
 LABEL org.opencontainers.image.source="https://github.com/recursionpharma/nesso" \
