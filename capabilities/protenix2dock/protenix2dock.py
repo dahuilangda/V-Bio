@@ -56,7 +56,7 @@ from core.modes import SUPPORTED_MODES, built_in_config
 from core.interface_metrics import add_interface_metrics
 from core.peptide_engine import run_engine
 from core.runner import collect_results, run_protenix
-from core.structure import parse_protein_chains
+from core.structure import is_polymer_residue, parse_protein_chains
 
 log = logging.getLogger("protenix2dock")
 
@@ -174,6 +174,15 @@ def classify_complex_chains(complex_path: Path):
     return polymers, nonpolymers
 
 
+def _is_solvent_or_ion(residue) -> bool:
+    import gemmi
+
+    name = residue.name.strip().upper()
+    if name in ("HOH", "DOD", "WAT") or residue.entity_type == gemmi.EntityType.Water:
+        return True
+    return len(residue) == 1 and residue[0].element.name not in ("C", "H", "N", "O", "S", "P", "F", "Cl", "Br", "I")
+
+
 def split_complex_file(complex_path: Path, work_dir: Path):
     """Split a combined complex into protein PDB + ligand SDF.
 
@@ -206,11 +215,14 @@ def split_complex_file(complex_path: Path, work_dir: Path):
     ligand.add_model(gemmi.Model("1"))
     used_ids: set = set()
     for chain in structure[0]:
-        n_poly = sum(
-            1 for r in chain if r.entity_type == gemmi.EntityType.Polymer)
+        residues = [residue for residue in chain if not _is_solvent_or_ion(residue)]
+        if not residues:
+            continue
+        n_poly = sum(1 for residue in residues if is_polymer_residue(residue))
         target = protein if n_poly >= 3 else ligand
-        clone = chain.clone()
-        clone.name = _short(clone.name, used_ids)
+        clone = gemmi.Chain(_short(chain.name, used_ids))
+        for residue in residues:
+            clone.add_residue(residue)
         target[0].add_chain(clone)
     protein.setup_entities()
     ligand.setup_entities()
@@ -451,11 +463,9 @@ def main(argv=None):
         os.environ["PROTENIX_AFFINITY_CKPT"] = str(
             Path(args.affinity_head_ckpt).expanduser().resolve())
 
-    # peptide mode sets its own TFG contacts (covalent bonds)
-    # and pin mask inside _run_peptide_engine; the generic ligand-anchored
-    # guidance below applies to the ligand modes only.
     guidance = not args.no_guidance
-    if args.mode != "peptide":
+    os.environ["PROTENIX_DISABLE_TFG"] = "0" if guidance else "1"
+    if args.mode not in ("peptide", "rediffuse"):
         if args.mode == "dock":
             # NATIVE blind inpainting (protocol decision; the
             # hand-rolled placement ensemble + steric anchor search removed):
@@ -506,10 +516,6 @@ def main(argv=None):
                      "protein atoms, %d ligand atoms from noise",
                      int(dock_ref_mask.sum()), len(dock_ref_mask),
                      int((mask[lig_rows] > 0).sum()))
-    else:
-        # peptide mode: engine setup happened in _run_peptide_engine above
-        pass
-
     n_steps = int(args.sampling_steps
                   if args.sampling_steps is not None else config["sampling_steps"])
     n_samples = int(args.diffusion_samples

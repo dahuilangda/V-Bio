@@ -591,6 +591,8 @@ def protenix2dock_guidance(guidance_cfg):
             "PROTENIX_DISABLE_TFG=1 leaves a pocket constraint without an "
             "enforcement path"
         )
+    if disabled:
+        return {**(guidance_cfg if isinstance(guidance_cfg, dict) else {}), "enable": False}
     stereo = _env_on("PROTENIX_TFG_STEREO")
     if not has_constraints:
         if not isinstance(guidance_cfg, dict):
@@ -626,17 +628,6 @@ def protenix2dock_guidance(guidance_cfg):
             out["steps"]["projection_inner"] = 0
         out["terms"] = terms
         return out
-    if disabled:
-        # Force-disable, not just skip augmentation: run_protenix sets
-        # guidance.enable=true unless --no_guidance was passed, and the
-        # stock-true config carries the full physical-potential stack
-        # whose projected channel (the injected free-chain bond/angle
-        # pairs) buckles aromatic rings into boats 
-        if isinstance(guidance_cfg, dict):
-            out = dict(guidance_cfg)
-            out["enable"] = False
-            return out
-        return {"enable": False}
     if not isinstance(guidance_cfg, dict):
         logger.warning(
             "protenix2dock: constraints side channel present but guidance "
