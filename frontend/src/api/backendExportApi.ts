@@ -1,12 +1,4 @@
-/**
- * Client for the asynchronous server-side task-list Excel export.
- *
- * The workbook is built by a Celery job on the CPU worker (Redis-backed queue)
- * so large task lists never freeze the browser tab or hammer PostgREST.
- * Flow: create job -> poll status (progress counters) -> download the finished
- * xlsx as a blob, which only resolves after the full body has transferred.
- */
-import { API_HEADERS } from './backendClient';
+import { API_HEADERS, fetchWithTimeout as sharedFetchWithTimeout } from './backendClient';
 import { apiUrl } from '../utils/env';
 
 export interface TasksExcelExportRowPayload {
@@ -185,18 +177,15 @@ function parseContentDispositionFilename(disposition: string | null, exportId: s
 }
 
 async function fetchWithTimeout(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   const url = apiUrl(path);
   try {
-    return await fetch(url, { ...init, signal: controller.signal });
+    return await sharedFetchWithTimeout(url, init, timeoutMs);
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.startsWith('Backend request timeout')) {
       throw new Error(`Backend request timeout after ${timeoutMs}ms for ${path}`);
     }
-    throw new Error(`Backend request failed for ${path} (${url}): ${error instanceof Error ? error.message : String(error)}`);
-  } finally {
-    clearTimeout(timer);
+    throw new Error(`Backend request failed for ${path} (${url}): ${message}`);
   }
 }
 

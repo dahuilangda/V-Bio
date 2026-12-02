@@ -337,7 +337,7 @@ function normalizeAffinityDockPocket(value: unknown): AffinityDockPocket | null 
   };
 }
 
-function normalizeAffinityMode(value: unknown): 'score' | 'pose' | 'refine' | 'interface' | 'dock' {
+export function normalizeAffinityMode(value: unknown): 'score' | 'pose' | 'refine' | 'interface' | 'dock' {
   if (typeof value === 'string') {
     const normalized = value.trim().toLowerCase();
     if (VALID_AFFINITY_MODES.has(normalized)) {

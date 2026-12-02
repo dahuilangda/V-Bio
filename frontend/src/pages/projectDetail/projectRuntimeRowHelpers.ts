@@ -1,8 +1,4 @@
-// Pure helpers behind useProjectDetailRuntimeContext: runtime-row overlays,
-// option normalization/merging, lead-opt runtime state derivation and the
-// polling signatures. No React imports — everything here is directly unit
-// testable, and the hook file stays focused on hook wiring.
-import type { AffinityScoringMode, ProjectTask } from '../../types/models';
+import type { ProjectTask } from '../../types/models';
 import {
   inferTaskStateFromStatusPayload,
   readTaskRuntimeStatusText as readStatusText,
@@ -14,14 +10,9 @@ import { hasObjectContent, asRecord as asObjectRecord } from '../projectTasks/re
 import { mergeLeadOptPredictionMapsByKey } from '../../components/project/leadopt/leadOptPredictionHelpers';
 import { mergeConfidencePreservingPeptideCandidates } from '../projectTasks/taskDataPeptide';
 import { mergeTaskPropertiesPreservingInputOptions, readLeadOptUploadsFromComponents } from './projectTaskSnapshot';
+import { normalizeAffinityMode } from '../../utils/projectInputs';
 
-export function normalizeAffinityMode(value: unknown): AffinityScoringMode {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (normalized === 'score' || normalized === 'pose' || normalized === 'refine' || normalized === 'interface' || normalized === 'dock') {
-    return normalized;
-  }
-  return 'dock';
-}
+export { normalizeAffinityMode };
 
 // 行签名按对象身份缓存：轮询 merge 在未变化时保留旧行引用（见 mergeTaskRuntimeFields），
 // 同一行对象不重复做 lead-opt properties 的深读取。

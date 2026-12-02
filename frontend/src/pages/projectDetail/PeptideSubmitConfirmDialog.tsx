@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { InfoTip } from '../../components/common/InfoTip';
 import { useModalDialog } from '../../components/ui/useModalDialog';
+import { ENGINES } from '../../config/engineCapabilities';
 import { isValidNotifyEmail } from '../../utils/projectInputs';
 
 export interface PeptideSubmitSummary {
@@ -26,22 +27,11 @@ interface PeptideSubmitConfirmDialogProps {
   summary: PeptideSubmitSummary;
 }
 
-const BACKEND_LABELS: Record<string, string> = {
-  protenix2dock: 'Protenix2Dock',
-  alphafold3: 'AlphaFold3',
-  protenix: 'Protenix',
-  boltz: 'Boltz-2',
-  nesso: 'Nesso-1',
-  mol1: 'Mol-1',
-  esm3: 'ESM3',
-  rfd4: 'RFD4-Proteina',
-};
-
 function backendLabel(backend: string): string {
-  return BACKEND_LABELS[backend.trim().toLowerCase()] || backend;
+  const key = backend.trim().toLowerCase();
+  return ENGINES[key]?.label || backend;
 }
 
-/** Two-step submit confirmation: parameter summary + resource estimate before consuming the GPU pool. */
 export function PeptideSubmitConfirmDialog({
   isOpen,
   isSubmitting,

@@ -1,30 +1,20 @@
 import type { AppUser } from '../../types/models';
 import { ENV } from '../../utils/env';
-
-
-// REST 客户端核心：连接、超时、查询构造、通用行查询。
-
+import { fetchWithTimeout as sharedFetchWithTimeout } from '../backendClient';
 
 const configuredBaseUrl = ENV.supabaseRestUrl.replace(/\/$/, '');
 const SUPABASE_TIMEOUT_MS = 15000;
 
 async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = SUPABASE_TIMEOUT_MS): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, {
-      ...init,
-      signal: controller.signal
-    });
+    return await sharedFetchWithTimeout(url, init, timeoutMs);
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
+    if (error instanceof Error && error.message.startsWith('Backend request timeout')) {
       throw new Error(
         `Supabase-lite request timeout after ${timeoutMs}ms for ${url}. Check that PostgREST is reachable (frontend/supabase-lite, default port 54321).`
       );
     }
     throw error;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

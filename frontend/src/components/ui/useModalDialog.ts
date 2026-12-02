@@ -1,24 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, RefCallback } from 'react';
 
-/**
- * WAI-ARIA Authoring Practices Guide "Dialog (Modal)" behaviour for the app's
- * modal-mask dialogs (no visual change — behaviour and ARIA only):
- *
- * - Escape closes the dialog (IME composition never triggers it);
- * - opening moves focus into the dialog (first focusable element, else the
- *   container itself);
- * - Tab / Shift+Tab cycle within the dialog (focus containment);
- * - closing restores focus to the element that opened it.
- *
- * Usage: spread the returned props onto the dialog card element (the inner
- * `.modal` div, NOT the mask) and pass an aria-label separately:
- *
- *   const dialogProps = useModalDialog(open, onClose);
- *   <div className="modal-mask" onClick={onClose}>
- *     <div className="modal" {...dialogProps} aria-label="Title">...</div>
- *   </div>
- */
 const FOCUSABLE_SELECTOR = [
   'a[href]',
   'button:not([disabled])',

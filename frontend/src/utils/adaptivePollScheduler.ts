@@ -1,30 +1,5 @@
-/**
- * Adaptive poll scheduler — the timing engine shared by every workspace poller.
- *
- * Design notes ( distilled from ecosystem practice: TanStack Query's refetchInterval +
- * focusManager, SWR's refreshInterval/refreshWhenHidden/focusThrottleInterval, and AWS'
- * equal-jitter backoff guidance ):
- *
- * 1. FAST while the subject is visibly progressing, SLOW after a run of unchanged ticks,
- *    STOPPED when the caller says so (terminal state = caller never schedules again).
- *    Both query libraries expose exactly this via the function-form interval.
- * 2. The tab's visibility gates cadence: hidden tabs poll at `hiddenIntervalMultiplier`
- *    (paused entirely is the libraries' default; long-running jobs here opt into a slow
- *    multiplier instead so returning users keep continuity), and becoming visible again
- *    triggers ONE immediate catch-up tick — the SWR/TanStack refetch-on-focus behavior —
- *    skipped when the last tick is younger than the active interval (focus throttle).
- * 3. Delays get equal jitter (`delay/2 + random(0, delay/2)`, AWS) so many clients never
- *    synchronize into a thundering herd, and the delay never drops below half the base.
- * 4. Ticks are single-flight: a slow response never overlaps the next request; the next
- *    delay is measured from completion.
- * 5. Consecutive tick ERRORS double the delay up to `maxIntervalMs` (back off a failing
- *    endpoint) and reset on the first successful tick.
- */
-
 export interface AdaptivePollIntervals {
-  /** Cadence while the subject is changing (fresh progress). */
   activeMs: number;
-  /** Cadence after `idleAfterUnchangedTicks` consecutive ticks without change. */
   idleMs: number;
 }
 

@@ -1,6 +1,5 @@
 import type { CSSProperties } from 'react';
 import type {
-  AffinityScoringMode,
   ApiTokenUsageDaily,
   InputComponent,
   PredictionProperties,
@@ -8,7 +7,7 @@ import type {
   ProteinModification,
   ProteinModificationTerminal
 } from '../types/models';
-import { createInputComponent, randomId } from '../utils/projectInputs';
+import { createInputComponent, normalizeAffinityMode, randomId } from '../utils/projectInputs';
 
 export type UsageWindow = '7d' | '30d' | '90d' | 'all';
 export type ProjectStatsWorkflowFilter = 'all' | 'prediction' | 'virtual_screening' | 'affinity' | 'lead_optimization';
@@ -141,13 +140,7 @@ export function normalizeAffinityBackend(value: string | null | undefined): Affi
   return 'boltz';
 }
 
-export function normalizeAffinityBuilderMode(value: unknown): AffinityScoringMode {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (normalized === 'score' || normalized === 'pose' || normalized === 'refine' || normalized === 'interface' || normalized === 'dock') {
-    return normalized;
-  }
-  return 'dock';
-}
+export const normalizeAffinityBuilderMode = normalizeAffinityMode;
 
 export function randomAlphaNum(length: number): string {
   const alphabet = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';

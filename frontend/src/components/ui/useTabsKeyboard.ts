@@ -1,20 +1,6 @@
 import { useCallback, useRef } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, RefCallback } from 'react';
 
-/**
- * WAI-ARIA Authoring Practices Guide "Tabs" keyboard behaviour for the app's
- * role="tablist" switches (behaviour only — no visual change):
- *
- * - ArrowRight/ArrowDown selects the next tab, ArrowLeft/ArrowUp the previous
- *   (wrapping), Home/End the first/last tab (automatic activation);
- * - focus follows selection; disabled tabs are skipped exactly like clicks;
- * - roving tabindex: only the selected tab is tab stop.
- *
- * Usage:
- *   const tabs = useTabsKeyboard(value, setValue, ['a', 'b'] as const);
- *   <div role="tablist" {...tabs.props} aria-label="...">
- *     <button role="tab" aria-selected={...} tabIndex={tabs.tabTabIndex(selected)} ...>
- */
 export interface TabsKeyboard {
   props: {
     ref: RefCallback<HTMLDivElement>;

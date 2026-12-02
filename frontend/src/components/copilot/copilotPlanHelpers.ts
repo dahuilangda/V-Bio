@@ -1,3 +1,6 @@
+import { ENGINES } from '../../config/engineCapabilities';
+import type { CopilotPlanAction } from '../../types/models';
+
 export const ARGUMENT_LABELS: Record<string, string> = {
   smiles: 'SMILES',
   structureUrl: 'Structure',
@@ -28,16 +31,31 @@ export const TRIVIAL_ARGUMENT_KEYS = new Set([
   'minTaskCount',
 ]);
 
-// Human-readable labels for the argument keys a confirmation action commonly carries, in display
-// priority order. Drives the semantic key/value summary that replaces the old raw-JSON dump.
-
-
 export interface ActionSummaryEntry {
   label: string;
   value: string;
 }
 
-import type { CopilotPlanAction } from '../../types/models';
+const ENGINE_FRIENDLY_LABELS: Record<string, string> = Object.fromEntries(
+  Object.entries(ENGINES).map(([id, engine]) => [id, engine.label])
+);
+
+const FRIENDLY_PARAM_LABELS: Record<string, string> = {
+  ...ENGINE_FRIENDLY_LABELS,
+  backend: '',
+  peptideChirality: 'Chirality',
+  d: 'D-peptide',
+  l: 'L-peptide',
+  peptideDesignMode: 'Mode',
+  linear: 'Linear',
+  cyclic: 'Cyclic',
+  bicyclic: 'Bicyclic',
+  peptideStructureMode: 'Structure',
+  auto: 'Auto',
+  helix: 'Helix',
+  hairpin: 'Hairpin',
+  strand_loop: 'Strand-loop',
+};
 
 export function planActionKey(action: CopilotPlanAction): string {
   const planId = String(action.plan_id || '').trim();
@@ -62,23 +80,7 @@ export function formatActionSummary(action: CopilotPlanAction): ActionSummaryEnt
     } else if (Array.isArray(value)) {
       text = `${value.length} item${value.length === 1 ? '' : 's'}`;
     } else if (value && typeof value === 'object') {
-      // For nested objects (e.g. parameterPatch), render friendly key=value
-      // pairs with display labels so engine/chirality choices are readable.
-      const FRIENDLY: Record<string, string> = {
-        backend: '',
-        boltz2dock: 'Boltz2Dock (deprecated)',
-        protenix2dock: 'Protenix2Dock',
-        mol1: 'Mol-1',
-        mol1dock: 'Mol-1 Dock',
-        rfd4: 'RFD4-Proteina',
-        peptideChirality: 'Chirality',
-        d: 'D-peptide',
-        l: 'L-peptide',
-        peptideDesignMode: 'Mode',
-        linear: 'Linear', cyclic: 'Cyclic', bicyclic: 'Bicyclic',
-        peptideStructureMode: 'Structure',
-        auto: 'Auto', helix: 'Helix', hairpin: 'Hairpin', strand_loop: 'Strand-loop',
-      };
+      const FRIENDLY = FRIENDLY_PARAM_LABELS;
       const parts = Object.entries(value as Record<string, unknown>).map(([k, v]) => {
         const kl = k.replace(/_/g, '');
         const labelEntry = Object.prototype.hasOwnProperty.call(FRIENDLY, k) ? FRIENDLY[k]
