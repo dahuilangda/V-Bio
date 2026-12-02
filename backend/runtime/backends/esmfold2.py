@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import sys
 import time
-import uuid
 import zipfile
 from pathlib import Path
 
@@ -63,7 +62,7 @@ class EsmFold2Backend(StructureBackend):
             handle.write(yaml_content)
 
         seed = int(ctx.seed)
-        command = self._docker_command(image, yaml_path, output_dir, seed)
+        command = self._docker_command(image, yaml_path, output_dir, seed, ctx.task_id)
 
         started = time.time()
         timeout_seconds = int(os.environ.get("ESMFOLD2_RUN_TIMEOUT_SECONDS") or 14400)
@@ -105,23 +104,24 @@ class EsmFold2Backend(StructureBackend):
         return results_root, input_dir, output_dir
 
     def _docker_command(self, image: str, yaml_path: str, output_dir: str,
-                        seed: int) -> list:
+                        seed: int, task_id: str | None) -> list:
+        from backend.core import config
         from backend.core.config import ESMFOLD2_HF_CACHE_DIR, RESULTS_BASE_DIR
         from backend.runtime.backends.support import determine_docker_gpu_arg
+        from backend.worker.docker_cmd import REPO_MOUNT_CONTAINER, task_labels
 
         hf_cache = ESMFOLD2_HF_CACHE_DIR
         os.makedirs(hf_cache, exist_ok=True)
-        project_root = str(Path(__file__).resolve().parents[3])
-        container_name = f"esmfold2-predict-{uuid.uuid4().hex[:12]}"
+        runtime_task_id = str(task_id or os.environ.get("VBIO_TASK_ID") or "").strip()
         gpu_arg = determine_docker_gpu_arg(os.environ.get("CUDA_VISIBLE_DEVICES"))
 
         command = [
-            "docker", "run", "--rm", "--name", container_name, "--entrypoint=",
+            "docker", "run", "--rm", *task_labels(runtime_task_id, self.name), "--entrypoint=",
             "--runtime", "nvidia", "--shm-size", "16g",
             "--gpus", gpu_arg,
             "--add-host", "host.docker.internal:host-gateway",
             "--volume", f"{hf_cache}:{ESMFOLD2_HF_MOUNT}",
-            "--volume", f"{project_root}:/workspace/vbio:ro",
+            "--volume", f"{config.BASE_DIR}:{REPO_MOUNT_CONTAINER}:ro",
             "--volume", f"{RESULTS_BASE_DIR}:{RESULTS_BASE_DIR}",
             "--env", f"HF_HOME={ESMFOLD2_HF_MOUNT}",
             "--env", "PYTHONUNBUFFERED=1",
@@ -132,7 +132,7 @@ class EsmFold2Backend(StructureBackend):
             if value:
                 command += ["--env", f"{env_key}={value}"]
         command += [
-            image, "python3.12", "/workspace/vbio/capabilities/esmfold2/esmfold2_predict.py",
+            image, "python3.12", f"{REPO_MOUNT_CONTAINER}/capabilities/esmfold2/esmfold2_predict.py",
             "--yaml", yaml_path,
             "--output-dir", output_dir,
             "--seed", str(seed),

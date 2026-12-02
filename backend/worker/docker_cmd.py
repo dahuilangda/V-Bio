@@ -156,6 +156,14 @@ def ensure_image(image: str, *, timeout_seconds: int = IMAGE_PRECHECK_TIMEOUT_SE
     )
 
 
+def task_labels(task_id: str, runtime_label: str) -> list[str]:
+    return [
+        "--name", make_task_container_name(task_id, runtime_label),
+        "--label", f"boltz.task_id={task_id}",
+        "--label", f"boltz.runtime={runtime_label}",
+    ]
+
+
 def build_task_docker_skeleton(
     *,
     task_id: str,
@@ -166,11 +174,8 @@ def build_task_docker_skeleton(
 ) -> tuple[list[str], str]:
     """Return (partial command, container_name) with common flags applied;
     the caller appends image, engine volumes/env, and argv."""
+    command = ["docker", "run", "--rm", *task_labels(task_id, runtime_label), "--runtime", "nvidia"]
     container_name = make_task_container_name(task_id, runtime_label)
-    command = ["docker", "run", "--rm", "--name", container_name]
-    command.extend(["--label", f"boltz.task_id={task_id}"])
-    command.extend(["--label", f"boltz.runtime={runtime_label}"])
-    command.extend(["--runtime", "nvidia"])
     if shm_size:
         command.extend(["--shm-size", shm_size])
     command.extend(["--gpus", f"device={int(gpu_id)}"])

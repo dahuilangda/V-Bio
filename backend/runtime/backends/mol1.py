@@ -7,7 +7,6 @@ import shlex
 import subprocess
 import sys
 import time
-import uuid
 import zipfile
 from pathlib import Path
 
@@ -56,7 +55,14 @@ class Mol1Backend(StructureBackend):
             resolve_backend_work_root,
         )
         from backend.core.config import MOL1_COMMON_DIR
-        from backend.worker.docker_cmd import ensure_image, image_and_python
+        from backend.core import config
+        from backend.worker.docker_cmd import (
+            REPO_MOUNT_CONTAINER,
+            ensure_image,
+            image_and_python,
+            make_task_container_name,
+            task_labels,
+        )
 
         mol1_image = str(MOL1_DOCKER_IMAGE or "").strip()
         ensure_image(mol1_image)
@@ -86,20 +92,22 @@ class Mol1Backend(StructureBackend):
         seed = int(ctx.seed or 101)
 
         image, _ = image_and_python(mol1_image)
-        container_name = f"mol1-predict-{uuid.uuid4().hex[:12]}"
+        runtime_task_id = str(ctx.task_id or os.environ.get("VBIO_TASK_ID") or "").strip()
+        container_name = make_task_container_name(runtime_task_id, self.name)
         gpu_arg = determine_docker_gpu_arg(os.environ.get("CUDA_VISIBLE_DEVICES"))
+        repo = str(config.BASE_DIR)
         command = [
-            "docker", "run", "--rm", "--name", container_name, "--entrypoint=",
+            "docker", "run", "--rm", *task_labels(runtime_task_id, self.name), "--entrypoint=",
             "--runtime", "nvidia", "--shm-size", "16g",
             "--gpus", gpu_arg,
             "--add-host", "host.docker.internal:host-gateway",
             "--volume", f"{MOL1_COMMON_DIR}:{MOL1_COMMON_MOUNT}:ro",
             "--volume", "/data/mol1/checkpoint:/cache/checkpoint:ro",
-            "--volume", "/data/V-Bio:/workspace/vbio:ro",
-            "--volume", "/data/V-Bio/capabilities/mol1/Mol-1-source:/workspace/Mol-1:ro",
+            "--volume", f"{repo}:{REPO_MOUNT_CONTAINER}:ro",
+            "--volume", f"{repo}/capabilities/mol1/Mol-1-source:/workspace/Mol-1:ro",
             "--volume", f"{RESULTS_BASE_DIR}:{RESULTS_BASE_DIR}",
             "--volume", f"{yaml_path}:{yaml_path}",
-            "-w", "/workspace/vbio/capabilities/mol1",
+            "-w", f"{REPO_MOUNT_CONTAINER}/capabilities/mol1",
             "--env", "PYTHONPATH=/workspace/Mol-1",
             "--env", "MOL_ROOT_DIR=/cache",
             "--env", "LAYERNORM_TYPE=torch",
