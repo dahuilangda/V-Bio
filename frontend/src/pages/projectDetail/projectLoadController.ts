@@ -39,6 +39,7 @@ export async function loadProjectIntoWorkspace<TDraft extends DraftLike>(params:
   setSelectedConstraintTemplateComponentId: Dispatch<SetStateAction<string | null>>;
   setPickedResidue: Dispatch<SetStateAction<any>>;
   setProject: Dispatch<SetStateAction<Project | null>>;
+  isStale?: () => boolean;
 }): Promise<void> {
   const {
     projectId,
@@ -67,11 +68,9 @@ export async function loadProjectIntoWorkspace<TDraft extends DraftLike>(params:
     setSelectedConstraintTemplateComponentId,
     setPickedResidue,
     setProject,
+    isStale,
   } = params;
 
-  // Stale-while-revalidate: only the FIRST load (or a project switch) shows the placeholder
-  // — a refetch of the same project keeps the workspace and its task list on screen while
-  // fresh data arrives; clearing them upfront was the visible flash.
   setLoading(true);
   setSaving(false);
   setSubmitting(false);
@@ -84,6 +83,7 @@ export async function loadProjectIntoWorkspace<TDraft extends DraftLike>(params:
       requestNewTask,
       sessionUserId,
     });
+    if (isStale?.()) return;
 
     if (loaded.suggestedWorkspaceTab) {
       setWorkspaceTab(loaded.suggestedWorkspaceTab);
@@ -107,8 +107,12 @@ export async function loadProjectIntoWorkspace<TDraft extends DraftLike>(params:
     setProject(loaded.project);
     setProjectTasks(loaded.projectTasks);
   } catch (err) {
-    setError(err instanceof Error ? err.message : 'Failed to load project.');
+    if (!isStale?.()) {
+      setError(err instanceof Error ? err.message : 'Failed to load project.');
+    }
   } finally {
-    setLoading(false);
+    if (!isStale?.()) {
+      setLoading(false);
+    }
   }
 }

@@ -77,8 +77,10 @@ export function useProjectWorkspaceLoader<TDraft extends ProjectWorkspaceDraft>(
   }, [locationSearch]);
 
   const loadContextSearchKey = useMemo(() => workspaceLoadSearchKey(locationSearch), [locationSearch]);
+  const loadSeqRef = useRef(0);
 
   const loadProject = useCallback(async () => {
+    const seq = (loadSeqRef.current += 1);
     await loadProjectIntoWorkspace({
       projectId,
       locationSearch: latestLocationSearchRef.current,
@@ -105,7 +107,8 @@ export function useProjectWorkspaceLoader<TDraft extends ProjectWorkspaceDraft>(
       constraintSelectionAnchorRef,
       setSelectedConstraintTemplateComponentId,
       setPickedResidue,
-      setProject
+      setProject,
+      isStale: () => seq !== loadSeqRef.current,
     });
   }, [
     projectId,

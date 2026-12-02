@@ -27,7 +27,7 @@ export interface PredictionDraftFields {
 }
 
 export interface PredictionSubmitDeps {
-  /** Logged-in user's email — the default notification recipient. */
+  notifyEmailOverride?: string;
   notifyEmailFallback?: string;
   project: Project;
   draft: PredictionDraftFields;
@@ -266,6 +266,7 @@ async function validateAllCustomResidueBackbones(
 
 export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps): Promise<void> {
   const {
+    notifyEmailOverride,
     notifyEmailFallback,
     project,
     draft,
@@ -570,7 +571,10 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
           : null,
         seed: submissionConfig.options.seed,
         msaMode,
-        notifyEmail: submissionConfig.options.notifyEmail || notifyEmailFallback || undefined,
+        notifyEmail:
+          notifyEmailOverride !== undefined
+            ? notifyEmailOverride.trim() || undefined
+            : submissionConfig.options.notifyEmail || notifyEmailFallback || undefined,
         backend: effectiveBackend,
         useMsa: hasMsa,
         templateUploads,
@@ -622,6 +626,7 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
         duration_seconds: null
       };
 
+      let syncedTaskRowId = draftTaskRow.id;
       try {
         if (draftTaskRow.id.startsWith('local-')) {
           await patchTask(draftTaskRow.id, queuedTaskPatch);
@@ -630,15 +635,14 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
           setProjectTasks((prev) => sortProjectTasks(prev.map((row) => (row.id === queuedTaskRow.id ? queuedTaskRow : row))));
         }
       } catch (taskPersistError) {
-        // task_id conflict: the gateway's backfill row already claimed it — adopt
-        // that row and drop the local draft instead of failing the queued submit
         const conflictMessage = taskPersistError instanceof Error ? taskPersistError.message : String(taskPersistError);
         const isUniqueConflict = /PostgREST 409|23505|duplicate key|unique_project_tasks_task_id/i.test(conflictMessage);
         if (isUniqueConflict) {
           const existingRow = await findProjectTaskByTaskId(taskId, project.id);
           if (existingRow && existingRow.id !== draftTaskRow.id) {
             const adoptedRow = await updateProjectTask(existingRow.id, queuedTaskPatch);
-            await deleteProjectTask(draftTaskRow.id).catch(() => { /* the draft row is redundant; deletion is best-effort */ });
+            syncedTaskRowId = adoptedRow.id;
+            await deleteProjectTask(draftTaskRow.id).catch(() => {});
             setProjectTasks((prev) => sortProjectTasks([
               adoptedRow,
               ...prev.filter((row) => row.id !== adoptedRow.id && row.id !== draftTaskRow.id)
@@ -647,9 +651,7 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
             throw taskPersistError;
           }
         } else {
-          // queued but unpersistable: terminate the orphaned backend task
-          // (best-effort) and surface the persist error
-          terminateTask(taskId).catch(() => { /* ignore termination errors */ });
+          terminateTask(taskId).catch(() => {});
           throw new Error(
             `Task submitted (${taskId}) but failed to persist queued task row: ${
               taskPersistError instanceof Error ? taskPersistError.message : 'unknown error'
@@ -682,9 +684,8 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
         persistenceWarnings.push(`saving project state failed: ${dbError instanceof Error ? dbError.message : 'unknown error'}`);
       }
       setStatusInfo(null);
-      // stay on the page; polling reflects the new task's state in place
       setRunRedirectTaskId(null);
-      syncWorkspaceTaskRow(draftTaskRow.id);
+      syncWorkspaceTaskRow(syncedTaskRowId);
       if (persistenceWarnings.length > 0) {
         showRunQueuedNotice(`Task ${taskId.slice(0, 8)} queued with sync warning.`);
       } else {
@@ -698,12 +699,10 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
       }
       setRunRedirectTaskId(null);
       setError(message);
-      // re-throw so Copilot records the failure instead of a false "applied" receipt
       throw err;
-    } finally {
-      setSubmitting(false);
     }
   } finally {
+    setSubmitting(false);
     submitInFlightRef.current = false;
   }
 }

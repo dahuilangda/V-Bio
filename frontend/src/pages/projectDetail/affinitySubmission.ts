@@ -16,7 +16,7 @@ export interface AffinityDraftFields {
 }
 
 export interface AffinitySubmitDeps {
-  /** Logged-in user's email — the default notification recipient. */
+  notifyEmailOverride?: string;
   notifyEmailFallback?: string;
   project: Project;
   draft: AffinityDraftFields;
@@ -87,7 +87,8 @@ export interface AffinitySubmitDeps {
 
 export async function submitAffinityTaskFromDraft(deps: AffinitySubmitDeps): Promise<void> {
   const {
-  notifyEmailFallback,
+    notifyEmailOverride,
+    notifyEmailFallback,
     project,
     draft,
     affinityTargetFile,
@@ -300,7 +301,10 @@ export async function submitAffinityTaskFromDraft(deps: AffinitySubmitDeps): Pro
       useMsa: nextDraft.use_msa,
       dockPocket,
       dockBlind,
-      notifyEmail: configWithAffinity.options.notifyEmail || notifyEmailFallback || undefined
+      notifyEmail:
+        notifyEmailOverride !== undefined
+          ? notifyEmailOverride.trim() || undefined
+          : configWithAffinity.options.notifyEmail || notifyEmailFallback || undefined
     });
 
     const queuedAt = new Date().toISOString();
@@ -326,6 +330,7 @@ export async function submitAffinityTaskFromDraft(deps: AffinitySubmitDeps): Pro
       duration_seconds: null
     };
 
+    let syncedTaskRowId = draftTaskRow.id;
     try {
       if (draftTaskRow.id.startsWith('local-')) {
         await patchTask(draftTaskRow.id, queuedTaskPatch);
@@ -334,15 +339,14 @@ export async function submitAffinityTaskFromDraft(deps: AffinitySubmitDeps): Pro
         setProjectTasks((prev) => sortProjectTasks(prev.map((row) => (row.id === queuedTaskRow.id ? queuedTaskRow : row))));
       }
     } catch (taskPersistError) {
-      // task_id conflict: the gateway's backfill row already claimed it —
-      // adopt that row and drop the local draft
       const conflictMessage = taskPersistError instanceof Error ? taskPersistError.message : String(taskPersistError);
       const isUniqueConflict = /PostgREST 409|23505|duplicate key|unique_project_tasks_task_id/i.test(conflictMessage);
       if (isUniqueConflict) {
         const existingRow = await findProjectTaskByTaskId(taskId, project.id);
         if (existingRow && existingRow.id !== draftTaskRow.id) {
           const adoptedRow = await updateProjectTask(existingRow.id, queuedTaskPatch);
-          await deleteProjectTask(draftTaskRow.id).catch(() => { /* the draft row is redundant; deletion is best-effort */ });
+          syncedTaskRowId = adoptedRow.id;
+          await deleteProjectTask(draftTaskRow.id).catch(() => {});
           setProjectTasks((prev) => sortProjectTasks([
             adoptedRow,
             ...prev.filter((row) => row.id !== adoptedRow.id && row.id !== draftTaskRow.id)
@@ -351,9 +355,7 @@ export async function submitAffinityTaskFromDraft(deps: AffinitySubmitDeps): Pro
           throw taskPersistError;
         }
       } else {
-        // queued but unpersistable: terminate the orphaned backend task
-        // (best-effort) and surface the persist error
-        terminateTask(taskId).catch(() => { /* ignore termination errors */ });
+        terminateTask(taskId).catch(() => {});
         throw new Error(
           `Task submitted (${taskId}) but failed to persist queued task row: ${
             taskPersistError instanceof Error ? taskPersistError.message : 'unknown error'
@@ -391,7 +393,7 @@ export async function submitAffinityTaskFromDraft(deps: AffinitySubmitDeps): Pro
 
     setStatusInfo(null);
     setRunRedirectTaskId(null);
-    syncWorkspaceTaskRow(draftTaskRow.id);
+    syncWorkspaceTaskRow(syncedTaskRowId);
     if (persistenceWarnings.length > 0) {
       showRunQueuedNotice(`Task ${taskId.slice(0, 8)} queued with sync warning.`);
     } else {

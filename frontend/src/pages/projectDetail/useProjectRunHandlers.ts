@@ -11,7 +11,7 @@ import { handleOpenTaskHistoryAction } from './editorActions';
 
 interface UseProjectRunHandlersOptions {
   runDisabled: boolean;
-  submitTask: () => Promise<void>;
+  submitTask: (notifyEmailOverride?: string) => Promise<void>;
   setRunMenuOpen: Dispatch<SetStateAction<boolean>>;
   loadProject: () => Promise<void>;
   saving: boolean;

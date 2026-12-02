@@ -1,4 +1,4 @@
-import { useEffect, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { readFirstFiniteMetric, readObjectPath } from './projectMetrics';
 import type { ProjectWorkspaceDraft } from './workspaceTypes';
 
@@ -44,13 +44,18 @@ export function useProjectConfidenceSignals({
       readObjectPath(snapshotConfidence || {}, 'chain_pair_iptm') !== undefined
   );
 
+  const autoAppliedColorRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!draft) return;
-    if (projectBackend !== 'protenix') return;
-    if (!hasProtenixConfidenceSignals) return;
+    if (!draft || projectBackend !== 'protenix' || !hasProtenixConfidenceSignals) {
+      autoAppliedColorRef.current = null;
+      return;
+    }
+    const key = `${projectBackend}:${Boolean(snapshotConfidence)}`;
+    if (autoAppliedColorRef.current === key) return;
+    autoAppliedColorRef.current = key;
     if (draft.color_mode === 'alphafold') return;
     setDraft((prev) => (prev ? { ...prev, color_mode: 'alphafold' } : prev));
-  }, [draft, projectBackend, hasProtenixConfidenceSignals, setDraft]);
+  }, [draft, projectBackend, hasProtenixConfidenceSignals, snapshotConfidence, setDraft]);
 
   return {
     confidenceBackend,

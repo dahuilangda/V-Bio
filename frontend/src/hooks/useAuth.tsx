@@ -29,6 +29,7 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
+  const authGenerationRef = useRef(0);
 
   useEffect(() => {
     const existing = loadSession();
@@ -38,15 +39,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshSession = async () => {
     if (!session) return;
-    // Server-side revalidation (F2): the browser no longer reads app_users directly.
+    const gen = authGenerationRef.current;
     let user;
     try {
       user = await fetchMe();
-    } catch {
-      clearSession();
-      setSession(null);
+    } catch (err) {
+      const status = (err as { status?: number } | null)?.status;
+      if (authGenerationRef.current === gen && (status === 401 || status === 403)) {
+        clearSession();
+        setSession(null);
+      }
       return;
     }
+    if (authGenerationRef.current !== gen) return;
     if (!user || user.deleted_at) {
       clearSession();
       setSession(null);
@@ -69,19 +74,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSession(refreshed);
   };
 
-  const managementRefreshInFlightRef = useRef<Promise<string> | null>(null);
+  const managementRefreshInFlightRef = useRef<Promise<string | null> | null>(null);
   const ensureManagementSession = async (): Promise<string | null> => {
     if (!session?.managementToken) return null;
     if (!managementSessionNeedsRefresh(session.managementToken)) {
       return session.managementToken;
     }
-    // 并发调用共用一次刷新，避免双刷新在新旧 token 轮换下 401。
     if (managementRefreshInFlightRef.current) {
       return managementRefreshInFlightRef.current;
     }
-    const inFlight = (async () => {
-      const managementToken = await renewManagementSession(session.managementToken as string);
-      const refreshed = { ...session, managementToken };
+    const gen = authGenerationRef.current;
+    const snapshot = session;
+    const inFlight = (async (): Promise<string | null> => {
+      const managementToken = await renewManagementSession(snapshot.managementToken as string);
+      if (authGenerationRef.current !== gen) {
+        return null;
+      }
+      const refreshed = { ...snapshot, managementToken };
       saveSession(refreshed);
       setSession(refreshed);
       return managementToken;
@@ -98,13 +107,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loading,
       loginAction: async (input) => {
         const next = await login(input);
+        authGenerationRef.current += 1;
         setSession(next);
       },
       registerAction: async (input) => {
         const next = await register(input);
+        authGenerationRef.current += 1;
         setSession(next);
       },
       logoutAction: () => {
+        authGenerationRef.current += 1;
         clearSession();
         setSession(null);
       },
@@ -112,6 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ensureManagementSession,
       completeJwtLoginAction: async (token) => {
         const next = await completeJwtLogin(token);
+        authGenerationRef.current += 1;
         setSession(next);
       }
     }),

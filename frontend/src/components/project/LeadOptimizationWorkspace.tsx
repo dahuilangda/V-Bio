@@ -228,8 +228,8 @@ export function LeadOptimizationWorkspace({
       target_chain: targetChain,
       priority: 'default'
     };
-    await halo.submit(input);
-    if (onNavigateToResults) onNavigateToResults();
+    const started = await halo.submit(input);
+    if (started && onNavigateToResults) onNavigateToResults();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     targetUpload,
@@ -328,7 +328,7 @@ export function LeadOptimizationWorkspace({
       <div className="lead-opt-layout">
         <div className="lead-opt-main">
           <LeadOptHaloProgressPanel progress={halo.runState.progress} roundsLog={designRoundsLog} />
-          {error ? <div className="alert error" role="alert">{error}</div> : null}
+          {error || halo.error ? <div className="alert error" role="alert">{error || halo.error}</div> : null}
           <LeadOptHaloCandidatesPanel
             candidates={designCandidates}
             mode={haloSnapshot?.mode || halo.runState.mode}
@@ -366,7 +366,7 @@ export function LeadOptimizationWorkspace({
 
   return (
     <div className="lead-opt-workspace">
-      {error ? <div className="alert error" role="alert">{error}</div> : null}
+      {error || halo.error ? <div className="alert error" role="alert">{error || halo.error}</div> : null}
       <div ref={layoutRef} className="lead-opt-layout lead-opt-layout--resizable" style={layoutStyle}>
         <LeadOptReferencePanel
           isEditable={canEdit}

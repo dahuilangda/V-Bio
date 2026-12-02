@@ -16,7 +16,8 @@ export function createWorkflowSubmitters(c: WorkflowSubmitterContext) {
     const draft = c.draftRef.current as Record<string, unknown> | null;
     if (!c.project || !draft) return;
     await submitAffinityTaskFromDraft({
-      notifyEmailFallback: notifyEmailOverride || c.sessionEmail || undefined,
+      notifyEmailOverride,
+      notifyEmailFallback: c.sessionEmail || undefined,
       project: c.project,
       draft: draft as any,
       affinityTargetFile: c.affinityTargetFile,
@@ -75,7 +76,8 @@ export function createWorkflowSubmitters(c: WorkflowSubmitterContext) {
     const draft = c.draftRef.current as Record<string, unknown> | null;
     if (!c.project || !draft) return;
     await submitPredictionTaskFromDraft({
-      notifyEmailFallback: notifyEmailOverride || c.sessionEmail || undefined,
+      notifyEmailOverride,
+      notifyEmailFallback: c.sessionEmail || undefined,
       project: c.project,
       draft: draft as any,
       isPeptideDesignWorkflow: Boolean(c.isPeptideDesignWorkflow),

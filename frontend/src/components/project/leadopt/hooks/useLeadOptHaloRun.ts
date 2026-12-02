@@ -125,6 +125,7 @@ export function useLeadOptHaloRun({
               const record = halo as Record<string, unknown>;
               const rawCandidates = Array.isArray(record.candidates) ? record.candidates : [];
               const toOptionalNumber = (value: unknown): number | undefined => {
+                if (value === null || value === undefined || value === '') return undefined;
                 const parsed = Number(value);
                 return Number.isFinite(parsed) ? parsed : undefined;
               };
@@ -141,8 +142,8 @@ export function useLeadOptHaloRun({
                 } satisfies LeadOptHaloCandidate;
               }).filter((row) => row.smiles);
               roundsLog = Array.isArray(record.rounds_log) ? record.rounds_log as Array<Record<string, unknown>> : [];
-              roundsCompleted = Number(record.rounds_completed) || null;
-              totalRounds = Number(record.total_rounds) || null;
+              roundsCompleted = toOptionalNumber(record.rounds_completed) ?? null;
+              totalRounds = toOptionalNumber(record.total_rounds) ?? null;
               mode = String(record.mode || '');
               backend = String(record.backend || '');
             }
@@ -166,16 +167,19 @@ export function useLeadOptHaloRun({
           return;
         }
       } catch (pollError) {
-        // Transient poll failures keep polling; the run timeout below is the guard.
-        if (pollError instanceof Error && /404|403/.test(pollError.message)) {
+        if (
+          pollError instanceof Error &&
+          /\b(?:HTTP|status)\s*:?\s*(403|404)\b/i.test(pollError.message)
+        ) {
           setError(pollError.message);
           finishRun();
-          await onTaskFailed({ taskId, error: pollError.message });
+          if (mountedRef.current) {
+            await onTaskFailed({ taskId, error: pollError.message });
+          }
           return;
         }
       }
       if (!runningRef.current || !mountedRef.current) return;
-      // 后台标签页降频（×3），回前台后立即补一轮。
       const interval = document.hidden ? POLL_INTERVAL_MS * 3 : POLL_INTERVAL_MS;
       pollTimerRef.current = window.setTimeout(() => {
         void poll(taskId, deadline);
@@ -185,8 +189,8 @@ export function useLeadOptHaloRun({
   );
 
   const submit = useCallback(
-    async (input: LeadOptHaloOptimizeInput) => {
-      if (runningRef.current) return;
+    async (input: LeadOptHaloOptimizeInput): Promise<boolean> => {
+      if (runningRef.current) return false;
       setError('');
       setRunState({ progress: null, candidates: [], roundsLog: [], mode: '', backend: '' });
       runningRef.current = true;
@@ -194,10 +198,13 @@ export function useLeadOptHaloRun({
       try {
         const response = await submitLeadOptimizationHaloOptimize(input);
         await onTaskQueued({ taskId: response.task_id, input });
+        if (!mountedRef.current) return true;
         void poll(response.task_id);
+        return true;
       } catch (submitError) {
         finishRun();
         setError(submitError instanceof Error ? submitError.message : 'Failed to start optimization.');
+        return false;
       }
     },
     [finishRun, onTaskQueued, poll]

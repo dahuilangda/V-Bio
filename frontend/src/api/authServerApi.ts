@@ -44,7 +44,11 @@ export interface ServerUser {
 
 export async function fetchMe(): Promise<ServerUser> {
   const res = await authedFetch('/vbio-api/auth/me');
-  if (!res.ok) throw new Error(await readError(res, 'Failed to load profile'));
+  if (!res.ok) {
+    const err = new Error(await readError(res, 'Failed to load profile')) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
   const payload = (await res.json()) as { user: ServerUser };
   return payload.user;
 }
