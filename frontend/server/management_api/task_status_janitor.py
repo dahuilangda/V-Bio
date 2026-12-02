@@ -17,17 +17,14 @@
 from __future__ import annotations
 
 import fcntl
-import json
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
 from management_api.task_store import terminal_outcome
-
-LOGGER_NAME = "vbio-task-janitor"
 
 
 class TaskStatusJanitor:
@@ -40,6 +37,7 @@ class TaskStatusJanitor:
         runtime_api_token: str,
         lock_path: str,
         logger: Any,
+        session: Optional[requests.Session] = None,
         interval_seconds: float = 600.0,
         stale_after_seconds: float = 1800.0,
         lost_after_seconds: float = 24 * 3600.0,
@@ -51,6 +49,7 @@ class TaskStatusJanitor:
         self.runtime_api_token = runtime_api_token.strip()
         self.lock_path = lock_path
         self.logger = logger
+        self.session = session
         self.interval_seconds = max(60.0, float(interval_seconds))
         self.stale_after_seconds = max(60.0, float(stale_after_seconds))
         self.lost_after_seconds = max(600.0, float(lost_after_seconds))
@@ -101,7 +100,6 @@ class TaskStatusJanitor:
         reconciled = lost = 0
         for project_id, project_rows in sorted(by_project.items()):
             terminal, lost_rows = self._ask_runtime(project_rows)
-            # 防御：只有真终态才进对账（PENDING/RUNNING 不是终态）
             terminal = {
                 task_id: outcome
                 for task_id, outcome in terminal.items()
@@ -111,6 +109,7 @@ class TaskStatusJanitor:
                 reconciled += self.task_store.reconcile_terminal_rows(project_id, terminal)
             if lost_rows:
                 lost += self.task_store.fail_lost_rows(project_id, lost_rows)
+        if reconciled or lost:
             self.logger.info("Task status janitor: reconciled %d rows, failed %d lost rows", reconciled, lost)
 
     def _scan_rows(self, cutoff: str) -> List[Dict[str, Any]]:
@@ -131,7 +130,8 @@ class TaskStatusJanitor:
         task_ids = [task_id for task_id in task_ids if task_id]
         if not task_ids:
             return {}, []
-        response = requests.post(
+        post = self.session.post if self.session is not None else requests.post
+        response = post(
             f"{self.runtime_api_base_url}/status/batch",
             json={"task_ids": task_ids},
             headers={"X-API-Token": self.runtime_api_token, "Accept": "application/json"},
@@ -146,17 +146,13 @@ class TaskStatusJanitor:
             task_id = str(row.get("task_id") or "").strip()
             status = by_id.get(task_id) or {}
             state = str(status.get("state") or "").strip().upper()
-            created = str(row.get("created_at") or "")
-            try:
-                created_ts = datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp()
-            except ValueError:
+            created_ts = _parse_ts(str(row.get("created_at") or ""))
+            if created_ts is None:
                 continue
             if state in ("SUCCESS", "FAILURE", "REVOKED"):
                 terminal[task_id] = terminal_outcome(status)
             elif state in ("", "PENDING", "UNKNOWN"):
-                created_ts = _parse_ts(created)
-                age = time.time() - created_ts if created_ts else None
-                if age is not None and age >= self.lost_after_seconds:
+                if time.time() - created_ts >= self.lost_after_seconds:
                     lost_rows.append(
                         {"row_id": str(row.get("id") or ""), "task_id": task_id, "backend": str(row.get("backend") or "")}
                     )

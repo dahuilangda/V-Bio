@@ -10,6 +10,10 @@ import requests
 import yaml
 from flask import Response
 
+from backend.services.common_utils import (
+    infer_use_msa_server_from_yaml_text as _backend_infer_use_msa_server,
+)
+
 
 class RuntimeProxyBusyError(RuntimeError):
     """Raised when management runtime forwarder is saturated."""
@@ -42,41 +46,10 @@ def read_upload_text(upload: Any) -> str:
 def infer_use_msa_server_from_yaml_text(yaml_text: str) -> bool:
     if not yaml_text.strip():
         return False
-
     try:
-        yaml_data = yaml.safe_load(yaml_text) or {}
-    except Exception:
+        return _backend_infer_use_msa_server(yaml_text)
+    except yaml.YAMLError:
         return False
-    if not isinstance(yaml_data, dict):
-        return False
-
-    sequences = yaml_data.get("sequences")
-    if not isinstance(sequences, list):
-        return False
-
-    has_protein = False
-    needs_external_msa = False
-    for item in sequences:
-        if not isinstance(item, dict):
-            continue
-        protein = item.get("protein")
-        if not isinstance(protein, dict):
-            continue
-        has_protein = True
-        msa_value = protein.get("msa")
-        if msa_value is None:
-            needs_external_msa = True
-            continue
-        if isinstance(msa_value, str):
-            normalized = msa_value.strip().lower()
-            if not normalized:
-                needs_external_msa = True
-                continue
-            if normalized in {"empty", "none", "null"}:
-                continue
-            continue
-
-    return has_protein and needs_external_msa
 
 
 class RuntimeProxy:
@@ -174,6 +147,8 @@ class RuntimeProxy:
         data: List[Tuple[str, str]] = []
         for key in request_obj.form.keys():
             if key in self.form_fields_internal:
+                continue
+            if upstream_path == "/predict" and key == "msa_mode":
                 continue
             for value in request_obj.form.getlist(key):
                 data.append((key, value))

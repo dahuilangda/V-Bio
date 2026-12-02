@@ -212,7 +212,6 @@ monitor_broker = (
     else None
 )
 
-# 任务状态对账清扫器：无人打开的项目里陈旧 QUEUED/RUNNING 行的周期自愈。
 task_status_janitor = TaskStatusJanitor(
     postgrest=postgrest_client,
     task_store=task_store,
@@ -220,6 +219,7 @@ task_status_janitor = TaskStatusJanitor(
     runtime_api_token=RUNTIME_API_TOKEN,
     lock_path=str(REPO_ROOT / "frontend/.run/task-status-janitor.lock"),
     logger=logger,
+    session=runtime_http,
 )
 jwt_user_service = JwtUserService(postgrest_client)
 jwt_client_store = JwtClientStore(JWT_CLIENTS_FILE)

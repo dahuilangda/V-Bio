@@ -154,6 +154,29 @@ def forward_task_status_stubs(gateway: Any) -> Tuple[Response, int]:
             task_id=None,
         )
         return jsonify({"error": "Upstream runtime timed out."}), 504
+    except RuntimeProxyBusyError as exc:
+        gateway._record_usage(
+            token,
+            action="read_status_stubs",
+            status_code=429,
+            succeeded=False,
+            started_at=started,
+            project_id=project_id,
+            task_id=None,
+        )
+        return jsonify({"error": str(exc)}), 429
+    except Exception:
+        gateway.logger.exception("Task status stubs forward failed")
+        gateway._record_usage(
+            token,
+            action="read_status_stubs",
+            status_code=500,
+            succeeded=False,
+            started_at=started,
+            project_id=project_id,
+            task_id=None,
+        )
+        return jsonify({"error": "Internal server error"}), 500
 
 
 def forward_task_status_batch(gateway: Any) -> Tuple[Response, int]:

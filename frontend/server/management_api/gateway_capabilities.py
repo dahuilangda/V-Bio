@@ -38,6 +38,12 @@ def _forward(gateway: Any, *, action: str, upstream_path: str, payload: Optional
             token, action=action, status_code=429, succeeded=False,
             started_at=started, project_id=project_id, task_id=None)
         return jsonify({"error": str(exc)}), 429
+    except Exception:
+        gateway.logger.exception("Capability forward failed for %s", upstream_path)
+        gateway._record_usage(
+            token, action=action, status_code=500, succeeded=False,
+            started_at=started, project_id=project_id, task_id=None)
+        return jsonify({"error": "Internal server error"}), 500
 
 
 def handle_capabilities(gateway: Any) -> Tuple[Response, int]:

@@ -86,16 +86,13 @@ class UsageTracker:
             "meta": meta,
         }
 
-        try:
-            if not self._queue_slots.acquire(blocking=False):
-                self._dropped += 1
-                if self._dropped == 1 or self._dropped % 500 == 0:
-                    self.logger.warning(
-                        "Usage queue saturated; dropped %d usage record(s) so far", self._dropped
-                    )
-                return
-        except ValueError:
-            pass  # 信号量计数异常（防御），视为可用
+        if not self._queue_slots.acquire(blocking=False):
+            self._dropped += 1
+            if self._dropped == 1 or self._dropped % 500 == 0:
+                self.logger.warning(
+                    "Usage queue saturated; dropped %d usage record(s) so far", self._dropped
+                )
+            return
         try:
             self._executor.submit(
                 self._persist_usage,
@@ -104,8 +101,6 @@ class UsageTracker:
                 succeeded=bool(succeeded),
             )
         except RuntimeError:
-            # 已停机——退回同步写。
-            self._queue_slots.release()
             self._persist_usage(payload, token_id=token.token_id if token else None, succeeded=bool(succeeded))
 
     def forbidden(
