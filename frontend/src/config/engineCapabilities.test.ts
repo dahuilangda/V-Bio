@@ -58,6 +58,10 @@ describe('workflow capabilities', () => {
   it('drives feature and constraint lookups by workflow', () => {
     expect(engineSupportsFeature('protenix2dock', 'pocket', 'prediction')).toBe(true);
     expect(engineSupportsFeature('protenix2dock', 'custom_ccd', 'prediction')).toBe(true);
+    expect(engineSupportsFeature('mol1', 'affinity')).toBe(false);
+    expect(engineSupportsFeature('esmfold2', 'affinity')).toBe(false);
+    expect(engineSupportsFeature('boltz', 'affinity')).toBe(true);
+    expect(engineSupportsFeature('protenix', 'affinity')).toBe(true);
     expect(engineSupportsFeature('protenix2dock', 'template', 'prediction')).toBe(true);
     expect(allowedConstraintTypesFor('protenix2dock', 'prediction')).toEqual(['bond', 'pocket']);
     expect(allowedConstraintTypesFor('protenix')).toEqual(['bond', 'pocket']);

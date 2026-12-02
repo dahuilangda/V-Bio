@@ -1,5 +1,5 @@
 import { allowedConstraintTypesFor, engineSupportsFeature, type WorkflowKey } from '../config/engineCapabilities';
-import type { InputComponent, PredictionSubmitInput } from '../types/models';
+import type { CustomCcdMoleculeInput, InputComponent, PredictionSubmitInput } from '../types/models';
 import { normalizeComponentSequence } from '../utils/projectInputs';
 import { buildVirtualScreeningYaml, validateVirtualScreeningSmiles } from '../utils/virtualScreening';
 import { buildPredictionYamlFromComponents, collectCustomCcdMoleculesFromComponents } from '../utils/yaml';
@@ -113,10 +113,9 @@ export async function submitPrediction(input: PredictionSubmitInput): Promise<st
     targetChainIds: item.targetChainIds
   }));
   const hasTemplateUploads = yamlTemplates.length > 0;
-  const useMsaServer =
-    backend === 'nesso'
-      ? false
-      : componentsForYaml.some((comp) => comp.type === 'protein' && comp.useMsa !== false);
+  const useMsaServer = !engineSupportsFeature(backend, 'msa', workflow as WorkflowKey)
+    ? false
+    : componentsForYaml.some((comp) => comp.type === 'protein' && comp.useMsa !== false);
   if (workflow !== 'virtual_screening') {
     yaml = buildPredictionYamlFromComponents(componentsForYaml, {
       constraints: constraintsForBackend,
@@ -177,9 +176,19 @@ export async function submitPrediction(input: PredictionSubmitInput): Promise<st
   if (input.notifyEmail && isValidNotifyEmail(input.notifyEmail)) {
     form.append('notify_email', input.notifyEmail);
   }
-  const customCcdMolecules = engineSupportsFeature(backend, 'custom_ccd', workflow as WorkflowKey)
-    ? input.customCcdMolecules || collectCustomCcdMoleculesFromComponents(componentsForYaml)
-    : [];
+  const customCcdMolecules = (() => {
+    if (!engineSupportsFeature(backend, 'custom_ccd', workflow as WorkflowKey)) return [];
+    const merged = new Map<string, CustomCcdMoleculeInput>();
+    for (const item of collectCustomCcdMoleculesFromComponents(componentsForYaml)) {
+      const code = String(item.ccd || '').trim().toUpperCase();
+      if (code) merged.set(code, item);
+    }
+    for (const item of input.customCcdMolecules || []) {
+      const code = String(item.ccd || '').trim().toUpperCase();
+      if (code) merged.set(code, item);
+    }
+    return Array.from(merged.values());
+  })();
   if (customCcdMolecules.length > 0) {
     form.append('custom_ccd_molecules', JSON.stringify(customCcdMolecules));
   }

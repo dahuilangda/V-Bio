@@ -90,9 +90,8 @@ export function useProjectWorkflowContext({
   }, [draft?.backend, fallbackBackend, workflowKey]);
 
   const isBondOnlyBackend = useMemo(() => {
-    const backend = String(draft?.backend || fallbackBackend || '').toLowerCase();
-    return backend === 'alphafold3' || backend === 'protenix';
-  }, [draft?.backend, fallbackBackend]);
+    return allowedConstraintTypes.length === 1 && allowedConstraintTypes[0] === 'bond';
+  }, [allowedConstraintTypes]);
 
   return {
     normalizedDraftComponents,

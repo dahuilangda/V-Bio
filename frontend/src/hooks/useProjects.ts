@@ -932,12 +932,19 @@ export function useProjects(session: Session | null) {
     async (input: CreateProjectInput) => {
       if (!session) throw new Error('You must sign in first.');
       const workflow = normalizeWorkflowKey(input.taskType);
+      const defaultBackend =
+        workflow === 'virtual_screening'
+          ? 'nesso'
+          : workflow === 'peptide_design' || workflow === 'lead_optimization'
+            ? 'protenix2dock'
+            : workflow === 'affinity'
+              ? 'protenix'
+              : 'boltz';
       const created = await insertProject({
         user_id: session.userId,
         name: input.name.trim(),
         summary: input.summary?.trim() || '',
-        // Docking defaults to Protenix2Dock; every other workflow keeps 'boltz'.
-        backend: input.backend || (workflow === 'affinity' ? 'protenix' : 'boltz'),
+        backend: input.backend || defaultBackend,
         use_msa: input.useMsa ?? true,
         protein_sequence: input.proteinSequence || '',
         ligand_smiles: input.ligandSmiles || '',

@@ -341,7 +341,8 @@ export async function downloadResultBlob(
   options?: { mode?: DownloadResultMode; preferredStructureName?: string; projectId?: string | null }
 ): Promise<Blob> {
   const mode = options?.mode || 'full';
-  const path = mode === 'view' ? `/results/${taskId}/view` : `/results/${taskId}`;
+  const encodedTaskId = encodeURIComponent(taskId);
+  const path = mode === 'view' ? `/results/${encodedTaskId}/view` : `/results/${encodedTaskId}`;
   const params = new URLSearchParams();
   const preferredStructureName = String(options?.preferredStructureName || '').trim();
   if (mode === 'view' && preferredStructureName) {

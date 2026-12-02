@@ -1419,11 +1419,11 @@ fi
   const peptideDesignCurlFlags = selectedWorkflow.key !== 'peptide_design'
     ? ''
     : builderDesignStrategy === 'rfd4' && builderPeptideDesignMode === 'bicyclic'
-    ? ` \\\n  -F 'peptide_design_options={"peptideDesignMode":"bicyclic","peptideChirality":"l","peptideProposerBackend":"rfd4","peptideScorerBackend":"${effectivePredictionBackend}","peptideBicyclicLinkerCcd":"${builderBicyclicLinkerCcd}","peptideSequenceMask":"${builderSeedMask.trim() || 'AARFKVWW'}","peptideNcaaCcds":"${builderNcaaCcds.trim()}","peptideLengthMin":${builderPeptideLenMin},"peptideLengthMax":${builderPeptideLenMax}${builderPocketResidues.trim() ? `,"peptidePocketResidues":"${builderPocketResidues.trim()}"` : ''}}' \\\n  -F "peptide_design_target_chain=A" \\\n  -F "use_msa_server=${builderMsaMode === 'none' ? 'false' : 'true'}" \\\n  -F "msa_mode=${builderMsaMode}"`
-    : ` \\\n  -F 'peptide_design_options={"peptideDesignMode":"${builderPeptideDesignMode}","peptideChirality":"${builderPeptideChirality}","peptideProposerBackend":"${builderDesignStrategy}","peptideScorerBackend":"${effectivePredictionBackend}","peptideLengthMin":16,"peptideLengthMax":20,"peptideIterations":6,"peptidePopulationSize":16,"peptideEliteSize":4}' \\\n  -F "peptide_design_target_chain=A" \\\n  -F "use_msa_server=${builderMsaMode === 'none' ? 'false' : 'true'}" \\\n  -F "msa_mode=${builderMsaMode}"`;
+    ? ` \\\n  -F 'peptide_design_options={"peptideDesignMode":"bicyclic","peptideChirality":"l","peptideProposerBackend":"rfd4","peptideScorerBackend":"${effectivePredictionBackend}","peptideBicyclicLinkerCcd":"${builderBicyclicLinkerCcd}","peptideSequenceMask":"${builderSeedMask.trim() || 'AARFKVWW'}","peptideNcaaCcds":"${builderNcaaCcds.trim()}","peptideLengthMin":${builderPeptideLenMin},"peptideLengthMax":${builderPeptideLenMax}${builderPocketResidues.trim() ? `,"peptidePocketResidues":"${builderPocketResidues.trim()}"` : ''}}' \\\n  -F "peptide_design_target_chain=A"`
+    : ` \\\n  -F 'peptide_design_options={"peptideDesignMode":"${builderPeptideDesignMode}","peptideChirality":"${builderPeptideChirality}","peptideProposerBackend":"${builderDesignStrategy}","peptideScorerBackend":"${effectivePredictionBackend}","peptideLengthMin":16,"peptideLengthMax":20,"peptideIterations":6,"peptidePopulationSize":16,"peptideEliteSize":4}' \\\n  -F "peptide_design_target_chain=A"`;
 
-
-  const msaSubmitFlags = engineSupportsFeature(effectiveSubmitBackend, 'msa')
+  const msaBackendForFlags = isPeptideDesignWorkflow ? effectivePredictionBackend : effectiveSubmitBackend;
+  const msaSubmitFlags = engineSupportsFeature(msaBackendForFlags, 'msa')
     ? `-F "use_msa_server=${builderMsaMode === 'none' ? 'false' : 'true'}" \\
   -F "msa_mode=${builderMsaMode}" \\`
     : '-F "use_msa_server=false" \\';
@@ -1919,7 +1919,6 @@ ${submitTaskIdCapture}`;
                         <option value="ZBR">ZBR (TBMB)</option>
                         <option value="SEZ">SEZ</option>
                         <option value="29N">29N</option>
-                        <option value="ZBR">ZBR (TBMB)</option>
                       </select>
                     </Field>
                     <Field label="Pocket Residues" hint="required: author-numbered pocket on the uploaded structure, e.g. A:41,D:92,D:93">

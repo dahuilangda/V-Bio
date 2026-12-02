@@ -422,12 +422,13 @@ export function parseOneTraceStep(value: unknown): CopilotTraceStep | null {
 
 export function parseSseFrame(frame: string): { event: string; data: string } | null {
   let event = '';
-  let data = '';
-  for (const line of frame.split('\n')) {
+  const dataLines: string[] = [];
+  for (const rawLine of frame.split('\n')) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
     if (line.startsWith('event: ')) event = line.slice('event: '.length);
-    else if (line.startsWith('data: ')) data += line.slice('data: '.length);
+    else if (line.startsWith('data: ')) dataLines.push(line.slice('data: '.length));
   }
-  return event ? { event, data } : null;
+  return event ? { event, data: dataLines.join('') } : null;
 }
 
 function parseJsonSafe(value: string): unknown {
@@ -458,11 +459,11 @@ export async function streamCopilotTurn(
 ): Promise<CopilotTurnResult> {
   const timeoutController = new AbortController();
   const timer = setTimeout(() => timeoutController.abort(), 180000);
+  const onAbort = () => timeoutController.abort();
 
-  // 手动转发取消，AbortSignal.any 在旧 WebKit 上会直接抛错。
   if (signal) {
     if (signal.aborted) timeoutController.abort();
-    else signal.addEventListener('abort', () => timeoutController.abort(), { once: true });
+    else signal.addEventListener('abort', onAbort, { once: true });
   }
 
   let res: Response;
@@ -489,6 +490,7 @@ export async function streamCopilotTurn(
     );
   } catch (error) {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
     if (error instanceof DOMException && error.name === 'AbortError') {
       if (signal?.aborted) throw new DOMException('Aborted by user', 'AbortError');
       throw new Error('Copilot stream timeout.');
@@ -497,10 +499,14 @@ export async function streamCopilotTurn(
   }
   clearTimeout(timer);
   if (!res.ok) {
+    signal?.removeEventListener('abort', onAbort);
     const payload = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(payload.error || `Copilot stream failed with HTTP ${res.status}.`);
   }
-  if (!res.body) throw new Error('Copilot stream returned no response body.');
+  if (!res.body) {
+    signal?.removeEventListener('abort', onAbort);
+    throw new Error('Copilot stream returned no response body.');
+  }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
@@ -562,11 +568,8 @@ export async function streamCopilotTurn(
     throw error;
   } finally {
     clearIdle();
-    // Cancel the stream when it did not run to its natural end — releasing the lock alone
-    // leaves the underlying HTTP connection open until the server closes it.
-    if (!result) {
-      await reader.cancel().catch(() => undefined);
-    }
+    signal?.removeEventListener('abort', onAbort);
+    await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
   if (!result) {

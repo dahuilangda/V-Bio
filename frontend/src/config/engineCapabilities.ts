@@ -124,7 +124,12 @@ export function engineSupportsDesignMode(backend: string, mode: DesignMode): boo
 export function engineSupportsFeature(
   backend: string, feature: keyof EngineFeatures, workflow?: WorkflowKey
 ): boolean {
-  return Boolean(engineCapability(backend, workflow)?.features?.[feature]);
+  const value = engineCapability(backend, workflow)?.features?.[feature];
+  if (typeof value === 'string') {
+    const trimmed = value.trim().toLowerCase();
+    return Boolean(trimmed) && trimmed !== 'none';
+  }
+  return Boolean(value);
 }
 
 export function allowedConstraintTypesFor(backend: string, workflow?: WorkflowKey): PredictionConstraintType[] {

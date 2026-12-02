@@ -343,7 +343,6 @@ export function ProjectsPage() {
         name,
         summary: '',
         taskType: workflowKey,
-        backend: workflowKey === 'virtual_screening' ? 'nesso' : 'boltz',
         useMsa: false,
         proteinSequence: '',
         ligandSmiles: ''
@@ -580,7 +579,6 @@ export function ProjectsPage() {
         name,
         summary,
         taskType: workflow,
-        backend: workflow === 'virtual_screening' ? 'nesso' : 'boltz',
         useMsa: false,
         proteinSequence: '',
         ligandSmiles: ''
