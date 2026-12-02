@@ -1,11 +1,10 @@
 """Protenix oracle for the ESM3 design loop.
 
 One docker run per candidate against the production protenix2dock peptide
-mode (blind peptide, pocket-guided); the staging template supplies the
-receptor, pocket numbering and peptide chain. Candidates shorter than the
-template's peptide chain TRIM the chain rather than pad it with glycine —
-padding would move the cyclisation bond onto a residue the policy never
-chose."""
+mode; the staging template supplies the receptor and the peptide chain.
+Candidates shorter than the template's peptide chain trim the chain rather
+than pad it, so the cyclisation bond never lands on a residue the policy
+did not choose."""
 from __future__ import annotations
 
 import json
@@ -21,26 +20,18 @@ from peplm.residues import AA3_OF as ONE2THREE
 from peplm.score.interface import InterfaceMetrics, compute_interface_metrics
 
 IMAGE = "vbio-protenix-v2-runtime:2.0.0"
-# The vendored fork is mounted read-only at /workspace/vbio; PYTHONPATH
-# must reference the CONTAINER path — a host path is silently dropped and
-# the stock protenix runs instead (no receptor pinning, no blind-peptide
-# init, no TFG bonds, no pocket guidance).
-PROTENIX_ROOT_IN_CONTAINER = "/workspace/vbio/vendor/protenix-source"
 MODEL_DIR = "/data/protenix/model"
-MSA_CACHE_HOST = "/data/boltz_msa_cache"
 
 
 @dataclass
 class OracleConfig:
     template: Path
-    pocket: str
     peptide_chain: str = "B"
     cyclic: bool = True
     timeout_s: int = 1800          # >= the peptide env-MSA budget
     image: str = IMAGE
     model_dir: str = MODEL_DIR
     msa_server_url: str | None = None
-    msa_cache_host: str = MSA_CACHE_HOST
     # rediffuse refill: partial diffusion around the parent pose
     # (RFdiffusion partial_T analog in protenix2dock's modes.py)
     refill_sigma_max: float = 0.75
@@ -60,6 +51,21 @@ class OracleResult:
     omega_bad: int = 0
     cif: str | None = None
     error: str | None = None
+
+
+def _docker_base(uid: str, gpu: int, run_dir, mount: str, cfg) -> tuple[list[str], str]:
+    from backend.worker import docker_cmd
+
+    command, container_name = docker_cmd.build_task_docker_skeleton(
+        task_id=uid, gpu_id=gpu, runtime_label="esm3loop")
+    docker_cmd.protenix_runtime_mounts(command)
+    image, python_bin = docker_cmd.image_and_python(cfg.image)
+    command.extend([
+        "--volume", f"{run_dir}:{mount}",
+        "--entrypoint", "", image, python_bin,
+        f"{docker_cmd.REPO_MOUNT_CONTAINER}/capabilities/protenix2dock/protenix2dock.py",
+    ])
+    return command, container_name
 
 
 def stage_complex(template: Path, sequence: str, out_pdb: Path,
@@ -207,34 +213,15 @@ def refill_candidate(sequence: str, parent_cif: Path, cfg: OracleConfig,
         mount = f"/data/boltz_central_results/_runtime_tmp/{uid}"
         bond = (f"{cfg.peptide_chain}:1:N,{cfg.peptide_chain}:{pep_len}:C"
                 if cfg.cyclic else "")
-        cmd = [
-            "docker", "run", "--rm", "--name", f"esm3loop-{uid}",
-            "--runtime", "nvidia", "--shm-size", "16g",
-            "--gpus", f"device={gpu}",
-            "-v", "/data/V-Bio:/workspace/vbio:ro",
-            "-v", f"{run_dir}:{mount}",
-            "-v", f"{cfg.msa_cache_host}:/cache/msa",
-            "-w", "/workspace/vbio",
-            "-e", f"PYTHONPATH={PROTENIX_ROOT_IN_CONTAINER}",
-            "-e", "PROTENIX_ROOT_DIR=/cache",
-            "-v", f"{cfg.model_dir}:/workspace/model:ro",
-            "-v", "/data/protenix/common_cache:/cache/common:ro",
-            "-v", "/data/protenix/module_cache:/cache/module_cache",
-            "-e", "PROTENIX_MODULE_CACHE_DIR=/cache/module_cache",
-            # RePaint conditioned diffusion (R=1): the receptor is pinned
-            # and re-noised correctly at each step, the peptide gets a
-            # resample pass to become coherent with it. Raw pinning
-            # chirality-flips / collapses / ring-warps; R=1 does not.
-            "--entrypoint", "", cfg.image,
-            "/usr/local/micromamba/envs/protenix/bin/python",
-            "/workspace/vbio/capabilities/protenix2dock/protenix2dock.py",
+        cmd, container_name = _docker_base(uid, gpu, run_dir, mount, cfg)
+        cmd += [
             "--mode", "rediffuse",
             "--sigma_max", str(cfg.refill_sigma_max),
             "--sampling_steps", str(cfg.refill_steps),
             "--diffusion_samples", str(cfg.diffusion_samples),
             "--output_dir", f"{mount}/out",
             "--work_dir", f"{mount}/work",
-            "--msa_cache_dir", "/cache/msa",
+            "--msa_cache_dir", "/data/msa_cache",
             "--seed", str(seed),
             "--input", f"{mount}/staged.pdb",
             "--peptide_chain", cfg.peptide_chain,
@@ -247,7 +234,7 @@ def refill_candidate(sequence: str, parent_cif: Path, cfg: OracleConfig,
             proc = subprocess.run(cmd, capture_output=True, text=True,
                                   timeout=cfg.timeout_s, check=False)
         except subprocess.TimeoutExpired:
-            subprocess.run(["docker", "rm", "-f", f"esm3loop-{uid}"],
+            subprocess.run(["docker", "rm", "-f", container_name],
                            capture_output=True, check=False)
             return OracleResult(sequence, None, error="timeout")
         if proc.returncode != 0:
@@ -293,31 +280,12 @@ def dock_candidate(sequence: str, cfg: OracleConfig, run_dir: Path,
         mount = f"/data/boltz_central_results/_runtime_tmp/{uid}"
         bond = (f"{cfg.peptide_chain}:1:N,{cfg.peptide_chain}:{pep_len}:C"
                 if cfg.cyclic else "")
-        cmd = [
-            "docker", "run", "--rm", "--name", f"esm3loop-{uid}",
-            "--runtime", "nvidia", "--shm-size", "16g",
-            "--gpus", f"device={gpu}",
-            "-v", "/data/V-Bio:/workspace/vbio:ro",
-            "-v", f"{run_dir}:{mount}",
-            "-v", f"{cfg.msa_cache_host}:/cache/msa",
-            "-w", "/workspace/vbio",
-            "-e", f"PYTHONPATH={PROTENIX_ROOT_IN_CONTAINER}",
-            "-e", "PROTENIX_ROOT_DIR=/cache",
-            "-v", f"{cfg.model_dir}:/workspace/model:ro",
-            "-v", "/data/protenix/common_cache:/cache/common:ro",
-            "-v", "/data/protenix/module_cache:/cache/module_cache",
-            "-e", "PROTENIX_MODULE_CACHE_DIR=/cache/module_cache",
-            # RePaint conditioned diffusion (R=1): the receptor is pinned
-            # and re-noised correctly at each step, the peptide gets a
-            # resample pass to become coherent with it. Raw pinning
-            # chirality-flips / collapses / ring-warps; R=1 does not.
-            "--entrypoint", "", cfg.image,
-            "/usr/local/micromamba/envs/protenix/bin/python",
-            "/workspace/vbio/capabilities/protenix2dock/protenix2dock.py",
+        cmd, container_name = _docker_base(uid, gpu, run_dir, mount, cfg)
+        cmd += [
             "--mode", "peptide",
             "--output_dir", f"{mount}/out",
             "--work_dir", f"{mount}/work",
-            "--msa_cache_dir", "/cache/msa",
+            "--msa_cache_dir", "/data/msa_cache",
             *(["--msa_server_url", cfg.msa_server_url]
               if cfg.msa_server_url else []),
             "--seed", str(seed),
@@ -340,7 +308,7 @@ def dock_candidate(sequence: str, cfg: OracleConfig, run_dir: Path,
                                   timeout=cfg.timeout_s, check=False)
         except subprocess.TimeoutExpired:
             # the container outlives the killed CLI; free its name AND gpu
-            subprocess.run(["docker", "rm", "-f", f"esm3loop-{uid}"],
+            subprocess.run(["docker", "rm", "-f", container_name],
                            capture_output=True, check=False)
             return OracleResult(sequence, None, error="timeout")
         if proc.returncode != 0:

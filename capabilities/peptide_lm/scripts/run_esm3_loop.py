@@ -3,13 +3,10 @@
 
 Usage (staging template from a production run, 4 dock GPUs):
   PY scripts/run_esm3_loop.py --template /path/to/staged_complex.pdb \
-      --pocket A:162,A:163,A:170 --peptide_len 14 \
-      --gpus 0 1 2 3 --rounds 8
+      --peptide_len 14 --gpus 0 1 2 3 --rounds 8
 
-The template supplies the receptor, its numbering (the pocket selection
-uses the STAGED per-chain 1..N numbering production writes -- raw crystal
-numbering silently guides the wrong residues) and the peptide chain
-slots; the loop rewrites only the peptide identity per candidate. An
+The template supplies the receptor and the peptide chain slots; the loop
+rewrites only the peptide identity per candidate. An
 optional masked-SFT warm-up grounds the receptor-conditioned distribution
 before RL (the open ESM3 checkpoint is per-protein pretrained; binder
 infilling is otherwise out-of-distribution -- docs/ARCHITECTURE.md).
@@ -57,10 +54,6 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--template", required=True,
                     help="production staging complex pdb (receptor + peptide chain)")
-    ap.add_argument("--pocket", required=True,
-                    help="pocket as comma-separated chain:resnum tokens on the "
-                         "receptor, e.g. A:162,A:163,A:170 (staged per-chain "
-                         "1..N numbering; range syntax is rejected)")
     ap.add_argument("--peptide_len", type=int, default=14)
     ap.add_argument("--cyclic", action="store_true", default=True)
     ap.add_argument("--linear", dest="cyclic", action="store_false")
@@ -116,7 +109,6 @@ def main():
     loop = ESM3Loop(
         policy,
         OracleConfig(template=Path(args.template),
-                     pocket=args.pocket,
                      peptide_chain=args.peptide_chain,
                      cyclic=args.cyclic,
                      timeout_s=args.dock_timeout),

@@ -377,7 +377,7 @@ def test_esm3_loop_round_wiring(tmp_path, monkeypatch):
     from peplm.oracle.esm3_oracle import OracleConfig
 
     pol = _StubPolicy(pep_len=8)
-    cfg = OracleConfig(template=tmp_path / "t.pdb", pocket="A:1")
+    cfg = OracleConfig(template=tmp_path / "t.pdb")
     loop = ESM3Loop(pol, cfg, "MKTLLILAVF", tmp_path / "run",
                     pep_len=8, budget=LoopBudget(oracle_batch=8, oversample=16,
                                                  parents_kept=2,
