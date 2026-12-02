@@ -209,12 +209,6 @@ AF3_VALIDATE_MAX_LINES = int(AF3_VALIDATE_MAX_LINES) if AF3_VALIDATE_MAX_LINES e
 def resolve_low_vram(predict_args: Optional[Dict[str, Any]]) -> bool:
     return coerce_bool((predict_args or {}).get("low_vram"))
 
-
-from backend.worker.docker_cmd import (
-    make_scoped_container_name,
-)
-
-
 from backend.runtime.docker_exec import remove_container, run_docker_streaming
 
 

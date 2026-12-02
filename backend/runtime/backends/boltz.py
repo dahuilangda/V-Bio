@@ -122,7 +122,8 @@ class BoltzBackend(StructureBackend):
             collect_gpu_device_group_ids,
             docker_args_has_flag,
             ensure_image,
-            make_scoped_container_name,
+            task_container_name,
+            task_labels,
             readable_docker_failure_diagnosis,
             sanitize_docker_extra_args,
         )
@@ -168,15 +169,11 @@ class BoltzBackend(StructureBackend):
             )
         shm_size = str(BOLTZ2_DOCKER_SHM_SIZE or "").strip()
 
-        runtime_task_id = str(os.environ.get("VBIO_TASK_ID") or "").strip()
-        task_container_name = make_scoped_container_name(runtime_task_id, prefix="boltz-af3")
-        runtime_overridden = any(token == "--runtime" for token in extra_args)
+        runtime_task_id = str(ctx.task_id or os.environ.get("VBIO_TASK_ID") or "").strip()
+        container_name = task_container_name(runtime_task_id, self.name)
+        runtime_overridden = docker_args_has_flag(extra_args, "--runtime")
 
-        docker_command = ["docker", "run", "--rm"]
-        if task_container_name:
-            docker_command.extend(["--name", task_container_name])
-            docker_command.extend(["--label", f"boltz.task_id={runtime_task_id}"])
-            docker_command.extend(["--label", "boltz.runtime=boltz2"])
+        docker_command = ["docker", "run", "--rm", *task_labels(runtime_task_id, self.name)]
         if not runtime_overridden:
             docker_command.extend(["--runtime", "nvidia"])
         if shm_size and not docker_args_has_flag(extra_args, "--shm-size") \
@@ -248,7 +245,7 @@ class BoltzBackend(StructureBackend):
             *cmd_args,
         ])
 
-        remove_container(task_container_name)
+        remove_container(container_name)
 
         display_command = " ".join(shlex.quote(part) for part in docker_command)
         print(f"运行 Boltz2 Docker: {display_command}", file=sys.stderr)

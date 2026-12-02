@@ -251,7 +251,9 @@ class Af3Backend(StructureBackend):
             build_af3_model_seeds,
             create_af3_archive,
             load_unpaired_msa,
-            make_scoped_container_name,
+            docker_args_has_flag,
+            task_container_name,
+            task_labels,
             parse_yaml_for_af3,
             remove_container,
             run_af3_affinity_pipeline,
@@ -394,15 +396,11 @@ class Af3Backend(StructureBackend):
         container_cache_dir = "/workspace/af_cache"
         container_colabfold_jobs_dir = "/app/jobs"
         runtime_task_id = str(ctx.task_id or os.environ.get("VBIO_TASK_ID") or "").strip()
-        task_container_name = make_scoped_container_name(runtime_task_id, prefix="boltz-af3")
+        container_name = task_container_name(runtime_task_id, self.name)
 
-        runtime_overridden = any(token == "--runtime" for token in extra_args)
+        runtime_overridden = docker_args_has_flag(extra_args, "--runtime")
 
-        docker_command = ["docker", "run", "--rm"]
-        if task_container_name:
-            docker_command.extend(["--name", task_container_name])
-            docker_command.extend(["--label", f"boltz.task_id={runtime_task_id}"])
-            docker_command.extend(["--label", "boltz.runtime=alphafold3"])
+        docker_command = ["docker", "run", "--rm", *task_labels(runtime_task_id, self.name)]
         if not runtime_overridden:
             docker_command.extend(["--runtime", "nvidia"])
 
@@ -466,7 +464,7 @@ class Af3Backend(StructureBackend):
         ])
 
         display_command = " ".join(shlex.quote(part) for part in docker_command)
-        remove_container(task_container_name)
+        remove_container(container_name)
         print(f"运行 AlphaFold3 Docker: {display_command}", file=sys.stderr)
         af3_log_path = str(af3_results_root / "af3_docker.log")
         return_code, tail_text = run_docker_streaming(docker_command, af3_log_path)

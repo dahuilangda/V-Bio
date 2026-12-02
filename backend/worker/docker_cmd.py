@@ -4,7 +4,6 @@ builders compose on top."""
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import shutil
@@ -89,17 +88,6 @@ def make_task_container_name(task_id: str, runtime_label: str = "runtime") -> st
     if not runtime_token:
         runtime_token = "runtime"
     return f"vbio-{runtime_token}-{token[:40]}"
-
-
-def make_scoped_container_name(task_id: str, prefix: str, max_len: int = 48) -> Optional[str]:
-    """Container name scoped to a task id; None when the task id is empty."""
-    raw = str(task_id or "").strip()
-    if not raw:
-        return None
-    token = re.sub(r"[^a-zA-Z0-9_.-]+", "-", raw).strip(".-_").lower()
-    if not token:
-        token = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
-    return f"{prefix}-{token[:max_len]}"
 
 
 def readable_docker_failure_diagnosis(return_code: int, tail_text: str) -> str:
