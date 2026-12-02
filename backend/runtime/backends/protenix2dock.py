@@ -5,10 +5,12 @@ import os
 import shlex
 import shutil
 import sys
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
+from backend.core import config
 from backend.core.errors import UserInputError
 from backend.runtime.backends.base import (
     BackendRunContext,
@@ -174,7 +176,6 @@ class Protenix2DockBackend(ProtenixEngineBackend):
             ctx.options.get("alignments"))
         scaffold = _scaffold(request)
 
-        from backend.core import config
         from backend.runtime.archiving import create_protenix_archive
         from backend.runtime.backends.protenix import stage_msa
         from backend.runtime.backends.support import (
@@ -183,7 +184,6 @@ class Protenix2DockBackend(ProtenixEngineBackend):
         )
         from backend.runtime.ccd import apply_custom_ccd_code_remap
         from backend.runtime.custom_ccd_builder import _append_custom_residues_ccd_from_molecules
-        from backend.runtime.docker_exec import remove_container, run_docker_streaming
         from backend.runtime.protenix_adapter import parse_yaml_for_protenix
         from backend.runtime.run_single_prediction import (
             _merge_custom_ccd_with_existing_cache,
@@ -215,45 +215,12 @@ class Protenix2DockBackend(ProtenixEngineBackend):
         input_json.write_text(json.dumps(prep.payload, indent=2, ensure_ascii=False), encoding="utf-8")
         overlay_root = _merge_custom_ccd_with_existing_cache(
             Path(str(config.PROTENIX_COMMON_CACHE_DIR).strip()), work_root / "common_overlay", ccd.molecules)
-
-        runtime_task_id = str(ctx.task_id or os.environ.get("VBIO_TASK_ID") or "").strip()
-        command, container_name = docker_cmd.build_task_docker_skeleton(
-            task_id=runtime_task_id, gpu_id=_assigned_gpu_id(), runtime_label="protenix2dock")
-        for host_dir in (work_root, results_root):
-            command.extend(["--volume", f"{host_dir}:{host_dir}"])
-        docker_cmd.protenix_runtime_mounts(
-            command, common_cache_dir=str(overlay_root / "common") if overlay_root else None)
-        command.extend(docker_cmd.sanitize_docker_extra_args(
-            shlex.split(str(config.PROTENIX_DOCKER_EXTRA_ARGS or ""))))
-        if prep.payload[0].get("constraint"):
-            command.extend(["--env", "PROTENIX_POCKET_GUIDANCE=1"])
-        image, python_bin = docker_cmd.image_and_python()
-        p2d_work = work_root / "p2d"
-        command.extend([
-            image, python_bin,
-            f"{docker_cmd.REPO_MOUNT_CONTAINER}/capabilities/protenix2dock/protenix2dock.py",
-            "--mode", "peptide",
-            *(["--input", str(staged_complex)] if scaffold.structure_chains else []),
-            "--input_json", str(input_json),
-            "--entity_chains", ",".join(scaffold.entity_chains),
-            "--peptide_chain", scaffold.binder,
-            "--output_dir", str(output_dir),
-            "--work_dir", str(p2d_work),
-            "--seed", str(seed),
-            "--blind_peptide",
-        ])
-        bond_pairs = _bond_pairs(request, scaffold.binder)
-        if bond_pairs:
-            command.extend(["--bond_pairs", bond_pairs])
-        if ctx.options.get("low_vram"):
-            command.append("--low_vram")
-
-        log_path = results_root / "protenix2dock_docker.log"
-        remove_container(container_name)
-        print("运行 Protenix2Dock Docker: " + " ".join(shlex.quote(part) for part in command), file=sys.stderr)
-        return_code, tail_text = run_docker_streaming(command, str(log_path))
-        if overlay_root is not None:
-            shutil.rmtree(overlay_root, ignore_errors=True)
+        with ExitStack() as stack:
+            if overlay_root is not None:
+                stack.callback(shutil.rmtree, overlay_root, ignore_errors=True)
+            return_code, tail_text, log_path, p2d_work = self._run_engine(
+                ctx, request, prep, scaffold, staged_complex, input_json, results_root, work_root,
+                str(overlay_root / "common") if overlay_root is not None else None)
         if return_code != 0:
             raise RuntimeError(
                 f"Protenix2Dock Docker run failed with exit code {return_code}. "
@@ -281,3 +248,46 @@ class Protenix2DockBackend(ProtenixEngineBackend):
             protenix_output_dir=str(output_dir),
             extra_files=extra_files,
         )
+
+    def _run_engine(self, ctx, request, prep, scaffold, staged_complex, input_json, results_root,
+                    work_root, common_cache_dir):
+        from backend.runtime.docker_exec import remove_container, run_docker_streaming
+        from backend.worker import docker_cmd
+
+        output_dir = results_root / "output"
+        runtime_task_id = str(ctx.task_id or os.environ.get("VBIO_TASK_ID") or "").strip()
+        command, container_name = docker_cmd.build_task_docker_skeleton(
+            task_id=runtime_task_id, gpu_id=_assigned_gpu_id(), runtime_label="protenix2dock")
+        for host_dir in (work_root, results_root):
+            command.extend(["--volume", f"{host_dir}:{host_dir}"])
+        docker_cmd.protenix_runtime_mounts(command, common_cache_dir=common_cache_dir)
+        command.extend(docker_cmd.sanitize_docker_extra_args(
+            shlex.split(str(config.PROTENIX_DOCKER_EXTRA_ARGS or ""))))
+        if prep.payload[0].get("constraint"):
+            command.extend(["--env", "PROTENIX_POCKET_GUIDANCE=1"])
+        image, python_bin = docker_cmd.image_and_python()
+        p2d_work = work_root / "p2d"
+        command.extend([
+            image, python_bin,
+            f"{docker_cmd.REPO_MOUNT_CONTAINER}/capabilities/protenix2dock/protenix2dock.py",
+            "--mode", "peptide",
+            *(["--input", str(staged_complex)] if scaffold.structure_chains else []),
+            "--input_json", str(input_json),
+            "--entity_chains", ",".join(scaffold.entity_chains),
+            "--peptide_chain", scaffold.binder,
+            "--output_dir", str(output_dir),
+            "--work_dir", str(p2d_work),
+            "--seed", str(int(ctx.seed or 101)),
+            "--blind_peptide",
+        ])
+        bond_pairs = _bond_pairs(request, scaffold.binder)
+        if bond_pairs:
+            command.extend(["--bond_pairs", bond_pairs])
+        if ctx.options.get("low_vram"):
+            command.append("--low_vram")
+
+        log_path = results_root / "protenix2dock_docker.log"
+        remove_container(container_name)
+        print("运行 Protenix2Dock Docker: " + " ".join(shlex.quote(part) for part in command), file=sys.stderr)
+        return_code, tail_text = run_docker_streaming(command, str(log_path))
+        return return_code, tail_text, log_path, p2d_work

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 import yaml
+from contextlib import ExitStack
 
 from backend.runtime.backends.base import (
     BackendRunContext,
@@ -110,6 +111,10 @@ class ProtenixBackend(ProtenixEngineBackend):
     scores_affinity = True
 
     def execute(self, request: PredictionRequest, ctx: BackendRunContext) -> None:
+        with ExitStack() as stack:
+            self._execute(stack, request, ctx)
+
+    def _execute(self, stack: ExitStack, request: PredictionRequest, ctx: BackendRunContext) -> None:
         request = self.prepare(
             request, ctx.options.get("custom_ccd_molecules"), ctx.options.get("templates"),
             ctx.options.get("alignments"))
@@ -198,15 +203,15 @@ class ProtenixBackend(ProtenixEngineBackend):
                         if get_linker(c).protenix_overlay]
         linker_extra_cif = _linker_ccd_mmcif_bundle(linker_codes) if linker_codes else ""
         linker_extra_mols = _linker_ccd_mols(linker_codes) if linker_codes else {}
-        protenix_common_overlay_root: Optional[Path] = None
-        if custom_molecules or linker_extra_cif:
-            protenix_common_overlay_root = _merge_custom_ccd_with_existing_cache(
-                protenix_common_dir,
-                protenix_work_root / "protenix_common_overlay",
-                custom_molecules,
-                extra_cif_text=linker_extra_cif,
-                extra_mols=linker_extra_mols,
-            )
+        protenix_common_overlay_root = _merge_custom_ccd_with_existing_cache(
+            protenix_common_dir,
+            protenix_work_root / "protenix_common_overlay",
+            custom_molecules,
+            extra_cif_text=linker_extra_cif,
+            extra_mols=linker_extra_mols,
+        )
+        if protenix_common_overlay_root is not None:
+            stack.callback(shutil.rmtree, protenix_common_overlay_root, ignore_errors=True)
 
         protenix_msa_dir = protenix_work_root / "input" / "msa"
         os.makedirs(protenix_input_dir, exist_ok=True)
@@ -352,21 +357,6 @@ class ProtenixBackend(ProtenixEngineBackend):
             image=image,
             paths=[protenix_input_dir, protenix_output_dir, protenix_log_path],
         )
-
-        if protenix_common_overlay_root is not None and protenix_common_overlay_root.is_dir():
-            overlay_unique_bytes = 0
-            try:
-                for p in protenix_common_overlay_root.rglob("*"):
-                    if p.is_file() and not p.is_symlink() and p.stat().st_nlink == 1:
-                        overlay_unique_bytes += p.stat().st_size
-            except OSError:
-                pass
-            shutil.rmtree(protenix_common_overlay_root, ignore_errors=True)
-            print(
-                f"已清理 Protenix common overlay: {protenix_common_overlay_root} "
-                f"(独占数据 {overlay_unique_bytes / 1e6:.1f}MB)",
-                file=sys.stderr,
-            )
 
         if return_code != 0:
             tail_text = output_tail_text
