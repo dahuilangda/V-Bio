@@ -268,12 +268,12 @@ class Af3Backend(StructureBackend):
             COLABFOLD_JOBS_DIR,
         )
         from backend.runtime.backends.support import (
-            determine_docker_gpu_arg,
             resolve_backend_results_root,
             resolve_backend_work_root,
         )
         from backend.services.common_utils import ProteinMsaMode
         from backend.services.result_archive import MOLECULE_RESIDUES_MEMBER
+        from backend.worker import docker_cmd
         from backend.worker.docker_cmd import (
             collect_gpu_device_group_ids,
             ensure_image,
@@ -385,13 +385,7 @@ class Af3Backend(StructureBackend):
             raise FileNotFoundError("ALPHAFOLD3_DATABASE_DIR 未配置或目录不存在，无法运行 AlphaFold3 容器。")
         validate_af3_database_files(database_dir)
 
-        visible_devices = os.environ.get("CUDA_VISIBLE_DEVICES")
-        try:
-            gpu_arg = determine_docker_gpu_arg(visible_devices)
-        except RuntimeError as gpu_err:
-            print(f"[ERROR] 无法准备 AlphaFold3 GPU 环境: {gpu_err}", file=sys.stderr)
-            print("   ↳ 请确认此主机安装了 NVIDIA 驱动并正确设置 CUDA_VISIBLE_DEVICES。", file=sys.stderr)
-            raise
+        gpu_arg = f"device={docker_cmd.assigned_gpu_id()}"
 
         container_input_dir = "/workspace/af_input"
         container_output_dir = "/workspace/af_output"
@@ -488,9 +482,8 @@ class Af3Backend(StructureBackend):
 
         print(f"AlphaFold3 Docker 运行完成，日志已保存: {af3_log_path}", file=sys.stderr)
 
-        af3_output_contents = list(Path(output_dir).rglob("*"))
-        if not any(p.is_file() for p in af3_output_contents):
-            print("[WARN] AlphaFold3 输出目录为空，可能推理未产生结果。", file=sys.stderr)
+        if not any(p.is_file() for p in Path(output_dir).rglob("*")):
+            raise RuntimeError(f"AlphaFold3 finished without an output. Full log: {af3_log_path}")
 
         extra_archive_files: list[tuple[Path, str]] = []
         try:

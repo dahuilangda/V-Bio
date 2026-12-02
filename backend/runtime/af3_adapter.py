@@ -280,25 +280,12 @@ def _normalize_protein_modifications(raw_modifications: object, sequence_length:
         if position in seen_positions:
             raise ValueError(f"Multiple protein modifications target residue position {position}.")
         seen_positions.add(position)
-        normalized_mod: Dict[str, object] = {"ptmType": ccd, "ptmPosition": position}
-        base_residue = str(raw.get("baseResidue") or raw.get("base_residue") or "").strip().upper()[:1]
-        if base_residue:
-            if base_residue not in "ARNDCQEGHILKMFPSTWYV":
-                raise ValueError(f"Protein modification {ccd} has invalid baseResidue: {base_residue}.")
-            normalized_mod["baseResidue"] = base_residue
-        normalized.append(normalized_mod)
+        normalized.append({"ptmType": ccd, "ptmPosition": position})
     return normalized
 
 
 def _af3_json_modifications(modifications: List[Dict[str, object]]) -> List[Dict[str, object]]:
-    json_mods: List[Dict[str, object]] = []
-    for mod in modifications or []:
-        ptm_type = str(mod.get("ptmType") or mod.get("ccd") or "").strip().upper()
-        if not ptm_type:
-            continue
-        ptm_position = _coerce_int(mod.get("ptmPosition", mod.get("position")), f"protein modification {ptm_type} position")
-        json_mods.append({"ptmType": ptm_type, "ptmPosition": ptm_position})
-    return json_mods
+    return [dict(mod) for mod in modifications or []]
 
 
 def _protein_group_key(
