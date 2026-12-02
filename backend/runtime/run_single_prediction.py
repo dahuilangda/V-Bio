@@ -1166,13 +1166,6 @@ def main():
         custom_ccd_molecules = predict_args.pop("custom_ccd_molecules", [])
         custom_ccd_molecules = custom_ccd_molecules if isinstance(custom_ccd_molecules, list) else []
         ccd_resolution = predict_args.pop("ccd_resolution", None)
-        strict_ligand_confidence_contract = _read_bool_option(
-            predict_args,
-            "strict_ligand_confidence_contract",
-            False,
-        )
-        predict_args.pop("strict_ligand_confidence_contract", None)
-
         runtime_temp_parent = str(Path(output_archive_path).resolve().parent)
         os.makedirs(runtime_temp_parent, exist_ok=True)
 
@@ -1312,7 +1305,6 @@ def main():
                         options={
                             "predict_args": predict_args,
                             "model_name": model_name,
-                            "strict_ligand_confidence_contract": strict_ligand_confidence_contract,
                             "low_vram": low_vram,
                             "custom_ccd_molecules": custom_ccd_molecules,
                             "ccd_resolution": ccd_resolution,

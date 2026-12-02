@@ -31,17 +31,16 @@ def _boltz_cache_dirs() -> tuple[str, str]:
     return host_cache_dir, container_cache_dir
 
 
-PLATFORM_ONLY_KEYS = ("use_msa_server", "msa_server_url", "msa_mode", "notify_email", "project_id", "low_vram")
+PLATFORM_ONLY_KEYS = ("use_msa_server", "msa_server_url", "msa_mode", "notify_email", "project_id", "low_vram",
+                      "strict_ligand_confidence_contract")
 LOW_VRAM_PRECISION = "bf16-mixed"
 
 
-def boltz_cli_arguments(predict_args, model_name, strict_contract, low_vram, data_path, out_dir) -> list[str]:
+def boltz_cli_arguments(predict_args, model_name, low_vram, data_path, out_dir) -> list[str]:
     """Arguments of the wrapper's predict command for one job."""
     cli_args = {key: value for key, value in predict_args.items() if key not in PLATFORM_ONLY_KEYS}
     if model_name:
         cli_args["model"] = model_name
-    if strict_contract:
-        cli_args["strict_ligand_confidence_contract"] = True
     if low_vram:
         cli_args["max_parallel_samples"] = 1
         cli_args.setdefault("trainer_precision", LOW_VRAM_PRECISION)
@@ -130,8 +129,6 @@ class BoltzBackend(StructureBackend):
 
         predict_args = ctx.options.get("predict_args") or {}
         model_name = ctx.options.get("model_name")
-        strict_ligand_confidence_contract = bool(
-            ctx.options.get("strict_ligand_confidence_contract", False))
         low_vram = bool(ctx.options.get("low_vram", False))
         ipsae_ligand_chain_id = ctx.options.get("ipsae_ligand_chain_id")
 
@@ -151,8 +148,7 @@ class BoltzBackend(StructureBackend):
         with open(tmp_yaml_path, 'w', encoding="utf-8") as tmp_yaml:
             tmp_yaml.write(normalized_yaml)
         cmd_args = boltz_cli_arguments(
-            predict_args, model_name, strict_ligand_confidence_contract, low_vram,
-            tmp_yaml_path, str(results_root))
+            predict_args, model_name, low_vram, tmp_yaml_path, str(results_root))
 
         gpu_arg = f"device={docker_cmd.assigned_gpu_id()}"
 
