@@ -104,6 +104,7 @@ from backend.core.config import (
     VBIO_API_TOKEN,
     VBIO_GATEWAY_URL,
 )
+from backend.core.engine_capabilities import get_engine
 from backend.runtime.storage import task_storage
 from backend.scheduling.capability_router import build_capability_queue
 from backend.services.common_utils import (
@@ -767,25 +768,28 @@ def _peptide_sequence_liability_penalty(sequence: str, modifications: Optional[L
     }
 
 
-def _extract_peptide_plddts(structure_file) -> list:
+def _extract_peptide_plddts(structure_file, *, _allow_sibling: bool = True) -> list:
     try:
-        st = gemmi.read_structure(str(structure_file))
+        target_path = Path(structure_file).resolve()
+        st = gemmi.read_structure(str(target_path))
         st.setup_entities()
         chains = sorted(
             [c for c in st[0] if sum(1 for r in c if r.het_flag != "H") >= 3],
             key=lambda c: sum(1 for r in c if r.het_flag != "H"))
         if len(chains) < 2:
             return []
-        pep = chains[-1]  # shortest chain = peptide
+        pep = chains[0]
         plddts = [
             float(r.find_atom("CA", "*").b_iso) / 100.0
             for r in pep
             if r.het_flag != "H" and r.find_atom("CA", "*") is not None
         ]
-        if plddts and max(plddts) < 0.01:
-            for cif in Path(structure_file).parent.glob("*.cif"):
+        if _allow_sibling and plddts and max(plddts) < 0.01:
+            for cif in target_path.parent.glob("*.cif"):
+                if cif.resolve() == target_path:
+                    continue
                 try:
-                    alt = _extract_peptide_plddts(cif)
+                    alt = _extract_peptide_plddts(cif, _allow_sibling=False)
                     if alt and max(alt) > 0.01:
                         return alt
                 except Exception:
@@ -1211,6 +1215,7 @@ def _execute_peptide_generation_jobs(
             "candidate_dir": str(job.get("candidate_dir") or ""),
             "archive_path": str(job.get("archive_path") or ""),
             "predict_args": job.get("predict_args", {}),
+            "pocket_sequence_contacts": job.get("pocket_sequence_contacts"),
             "model_name": job.get("model_name"),
             "backend": str(job.get("backend") or "boltz"),
             "worker_args_path": str(job.get("worker_args_path") or ""),
@@ -4337,6 +4342,14 @@ def run_peptide_design_backend(
                                     f"rejected: refined ring bonds broken {bond_report}",
                                     file=sys.stderr,
                                 )
+                                generation_rejected_rows.append({
+                                    "sequence": candidate_sequence,
+                                    "generation": generation,
+                                    "proposal_group": job.get("proposal_group") or "ungrouped",
+                                    "gate_rejected": True,
+                                    "composite_score": 0.0,
+                                    "reject_reason": "refined_ring_bonds_broken",
+                                })
                                 return
                     chirality_penalty = _dpeptide_refined_chirality_gate(
                         Path(d_space_refined))
@@ -4513,6 +4526,14 @@ def run_peptide_design_backend(
                         f"rejected: {score_exc}",
                         file=sys.stderr,
                     )
+                    generation_rejected_rows.append({
+                        "sequence": candidate_sequence,
+                        "generation": generation,
+                        "proposal_group": job.get("proposal_group") or "ungrouped",
+                        "gate_rejected": True,
+                        "composite_score": 0.0,
+                        "reject_reason": str(score_exc)[:200],
+                    })
                     return
                 interface_metric_value = resc["interface_metric_value"]
                 interface_metric_label = resc["interface_metric_label"]
@@ -4572,7 +4593,7 @@ def run_peptide_design_backend(
                 "composite_score": composite_score,
                 "score": composite_score,
                 "plddt": binder_avg_plddt,
-                "model": ("Boltz" if peptide_backend == "boltz" else "AlphaFold3" if peptide_backend == "alphafold3" else "Mol-1" if peptide_backend == "mol1" else "Protenix"),
+                "model": str((get_engine(peptide_backend) or {}).get("label") or peptide_backend),
                 "backend": peptide_backend,
                 "target_chain_id": resolved_target_chain_id,
                 "binder_chain_id": binder_chain_id,
@@ -4620,22 +4641,6 @@ def run_peptide_design_backend(
                 for row in _select_nsga2_peptide_elites(elite_pool, elite_size)
             ]
             _save_generation_checkpoint(generation)
-            rejects_this_generation = sum(
-                1 for row in generation_rejected_rows
-                if row.get("generation") == generation
-            )
-            pending_generation_finalizations = (
-                len(generation_jobs) - generation_done - rejects_this_generation
-            )
-            if pending_generation_finalizations <= 0:
-                try:
-                    strategy.learn(
-                        elite_population,
-                        [row for row in all_results if row.get("generation") == generation]
-                        + generation_rejected_rows,
-                    )
-                except Exception as exc:
-                    raise RuntimeError(f"PeptideLM learn 失败（generation {generation}）：{exc}") from exc
 
             progress_payload = {
                 "peptide_design": {
@@ -5007,6 +5012,13 @@ def run_peptide_design_backend(
             parent_task_id,
             _finalize_candidate,
         )
+        generation_accepted = [row for row in all_results if row.get("generation") == generation]
+        generation_rejected = [row for row in generation_rejected_rows if row.get("generation") == generation]
+        if generation_accepted or generation_rejected:
+            try:
+                strategy.learn(elite_population, generation_accepted + generation_rejected)
+            except Exception as exc:
+                raise RuntimeError(f"PeptideLM learn 失败（generation {generation}）：{exc}") from exc
 
     _PLDDT_GATE = plddt_gate_for_chirality(peptide_chirality)
 
@@ -5063,8 +5075,7 @@ def run_peptide_design_backend(
                     structure_source_for_rank = ""
                 else:
                     from peplm.dpeptide import flip_product as _row_flip
-                    display_path = Path(output_archive_path).parent / \
-                        f"_display_rank_{rank:02d}.pdb"
+                    display_path = Path(temp_dir) / f"_display_rank_{rank:02d}.pdb"
                     _row_flip(Path(staged_path), display_path)
                     if dpeptide_reference_target and Path(dpeptide_reference_target).is_file():
                         rmsd = _dpeptide_align_product_to_input(
@@ -5119,7 +5130,7 @@ def run_peptide_design_backend(
         product_note: Dict[str, Any] = {}
         if peptide_chirality == 'd':
             if rank_cif_source and os.path.isfile(rank_cif_source):
-                _prod_path = Path(output_archive_path).parent / "PRODUCT_Ltarget_Dpeptide.pdb"
+                _prod_path = Path(temp_dir) / "PRODUCT_Ltarget_Dpeptide.pdb"
                 shutil.copyfile(rank_cif_source, _prod_path)
                 with open(_prod_path, "r", encoding="utf-8", errors="replace") as _head:
                     if not _head.readline().startswith(
