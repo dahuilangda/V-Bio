@@ -70,6 +70,7 @@ from backend.runtime.rfd4_strategy import (
 )
 from backend.runtime import candidate_pool
 from backend.runtime.backends import resolve_ccd_before_gpu, structure_backend
+from backend.runtime.backends.support import normalize_gpu_ids
 from backend.runtime.templates import build_templates, with_document_templates
 from backend.runtime.backends.base import BackendRunContext, DeliveryMode
 from backend.runtime.backends.request import PredictionRequest
@@ -950,25 +951,6 @@ def _prepare_task_boltz_custom_mols_dir(
     return task_mols
 
 
-def _normalize_peptide_gpu_ids(raw_gpu_ids: Any) -> List[int]:
-    if isinstance(raw_gpu_ids, int):
-        return [raw_gpu_ids]
-    if not isinstance(raw_gpu_ids, (list, tuple)):
-        return []
-    normalized: List[int] = []
-    seen = set()
-    for item in raw_gpu_ids:
-        try:
-            parsed = int(item)
-        except (TypeError, ValueError):
-            continue
-        if parsed in seen:
-            continue
-        seen.add(parsed)
-        normalized.append(parsed)
-    return normalized
-
-
 def _read_bool_option(options: Dict[str, Any], key: str, default: bool = False) -> bool:
     from backend.services.common_utils import coerce_bool
     return coerce_bool(options.get(key), default)
@@ -1155,7 +1137,7 @@ def main():
             peptide_design_options = {}
         peptide_design_target_chain = str(predict_args.pop("peptide_design_target_chain", "")).strip() or None
         peptide_progress_path = str(predict_args.pop("peptide_progress_path", "")).strip() or None
-        peptide_gpu_ids = _normalize_peptide_gpu_ids(predict_args.pop("peptide_gpu_ids", []))
+        peptide_gpu_ids = normalize_gpu_ids(predict_args.pop("peptide_gpu_ids", []))
         peptide_subtask_queue = str(predict_args.pop("peptide_subtask_queue", "")).strip() or None
         predict_args.pop("peptide_parallel_gpus", None)
         predict_args.pop("peptideParallelGpus", None)

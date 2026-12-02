@@ -16,7 +16,7 @@ if _AF3_SRC_DIR.exists():
     if af3_src not in sys.path:
         sys.path.insert(0, af3_src)
 
-from backend.services.common_utils import ProteinMsaMode, classify_protein_msa
+from backend.services.common_utils import ProteinMsaMode, classify_protein_msa, sanitize_label
 from backend.runtime.backends.request import PredictionRequest
 
 
@@ -230,20 +230,6 @@ class AF3Preparation:
     chain_id_to_msa_mode: Dict[str, ProteinMsaMode]
     chain_id_to_msa_value: Dict[str, Any]
     query_msa_modes: List[ProteinMsaMode]
-
-
-def _sanitize_label(label: Optional[str], fallback: str) -> str:
-    text = (label or "").strip()
-    if not text:
-        text = fallback
-    safe = []
-    for ch in text:
-        if ch.isalnum() or ch in ("_", "-"):
-            safe.append(ch)
-        else:
-            safe.append("_")
-    sanitized = "".join(safe)
-    return sanitized or fallback
 
 
 
@@ -650,4 +636,4 @@ def serialize_af3_json(content: Dict[str, object]) -> str:
 
 
 def safe_filename(name: str) -> str:
-    return _sanitize_label(name, "file")
+    return sanitize_label(name, "file")

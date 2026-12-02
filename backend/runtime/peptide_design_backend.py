@@ -130,6 +130,7 @@ from backend.runtime.design_strategy import (
     strategy_class,
 )
 from backend.runtime.backends import is_structure_backend, resolve_ccd_before_gpu
+from backend.runtime.backends.support import normalize_gpu_ids
 from backend.runtime.backends.base import BackendRunContext
 from backend.runtime.msa_pipeline import (
     request_msa_from_server,
@@ -153,20 +154,6 @@ IPSAE_PAE_CUTOFF = 12.0
 IPSAE_DIST_CUTOFF = 5.0
 _BOLTZ_RESULT_CONF_RE = re.compile(r"^confidence_(.+)_model_(\d+)\.json$", re.IGNORECASE)
 _PROTENIX_SUMMARY_CONF_RE = re.compile(r"_summary_confidence_sample_(\d+)\.json$", re.IGNORECASE)
-
-
-def _a3m_has_sequence_content(content: str) -> bool:
-    saw_header = False
-    for raw_line in sanitize_a3m_content(content).splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        if line.startswith(">"):
-            saw_header = True
-            continue
-        if saw_header and any(ch not in {"-", "."} for ch in line):
-            return True
-    return False
 
 
 def find_results_dir(base_dir: str) -> str:
@@ -1206,25 +1193,6 @@ def _write_peptide_progress(progress_path: Optional[str], payload: Dict[str, Any
         path_obj.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception as exc:
         print(f"[WARN] Failed to write peptide progress file: {exc}", file=sys.stderr)
-
-
-def _normalize_peptide_gpu_ids(raw_gpu_ids: Any) -> List[int]:
-    if isinstance(raw_gpu_ids, int):
-        return [raw_gpu_ids]
-    if not isinstance(raw_gpu_ids, (list, tuple)):
-        return []
-    normalized: List[int] = []
-    seen = set()
-    for item in raw_gpu_ids:
-        try:
-            parsed = int(item)
-        except (TypeError, ValueError):
-            continue
-        if parsed in seen:
-            continue
-        seen.add(parsed)
-        normalized.append(parsed)
-    return normalized
 
 
 def _execute_peptide_generation_jobs(
@@ -3968,7 +3936,7 @@ def run_peptide_design_backend(
         "boltz2" if peptide_backend == "boltz" else peptide_backend,
         "default",
     )
-    peptide_gpu_ids = _normalize_peptide_gpu_ids(gpu_ids)
+    peptide_gpu_ids = normalize_gpu_ids(gpu_ids)
     if peptide_gpu_ids:
         print(
             f"Peptide design candidate subtasks dispatch unbounded (requested_gpu_ids={peptide_gpu_ids})",

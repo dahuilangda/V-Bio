@@ -82,6 +82,12 @@ def parse_int(value: Optional[str], default: Optional[int] = None) -> Optional[i
         return default
 
 
+def sanitize_label(label: Optional[str], fallback: str) -> str:
+    text = (label or "").strip() or fallback
+    safe = "".join(ch if ch.isalnum() or ch in ("_", "-") else "_" for ch in text)
+    return safe or fallback
+
+
 def normalize_chain_id_list(value: Any) -> list[str]:
     if value is None:
         return []

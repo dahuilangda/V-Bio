@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import yaml
 
 from backend.core.errors import UserInputError
-from backend.services.common_utils import ProteinMsaMode, classify_protein_msa
+from backend.services.common_utils import ProteinMsaMode, classify_protein_msa, sanitize_label
 from backend.runtime.backends.request import PredictionRequest
 
 
@@ -35,20 +35,6 @@ class ProtenixPreparation:
     entity_kinds: Dict[int, str]
     entity_seq_positions: Dict[int, int]
     entity_msa_modes: Dict[int, ProteinMsaMode]
-
-
-def _sanitize_label(label: Optional[str], fallback: str) -> str:
-    text = (label or "").strip()
-    if not text:
-        text = fallback
-    safe = []
-    for ch in text:
-        if ch.isalnum() or ch in ("_", "-"):
-            safe.append(ch)
-        else:
-            safe.append("_")
-    sanitized = "".join(safe)
-    return sanitized or fallback
 
 
 
@@ -282,7 +268,7 @@ def parse_yaml_for_protenix(
     request = PredictionRequest.from_yaml(yaml_content)
 
     input_name = data.get("name") or data.get("title") or default_input_name
-    input_name = _sanitize_label(str(input_name), default_input_name)
+    input_name = sanitize_label(str(input_name), default_input_name)
 
     chain_assignments: Dict[str, ChainAssignment] = {}
     chain_alias_map: Dict[str, str] = {}

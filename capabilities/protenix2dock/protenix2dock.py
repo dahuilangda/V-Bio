@@ -61,20 +61,6 @@ from core.structure import is_polymer_residue, parse_protein_chains
 
 log = logging.getLogger("protenix2dock")
 
-def _interface_weights() -> tuple[float, float, float]:
-    """(ipsae_dom, iptm, ligand_ipsae_max) ranking weights.
-
-    Defaults favor ipsae_dom; override via P2D_INTERFACE_WEIGHTS.
-    """
-    raw = os.environ.get("P2D_INTERFACE_WEIGHTS", "").strip()
-    if raw:
-        parts = tuple(float(x) for x in raw.split(","))
-        if len(parts) == 3:
-            return parts  # type: ignore[return-value]
-        log.warning("ignoring malformed P2D_INTERFACE_WEIGHTS=%r", raw)
-    return (0.5, 0.3, 0.2)
-
-
 def parse_args(argv=None):
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter

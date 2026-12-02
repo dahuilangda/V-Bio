@@ -72,3 +72,22 @@ def resolve_backend_results_root(backend: str, task_id: Optional[str],
 
 def resolve_backend_work_root(results_root: Path) -> Path:
     return task_storage().results.work_dir(results_root)
+
+
+def normalize_gpu_ids(raw_gpu_ids) -> list[int]:
+    if isinstance(raw_gpu_ids, int):
+        return [raw_gpu_ids]
+    if not isinstance(raw_gpu_ids, (list, tuple)):
+        return []
+    normalized: list[int] = []
+    seen = set()
+    for item in raw_gpu_ids:
+        try:
+            parsed = int(item)
+        except (TypeError, ValueError):
+            continue
+        if parsed in seen:
+            continue
+        seen.add(parsed)
+        normalized.append(parsed)
+    return normalized
