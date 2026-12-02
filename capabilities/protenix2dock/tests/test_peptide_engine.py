@@ -1,0 +1,194 @@
+"""CPU tests for the peptide engine's input assembly and reference geometry."""
+
+from __future__ import annotations
+
+import json
+import sys
+from argparse import Namespace
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from core.alignment import complete_reference_atoms
+from core.peptide_engine import (
+    _headtail_flags,
+    complex_bonds,
+    parse_bond_pairs,
+    run_engine,
+    run_platform_engine,
+)
+
+_ALANINE = {"N": (-0.522, 1.361, 0.0), "CA": (0.0, 0.0, 0.0), "C": (1.458, 0.0, 0.0),
+            "O": (2.084, -1.060, 0.0), "CB": (0.536, -0.369, 1.385)}
+_NAMES = list(_ALANINE)
+
+
+def _chain(residues: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    rows = np.arange(residues * len(_NAMES))
+    ref_pos = np.tile(np.array([_ALANINE[name] for name in _NAMES]), (residues, 1))
+    res_id = np.repeat(np.arange(1, residues + 1), len(_NAMES))
+    return ref_pos, res_id, np.array(_NAMES * residues), rows
+
+
+def _distance(first: np.ndarray, second: np.ndarray) -> float:
+    return float(np.linalg.norm(first - second))
+
+
+def test_bond_pairs_must_touch_the_peptide_and_split_into_linker_bonds_and_ring_seams():
+    pairs = parse_bond_pairs("B:1:SG,L:1:CD;B:1:N,B:9:C;B:3:SG,A:5:SG", ["B"])
+    assert pairs == [(("B", 1, "SG"), ("L", 1, "CD")), (("B", 1, "N"), ("B", 9, "C")),
+                     (("B", 3, "SG"), ("A", 5, "SG"))]
+    assert _headtail_flags(pairs, ["B"], 9) == [False, True, False]
+    assert _headtail_flags([(("B", 9, "C"), ("B", 1, "N"))], ["B"], 9) == [True]
+    assert _headtail_flags([(("B", 1, "N"), ("B", 3, "C"))], ["B"], 3) == [True]
+
+    bonds, n_linker = complex_bonds(pairs[:2], ["B"], ["L"], 2, 3)
+    assert n_linker == 1
+    assert bonds[0] == {"entity1": 2, "copy1": 1, "position1": 1, "atom1": "SG",
+                        "entity2": 3, "copy2": 1, "position2": 1, "atom2": "CD"}
+    assert bonds[1] == {"entity1": 2, "copy1": 1, "position1": 1, "atom1": "N",
+                        "entity2": 2, "copy2": 1, "position2": 9, "atom2": "C"}
+
+    with pytest.raises(SystemExit, match="does not touch the peptide chain \\['B'\\]"):
+        parse_bond_pairs("A:1:N,A:3:C", ["B"])
+    with pytest.raises(SystemExit, match="malformed bond pair"):
+        parse_bond_pairs("B:1:N", ["B"])
+    with pytest.raises(SystemExit, match="malformed bond atom reference"):
+        parse_bond_pairs("B:1:N,B", ["B"])
+    with pytest.raises(SystemExit, match="or the linker"):
+        complex_bonds(pairs[2:], ["B"], ["L"], 2, 3)
+
+
+def _args(tmp_path: Path, **overrides) -> Namespace:
+    complex_path = tmp_path / "receptor.pdb"
+    lines = []
+    for residue in range(3):
+        for index, (name, x) in enumerate((("N", 0.0), ("CA", 1.458), ("C", 2.516), ("O", 3.640))):
+            lines.append(f"ATOM{residue * 4 + index + 1:7d}  {name:<3s} ALA A{residue + 1:4d}    "
+                         f"{x + residue * 3.8:8.3f}   0.000   0.000  1.00 20.00           {name[0]}\n")
+    complex_path.write_text("".join(lines) + "END\n")
+    job = tmp_path / "input.json"
+    job.write_text(json.dumps([{"name": "job", "sequences": [
+        {"proteinChain": {"sequence": "AAA", "count": 1}}, {"proteinChain": {"sequence": "LLLL", "count": 1}}]}]))
+    values = dict(input=str(complex_path), input_json=str(job), entity_chains="A,B", peptide_chain="B",
+                  bond_pairs="", blind_peptide=True, score_only=False, no_guidance=False, bond_upper=1.5, seed=1)
+    values.update(overrides)
+    return Namespace(**values)
+
+
+def test_platform_entries_are_validated_before_the_engine_runs(tmp_path):
+    with pytest.raises(SystemExit, match="--entity_chains must list distinct chains"):
+        run_platform_engine(_args(tmp_path, peptide_chain="Z"), tmp_path / "work")
+    with pytest.raises(SystemExit, match="--entity_chains must list distinct chains"):
+        run_platform_engine(_args(tmp_path, entity_chains="A,A,B"), tmp_path / "work")
+    with pytest.raises(SystemExit, match="at least one receptor"):
+        run_platform_engine(_args(tmp_path, entity_chains="B"), tmp_path / "work")
+    with pytest.raises(SystemExit, match="--input complex file not found"):
+        run_platform_engine(_args(tmp_path, input=str(tmp_path / "missing.pdb")), tmp_path / "work")
+    args = _args(tmp_path)
+    Path(args.input_json).write_text(json.dumps([{"name": "a"}, {"name": "b"}]))
+    with pytest.raises(SystemExit, match="exactly one job"):
+        run_platform_engine(args, tmp_path / "work")
+    with pytest.raises(SystemExit, match="--entity_chains must list distinct chains"):
+        run_engine(Namespace(input_json="x", entity_chains="A", peptide_chain="B"), tmp_path / "work")
+
+
+def test_a_missing_chain_is_laid_along_trans_peptide_bonds():
+    ref_pos, res_id, names, rows = _chain(4)
+    coords = np.zeros((20, 3), dtype=np.float32)
+    mask = np.zeros(20, dtype=np.float32)
+
+    assert complete_reference_atoms(ref_pos, res_id, names, rows, coords, mask) == 20
+    assert mask.tolist() == [1.0] * 20
+    ca = [coords[index] for index, name in enumerate(names) if name == "CA"]
+    assert all(3.6 < _distance(first, second) < 3.9 for first, second in zip(ca, ca[1:]))
+    n = [coords[index] for index, name in enumerate(names) if name == "N"]
+    assert all(1.40 < _distance(first, second) < 1.50 for first, second in zip(n, ca))
+    reference_ca = np.array(_ALANINE["CA"])
+    for residue in range(4):
+        block = coords[rows[0] + residue * 5: rows[0] + residue * 5 + 5]
+        expected = [np.linalg.norm(np.array(_ALANINE[name]) - reference_ca) for name in _NAMES]
+        assert np.allclose([np.linalg.norm(atom - block[1]) for atom in block], expected, atol=1e-4)
+
+
+def test_partially_matched_residues_are_completed_from_their_matched_atoms():
+    ref_pos, res_id, names, rows = _chain(2)
+    coords = np.zeros((10, 3), dtype=np.float32)
+    mask = np.ones(10, dtype=np.float32)
+    coords[5:] = ref_pos[5:] + 7.0
+    coords[9] = 0.0
+    mask[9] = 0.0
+
+    assert complete_reference_atoms(ref_pos, res_id, names, rows, coords, mask) == 1
+    assert mask.tolist() == [1.0] * 10
+    reference_cb = np.array(_ALANINE["CB"]) + 7.0
+    assert np.allclose(coords[9], reference_cb, atol=1e-4)
+
+
+def test_atoms_without_an_anchor_stay_unmatched():
+    ref_pos, res_id, names, rows = _chain(1)
+    coords = np.zeros((5, 3), dtype=np.float32)
+    mask = np.zeros(5, dtype=np.float32)
+
+    assert complete_reference_atoms(ref_pos, res_id, names, rows, coords, mask) == 5
+    assert mask.tolist() == [1.0] * 5
+    assert np.allclose(coords, np.array([_ALANINE[name] for name in _NAMES]))
+
+    coords = np.zeros((5, 3), dtype=np.float32)
+    mask = np.zeros(5, dtype=np.float32)
+    mask[:2] = 1.0
+    assert complete_reference_atoms(ref_pos, res_id, names, rows, coords, mask) == 0
+    assert mask.tolist() == [1.0, 1.0, 0.0, 0.0, 0.0]
+
+
+def _state(monkeypatch, tmp_path, *, cyclic, constraints=None):
+    import core.peptide_engine as engine
+
+    names = np.array(["N", "CA", "C", "O", "CB", "N", "CA", "C", "O"])
+    info = {"entity_rows": {0: np.arange(5), 1: np.arange(5, 9)}, "res_id": np.array([1, 1, 1, 1, 1, 1, 1, 1, 1]),
+            "elements": np.array([name[0] for name in names]), "atom_names": names, "asym": np.array([1] * 5 + [2] * 4),
+            "comp_ids": np.array(["ALA"] * 5 + ["GLY"] * 4), "asym_to_entity": {1: 0, 2: 1}, "ref_pos": np.zeros((9, 3))}
+    coords = np.arange(27, dtype=np.float32).reshape(9, 3)
+    mask = np.ones(9, dtype=np.float32)
+    monkeypatch.setattr(engine, "align_complex_init_coords", lambda *args, **kwargs: (coords, mask, info))
+    monkeypatch.setattr(engine, "compute_free_chain_tfg_constraints", lambda *args, **kwargs: constraints)
+    for name in ("compute_vdw_shell_constraints", "compute_stereo_peptide_bonds",
+                 "compute_ccd_bond_bands", "compute_bond_contact_pairs"):
+        monkeypatch.setattr(engine, name, lambda *args, **kwargs: None)
+    pairs = parse_bond_pairs("B:1:N,B:1:C" if cyclic else "", ["B"])
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(tmp_path)
+    state = engine.write_engine_state(
+        input_json=tmp_path / "input.json", complex_path=tmp_path / "complex.pdb", entity_chain_names=["A", "B"],
+        peptide_entity=1, linker_entity=None, covalent_bonds=[], staged_bond_pairs=pairs,
+        blind_peptide=True, score_only=False, guidance=True, bond_upper=1.5,
+        complete_from_reference=False, work_dir=work)
+    return state, np.load(work / "init_coords.npz"), np.load(work / "pin_mask.npz")
+
+
+def test_engine_state_starts_a_blind_binder_from_noise_and_pins_the_receptor(monkeypatch, tmp_path):
+    import os
+
+    state, init, pin = _state(monkeypatch, tmp_path, cyclic=False)
+    assert state["peptide_entity"] == 1 and state["linker_entity"] is None
+    assert init["mask"].tolist() == [1.0] * 5 + [0.0] * 4
+    assert pin["pin"].tolist() == [1.0] * 5 + [0.0] * 4
+    assert np.array_equal(init["coords"], state["coords"])
+    assert os.environ["PROTENIX_INIT_COORDS_PATH"] == str(tmp_path / "work" / "init_coords.npz")
+    assert os.environ["PROTENIX_PIN_MASK_PATH"] == str(tmp_path / "work" / "pin_mask.npz")
+
+
+def test_engine_state_keeps_a_ring_seam_as_a_projected_bond(monkeypatch, tmp_path):
+    import os
+
+    seam = {"pairwise_distance_index": np.array([[5], [7]]),
+            "pairwise_distance_upper_bound": np.array([1.4]), "pairwise_distance_lower_bound": np.array([1.2]),
+            "pairwise_distance_is_bond": np.array([1]), "pairwise_distance_is_angle": np.array([0]),
+            "closure_rows": np.array([0])}
+    _state(monkeypatch, tmp_path, cyclic=True, constraints=seam)
+    assert "PROTENIX_TFG_ENERGY_ONLY" not in os.environ
+    assert os.environ["PROTENIX_TFG_CONSTRAINTS_PATH"] == str(tmp_path / "work" / "tfg_constraints.npz")

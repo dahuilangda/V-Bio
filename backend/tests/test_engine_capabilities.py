@@ -37,7 +37,8 @@ def test_the_matrix_must_agree_with_the_backends(monkeypatch):
         _validate_matrix()
 
 
-def test_workflow_overrides_narrow_an_engine_for_one_workflow_only():
+def test_workflow_overrides_narrow_an_engine_for_one_workflow_only(monkeypatch):
+    from backend.core import engine_capabilities
     from backend.core.engine_capabilities import (
         engine_constraints,
         engine_features,
@@ -45,12 +46,21 @@ def test_workflow_overrides_narrow_an_engine_for_one_workflow_only():
         engine_supports_feature,
     )
 
-    assert engine_constraints("protenix2dock", "prediction") == {"bond"}
-    assert engine_constraints("protenix2dock", "peptide_design") == {"bond", "pocket"}
-    assert engine_constraints("protenix2dock") == engine_constraints("protenix2dock", "peptide_design")
-    assert engine_supports_feature("protenix2dock", "pocket", "prediction") is False
-    assert engine_supports_feature("protenix2dock", "pocket", "peptide_design") is True
-    assert engine_features("protenix2dock", "prediction")["cyclic"] is True
-    assert engine_modification_support("protenix2dock", "prediction") == {"standard_ccd": False, "custom_residue_upload": False}
-    assert engine_modification_support("protenix2dock", "peptide_design")["standard_ccd"] is True
+    monkeypatch.setitem(engine_capabilities.ENGINES["mol1"], "workflow_overrides", {
+        "prediction": {
+            "constraints": {"bond": "hard"},
+            "features": {**engine_features("mol1"), "pocket": False},
+            "modification_support": {"standard_ccd": False, "custom_residue_upload": False},
+        }})
+
+    assert engine_constraints("mol1", "prediction") == {"bond"}
+    assert engine_constraints("mol1") == engine_constraints("mol1", "peptide_design")
+    assert "pocket" in engine_constraints("mol1", "peptide_design")
+    assert engine_supports_feature("mol1", "pocket", "prediction") is False
+    assert engine_supports_feature("mol1", "pocket", "peptide_design") is True
+    assert engine_features("mol1", "prediction")["msa"] is engine_features("mol1")["msa"]
+    assert engine_modification_support("mol1", "prediction") == {"standard_ccd": False, "custom_residue_upload": False}
+    assert engine_modification_support("mol1", "peptide_design")["standard_ccd"] is True
     assert engine_features("protenix", "prediction") == engine_features("protenix")
+    assert engine_features("protenix2dock") == engine_features("protenix")
+    assert engine_constraints("protenix2dock") == engine_constraints("protenix")

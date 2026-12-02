@@ -54,7 +54,7 @@ from core.constraints import (
 from core.ipsae import compute_ipsae_for_output
 from core.modes import SUPPORTED_MODES, built_in_config
 from core.interface_metrics import add_interface_metrics
-from core.peptide_engine import run_peptide_engine
+from core.peptide_engine import run_engine
 from core.runner import collect_results, run_protenix
 from core.structure import parse_protein_chains
 
@@ -135,6 +135,11 @@ def parse_args(argv=None):
                         "(peptide SG <-> linker anchor), e.g. 'B:1:SG,L:1:CD;B:9:SG,L:1:C1'")
     p.add_argument("--bond_upper", type=float, default=1.5,
                    help="TFG upper bound for the covalent bond pairs (A)")
+    p.add_argument("--input_json",
+                   help="peptide mode: Protenix input json prepared by the platform; "
+                        "the complex then stages the receptor chains only")
+    p.add_argument("--entity_chains",
+                   help="chain ids of the input json entities in entity order, comma-separated")
     p.add_argument("--score_only", action="store_true",
                    help="peptide mode: bypass diffusion, score the input pose "
                         "with the confidence heads (bit-exact pass-through)")
@@ -418,7 +423,7 @@ def main(argv=None):
                 args.peptide_chain = polymers[-1]
 
     if args.mode in ("peptide", "rediffuse"):
-        input_json, peptide_info = run_peptide_engine(args, work_dir)
+        input_json, peptide_info = run_engine(args, work_dir)
         coords, mask = peptide_info["coords"], peptide_info["mask"]
         log.info(
             "peptide mode: receptor chains=%s peptide=%s linker=%s",

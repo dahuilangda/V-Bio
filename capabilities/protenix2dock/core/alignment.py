@@ -3,7 +3,9 @@ assembled atom table."""
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -321,6 +323,105 @@ def align_complex_init_coords(
         "res_id": res_id,
         "atom_names": np.asarray(atom_names),
         "asym_to_entity": asym_to_entity,
+        "ref_pos": np.asarray(feat["ref_pos"].detach().cpu().float().numpy()),
     }
 
 
+_BACKBONE = ("N", "CA", "C", "O")
+_AMIDE = 1.329
+_N_CA = 1.458
+_CA_C = 1.525
+_C_N_CA = math.radians(116.2)
+_N_CA_C = math.radians(111.2)
+
+
+def _unit(vector: np.ndarray) -> np.ndarray:
+    return vector / np.linalg.norm(vector)
+
+
+def _backbone(block: np.ndarray, names: np.ndarray) -> tuple[np.ndarray, ...] | None:
+    index = {str(name): i for i, name in enumerate(names)}
+    if not all(name in index for name in _BACKBONE):
+        return None
+    return tuple(block[index[name]] for name in _BACKBONE)
+
+
+def _next_backbone(frame: tuple[np.ndarray, ...]) -> tuple[np.ndarray, ...]:
+    """N, CA, C of the next residue behind a trans peptide bond."""
+    _n, ca, c, o = frame
+    to_n = -_unit(_unit(ca - c) + _unit(o - c))
+    to_ca = _unit(ca - c)
+    to_ca = _unit(to_ca - np.dot(to_ca, to_n) * to_n)
+    n = c + _AMIDE * to_n
+    next_ca = n + _N_CA * (
+        math.cos(math.pi - _C_N_CA) * to_n - math.sin(math.pi - _C_N_CA) * to_ca)
+    to_n = _unit(n - next_ca)
+    away = _unit(_unit(c - next_ca) - np.dot(_unit(c - next_ca), to_n) * to_n)
+    c_next = next_ca + _CA_C * (math.cos(_N_CA_C) * to_n - math.sin(_N_CA_C) * away)
+    return n, next_ca, c_next
+
+
+def _rigid_fit(source: np.ndarray, target: np.ndarray) -> tuple[np.ndarray, ...]:
+    """Rotation, source centre and target centre of the Kabsch map source -> target."""
+    source_center, target_center = source.mean(0), target.mean(0)
+    u, _, vt = np.linalg.svd((source - source_center).T @ (target - target_center))
+    rotation = vt.T @ np.diag([1.0, 1.0, np.sign(np.linalg.det(vt.T @ u.T))]) @ u.T
+    return rotation, source_center, target_center
+
+
+def _place(block: np.ndarray, fit: tuple[np.ndarray, ...]) -> np.ndarray:
+    rotation, source_center, target_center = fit
+    return (block - source_center) @ rotation.T + target_center
+
+
+def _join_residue(block: np.ndarray, names: np.ndarray, frame: tuple[np.ndarray, ...]) -> np.ndarray:
+    index = {str(name): i for i, name in enumerate(names)}
+    local = block[[index[name] for name in _BACKBONE[:3]]]
+    return _place(block, _rigid_fit(local, np.asarray(_next_backbone(frame))))
+
+
+def complete_reference_atoms(
+    ref_pos: np.ndarray,
+    res_id: np.ndarray,
+    atom_names: np.ndarray,
+    rows: np.ndarray,
+    coords: np.ndarray,
+    mask: np.ndarray,
+) -> int:
+    """Give a chain's unmatched atoms CCD reference coordinates; returns the atom count.
+
+    A residue the source does not carry joins the previous one by an ideal
+    trans peptide bond, so the distance-based chemistry detectors read a valid
+    geometry; a residue with at least three matched atoms gets its missing
+    atoms from the reference conformer fitted onto them. Mutates coords and
+    mask; atoms that fit neither case are left untouched.
+    """
+    reference = np.asarray(ref_pos, dtype=np.float64)[rows]
+    names = np.asarray(atom_names).astype(str)[rows]
+    known = mask[rows] > 0
+    completed = 0
+    frame = None
+    start = 0
+    for end in range(1, len(rows) + 1):
+        if end < len(rows) and res_id[rows[end]] == res_id[rows[start]]:
+            continue
+        missing = ~known[start:end]
+        if missing.any():
+            anchor = reference[start:end][~missing]
+            placed = None
+            if not missing.all():
+                if anchor.shape[0] >= 3 and np.linalg.matrix_rank(anchor - anchor.mean(0)) >= 2:
+                    placed = _place(reference[start:end], _rigid_fit(
+                        anchor, coords[rows[start:end][~missing]].astype(np.float64)))
+            elif frame is not None:
+                placed = _join_residue(reference[start:end], names[start:end], frame)
+            elif not known.any():
+                placed = reference[start:end]
+            if placed is not None:
+                coords[rows[start:end][missing]] = placed[missing].astype(np.float32)
+                mask[rows[start:end][missing]] = 1.0
+                completed += int(missing.sum())
+        backbone = _backbone(coords[rows[start:end]].astype(np.float64), names[start:end])
+        frame = backbone if backbone is not None and bool((mask[rows[start:end]] > 0).all()) else None
+        start = end
+    return completed

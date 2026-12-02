@@ -43,14 +43,24 @@ class CapabilitiesTests(unittest.TestCase):
                          {"boltz", "alphafold3", "protenix", "protenix2dock", "mol1", "esmfold2"})
 
     def test_capabilities_report_the_effective_features_and_constraints_per_workflow(self):
+        from backend.core import engine_capabilities
+
         engine = client().get('/capabilities').get_json()['engines']['protenix2dock']
-        self.assertEqual(engine['features_by_workflow']['prediction'],
-                         {'pocket': False, 'custom_ccd': False, 'msa': True, 'ncaa': False, 'cyclic': True,
-                          'template': True, 'affinity': 'postprocess'})
-        self.assertEqual(engine['features_by_workflow']['peptide_design'], engine['features'])
+        self.assertEqual(set(engine['features_by_workflow']), set(engine['workflows']))
+        self.assertTrue(all(features == engine['features'] for features in engine['features_by_workflow'].values()))
         self.assertEqual(engine['constraints_by_workflow'],
-                         {'prediction': {'bond': 'hard'}, 'peptide_design': {'bond': 'hard', 'pocket': 'native'},
-                          'lead_optimization': {'bond': 'hard', 'pocket': 'native'}})
+                         {workflow: engine['constraints'] for workflow in engine['workflows']})
+
+        override = {"constraints": {"bond": "hard"},
+                    "features": {**engine['features'], "pocket": False}}
+        with mock.patch.dict(engine_capabilities.ENGINES['protenix2dock'],
+                             {"workflow_overrides": {"prediction": override}}):
+            engine = client().get('/capabilities').get_json()['engines']['protenix2dock']
+        self.assertEqual(engine['features_by_workflow']['prediction'], override['features'])
+        self.assertEqual(engine['features_by_workflow']['peptide_design'], engine['features'])
+        self.assertEqual(engine['constraints_by_workflow']['prediction'], {"bond": "hard"})
+        self.assertEqual(engine['constraints_by_workflow']['peptide_design'], engine['constraints'])
+
 
 class ResolveTests(unittest.TestCase):
     def test_a_smiles_becomes_a_complete_residue_definition(self):

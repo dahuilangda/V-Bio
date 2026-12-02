@@ -48,7 +48,7 @@ def test_unknown_constraint_types_are_still_rejected():
         parse_yaml_for_protenix(_document("constraints:\n  - contact:\n      token1: [A, 1]\n      token2: [B, 1]\n"))
 
 
-@pytest.mark.parametrize("name", ["protenix"])
+@pytest.mark.parametrize("name", ["protenix", "protenix2dock"])
 def test_both_protenix_backends_reject_a_bad_pocket_at_submission(name):
     with pytest.raises(ValueError, match="lies on the binder chain"):
         structure_backend(name).prepare(PredictionRequest.from_yaml(_document(

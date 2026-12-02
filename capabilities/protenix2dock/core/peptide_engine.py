@@ -6,15 +6,15 @@ import json
 import logging
 import os
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
-from core.alignment import align_complex_init_coords
+from core.alignment import align_complex_init_coords, complete_reference_atoms
 from core.constraints import (
     compute_bond_contact_pairs,
     compute_ccd_bond_bands,
     compute_free_chain_tfg_constraints,
-    compute_ligand_covalent_bands,
     compute_stereo_peptide_bonds,
     compute_vdw_shell_constraints,
     closure_pairs,
@@ -26,6 +26,8 @@ from core.runner import run_protenix
 from core.structure import parse_protein_chains
 
 log = logging.getLogger("protenix2dock")
+
+BondRef = tuple[str, int, str]
 
 
 def center_complex_on_receptor(
@@ -75,109 +77,52 @@ def center_complex_on_receptor(
              "output ships in the centred frame)", float(np.linalg.norm(c)))
     return centered
 
-def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
-    """Peptide-mode engine orchestration: receptor-fixed inpainting.
 
-    The input complex (--input) carries the receptor + placed peptide (+
-    bicyclic linker). The peptide enters the input json as a proteinChain —
-    never as an SDF — with optional covalent_bonds to the linker. The
-    receptor is held to the input pose by an SE(3)-equivariant reference
-    restraint (PROTENIX_TARGET_REF_PATH); TFG guidance carries the covalent
-    bond pairs (bicyclic chemistry).
-    """
-    complex_path = Path(args.input).expanduser().resolve()
-    if not complex_path.is_file():
-        raise SystemExit(f"--input complex file not found: {complex_path}")
-    complex_path = center_complex_on_receptor(
-        complex_path, work_dir,
-        peptide_letters=[s for s in (args.peptide_chain or "").split(",") if s.strip()],
-        linker_letters=[s for s in (args.linker_chain or "").split(",") if s.strip()])
+def _letters(value: str | None) -> list[str]:
+    return [part.strip() for part in (value or "").split(",") if part.strip()]
 
-    peptide_letters = [s.strip() for s in (args.peptide_chain or "").split(",") if s.strip()]
-    linker_letters = [s.strip() for s in (args.linker_chain or "").split(",") if s.strip()]
-    if not peptide_letters:
-        raise SystemExit("peptide mode requires --peptide_chain")
-    receptor_letters = [
-        c for c in parse_protein_chains(complex_path)
-        if c.chain_name not in peptide_letters and c.chain_name not in linker_letters
-    ]
-    receptor_names = [c.chain_name for c in receptor_letters]
-    if not receptor_names:
-        raise SystemExit("peptide mode requires at least one receptor protein chain")
 
-    peptide_chains = parse_protein_chains(complex_path, keep_chains=peptide_letters)
-    if len(peptide_chains) != 1:
-        raise SystemExit(
-            f"peptide mode expects exactly one peptide chain, got "
-            f"{[c.chain_name for c in peptide_chains]}"
-        )
-    peptide = peptide_chains[0]
-    if args.peptide_sequence:
-        authoritative = str(args.peptide_sequence).strip().upper()
-        if len(authoritative) != len(peptide.sequence):
+def _parse_ref(ref: str) -> BondRef:
+    parts = ref.strip().split(":")
+    if len(parts) != 3:
+        raise SystemExit(f"malformed bond atom reference {ref!r} (expect chain:resnum:atom)")
+    return parts[0], int(parts[1]), parts[2]
+
+
+def parse_bond_pairs(bond_pairs: str | None, peptide_letters: list[str]) -> list[tuple[BondRef, BondRef]]:
+    """Parsed `chain:resnum:atom` pairs; every pair must touch the peptide chain."""
+    pairs: list[tuple[BondRef, BondRef]] = []
+    for pair in [p.strip() for p in (bond_pairs or "").split(";") if p.strip()]:
+        atoms = [part.strip() for part in pair.split(",")]
+        if len(atoms) != 2:
             raise SystemExit(
-                f"--peptide_sequence length {len(authoritative)} does not match "
-                f"the parsed peptide chain ({len(peptide.sequence)})"
-            )
-        peptide.sequence = authoritative
+                f"malformed bond pair {pair!r} (expect chain:resnum:atom,chain:resnum:atom)")
+        refs = _parse_ref(atoms[0]), _parse_ref(atoms[1])
+        if not any(ref[0] in peptide_letters for ref in refs):
+            raise SystemExit(f"bond pair {pair!r} does not touch the peptide chain {peptide_letters}")
+        pairs.append(refs)
+    return pairs
 
-    msa_cache = Path(args.msa_cache_dir) if args.msa_cache_dir else None
-    msa_paths = {
-        chain.chain_name: resolve_msa(
-            chain.sequence, chain.chain_name, msa_cache,
-            args.msa_server_url, work_dir / "msa", msa_mode=args.msa_mode,
-        )
-        for chain in receptor_letters
-    }
-    # MSA is enabled for the peptide chain too (user policy: MSA everywhere,
-    # HARD failure on miss — the env-db service returns usable
-    # alignments for designed peptides and the MSA measurably improves the
-    # refine; a no-MSA run is not an equivalent candidate and must not
-    # silently proceed).
-    # 1800s matches the env-db boundary: the GPU prefilter is fast,
-    # but the CPU result2msa stage on a 20-aa designed peptide runs 30-60 min
-    # (thousands of weak env hits). A shorter deadline systematically fails.
-    peptide_msa_timeout = int(os.environ.get("P2D_PEPTIDE_MSA_TIMEOUT_SECONDS", "1800"))
-    msa_paths[peptide.chain_name] = resolve_msa(
-        peptide.sequence, peptide.chain_name, msa_cache,
-        args.msa_server_url, work_dir / "msa",
-        timeout=max(60, peptide_msa_timeout),
-        msa_mode=args.msa_mode,
-    )
 
-    # Covalent bonds for the peptide entity: bicyclic SG<->linker-anchor
-    # pairs AND cyclic head-tail N-C pairs both ride --bond_pairs; the
-    # former cross to a linker entity, the latter stay inside the peptide
-    # (entity1 == entity2). Both land in input.json covalent_bonds (model
-    # conditions on the topology) and in TFG contact pairs below (hard
-    # projection on x0) — pose-independent chemistry either way.
-    linker_entity = None
-    covalent_bonds: list[dict[str, Any]] = []
-    staged_bond_pairs: list[tuple[tuple[str, int, str], tuple[str, int, str]]] = []
-    peptide_entity_no = len(receptor_names) + 1  # 1-based entity id
-    raw_pairs = [p.strip() for p in (args.bond_pairs or "").split(";") if p.strip()]
+def complex_bonds(
+    staged_bond_pairs: list[tuple[BondRef, BondRef]], peptide_letters: list[str],
+    linker_letters: list[str], peptide_entity_no: int, linker_entity_no: int,
+) -> tuple[list[dict[str, Any]], int]:
+    """Staged-complex bonds as input.json covalent_bonds, with the linker bond count.
 
-    def _parse_ref(ref: str) -> tuple[str, int, str]:
-        parts = ref.strip().split(":")
-        if len(parts) != 3:
-            raise SystemExit(f"malformed bond atom reference {ref!r} (expect chain:resnum:atom)")
-        return parts[0], int(parts[1]), parts[2]
-
+    Bicyclic SG<->linker-anchor pairs AND cyclic head-tail N-C pairs both ride
+    --bond_pairs; the former cross to a linker entity, the latter stay inside
+    the peptide (entity1 == entity2). Both land in input.json covalent_bonds
+    (model conditions on the topology) and in TFG contact pairs (hard
+    projection on x0) -- pose-independent chemistry either way.
+    """
+    bonds: list[dict[str, Any]] = []
     n_linker_bonds = 0
-    if linker_letters:
-        linker_entity = linker_letters[0]
-        linker_entity_no = len(receptor_names) + 2
-    for pair in raw_pairs:
-        a1, a2 = (p.strip() for p in pair.split(","))
-        ref1, ref2 = _parse_ref(a1), _parse_ref(a2)
-        link_refs = [r for r in (ref1, ref2) if r[0] in linker_letters]
-        if link_refs:
-            if not linker_letters:
-                raise SystemExit(
-                    f"bond pair {pair!r} references a linker chain but --linker_chain is unset")
-            pep_ref, link_ref = (
-                (ref1, ref2) if ref1[0] in peptide_letters else (ref2, ref1))
-            covalent_bonds.append({
+    for ref1, ref2 in staged_bond_pairs:
+        linker_refs = [ref for ref in (ref1, ref2) if ref[0] in linker_letters]
+        if linker_refs:
+            pep_ref, link_ref = (ref1, ref2) if ref1[0] in peptide_letters else (ref2, ref1)
+            bonds.append({
                 "entity1": peptide_entity_no,
                 "copy1": 1,
                 "position1": pep_ref[1],
@@ -189,7 +134,7 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
             })
             n_linker_bonds += 1
         elif ref1[0] in peptide_letters and ref2[0] in peptide_letters:
-            covalent_bonds.append({
+            bonds.append({
                 "entity1": peptide_entity_no,
                 "copy1": 1,
                 "position1": ref1[1],
@@ -201,56 +146,55 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
             })
         else:
             raise SystemExit(
-                f"bond pair {pair!r} does not touch the peptide chain "
+                f"bond pair {(ref1, ref2)!r} does not touch the peptide chain "
                 f"{peptide_letters} or the linker {linker_letters or '<none>'}")
-        staged_bond_pairs.append((ref1, ref2))
-    if linker_letters and not n_linker_bonds:
-        raise SystemExit("linker chain given but --bond_pairs defines no linker bonds")
+    return bonds, n_linker_bonds
 
-    entity_chain_names: list[str] = receptor_names + [peptide.chain_name]
-    if linker_entity is not None:
-        entity_chain_names.append(linker_entity)
 
-    input_json = work_dir / "input.json"
-    input_json.write_text(json.dumps([
-        build_peptide_complex_input(
-            receptor_chains=receptor_letters,
-            peptide_chain=peptide,
-            msa_paths=msa_paths,
-            linker_ccd=str(args.linker_ccd).strip().upper() if linker_entity else None,
-            covalent_bonds=covalent_bonds,
-            sample_name="protenix2dock_peptide",
-            seeds=[args.seed],
-        )
-    ], indent=2), encoding="utf-8")
+def _headtail_flags(staged_bond_pairs: list[tuple[BondRef, BondRef]],
+                    peptide_letters: list[str], pep_len: int) -> list[bool]:
+    """A head-tail bond is a TRUE amide bond when the pair connects the
+    peptide's own N-terminus to its C-terminus. Detection is topological (both
+    refs on the peptide chain, positions == {first,last}, atoms == {N,C})."""
+    return [
+        r1[0] in peptide_letters and r2[0] in peptide_letters
+        and ({r1[1], r2[1]} == {1, pep_len} if pep_len else False)
+        and {r1[2], r2[2]} == {"N", "C"}
+        for r1, r2 in staged_bond_pairs
+    ]
 
+
+def write_engine_state(
+    *,
+    input_json: Path,
+    complex_path: Path,
+    entity_chain_names: list[str],
+    peptide_entity: int,
+    linker_entity: int | None,
+    covalent_bonds: list[dict[str, Any]],
+    staged_bond_pairs: list[tuple[BondRef, BondRef]],
+    blind_peptide: bool,
+    score_only: bool,
+    guidance: bool,
+    bond_upper: float,
+    complete_from_reference: bool,
+    work_dir: Path,
+) -> dict[str, Any]:
+    """Align the staged complex onto the assembled atoms and write every side channel."""
     coords, mask, info = align_complex_init_coords(
         input_json, complex_path, entity_chain_names,
-        require_complete=bool(getattr(args, "score_only", False)))
-
-
-    blind_peptide = bool(getattr(args, "blind_peptide", False))
-    free_entities = {
-        len(receptor_names),
-        *((len(receptor_names) + 1,) if linker_letters else ()),
-    }
-    # cyclic_chains: head-tail bond is a TRUE amide bond when bond_pairs
-    # connect the peptide's own N-terminus to its C-terminus. Detection is
-    # topological (both refs on the peptide chain, positions == {first,last},
-    # atoms == {N,C}), not a hard-coded chain letter.
-    pep_len = len(peptide.residues) if hasattr(peptide, 'residues') else 0
-    headtail_refs: list[bool] = []
-    for pair in raw_pairs:
-        a1, a2 = (p.strip() for p in pair.split(","))
-        try:
-            r1, r2 = _parse_ref(a1), _parse_ref(a2)
-        except SystemExit:
-            headtail_refs.append(False)
-            continue
-        same_pep = (r1[0] in peptide_letters and r2[0] in peptide_letters)
-        terminal_pos = ({r1[1], r2[1]} == {1, pep_len}) if pep_len else False
-        nc_atoms = {r1[2], r2[2]} == {"N", "C"}
-        headtail_refs.append(same_pep and terminal_pos and nc_atoms)
+        require_complete=score_only)
+    if complete_from_reference:
+        for entity, rows in info["entity_rows"].items():
+            completed = complete_reference_atoms(
+                info["ref_pos"], info["res_id"], info["atom_names"], rows, coords, mask)
+            if completed:
+                log.info("entity %d: %d atom(s) placed from the CCD reference geometry",
+                         entity, completed)
+    peptide_rows = info["entity_rows"][peptide_entity]
+    free_entities = {peptide_entity, *((linker_entity,) if linker_entity is not None else ())}
+    headtail_refs = _headtail_flags(
+        staged_bond_pairs, [entity_chain_names[peptide_entity]], int(info["res_id"][peptide_rows].max()))
     is_cyclic = any(headtail_refs)
     tfg_constraints = compute_free_chain_tfg_constraints(
         info, coords, mask, free_entities=free_entities,
@@ -260,7 +204,7 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
     # attractive and the denoiser happily proposes buried x0; this family
     # rides the PROJECTED constraint channel, pushing any buried pose back
     # to the surface on every guided step (root fix for interpenetration).
-    pep_entity_rows = list(info["entity_rows"][len(receptor_names)])
+    pep_entity_rows = list(peptide_rows)
     # inter-chain covalent bonds (peptide<->linker) resolve to assembled
     # rows so the shell can exclude them: clash-constraining a bonded pair
     # makes the shell fight the bond every guided step
@@ -268,8 +212,7 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
     for bond in covalent_bonds:
         if bond["entity1"] == bond["entity2"]:
             continue
-        # input.json entity ids are 1-based; entity_rows is 0-based (the
-        # peptide itself is indexed as entity_rows[len(receptor_names)])
+        # input.json entity ids are 1-based; entity_rows is 0-based
         for a1 in resolve_entity_atom_rows(
                 info, bond["entity1"] - 1, bond["position1"],
                 [bond["atom1"].strip("[]")]):
@@ -328,11 +271,10 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
 
     init_mask = mask
     if blind_peptide:
-        pep_rows = info["entity_rows"][len(receptor_names)]
         init_mask = mask.copy()
-        init_mask[pep_rows] = 0.0
+        init_mask[peptide_rows] = 0.0
         log.info("blind peptide: %d peptide atoms start from pure noise "
-                 "(full schedule)", int((mask[pep_rows] > 0).sum()))
+                 "(full schedule)", int((mask[peptide_rows] > 0).sum()))
 
     init_npz = work_dir / "init_coords.npz"
     np.savez(init_npz, coords=coords, mask=init_mask)
@@ -350,17 +292,15 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
     # linear gradient -- Boltz-2's force-template formulation.
     # Receptor atoms absent from the input carry no reference and stay free
     # (a zero coordinate row would pull them to the origin).
-    # One representative atom per receptor residue (CB, else CA): the
-    # target is held as a rigid body, so anchoring every atom would apply an
-    # independent pull to each and stretch its own bonds. boltz-2 makes the same
-    # choice -- its force-template restrains `token_to_rep_atom` only.
     ref_mask = np.zeros(len(coords), dtype=np.float32)
-    for entity in range(len(receptor_names)):
+    receptor_entities = [
+        entity for entity in range(len(entity_chain_names)) if entity not in free_entities]
+    for entity in receptor_entities:
         rows = info["entity_rows"][entity]
         ref_mask[rows] = mask[rows]
     n_unreferenced = int(
         sum((mask[info["entity_rows"][e]] == 0).sum()
-            for e in range(len(receptor_names))))
+            for e in receptor_entities))
     if n_unreferenced:
         log.warning(
             "%d receptor atom(s) absent from the input run free",
@@ -373,12 +313,8 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
     # receptor contributes the clash-shell lower bounds (pinned atoms carry
     # zero correction in the projector, so the shell pushes only the
     # peptide).
-    _free_entities = {
-        len(receptor_names),
-        *((len(receptor_names) + 1,) if linker_entity is not None else ()),
-    }
     _ccd_bands = compute_ccd_bond_bands(
-        info, coords, mask, free_entities=_free_entities, bonded_pairs=seam_pairs)
+        info, coords, mask, free_entities=free_entities, bonded_pairs=seam_pairs)
     staged_to_auto = {
         name: chr(ord("A") + i)
         for i, name in enumerate(entity_chain_names)
@@ -396,7 +332,8 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
         # coordination ~2.55 A (BS3 — the CCD entry is a bare Bi ion, so the
         # rest length is coordination chemistry, not a template value).
         _sg_pairs = [p_ for p_, is_ht in zip(staged_bond_pairs, headtail_refs)
-                     if not is_ht]
+                     if not is_ht and linker_entity is not None
+                     and any(ref[0] == entity_chain_names[linker_entity] for ref in p_)]
         if _sg_pairs:
             _is_bi = any(ref[2] == "BI" for pair in _sg_pairs for ref in pair)
             _rest, _half = (2.55, 0.35) if _is_bi else (1.81, 0.35)
@@ -474,21 +411,7 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
              "the peptide is generated)",
              int(ref_mask.sum()), len(ref_mask))
 
-    guidance = not args.no_guidance
     if guidance:
-        # Pocket semantics follow the binder TOPOLOGY. A cyclic peptide is
-        # compact: the solvent-side anchor box localizes it and the engine
-        # runs the term at constant weight. A linear chain cannot ball up
-        # within `upper` of one atom -- anchor forced a 16-mer (~50 A
-        # extended) into a 12 A ball and crushed it into the receptor
-        #. Linear chains take boltz2's per-residue contact
-        # groups with its guidance weight ramp instead.
-        # cyclic topology still feeds the TFG bond list (head-tail amide);
-        is_cyclic = any(headtail_refs)
-        # backbone stereochemistry guard (all-residue CA chirality + omega
-        # planarity) for the free chain: computed later once the assembled
-        # table exists
-
         # staged chain names -> input.json auto chain letters (the assembled
         # atom table keys on the latter)
         contact_arrays: list[np.ndarray] = []
@@ -502,7 +425,7 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
             contact_pairs = [p_ for p_, is_ht in zip(staged_bond_pairs, headtail_refs)
                              if not is_ht]
             bonds = compute_bond_contact_pairs(
-                info, contact_pairs, float(args.bond_upper),
+                info, contact_pairs, float(bond_upper),
                 staged_to_auto=staged_to_auto) if contact_pairs else None
             if bonds is not None:
                 contact_arrays.append(bonds[0])
@@ -527,18 +450,171 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
     #     high-noise states may transiently break bonds; the orchestrator's
     #     post-refine _dpeptide_linker_bond_report gate rejects candidates
     #     whose final structure has broken ring bonds (no silent fallback).
-    # Free-chain physics bands were computed above, right after the coords
-    # alignment, from the ORIGINAL mask (see the --blind_peptide note there);
-    # recomputing here would drop the peptide's chemistry guard under blind.
-
-    return input_json, {
+    return {
         "coords": coords,
         "mask": mask,
         "info": info,
-        "peptide_entity": len(receptor_names),
-        "linker_entity": (len(receptor_names) + 1) if linker_entity is not None else None,
+        "peptide_entity": peptide_entity,
+        "linker_entity": linker_entity,
         "entity_chain_names": entity_chain_names,
     }
 
 
+def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
+    """Peptide-mode engine orchestration: receptor-fixed inpainting.
 
+    The input complex (--input) carries the receptor + placed peptide (+
+    bicyclic linker). The peptide enters the input json as a proteinChain —
+    never as an SDF — with optional covalent_bonds to the linker. The
+    receptor is held to the input pose by an SE(3)-equivariant reference
+    restraint (PROTENIX_TARGET_REF_PATH); TFG guidance carries the covalent
+    bond pairs (bicyclic chemistry).
+    """
+    peptide_letters = _letters(args.peptide_chain)
+    linker_letters = _letters(args.linker_chain)
+    complex_path = Path(args.input).expanduser().resolve()
+    if not complex_path.is_file():
+        raise SystemExit(f"--input complex file not found: {complex_path}")
+    complex_path = center_complex_on_receptor(
+        complex_path, work_dir, peptide_letters, linker_letters)
+
+    if not peptide_letters:
+        raise SystemExit("peptide mode requires --peptide_chain")
+    receptor_letters = [
+        c for c in parse_protein_chains(complex_path)
+        if c.chain_name not in peptide_letters and c.chain_name not in linker_letters
+    ]
+    receptor_names = [c.chain_name for c in receptor_letters]
+    if not receptor_names:
+        raise SystemExit("peptide mode requires at least one receptor protein chain")
+
+    peptide_chains = parse_protein_chains(complex_path, keep_chains=peptide_letters)
+    if len(peptide_chains) != 1:
+        raise SystemExit(
+            f"peptide mode expects exactly one peptide chain, got "
+            f"{[c.chain_name for c in peptide_chains]}"
+        )
+    peptide = peptide_chains[0]
+    if args.peptide_sequence:
+        authoritative = str(args.peptide_sequence).strip().upper()
+        if len(authoritative) != len(peptide.sequence):
+            raise SystemExit(
+                f"--peptide_sequence length {len(authoritative)} does not match "
+                f"the parsed peptide chain ({len(peptide.sequence)})"
+            )
+        peptide.sequence = authoritative
+
+    msa_cache = Path(args.msa_cache_dir) if args.msa_cache_dir else None
+    msa_paths = {
+        chain.chain_name: resolve_msa(
+            chain.sequence, chain.chain_name, msa_cache,
+            args.msa_server_url, work_dir / "msa", msa_mode=args.msa_mode,
+        )
+        for chain in receptor_letters
+    }
+    # MSA is enabled for the peptide chain too (user policy: MSA everywhere,
+    # HARD failure on miss — the env-db service returns usable
+    # alignments for designed peptides and the MSA measurably improves the
+    # refine; a no-MSA run is not an equivalent candidate and must not
+    # silently proceed).
+    # 1800s matches the env-db boundary: the GPU prefilter is fast,
+    # but the CPU result2msa stage on a 20-aa designed peptide runs 30-60 min
+    # (thousands of weak env hits). A shorter deadline systematically fails.
+    peptide_msa_timeout = int(os.environ.get("P2D_PEPTIDE_MSA_TIMEOUT_SECONDS", "1800"))
+    msa_paths[peptide.chain_name] = resolve_msa(
+        peptide.sequence, peptide.chain_name, msa_cache,
+        args.msa_server_url, work_dir / "msa",
+        timeout=max(60, peptide_msa_timeout),
+        msa_mode=args.msa_mode,
+    )
+
+    peptide_entity = len(receptor_names)
+    linker_entity = linker_letters[0] if linker_letters else None
+    staged_bond_pairs = parse_bond_pairs(args.bond_pairs, peptide_letters)
+    covalent_bonds, n_linker_bonds = complex_bonds(
+        staged_bond_pairs, peptide_letters, linker_letters,
+        peptide_entity + 1, peptide_entity + 2)
+    if linker_entity is not None and not n_linker_bonds:
+        raise SystemExit("linker chain given but --bond_pairs defines no linker bonds")
+
+    entity_chain_names: list[str] = receptor_names + [peptide.chain_name]
+    if linker_entity is not None:
+        entity_chain_names.append(linker_entity)
+
+    input_json = work_dir / "input.json"
+    input_json.write_text(json.dumps([
+        build_peptide_complex_input(
+            receptor_chains=receptor_letters,
+            peptide_chain=peptide,
+            msa_paths=msa_paths,
+            linker_ccd=str(args.linker_ccd).strip().upper() if linker_entity else None,
+            covalent_bonds=covalent_bonds,
+            sample_name="protenix2dock_peptide",
+            seeds=[args.seed],
+        )
+    ], indent=2), encoding="utf-8")
+
+    state = write_engine_state(
+        input_json=input_json,
+        complex_path=complex_path,
+        entity_chain_names=entity_chain_names,
+        peptide_entity=peptide_entity,
+        linker_entity=peptide_entity + 1 if linker_entity is not None else None,
+        covalent_bonds=covalent_bonds,
+        staged_bond_pairs=staged_bond_pairs,
+        blind_peptide=bool(getattr(args, "blind_peptide", False)),
+        score_only=bool(getattr(args, "score_only", False)),
+        guidance=not args.no_guidance,
+        bond_upper=float(args.bond_upper),
+        complete_from_reference=False,
+        work_dir=work_dir,
+    )
+    return input_json, state
+
+
+def run_platform_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
+    """Peptide mode on a platform-prepared Protenix input json.
+
+    The complex stages the receptor chains only; the free chain takes its
+    coordinates from the CCD reference geometry because a blind start
+    discards them anyway.
+    """
+    entity_chain_names = _letters(args.entity_chains)
+    if len(entity_chain_names) != len(set(entity_chain_names)) or args.peptide_chain not in entity_chain_names:
+        raise SystemExit("--entity_chains must list distinct chains including --peptide_chain")
+    peptide_entity = entity_chain_names.index(args.peptide_chain)
+    if len(entity_chain_names) == 1:
+        raise SystemExit("peptide mode requires at least one receptor protein chain")
+    complex_path = Path(args.input).expanduser().resolve()
+    if not complex_path.is_file():
+        raise SystemExit(f"--input complex file not found: {complex_path}")
+    complex_path = center_complex_on_receptor(
+        complex_path, work_dir, [args.peptide_chain], [])
+    job = json.loads(Path(args.input_json).expanduser().resolve().read_text(encoding="utf-8"))
+    if len(job) != 1:
+        raise SystemExit("--input_json must hold exactly one job")
+    staged_bond_pairs = parse_bond_pairs(args.bond_pairs, [args.peptide_chain])
+    input_json = work_dir / "input.json"
+    input_json.write_text(json.dumps(job, indent=2), encoding="utf-8")
+    state = write_engine_state(
+        input_json=input_json,
+        complex_path=complex_path,
+        entity_chain_names=entity_chain_names,
+        peptide_entity=peptide_entity,
+        linker_entity=None,
+        covalent_bonds=job[0].get("covalent_bonds") or [],
+        staged_bond_pairs=staged_bond_pairs,
+        blind_peptide=bool(args.blind_peptide),
+        score_only=bool(args.score_only),
+        guidance=not args.no_guidance,
+        bond_upper=float(args.bond_upper),
+        complete_from_reference=True,
+        work_dir=work_dir,
+    )
+    return input_json, state
+
+
+def run_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
+    if getattr(args, "input_json", None):
+        return run_platform_engine(args, work_dir)
+    return run_peptide_engine(args, work_dir)

@@ -113,26 +113,6 @@
         "peptide_design",
         "lead_optimization"
       ],
-      "workflow_overrides": {
-        "prediction": {
-          "constraints": {
-            "bond": "hard"
-          },
-          "features": {
-            "pocket": false,
-            "custom_ccd": false,
-            "msa": true,
-            "ncaa": false,
-            "cyclic": true,
-            "template": true,
-            "affinity": "postprocess"
-          },
-          "modification_support": {
-            "standard_ccd": false,
-            "custom_residue_upload": false
-          }
-        }
-      },
       "chirality": [
         "l",
         "d"

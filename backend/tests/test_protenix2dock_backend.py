@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import pickle
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,11 +15,11 @@ from flask import Flask
 from backend.core.errors import UserInputError
 from backend.runtime.backends import structure_backend
 from backend.runtime.backends.base import BackendRunContext
-from backend.runtime.backends.protenix2dock import Protenix2DockBackend, _assigned_gpu_id
 from backend.runtime.backends.protenix import ProtenixBackend
+from backend.runtime.backends.protenix2dock import Protenix2DockBackend, _assigned_gpu_id
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.docker_exec import remove_container
-from backend.runtime.msa_pipeline import AlignmentBundle, get_sequence_hash
+from backend.runtime.msa_pipeline import AlignmentBundle
 from backend.runtime.templates import build_templates
 from backend.services.common_utils import (
     extract_template_meta_from_yaml,
@@ -48,6 +49,13 @@ _PROTEIN = "  - protein:\n      id: {id}\n      sequence: {sequence}\n      msa:
 _DOCUMENT = "version: 1\nsequences:\n" + _PROTEIN.format(id="A", sequence="AAA") + _PROTEIN.format(id="C", sequence=_BINDER)
 _TWO_RECEPTORS = "version: 1\nsequences:\n" + "".join(
     _PROTEIN.format(id=chain, sequence="AAA") for chain in ("A", "B")) + _PROTEIN.format(id="C", sequence=_BINDER)
+_POCKET = "constraints:\n  - pocket:\n      binder: C\n      contacts: [[A, 2]]\n      max_distance: 8\n"
+_MODIFICATIONS = (
+    "version: 1\nsequences:\n"
+    "  - protein:\n      id: A\n      sequence: AAA\n      msa: empty\n      modifications:\n        - {position: 1, ccd: MSE}\n"
+    "  - protein:\n      id: C\n      sequence: " + _BINDER + "\n      msa: empty\n      cyclic: true\n"
+    "      modifications:\n        - {position: 3, ccd: TPO}\n"
+)
 
 
 def _upload(chain: str, targets: list[str], content: str = _RECEPTOR, name: str = "receptor.pdb") -> dict:
@@ -74,10 +82,8 @@ def _execute(tmp_path, monkeypatch, document, uploads, *, code=0, seed=42, chain
         Path(log_path).write_text("ok\n")
         if code:
             return code, "engine failed"
-        work = Path(command[command.index("--work_dir") + 1])
-        work.mkdir(parents=True)
-        (work / "input.json").write_text(json.dumps([{"name": "protenix2dock_peptide", "sequences": []}]))
-        predictions = Path(command[command.index("--output_dir") + 1]) / "protenix2dock_peptide" / "seed_42" / "predictions"
+        job = json.loads(Path(command[command.index("--input_json") + 1]).read_text())[0]
+        predictions = Path(command[command.index("--output_dir") + 1]) / job["name"] / f"seed_{seed}" / "predictions"
         predictions.mkdir(parents=True)
         (predictions / "boltz_protenix_sample_0.cif").write_text("data_sample\n")
         (predictions / "boltz_protenix_summary_confidence_sample_0.json").write_text("{}")
@@ -86,23 +92,34 @@ def _execute(tmp_path, monkeypatch, document, uploads, *, code=0, seed=42, chain
     monkeypatch.setattr("backend.runtime.docker_exec.run_docker_streaming", streaming)
     monkeypatch.setattr("backend.runtime.docker_exec.remove_container", lambda name: None)
     monkeypatch.setattr(docker_cmd, "build_task_docker_skeleton",
-                        lambda *, task_id, gpu_id, runtime_label: (["docker", "run", "--gpus", f"device={gpu_id}"], "p2d-test"))
+                        lambda *, task_id, gpu_id, runtime_label, base_dir=None: (["docker", "run", "--gpus", f"device={gpu_id}"], "p2d-test"))
     monkeypatch.setattr(docker_cmd, "protenix_runtime_mounts",
-                        lambda command: command.extend(["--volume", "model:/workspace/model:ro"]))
+                        lambda command, common_cache_dir=None: command.extend(["--volume", f"{common_cache_dir or 'shared'}:/cache/common:ro"]))
     monkeypatch.setattr(docker_cmd, "image_and_python", lambda image=None: ("vbio-protenix-v2-runtime:2.0.0", "python"))
+    common = tmp_path / "common"
+    common.mkdir()
+    (common / "components.cif").write_text("data_ALA\n")
+    (common / "components.cif.rdkit_mol.pkl").write_bytes(pickle.dumps({}))
+    monkeypatch.setattr("backend.core.config.PROTENIX_COMMON_CACHE_DIR", str(common), raising=False)
     monkeypatch.setenv("VBIO_ASSIGNED_GPU_ID", "3")
     archive = tmp_path / "out" / "task_results.zip"
     archive.parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / "task").mkdir()
     engine.execute(
         PredictionRequest.from_yaml(processed),
         BackendRunContext(temp_dir=str(tmp_path / "task"), yaml_content=processed, output_archive_path=str(archive),
                           seed=seed, task_id="task-1",
-                          options={"templates": bundle, "alignments": _alignments(tmp_path, chains)}))
+                          options={"templates": bundle, "alignments": _alignments(tmp_path, chains),
+                                   "custom_ccd_molecules": []}))
     return commands[0], archive
 
 
 def _option(command: list[str], flag: str) -> str:
     return command[command.index(flag) + 1]
+
+
+def _engine_input(command: list[str]) -> dict:
+    return json.loads(Path(_option(command, "--input_json")).read_text())[0]
 
 
 def test_protenix2dock_is_its_own_backend_for_predictions_and_the_protenix_predictor_for_design():
@@ -113,15 +130,17 @@ def test_protenix2dock_is_its_own_backend_for_predictions_and_the_protenix_predi
     assert "protenix2dock" in engines_for_workflow("prediction")
 
 
-@pytest.mark.parametrize("message, document", [
-    ("只接受蛋白链", _DOCUMENT + "  - ligand:\n      id: L\n      smiles: CCO\n"),
-    ("标准氨基酸", _DOCUMENT.replace("sequence: AAA", "sequence: AAA\n      modifications:\n        - {position: 1, ccd: MSE}")),
-    ("pocket", _DOCUMENT + "constraints:\n  - pocket:\n      binder: C\n      contacts: [[A, 1]]\n"),
-    ("单个字母或数字", _DOCUMENT.replace("id: C", "id: CD")),
-    ("只支持 binder 链首尾环化", _DOCUMENT + "constraints:\n  - bond:\n      atom1: [A, 1, CA]\n      atom2: [A, 3, CA]\n"),
+@pytest.mark.parametrize("error, message, document", [
+    (UserInputError, "只接受蛋白链", _DOCUMENT + "  - ligand:\n      id: L\n      smiles: CCO\n"),
+    (UserInputError, "单个字母或数字", _DOCUMENT.replace("id: C", "id: CD")),
+    (UserInputError, "共用了同一个序列实体", _DOCUMENT.replace("id: C", "id: [C, D]")),
+    (ValueError, "lies on the binder chain", _DOCUMENT + "constraints:\n  - pocket:\n      binder: C\n      contacts: [[C, 1]]\n"),
+    (ValueError, "at least 4.5", _DOCUMENT + "constraints:\n  - pocket:\n      binder: C\n      contacts: [[A, 1]]\n      max_distance: 2\n"),
+    (ValueError, "contact references unknown chain", _DOCUMENT + "constraints:\n  - pocket:\n      binder: C\n      contacts: [[Z, 1]]\n"),
+    (ValueError, "one pocket constraint", _DOCUMENT + "constraints:\n  - pocket:\n      binder: C\n      contacts: [[A, 1]]\n  - pocket:\n      binder: C\n      contacts: [[A, 2]]\n"),
 ])
-def test_submissions_breaking_the_scaffold_contract_are_rejected(message, document):
-    with pytest.raises(UserInputError, match=message):
+def test_submissions_breaking_the_scaffold_contract_are_rejected(error, message, document):
+    with pytest.raises(error, match=message):
         structure_backend("protenix2dock").prepare(PredictionRequest.from_yaml(document))
 
 
@@ -132,9 +151,8 @@ def test_templates_are_required_and_leave_exactly_one_binder():
         engine.validate_templates(request, [])
     with pytest.raises(UserInputError, match="恰好一条没有模板的蛋白链"):
         engine.validate_templates(request, [_upload("A", ["A"]), _upload("A", ["C"])])
-    with pytest.raises(UserInputError, match="恰好一条没有模板的蛋白链"):
-        engine.validate_templates(PredictionRequest.from_yaml(_DOCUMENT.replace("sequence: " + _BINDER, "sequence: AAA")),
-                                  [_upload("A", ["A", "C"])])
+    with pytest.raises(UserInputError, match="恰好指定一条受体链"):
+        engine.validate_templates(request, [_upload("A", ["A", "C"])])
     with pytest.raises(UserInputError, match="不在输入的蛋白序列中"):
         engine.validate_templates(request, [_upload("A", ["Z"])])
 
@@ -146,10 +164,6 @@ def test_receptor_templates_share_one_file_with_distinct_source_chains():
         engine.validate_templates(request, [_upload("A", ["A"]), _upload("B", ["B"], name="other.pdb")])
     with pytest.raises(UserInputError, match="不同的 template_chain_id"):
         engine.validate_templates(request, [_upload("A", ["A"]), _upload("A", ["B"])])
-    with pytest.raises(UserInputError, match="只支持 binder 链首尾环化"):
-        engine.validate_templates(
-            PredictionRequest.from_yaml(_TWO_RECEPTORS.replace("id: B\n      sequence: AAA", "id: B\n      sequence: AAA\n      cyclic: true")),
-            [_upload("A", ["A"]), _upload("B", ["B"], content=_TWO_CHAINS)])
     engine.validate_templates(request, [_upload("A", ["A"]), _upload("B", ["B"], content=_TWO_CHAINS)])
 
 
@@ -162,14 +176,39 @@ def test_receptor_sequences_must_match_their_template_chain_residue_by_residue()
         engine.validate_templates(PredictionRequest.from_yaml(_DOCUMENT.replace("sequence: AAA\n", "\n")), [_upload("A", ["A"])])
 
 
-def test_the_binder_may_be_cyclic_and_its_head_to_tail_bond_reaches_the_engine(tmp_path, monkeypatch):
-    document = _DOCUMENT.replace("sequence: " + _BINDER, "sequence: " + _BINDER + "\n      cyclic: true")
+def test_modifications_pocket_and_cyclic_bond_reach_the_engine_through_the_protenix_adapter(tmp_path, monkeypatch):
+    command, archive = _execute(tmp_path, monkeypatch, _MODIFICATIONS + _POCKET, [_upload("A", ["A"])])
+    job = _engine_input(command)
+    receptor, binder = (entity["proteinChain"] for entity in job["sequences"])
 
-    command, archive = _execute(tmp_path, monkeypatch, document, [_upload("A", ["A"])])
-
+    assert _option(command, "--entity_chains") == "A,C"
+    assert _option(command, "--peptide_chain") == "C"
     assert _option(command, "--bond_pairs") == f"C:1:N,C:{len(_BINDER)}:C"
+    assert "--blind_peptide" in command and "PROTENIX_POCKET_GUIDANCE=1" in command
+    assert not {"--peptide_sequence", "--msa_mode", "--msa_cache_dir", "--msa_server_url"} & set(command)
+    assert [modification["ptmPosition"] for modification in receptor["modifications"]] == [1]
+    assert [modification["ptmPosition"] for modification in binder["modifications"]] == [3]
+    assert {modification["ptmType"][:4] for modification in receptor["modifications"] + binder["modifications"]} == {"CCD_"}
+    assert job["covalent_bonds"] == [{"entity1": 2, "copy1": 1, "position1": 1, "atom1": "N",
+                                      "entity2": 2, "copy2": 1, "position2": 10, "atom2": "C"}]
+    assert job["constraint"] == {"pocket": {"max_distance": 8.0, "binder_chain": {"entity": 2, "copy": 1},
+                                            "contact_residues": [{"entity": 1, "copy": 1, "position": 2}]}}
+    assert f"{Path(_option(command, '--work_dir')).parent / 'common_overlay' / 'common'}:/cache/common:ro" in command
+    assert receptor["unpairedMsaPath"].endswith("/_disabled.a3m") and binder["unpairedMsaPath"] == receptor["unpairedMsaPath"]
+
+    import gemmi
+
+    chains = {chain.name: chain for chain in gemmi.read_structure(_option(command, "--input"))[0]}
+    assert list(chains) == ["A"]
+    assert [(atom.pos.x, atom.pos.y, atom.pos.z) for atom in chains["A"][0]] == [(x, 0.0, 0.0) for _, x in _ATOMS]
+
     with zipfile.ZipFile(archive) as zipped:
-        assert "protenix/output/protenix2dock_peptide/seed_42/predictions/boltz_protenix_sample_0.cif" in zipped.namelist()
+        names = zipped.namelist()
+        assert json.loads(zipped.read("protenix/protenix2dock_peptide.json")) == [job]
+        assert {"protenix2dock/staged_complex.pdb", "protenix/custom_residues.cif", "protenix/input.yaml",
+                "protenix/msa/A.a3m", "protenix/msa/C.a3m", "protenix/protenix2dock_docker.log",
+                "protenix/output/protenix2dock_peptide/seed_42/predictions/boltz_protenix_sample_0.cif"} <= set(names)
+    assert not (Path(_option(command, "--work_dir")).parent / "common_overlay").exists()
 
 
 def test_execute_pins_the_receptor_from_the_template_and_runs_a_blind_binder(tmp_path, monkeypatch):
@@ -177,40 +216,23 @@ def test_execute_pins_the_receptor_from_the_template_and_runs_a_blind_binder(tmp
 
     script = command.index("vbio-protenix-v2-runtime:2.0.0") + 2
     assert command[script] == "/workspace/vbio/capabilities/protenix2dock/protenix2dock.py"
-    assert _option(command, "--mode") == "peptide"
-    assert _option(command, "--peptide_chain") == "C"
-    assert _option(command, "--peptide_sequence") == _BINDER
-    assert _option(command, "--msa_mode") == "env"
-    assert _option(command, "--seed") == "42"
-    assert "--blind_peptide" in command
-    assert "--bond_pairs" not in command and "--msa_server_url" not in command
     assert command[1:4] == ["run", "--gpus", "device=3"]
-    staged = Path(_option(command, "--input"))
-    cache = Path(_option(command, "--msa_cache_dir"))
-    assert sorted(path.name for path in cache.iterdir()) == sorted(
-        f"msa_{get_sequence_hash(sequence)}.a3m" for sequence in ("AAA", _BINDER))
-
-    import gemmi
-
-    structure = gemmi.read_structure(str(staged))
-    structure.setup_entities()
-    chains = {chain.name: chain for chain in structure[0]}
-    assert list(chains) == ["A", "C"]
-    assert [(atom.pos.x, atom.pos.y, atom.pos.z) for atom in chains["A"][0]] == [(x, 0.0, 0.0) for _, x in _ATOMS]
-    assert [residue.name for residue in chains["C"]][:4] == ["ALA", "CYS", "ASP", "GLU"]
-    assert all(residue.entity_type == gemmi.EntityType.Polymer for chain in structure[0] for residue in chain)
-    receptor = [atom.pos for residue in chains["A"] for atom in residue]
-    binder = [atom.pos for residue in chains["C"] for atom in residue]
-    centre = lambda atoms: [sum(p.x for p in atoms) / len(atoms), sum(p.y for p in atoms) / len(atoms), sum(p.z for p in atoms) / len(atoms)]
-    gap = [b - a for a, b in zip(centre(receptor), centre(binder))]
-    assert gap[0] > 20.0 and abs(gap[1]) < 1e-2 and abs(gap[2]) < 1e-2
+    assert _option(command, "--mode") == "peptide"
+    assert _option(command, "--seed") == "42"
+    assert "--bond_pairs" not in command and "PROTENIX_POCKET_GUIDANCE" not in command
+    assert "shared:/cache/common:ro" in command
+    job = _engine_input(command)
+    assert job["name"] == "protenix2dock_peptide" and "constraint" not in job and job["covalent_bonds"] == []
+    assert [entity["proteinChain"]["sequence"] for entity in job["sequences"]] == ["AAA", _BINDER]
+    work = Path(_option(command, "--work_dir")).parent
+    assert sorted(path.name for path in (work / "input" / "msa").iterdir()) == ["A.a3m", "C.a3m", "_disabled.a3m"]
 
     with zipfile.ZipFile(archive) as zipped:
         names = zipped.namelist()
         assert {"protenix2dock/staged_complex.pdb", "protenix/protenix2dock_docker.log", "protenix/input.yaml",
                 "protenix/msa/A.a3m", "protenix/msa/C.a3m",
                 "protenix/output/protenix2dock_peptide/seed_42/predictions/boltz_protenix_summary_confidence_sample_0.json"} <= set(names)
-        assert json.loads(zipped.read("protenix/protenix2dock_peptide.json")) == [{"name": "protenix2dock_peptide", "sequences": []}]
+        assert "protenix/custom_residues.cif" not in names
 
 
 def test_two_receptor_chains_keep_their_template_coordinates(tmp_path, monkeypatch):
@@ -221,8 +243,9 @@ def test_two_receptor_chains_keep_their_template_coordinates(tmp_path, monkeypat
     import gemmi
 
     chains = {chain.name: chain for chain in gemmi.read_structure(_option(command, "--input"))[0]}
-    assert list(chains) == ["A", "B", "C"]
+    assert list(chains) == ["A", "B"]
     assert [atom.pos.x for atom in chains["B"][0]] == [x for _, x in _ATOMS]
+    assert _option(command, "--entity_chains") == "A,B,C"
 
 
 def test_engine_failures_surface_with_the_log_tail(tmp_path, monkeypatch):
@@ -237,8 +260,8 @@ def test_missing_structures_fail_even_when_the_engine_exits_zero(tmp_path, monke
     monkeypatch.setattr("backend.runtime.docker_exec.run_docker_streaming", lambda command, log_path: (0, "done"))
     monkeypatch.setattr("backend.runtime.docker_exec.remove_container", lambda name: None)
     monkeypatch.setattr(docker_cmd, "build_task_docker_skeleton",
-                        lambda *, task_id, gpu_id, runtime_label: (["docker", "run"], "p2d-test"))
-    monkeypatch.setattr(docker_cmd, "protenix_runtime_mounts", lambda command: None)
+                        lambda *, task_id, gpu_id, runtime_label, base_dir=None: (["docker", "run"], "p2d-test"))
+    monkeypatch.setattr(docker_cmd, "protenix_runtime_mounts", lambda command, common_cache_dir=None: None)
     monkeypatch.setattr(docker_cmd, "image_and_python", lambda image=None: ("image", "python"))
     monkeypatch.setenv("VBIO_ASSIGNED_GPU_ID", "0")
 
@@ -279,9 +302,9 @@ def _app():
     return app, predict_task
 
 
-def _post(app, upload=None):
+def _post(app, document=_DOCUMENT, upload=None):
     data = {"project_id": "p", "backend": "protenix2dock", "workflow": "prediction", "seed": "42",
-            "yaml_file": (io.BytesIO(_DOCUMENT.encode()), "input.yaml")}
+            "yaml_file": (io.BytesIO(document.encode()), "input.yaml")}
     if upload:
         data["template_meta"] = json.dumps([{key: value for key, value in upload.items() if key != "content_base64"}])
         data["template_files"] = (io.BytesIO(base64.b64decode(upload["content_base64"])), upload["file_name"])
@@ -295,10 +318,18 @@ def test_prediction_route_accepts_a_scaffold_submission_and_rejects_a_missing_te
     assert "需要为受体链上传模板结构" in response.get_json()["error"]
     predict_task.apply_async.assert_not_called()
 
-    response = _post(app, _upload("A", ["A"]))
+    response = _post(app, upload=_upload("A", ["A"]))
     assert response.status_code == 202
     predict_task.apply_async.assert_called_once()
     assert predict_task.apply_async.call_args.kwargs["queue"] == "cap.protenix2dock.default"
+
+
+def test_prediction_route_rejects_a_pocket_that_cannot_guide_at_submission():
+    app, predict_task = _app()
+    response = _post(app, _DOCUMENT + "constraints:\n  - pocket:\n      binder: C\n      contacts: [[C, 1]]\n", _upload("A", ["A"]))
+    assert response.status_code == 400
+    assert "lies on the binder chain" in response.get_json()["error"]
+    predict_task.apply_async.assert_not_called()
 
 
 def test_templates_from_different_files_are_rejected_again_at_execution(tmp_path, monkeypatch):

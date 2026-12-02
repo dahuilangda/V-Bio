@@ -55,6 +55,10 @@ An engine whose `features.cyclic` is false rejects a cyclic chain at submission.
 
 Other covalent links are `constraints` entries of the form `bond: {atom1: [chain, residue, atom], atom2: [chain, residue, atom]}`, for links that are not the chain backbone: side chains, linkers, a ligand to a protein. `capabilities` lists the constraint types each engine accepts and how firmly each is enforced.
 
+## Pocket constraints
+
+A `pocket` entry tells the engine where a binder belongs: `binder` names the chain it applies to, `contacts` the `[chain, residue]` pairs the binder has to reach and `max_distance` how far, in Å, the binder may sit from each of them (8 when omitted, 4.5 at the least). One prediction takes one pocket. The residues must lie on protein chains other than the binder.
+
 ## Structural templates
 
 A template is an uploaded structure whose coordinates guide the engine for the chains it names.
@@ -75,9 +79,10 @@ A template is an uploaded structure whose coordinates guide the engine for the c
 In the `prediction` workflow `protenix2dock` uses templates as a rigid scaffold rather than as features: every templated protein chain is held at the uploaded coordinates and the one chain without a template is generated from noise around it. This keeps a receptor in the uploaded conformation instead of relaxing it towards the model's prior.
 
 - Exactly one protein chain has no template; it is the binder.
-- A receptor sequence must match its template chain residue by residue. Non-standard residues come from the structure, so `modifications` and `custom_ccd_molecules` are rejected.
-- Receptor templates come from one file, with a distinct `template_chain_id` per receptor chain.
-- Chain ids are single letters or digits, only protein chains are accepted, and only the binder may be `cyclic: true`.
+- A receptor sequence must match its template chain residue by residue. A modified receptor residue keeps the template coordinates of the atoms it shares and takes the rest from the component's reference geometry.
+- One template entry carries one receptor chain; receptor templates come from one file, with a distinct `template_chain_id` per chain.
+- Chain ids are single letters or digits and each protein chain is declared on its own; only protein chains are accepted.
+- `modifications`, `custom_ccd_molecules`, `cyclic`, covalent bonds and pocket constraints are accepted as in every Protenix job.
 - The archive follows the `protenix/output/` layout; coordinates are centred on the receptor centroid with its orientation preserved.
 
 ## Sequence alignment

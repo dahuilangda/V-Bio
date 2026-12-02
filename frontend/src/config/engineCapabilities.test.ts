@@ -32,24 +32,34 @@ describe('engine capabilities', () => {
       .toEqual(['alphafold3', 'boltz', 'protenix', 'protenix2dock']);
   });
 
-describe('workflow overrides', () => {
-  it('narrows protenix2dock to a binder-cyclic scaffold engine for prediction only', () => {
-    expect(engineCapability('protenix2dock', 'prediction')).toMatchObject({
-      constraints: { bond: 'hard' },
-      features: { pocket: false, custom_ccd: false, ncaa: false, cyclic: true, template: true, msa: true },
-      modification_support: { standard_ccd: false, custom_residue_upload: false },
-    });
-    expect(engineCapability('protenix2dock')).toBe(ENGINES.protenix2dock);
+describe('workflow capabilities', () => {
+  it('gives protenix2dock the protenix capabilities in every workflow', () => {
+    expect(engineCapability('protenix2dock', 'prediction')).toBe(ENGINES.protenix2dock);
     expect(engineCapability('protenix2dock', 'peptide_design')).toBe(ENGINES.protenix2dock);
+    expect(engineCapability('protenix2dock')?.features).toEqual(ENGINES.protenix.features);
+    expect(engineCapability('protenix2dock')?.constraints).toEqual(ENGINES.protenix.constraints);
     expect(engineCapability('protenix', 'prediction')).toBe(ENGINES.protenix);
   });
 
+  it('reads an engine narrowed for one workflow from its override', () => {
+    const engine = ENGINES.mol1;
+    const features = { ...engine.features };
+    engine.workflow_overrides = { prediction: { features: { ...features, pocket: false } } };
+    try {
+      expect(engineSupportsFeature('mol1', 'pocket', 'prediction')).toBe(false);
+      expect(engineSupportsFeature('mol1', 'pocket')).toBe(true);
+      expect(engineSupportsFeature('mol1', 'msa', 'prediction')).toBe(features.msa);
+      expect(engineCapability('mol1', 'peptide_design')).toBe(engine);
+    } finally {
+      delete engine.workflow_overrides;
+    }
+  });
+
   it('drives feature and constraint lookups by workflow', () => {
-    expect(engineSupportsFeature('protenix2dock', 'pocket', 'prediction')).toBe(false);
-    expect(engineSupportsFeature('protenix2dock', 'pocket', 'peptide_design')).toBe(true);
+    expect(engineSupportsFeature('protenix2dock', 'pocket', 'prediction')).toBe(true);
+    expect(engineSupportsFeature('protenix2dock', 'custom_ccd', 'prediction')).toBe(true);
     expect(engineSupportsFeature('protenix2dock', 'template', 'prediction')).toBe(true);
-    expect(allowedConstraintTypesFor('protenix2dock', 'prediction')).toEqual(['bond']);
-    expect(allowedConstraintTypesFor('protenix2dock', 'peptide_design')).toEqual(['bond', 'pocket']);
+    expect(allowedConstraintTypesFor('protenix2dock', 'prediction')).toEqual(['bond', 'pocket']);
     expect(allowedConstraintTypesFor('protenix')).toEqual(['bond', 'pocket']);
     expect(allowedConstraintTypesFor('rfd4')).toEqual([]);
     expect(allowedConstraintTypesFor('unknown-engine')).toEqual([]);
