@@ -7,11 +7,14 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
+from backend.core.errors import UserInputError
 from backend.services.common_utils import ProteinMsaMode, classify_protein_msa
 from backend.runtime.backends.request import PredictionRequest
 
 
 _ELEMENT_SYMBOL_RE = re.compile(r"^[A-Za-z]{1,2}$")
+DEFAULT_POCKET_DISTANCE = 8.0
+MIN_POCKET_DISTANCE = 4.5
 
 
 @dataclass
@@ -88,11 +91,11 @@ def _normalize_ion_symbol(smiles_value: str) -> Optional[str]:
 def _normalize_protenix_ccd_code(value: Any, context: str) -> str:
     code = str(value or "").strip().upper()
     if not code:
-        raise ValueError(f"{context} requires a non-empty CCD code.")
+        raise UserInputError(f"{context} requires a non-empty CCD code.")
     if code.startswith("CCD_"):
         code = code[4:]
     if not re.fullmatch(r"[A-Z0-9]{1,12}", code):
-        raise ValueError(f"Invalid CCD code for {context}: {value}")
+        raise UserInputError(f"Invalid CCD code for {context}: {value}")
     return f"CCD_{code}"
 
 
@@ -202,6 +205,72 @@ def _build_covalent_bond_payload(
         "copy2": assignment2.copy_index,
         "position2": residue2,
         "atom2": atom2,
+    }
+
+
+def _resolve_chain(
+    chain: Any,
+    chain_alias_map: Dict[str, str],
+    chain_assignments: Dict[str, ChainAssignment],
+    context: str,
+) -> ChainAssignment:
+    key = str(chain).strip()
+    assignment = (
+        chain_assignments.get(chain_alias_map.get(key))
+        or chain_assignments.get(chain_alias_map.get(key.upper()))
+        or chain_assignments.get(chain_alias_map.get(key.lower()))
+    )
+    if assignment is None:
+        raise ValueError(f"{context} references unknown chain {chain!r}.")
+    return assignment
+
+
+def _covalent_bond(
+    bond: Dict[str, Any],
+    chain_alias_map: Dict[str, str],
+    chain_assignments: Dict[str, ChainAssignment],
+) -> Dict[str, Any]:
+    assignment1, residue1, atom1 = _parse_bond_atom(bond.get("atom1"), chain_alias_map, chain_assignments)
+    assignment2, residue2, atom2 = _parse_bond_atom(bond.get("atom2"), chain_alias_map, chain_assignments)
+    return _build_covalent_bond_payload(assignment1, residue1, atom1, assignment2, residue2, atom2)
+
+
+def _pocket_constraint(
+    pocket: Dict[str, Any],
+    chain_alias_map: Dict[str, str],
+    chain_assignments: Dict[str, ChainAssignment],
+    entity_kinds: Dict[int, str],
+) -> Dict[str, Any]:
+    binder = _resolve_chain(pocket.get("binder"), chain_alias_map, chain_assignments, "Pocket constraint binder")
+    if entity_kinds[binder.entity] != "protein":
+        raise ValueError("Pocket constraint binder must be a protein chain.")
+    contacts = pocket.get("contacts") or []
+    if not contacts:
+        raise ValueError("Pocket constraint needs at least one contact residue.")
+    contact_residues: List[Dict[str, Any]] = []
+    for chain, position in contacts:
+        assignment = _resolve_chain(chain, chain_alias_map, chain_assignments, "Pocket constraint contact")
+        label = f"Pocket contact {chain}:{position}"
+        if entity_kinds[assignment.entity] != "protein":
+            raise ValueError(f"{label} must be a protein residue.")
+        if (assignment.entity, assignment.copy_index) == (binder.entity, binder.copy_index):
+            raise ValueError(f"{label} lies on the binder chain itself.")
+        contact_residues.append({
+            "entity": assignment.entity,
+            "copy": assignment.copy_index,
+            "position": _coerce_positive_int(position, "pocket contact residue"),
+        })
+    max_distance = float(pocket.get("max_distance") or DEFAULT_POCKET_DISTANCE)
+    if max_distance < MIN_POCKET_DISTANCE:
+        raise ValueError(
+            f"Pocket max_distance must be at least {MIN_POCKET_DISTANCE} A, got {max_distance}."
+        )
+    return {
+        "pocket": {
+            "max_distance": max_distance,
+            "binder_chain": {"entity": binder.entity, "copy": binder.copy_index},
+            "contact_residues": contact_residues,
+        }
     }
 
 
@@ -350,85 +419,28 @@ def parse_yaml_for_protenix(
         raise ValueError("Failed to parse any valid sequence entries for Protenix input.")
 
     covalent_bonds: List[Dict[str, Any]] = []
-
-    constraints_data = data.get("constraints") or []
-    pocket_constraints_data: List[Dict[str, Any]] = []
-    if constraints_data:
-        for constraint in constraints_data:
-            if not isinstance(constraint, dict):
-                continue
-            if "bond" in constraint:
-                bond_info = constraint.get("bond") or {}
-                atom1_info = bond_info.get("atom1")
-                atom2_info = bond_info.get("atom2")
-                assignment1, residue1, atom1 = _parse_bond_atom(atom1_info, chain_alias_map, chain_assignments)
-                assignment2, residue2, atom2 = _parse_bond_atom(atom2_info, chain_alias_map, chain_assignments)
-                covalent_bonds.append(
-                    _build_covalent_bond_payload(
-                        assignment1,
-                        residue1,
-                        atom1,
-                        assignment2,
-                        residue2,
-                        atom2,
-                    )
-                )
-            else:
-                raise ValueError(
-                    f"Unsupported constraint type in protenix input: {sorted(constraint.keys())}"
-                )
+    pocket: Optional[Dict[str, Any]] = None
+    for constraint in data.get("constraints") or []:
+        if not isinstance(constraint, dict):
+            continue
+        if "bond" in constraint:
+            covalent_bonds.append(_covalent_bond(constraint["bond"], chain_alias_map, chain_assignments))
+        elif "pocket" in constraint:
+            if pocket is not None:
+                raise ValueError("Protenix takes one pocket constraint per prediction.")
+            pocket = _pocket_constraint(constraint["pocket"], chain_alias_map, chain_assignments, entity_kinds)
+        else:
+            raise ValueError(
+                f"Unsupported constraint type in protenix input: {sorted(constraint.keys())}"
+            )
 
     payload: List[Dict[str, Any]] = [{
         "name": input_name,
         "sequences": sequences_payload,
         "covalent_bonds": covalent_bonds,
     }]
-
-    constraint_blocks: List[Dict[str, Any]] = []
-    for pocket_data in pocket_constraints_data:
-        binder = pocket_data.get("binder")
-        binder_assignment = (
-            chain_assignments.get(chain_alias_map.get(str(binder), ""))
-            if binder is not None else None
-        )
-        if binder_assignment is None:
-            raise ValueError(f"Pocket constraint references unknown binder chain {binder!r}.")
-        # ChainAssignment.entity is already the 1-based protenix entity id over
-        # the sequences list (covalent bonds consume it directly); position must
-        # be the 1-based residue index within the chain, i.e. author numbering
-        # from the uploaded structure has to be remapped upstream.
-        binder_entity = binder_assignment.entity
-        binder_copy = binder_assignment.copy_index
-        contact_residues = []
-        for contact in pocket_data.get("contacts") or []:
-            contact = list(contact)
-            chain_raw, residue_raw = contact[0], contact[1]
-            resolved = (
-                chain_alias_map.get(str(chain_raw))
-                or chain_alias_map.get(str(chain_raw).upper())
-                or chain_alias_map.get(str(chain_raw).lower())
-            )
-            assignment = chain_assignments.get(resolved) if resolved else None
-            if assignment is None:
-                raise ValueError(f"Pocket constraint references unknown chain {chain_raw!r}.")
-            contact_residues.append({
-                "entity": assignment.entity,
-                "copy": assignment.copy_index,
-                "position": int(residue_raw),
-            })
-        max_distance = float(pocket_data.get("max_distance") or 8.0)
-        constraint_blocks.append({
-            "pocket": {
-                "max_distance": max_distance,
-                "binder_chain": {"entity": binder_entity, "copy": binder_copy},
-                "contact_residues": contact_residues,
-            }
-        })
-
-    if constraint_blocks:
-        if len(constraint_blocks) > 1:
-            raise ValueError("Protenix supports a single pocket constraint per prediction.")
-        payload[0]["constraint"] = constraint_blocks[0]
+    if pocket is not None:
+        payload[0]["constraint"] = pocket
 
     return ProtenixPreparation(
         input_name=input_name,
