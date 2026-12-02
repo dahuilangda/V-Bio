@@ -165,12 +165,19 @@ def assigned_gpu_id() -> int:
     return int(tokens[0])
 
 
-def task_labels(task_id: str, runtime_label: str) -> list[str]:
-    return [
-        "--name", make_task_container_name(task_id, runtime_label),
-        "--label", f"boltz.task_id={task_id}",
-        "--label", f"boltz.runtime={runtime_label}",
-    ]
+def task_container_name(task_id: str, runtime_label: str, scope: str = "") -> str | None:
+    """Name of a task's container; scope tells apart the containers one task runs in parallel."""
+    if not str(task_id or "").strip():
+        return None
+    return make_task_container_name(f"{task_id}-{scope}" if scope else task_id, runtime_label)
+
+
+def task_labels(task_id: str, runtime_label: str, scope: str = "") -> list[str]:
+    """--name and task labels for a task container; empty when the task has no id."""
+    name = task_container_name(task_id, runtime_label, scope)
+    if name is None:
+        return []
+    return ["--name", name, "--label", f"boltz.task_id={task_id}", "--label", f"boltz.runtime={runtime_label}"]
 
 
 def build_task_docker_skeleton(
@@ -183,8 +190,8 @@ def build_task_docker_skeleton(
 ) -> tuple[list[str], str]:
     """Return (partial command, container_name) with common flags applied;
     the caller appends image, engine volumes/env, and argv."""
+    container_name = task_container_name(task_id, runtime_label)
     command = ["docker", "run", "--rm", *task_labels(task_id, runtime_label), "--runtime", "nvidia"]
-    container_name = make_task_container_name(task_id, runtime_label)
     if shm_size:
         command.extend(["--shm-size", shm_size])
     command.extend(["--gpus", f"device={int(gpu_id)}"])

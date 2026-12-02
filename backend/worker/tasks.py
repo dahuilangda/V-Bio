@@ -33,7 +33,8 @@ from backend.runtime.storage import task_storage
 from backend.worker.docker_cmd import (
     collect_gpu_device_group_ids,
     docker_args_has_flag,
-    make_task_container_name,
+    task_container_name,
+    task_labels,
     sanitize_docker_extra_args,
 )
 from gpu_manager import (
@@ -367,11 +368,8 @@ def _build_gpu_docker_python_command(
     runtime_overridden = any(token == "--runtime" for token in extra_args)
     shm_size = str(getattr(config, "BOLTZ2_DOCKER_SHM_SIZE", "16g") or "").strip()
 
-    container_name = make_task_container_name(task_id, runtime_label)
-    command = ["docker", "run", "--rm"]
-    command.extend(["--name", container_name])
-    command.extend(["--label", f"boltz.task_id={task_id}"])
-    command.extend(["--label", f"boltz.runtime={runtime_label}"])
+    container_name = task_container_name(task_id, runtime_label)
+    command = ["docker", "run", "--rm", *task_labels(task_id, runtime_label)]
     if not runtime_overridden:
         command.extend(["--runtime", "nvidia"])
     if shm_size and not docker_args_has_flag(extra_args, "--shm-size") and not docker_args_has_flag(extra_args, "--ipc"):

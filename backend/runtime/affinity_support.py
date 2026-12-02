@@ -35,7 +35,8 @@ from backend.worker.docker_cmd import (
     collect_gpu_device_group_ids,
     docker_args_has_flag,
     ensure_image,
-    make_scoped_container_name,
+    task_container_name,
+    task_labels,
     sanitize_docker_extra_args,
 )
 
@@ -379,14 +380,11 @@ def _run_boltz2score_affinity_postprocess(
     shm_size = str(BOLTZ2_DOCKER_SHM_SIZE or "").strip()
 
     runtime_task_id = str(os.environ.get("VBIO_TASK_ID") or affinity_base.name).strip()
-    task_container_name = make_scoped_container_name(f"{runtime_task_id}-{archive_prefix}-boltz2score", prefix="boltz-af3")
+    scope = f"{archive_prefix}-boltz2score"
+    container_name = task_container_name(runtime_task_id, "boltz2score", scope)
     runtime_overridden = any(token == "--runtime" for token in extra_args)
 
-    docker_command = ["docker", "run", "--rm"]
-    if task_container_name:
-        docker_command.extend(["--name", task_container_name])
-        docker_command.extend(["--label", f"boltz.task_id={runtime_task_id}"])
-        docker_command.extend(["--label", "boltz.runtime=boltz2score"])
+    docker_command = ["docker", "run", "--rm", *task_labels(runtime_task_id, "boltz2score", scope)]
     if not runtime_overridden:
         docker_command.extend(["--runtime", "nvidia"])
     if shm_size and not docker_args_has_flag(extra_args, "--shm-size") and not docker_args_has_flag(extra_args, "--ipc"):
@@ -444,7 +442,7 @@ def _run_boltz2score_affinity_postprocess(
     docker_command.append(image)
     docker_command.extend(score_cmd)
 
-    remove_container(task_container_name)
+    remove_container(container_name)
 
     score_log = affinity_base / "boltz2score.log"
     print(

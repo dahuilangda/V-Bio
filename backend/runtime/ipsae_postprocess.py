@@ -27,7 +27,8 @@ from backend.worker.docker_cmd import (
     _docker_warn,
     collect_gpu_device_group_ids,
     ensure_image,
-    make_scoped_container_name,
+    task_container_name,
+    task_labels,
     sanitize_docker_extra_args,
 )
 
@@ -66,13 +67,10 @@ def _run_boltz2score_ipsae_postprocess_in_docker(
     raw_extra_args = shlex.split(BOLTZ2_DOCKER_EXTRA_ARGS) if BOLTZ2_DOCKER_EXTRA_ARGS else []
     extra_args = sanitize_docker_extra_args(raw_extra_args, log=_docker_warn)
     runtime_task_id = str(os.environ.get("VBIO_TASK_ID") or record_id).strip()
-    task_container_name = make_scoped_container_name(f"{runtime_task_id}-{record_id}-ipsae", prefix="boltz-af3")
+    scope = f"{record_id}-ipsae"
+    container_name = task_container_name(runtime_task_id, "boltz2score-ipsae", scope)
 
-    docker_command = ["docker", "run", "--rm"]
-    if task_container_name:
-        docker_command.extend(["--name", task_container_name])
-        docker_command.extend(["--label", f"boltz.task_id={runtime_task_id}"])
-        docker_command.extend(["--label", "boltz.runtime=boltz2score-ipsae"])
+    docker_command = ["docker", "run", "--rm", *task_labels(runtime_task_id, "boltz2score-ipsae", scope)]
 
     docker_command.extend(
         [
@@ -116,7 +114,7 @@ def _run_boltz2score_ipsae_postprocess_in_docker(
         ]
     )
 
-    remove_container(task_container_name)
+    remove_container(container_name)
 
     with log_path.open("w", encoding="utf-8") as logf:
         proc = subprocess.Popen(

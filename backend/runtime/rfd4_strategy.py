@@ -7,7 +7,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import uuid
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -64,16 +63,14 @@ def run_rfd4_backend(
     spec_path.write_text(spec_text, encoding="utf-8")
 
     seed_value = int(seed) if seed is not None else 101
-    from backend.worker.docker_cmd import image_and_python
+    from backend.worker.docker_cmd import image_and_python, task_labels
 
     image, _ = image_and_python(rfd4_image)
     gpu_arg = determine_docker_gpu_arg(os.environ.get("CUDA_VISIBLE_DEVICES"))
-    container_name = f"rfd4-generate-{uuid.uuid4().hex[:12]}"
     run_token = safe_runtime_token(task_id or Path(temp_dir).name)
     engine_out_dir = Path(temp_dir) / "rfd4_output"
     command = [
-        "docker", "run", "--rm", "--name", container_name,
-        "--label", f"boltz.task_id={run_token}",
+        "docker", "run", "--rm", *task_labels(run_token, "rfd4", "generate"),
         "--runtime", "nvidia", "--gpus", gpu_arg,
         "-e", "HF_HOME=/workspace/hf_cache",
         "-e", "HF_ENDPOINT=https://hf-mirror.com",

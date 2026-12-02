@@ -412,11 +412,6 @@ def _gpu_device_group_ids() -> list[int]:
     return group_ids
 
 
-def _task_container_name(task_id: Optional[str]) -> str:
-    token = re.sub(r"[^a-zA-Z0-9_.-]+", "-", str(task_id or "prediction")).strip(".-_").lower()
-    return f"vbio-nesso-{(token or 'prediction')[:48]}"
-
-
 def _run_docker_command(command: list[str], log_path: Path) -> None:
     output_tail: list[str] = []
     with log_path.open("w", encoding="utf-8") as log_file:
@@ -677,7 +672,7 @@ def run_nesso_backend(
     image = str(NESSO_DOCKER_IMAGE or "").strip()
     if not image:
         raise RuntimeError("NESSO_DOCKER_IMAGE is not configured.")
-    from backend.worker.docker_cmd import ensure_image
+    from backend.worker.docker_cmd import ensure_image, task_container_name, task_labels
     ensure_image(image)
 
     host_cache_raw = str(NESSO_HOST_CACHE_DIR or "").strip()
@@ -694,7 +689,8 @@ def run_nesso_backend(
     raw_extra_args = shlex.split(NESSO_DOCKER_EXTRA_ARGS) if NESSO_DOCKER_EXTRA_ARGS else []
     extra_args = _sanitize_docker_extra_args(raw_extra_args)
     runtime_task_id = str(task_id or os.environ.get("VBIO_TASK_ID") or "").strip()
-    container_name = _task_container_name(runtime_task_id)
+    runtime_task_id = runtime_task_id or "prediction"
+    container_name = task_container_name(runtime_task_id, "nesso")
 
     try:
         subprocess.run(
@@ -707,17 +703,7 @@ def run_nesso_backend(
     except Exception:
         pass
 
-    command = [
-        "docker",
-        "run",
-        "--rm",
-        "--name",
-        container_name,
-        "--label",
-        f"boltz.task_id={runtime_task_id}",
-        "--label",
-        "boltz.runtime=nesso",
-    ]
+    command = ["docker", "run", "--rm", *task_labels(runtime_task_id, "nesso")]
     if not _docker_args_has_flag(extra_args, "--runtime"):
         command.extend(["--runtime", "nvidia"])
     shm_size = str(NESSO_DOCKER_SHM_SIZE or "").strip()
