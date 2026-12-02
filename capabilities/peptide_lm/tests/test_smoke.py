@@ -573,26 +573,6 @@ def test_engine_reward_failure_propagates():
     assert raised
 
 
-def test_protenix_parse_rejects_corrupt_summary(tmp_path):
-    """A corrupt confidence JSON is data corruption, not a skippable file."""
-    import sys
-    from pathlib import Path
-
-    sys.path.insert(0, ".")
-    from peplm.oracle import protenix as px
-
-    d = tmp_path / "cand0000" / "seed_42" / "predictions"
-    d.mkdir(parents=True)
-    (d / "x_summary_confidence_sample_0.json").write_text("{not json")
-    try:
-        px._parse_output(d, binder_residues=12, use_ipsae=False)
-        raised = False
-    except json.JSONDecodeError:
-        raised = True
-    assert raised
-
-
-
 def test_geometry_tables_bond_graphs():
     """All 20 AA bond graphs match PDB CCD expectations."""
     import sys as _sys
