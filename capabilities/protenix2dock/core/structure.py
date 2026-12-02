@@ -89,11 +89,20 @@ class ProteinChainData:
         ]
 
 
-def _residue_is_polymer(res: gemmi.Residue) -> bool:
+def is_polymer_residue(res: gemmi.Residue) -> bool:
     name = res.name.strip().upper()
     if name in _DROP_RESIDUES:
         return False
     return name in THREE_TO_ONE or name in _TO_STANDARD or name in _CCD_MODIFICATIONS
+
+
+def polymer_chain(chain: gemmi.Chain, chain_id: str | None = None) -> gemmi.Chain:
+    """A copy of chain holding its polymer residues, named chain_id when given."""
+    kept = gemmi.Chain(chain_id or chain.name)
+    for residue in chain:
+        if is_polymer_residue(residue):
+            kept.add_residue(residue)
+    return kept
 
 
 def parse_protein_chains(structure_path: Path, keep_chains: list[str] | None = None) -> list[ProteinChainData]:
@@ -115,7 +124,7 @@ def parse_protein_chains(structure_path: Path, keep_chains: list[str] | None = N
         seqids: list[tuple[int, str]] = []
         for res in chain:
             name = res.name.strip().upper()
-            if not _residue_is_polymer(res):
+            if not is_polymer_residue(res):
                 continue
             if name in THREE_TO_ONE:
                 letter, ccd = THREE_TO_ONE[name], None

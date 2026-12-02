@@ -14,6 +14,9 @@ the same mode workflow with equivalent noise schedules:
               peptide from pure noise on the full schedule (default for the
               V-Bio linear D-route; the staged local refine stays for the
               bicyclic/linker route)
+  scaffold  — stock Protenix prediction of the whole complex on the full
+              schedule; the platform peptide route pins its receptor when no
+              structure is uploaded (SCAFFOLD_CONFIG)
 
 Protenix's InferenceNoiseScheduler uses the same EDM parameterisation as
 Boltz2 (sigma_data = 16), so ``s_max == sigma_max`` reproduces Boltz2Score's
@@ -95,6 +98,13 @@ MODE_CONFIGS: dict[str, dict[str, object]] = {
         "sampling_steps": 12,
         "diffusion_samples": 5,
     },
+}
+
+SCAFFOLD_CONFIG: dict[str, object] = {
+    "name": "protenix_scaffold",
+    "sigma_max": 160.0,
+    "sampling_steps": 200,
+    "diffusion_samples": 5,
 }
 
 

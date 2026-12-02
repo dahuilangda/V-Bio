@@ -23,11 +23,17 @@ from core.constraints import (
 )
 from core.input_prep import build_peptide_complex_input, resolve_msa
 from core.runner import run_protenix
+from core.scaffold import predict_scaffold
 from core.structure import parse_protein_chains
 
 log = logging.getLogger("protenix2dock")
 
 BondRef = tuple[str, int, str]
+_ENGINE_CHANNELS = (
+    "PROTENIX_INIT_COORDS_PATH", "PROTENIX_PIN_MASK_PATH", "PROTENIX_TFG_CONSTRAINTS_PATH",
+    "PROTENIX_TFG_CONTACTS_PATH", "PROTENIX_CCD_BOND_BANDS_PATH", "PROTENIX_CLASH_SHELL_PATH",
+    "PROTENIX_TFG_ENERGY_ONLY", "PROTENIX_TFG_STEREO", "PROTENIX_SCORE_ONLY",
+)
 
 
 def center_complex_on_receptor(
@@ -466,9 +472,9 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
     The input complex (--input) carries the receptor + placed peptide (+
     bicyclic linker). The peptide enters the input json as a proteinChain —
     never as an SDF — with optional covalent_bonds to the linker. The
-    receptor is held to the input pose by an SE(3)-equivariant reference
-    restraint (PROTENIX_TARGET_REF_PATH); TFG guidance carries the covalent
-    bond pairs (bicyclic chemistry).
+    receptor is held to the input pose by the pin mask and the reference
+    potential of the vendored engine (PROTENIX_PIN_MASK_PATH); TFG guidance
+    carries the covalent bond pairs (bicyclic chemistry).
     """
     peptide_letters = _letters(args.peptide_chain)
     linker_letters = _letters(args.linker_chain)
@@ -575,9 +581,10 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
 def run_platform_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
     """Peptide mode on a platform-prepared Protenix input json.
 
-    The complex stages the receptor chains only; the free chain takes its
-    coordinates from the CCD reference geometry because a blind start
-    discards them anyway.
+    With --input the complex stages the receptor chains and the free chain
+    takes its coordinates from the CCD reference geometry because a blind
+    start discards them anyway. Without --input a stock Protenix prediction
+    of the whole complex is staged first (core/scaffold.py).
     """
     entity_chain_names = _letters(args.entity_chains)
     if len(entity_chain_names) != len(set(entity_chain_names)) or args.peptide_chain not in entity_chain_names:
@@ -585,17 +592,22 @@ def run_platform_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
     peptide_entity = entity_chain_names.index(args.peptide_chain)
     if len(entity_chain_names) == 1:
         raise SystemExit("peptide mode requires at least one receptor protein chain")
-    complex_path = Path(args.input).expanduser().resolve()
-    if not complex_path.is_file():
-        raise SystemExit(f"--input complex file not found: {complex_path}")
-    complex_path = center_complex_on_receptor(
-        complex_path, work_dir, [args.peptide_chain], [])
     job = json.loads(Path(args.input_json).expanduser().resolve().read_text(encoding="utf-8"))
     if len(job) != 1:
         raise SystemExit("--input_json must hold exactly one job")
+    staged_complex = Path(args.input).expanduser().resolve() if args.input else None
+    if staged_complex is not None and not staged_complex.is_file():
+        raise SystemExit(f"--input complex file not found: {staged_complex}")
     staged_bond_pairs = parse_bond_pairs(args.bond_pairs, [args.peptide_chain])
+    for key in _ENGINE_CHANNELS:
+        os.environ.pop(key, None)
     input_json = work_dir / "input.json"
     input_json.write_text(json.dumps(job, indent=2), encoding="utf-8")
+    if staged_complex is None:
+        staged_complex = predict_scaffold(
+            input_json, entity_chain_names, work_dir, model_name=args.model_name,
+            checkpoint_dir=Path(args.checkpoint_dir), seed=args.seed, low_vram=args.low_vram)
+    complex_path = center_complex_on_receptor(staged_complex, work_dir, [args.peptide_chain], [])
     state = write_engine_state(
         input_json=input_json,
         complex_path=complex_path,

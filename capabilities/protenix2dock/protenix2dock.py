@@ -84,7 +84,8 @@ def parse_args(argv=None):
     p.add_argument("--ligand_file",
                    help="posed ligand SDF (score/pose/refine/interface)")
     p.add_argument("--input",
-                   help="combined complex file; score mode evaluates it as-is")
+                   help="combined complex file; score mode evaluates it as-is. Peptide mode "
+                        "predicts it first when omitted together with --input_json")
     p.add_argument("--ligand_smiles",
                    help="ligand SMILES (dock mode)")
     p.add_argument("--target_chain",
