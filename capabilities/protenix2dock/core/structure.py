@@ -32,11 +32,6 @@ _CCD_MODIFICATIONS: dict[str, str] = {
     "PCA": "Q",  # pyroglutamate (from Gln)
     "CSX": "C",
     "SEP": "S", "TPO": "T",
-    # Drug-development NCAA presets from the peptide designer
-    # (backend PEPTIDE_PRESET_CUSTOM_CCD_MOLECULES). Missing entries here
-    # silently drop fixed-modification NCAA residues during staged parsing,
-    # collapsing residue numbering and misaligning bicyclic SG anchors
-    # (bond constraints lose their SG).
     "AIB": "A",  # alpha-aminoisobutyric acid
     "NLE": "L",  # norleucine
     "NVA": "V",  # norvaline

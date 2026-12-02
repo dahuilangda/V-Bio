@@ -71,11 +71,6 @@ MODE_CONFIGS: dict[str, dict[str, object]] = {
     },
     DOCK_MODE: {
         "name": "dock_default",
-        # Full blind schedule: the ligand denoises from pure noise, so a
-        # local-refine sigma would leave it a fragment. --pocket_res adds the
-        # PocketPotential term whose early-strong ramp is tuned for exactly
-        # this schedule. Reference case (CDK8): ligand pLDDT 87.1 /
-        # iptm 0.986 / ipsae 0.838.
         "sigma_max": 160.0,
         "sampling_steps": 200,
         "diffusion_samples": 5,

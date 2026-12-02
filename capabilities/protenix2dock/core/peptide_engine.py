@@ -206,11 +206,6 @@ def write_engine_state(
     tfg_constraints = compute_free_chain_tfg_constraints(
         info, coords, mask, free_entities=free_entities,
         cyclic_chains=is_cyclic)
-    # Inter-chain VDW shell: lower-bound pairs every binder heavy atom
-    # against every receptor heavy atom. The blind route's steric
-    # attractive and the denoiser happily proposes buried x0; this family
-    # rides the PROJECTED constraint channel, pushing any buried pose back
-    # to the surface on every guided step (root fix for interpenetration).
     pep_entity_rows = list(peptide_rows)
     # inter-chain covalent bonds (peptide<->linker) resolve to assembled
     # rows so the shell can exclude them: clash-constraining a bonded pair
@@ -256,9 +251,6 @@ def write_engine_state(
                  "(X-Pro left free)", stereo["stereo_bond_orientation"].shape[0])
     seam_pairs = closure_pairs(tfg_constraints)
     if blind_peptide and tfg_constraints is not None:
-        # 盲样路径的 projected 通道会把 F/Y/W/H 侧链的环平面拖入船式构象
-        # （实测 0.41-0.53 A），因此只保留首尾闭环键及其两侧角约束；
-        # 无环化键时整个通道保持为空（energy-only 保留软位斥梯度）。
         if restrict_to_closure(tfg_constraints):
             log.info("blind peptide: ring closure kept as a projected bond")
         else:
@@ -332,12 +324,6 @@ def write_engine_state(
         _band_npz = work_dir / "ccd_bond_bands.npz"
         _band_payload: dict[str, Any] = {
             "pair_index": _chem_idx, "upper": _chem_up, "lower": _chem_lo}
-        # Inter-entity covalent bonds (Cys-SG <-> linker anchors) ride the
-        # same two-sided bands: the TFG contact channel carries only an upper
-        # bound, which prevents tears but not collapses. Rest length follows
-        # the anchor chemistry: thioether C-S ~1.81 A (SEZ/29N), Bi-S
-        # coordination ~2.55 A (BS3 — the CCD entry is a bare Bi ion, so the
-        # rest length is coordination chemistry, not a template value).
         _sg_pairs = [p_ for p_, is_ht in zip(staged_bond_pairs, headtail_refs)
                      if not is_ht and linker_entity is not None
                      and any(ref[0] == entity_chain_names[linker_entity] for ref in p_)]
@@ -519,14 +505,6 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
         )
         for chain in receptor_letters
     }
-    # MSA is enabled for the peptide chain too (user policy: MSA everywhere,
-    # HARD failure on miss — the env-db service returns usable
-    # alignments for designed peptides and the MSA measurably improves the
-    # refine; a no-MSA run is not an equivalent candidate and must not
-    # silently proceed).
-    # 1800s matches the env-db boundary: the GPU prefilter is fast,
-    # but the CPU result2msa stage on a 20-aa designed peptide runs 30-60 min
-    # (thousands of weak env hits). A shorter deadline systematically fails.
     peptide_msa_timeout = int(os.environ.get("P2D_PEPTIDE_MSA_TIMEOUT_SECONDS", "1800"))
     msa_paths[peptide.chain_name] = resolve_msa(
         peptide.sequence, peptide.chain_name, msa_cache,

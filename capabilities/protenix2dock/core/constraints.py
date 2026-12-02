@@ -84,9 +84,6 @@ def compute_free_chain_tfg_constraints(
     elements = np.char.upper(np.asarray(info["elements"]).astype(str))
     asym_to_entity = info["asym_to_entity"]
 
-    # Aromatic side chains are hands-off here too (TFG runs): the projected channel's corrections on ring atoms are
-    # what buckled F/Y six-rings into boats wherever TFG ran. Backbone
-    # atoms of aromatic residues stay.
     _aro = {"PHE", "TYR", "TRP", "HIS"}
 
     def _is_aro_side(i: int) -> bool:
@@ -172,16 +169,6 @@ def compute_free_chain_tfg_constraints(
                     if a in atoms and b in atoms:
                         bond(atoms[a], atoms[b])
             if graph is not None and ring_pairs is not None:
-                # Ring-rigidity pairs (intra-ring distances beyond true
-                # bonds) pinned to CCD ideals. They ride the STATE-GUARD
-                # PROJECTION sidecar ONLY: in the engine's shared feats the
-                # energy channel's mu-ascent gets them too, and distance-
-                # band ascent is handedness-blind -- the 3LNJ crystal
-                # redock regressed to 4.45 A RMSD with peptide chirality
-                # -1.36 (flipped CAs) with them present. Projection-only
-                # keeps rings rigid through clash pushes (v14: rings OK,
-                # backbone chirality intact) without touching the pose
-                # quality path.
                 _rings = _RING_ATOM_SETS.get(comp)
                 if _rings:
                     from core.sidechain import load_ccd_template
@@ -208,14 +195,6 @@ def compute_free_chain_tfg_constraints(
             n_atom = residues[pos + 1][2].get('N')
             if c_atom is not None and n_atom is not None:
                 bond(c_atom, n_atom, rest=AMIDE)
-        # head-tail cyclization bond C(last)-N(first): a TRUE amide bond
-        # (same 1.33 A ideal as consecutive peptide links), not a soft
-        # upper bound — the old 2.2 A contact-band approximation left
-        # the cyclization seam at 2.0-2.2 A and stretched the flanking
-        # adjacent peptide bonds. Feeding it through the same
-        # bond() path gets is_bond=1 treatment (x0 projection priority,
-        # vdw clamping) AND automatic flanking angle constraints from
-        # the neighbours pass below.
         if cyclic_chains and len(residues) >= 3:
             c_last = residues[-1][2].get('C')
             n_first = residues[0][2].get('N')
@@ -247,11 +226,6 @@ def compute_free_chain_tfg_constraints(
                 if key in seen:
                     continue
                 seen.add(key)
-                # residue-specific bond lengths for the 1-3 distance; each
-                # leg uses the residue owning that bond ('ALL' for legs
-                # crossing a peptide link). The previous code passed the
-                # LAST residue's comp for the whole chain, applying e.g.
-                # TRP ring lengths to every angle in every residue.
                 same_i = (int(asym[i]) == int(asym[shared])
                           and int(res_id[i]) == int(res_id[shared]))
                 same_j = (int(asym[j]) == int(asym[shared])
@@ -271,10 +245,6 @@ def compute_free_chain_tfg_constraints(
                     l1 * l1 + l2 * l2
                     - 2 * l1 * l2 * math.cos(math.radians(theta)), 0.25))
                 index.append([key[0], key[1]])
-                # ±0.15 A in 1-3 distance ≈ ±15° in bond angle — the
-                # stock ±0.40 allowed 40° deviation (amide CA-C-N
-                # at 127° vs 116° ideal across all samples). Amide angles
-                # especially need tight bands to preserve planarity.
                 is_backbone_angle = (
                     {atom_names[key[0]], atom_names[shared], atom_names[key[1]]}
                     & {'N', 'CA', 'C', 'O'})
@@ -286,11 +256,6 @@ def compute_free_chain_tfg_constraints(
                 if shared in closure_atoms and (i in closure_atoms or j in closure_atoms):
                     closure_rows.append(len(index) - 1)
 
-    # intra-chain steric floor: non-bonded heavy-atom pairs from
-    # residues >= 2 apart get a repulsive lower bound. Without this the
-    # peptide collapses onto itself (ARG:NH2 at
-    # 1.77 A). Only pairs NOT already covered
-    # by a bond or angle constraint get the floor.
     for asym_v, rids in order.items():
         chain_atoms = [(i, atom_names[i]) for i in range(len(asym))
                        if int(asym[i]) == asym_v and elements[i] != 'H']
@@ -598,14 +563,6 @@ def compute_ccd_bond_bands(
     atom_names = [str(a) for a in np.asarray(info["atom_names"]).astype(str)]
 
     plausible = {"CC", "CN", "CO", "CS", "SS", "CP", "OP", "NP", "SP"}
-    # AROMATIC SIDE CHAINS ARE HANDS-OFF: with the TFG guidance off, the
-    # raw model produces F/Y/W/H side chains with perfect CCD geometry
-    # -- every distance projection we ran on
-    # those atoms (bond bands, ring bands, junction angle bands, TFG's own
-    # projected channel) only degraded them (boat rings to 0.53 A, OH 1.6 A
-    # out of plane). The bands therefore cover the backbone and the
-    # non-aromatic side chains only; aromatic side-chain atoms are excluded
-    # from every constraint family.
     _aro_side = {"PHE", "TYR", "TRP", "HIS"}
     aro_side_rows: set[int] = set()
     for row in range(len(asym)):
@@ -663,22 +620,6 @@ def compute_ccd_bond_bands(
 
 
     bonded: set[tuple[int, int]] = set()
-    # inter-residue peptide bonds + link conformational geometry, keyed by
-    # RESIDUE (not row adjacency): the atom array orders O(i) between C(i)
-    # and N(i+1), so an adjacent-row C→N check never fires and the amide
-    # band silently degrades to the distance heuristic (rest = whatever the
-    # sample currently sits at — self-fulfilling, no chemistry).
-    #
-    # Amide: C(i)-N(i+1) at the Engh & Huber 1.33 A (the generic C-N 1.47
-    # leaves the denoiser room to fill to 1.5-1.6).
-    #
-    # Link conformational 1-3/1-4 distances: the bonds above pin every link
-    # BOND length, but the link angles (CA-C-N, C-N-CA, omega) are soft in
-    # this family — steric pushes alternating with the bond-only Jacobi can
-    # ratchet them until CA(i) folds onto CA(i+1) (observed: shipped samples
-    # at CA-CA < 2.8 A with every bond in band). These distances pin the
-    # link conformation in the same hard family; bands admit a cis omega
-    # (CA-CA 2.90) so genuine cis links are not fought.
     link_bounds: dict[tuple[int, int], tuple[float, float]] = {}
     for rows in rows_by_asym.values():
         by_key: dict[tuple[int, str], int] = {}
@@ -745,15 +686,6 @@ def compute_ccd_bond_bands(
             rest.append(ideal if ideal is not None
                         else float(np.linalg.norm(coords[i] - coords[j])))
 
-    # Aromatic side-chain geometry: the sampler rebuilds each aromatic
-    # side chain ANALYTICALLY every step (CCD template placed on the
-    # network's N/CA/C frame, rotated to the network's chi1/chi2) --
-    # the AF3/protenix construction principle: side-chain internal
-    # geometry comes from the CCD component template, never from
-    # pairwise distances (distance bands cannot enforce planarity:
-    # a buckled six-ring satisfies every pair band). chi1/chi2 stay
-    # fully network-owned; PRO's pyrrolidine puckers physically and
-    # keeps a distance band.
     _rigid_rings = {
         "PHE": (("CB", "CG", "CD1", "CD2", "CE1", "CE2", "CZ"),),
         "TYR": (("CB", "CG", "CD1", "CD2", "CE1", "CE2", "CZ", "OH"),),
@@ -942,17 +874,6 @@ def compute_ccd_bond_bands(
 
     if not pairs:
         return None
-    # Drop intra-template pairs from the DISTANCE bands: a pair with both
-    # atoms inside the same rigid aromatic template is already exact (the
-    # sampler re-places that template every step), and keeping it as a
-    # band only hands the Jacobi sweep a drift DOF: the junction angle
-    # corrections propagate through those bands and
-    # buckle the six-rings into BOAT conformations (CG +0.39 A toward CB,
-    # CD1/CD2 -0.25 A behind, every ring bond still inside its +-0.04
-    # band: a boat satisfies all 1-2 distances). The fused 9-atom TRP
-    # template resisted only through its stiffer bond network; removing
-    # the intra-template pairs removes the propagation medium. Cross-
-    # boundary pairs (CB-CG bond, CA-CG / CB-CD1 / CB-CD2 angles) stay.
     keep = np.ones(len(pairs), dtype=bool)
     if rigid_rows:
         row_sets = [set(r) for r in rigid_rows]
@@ -981,11 +902,6 @@ def compute_ccd_bond_bands(
             lower[pi], upper[pi] = link_bounds[key]
     clash_index = (np.asarray(clash_pairs, dtype=np.int64)
                    if clash_pairs else None)
-    # Guard floor, not a packing shell: 2.6 A matches the TFG projection
-    # channel's deep-burial guard, so the emitted state and the denoiser's
-    # clean estimate obey the same bound. The 2.6-3.4 A packing band stays
-    # with the denoiser's interface prior — projecting the full 3.1 A
-    # shell every step flattened binders into one-atom-thick pancakes.
     clash_lower = (np.asarray(clash_floors, dtype=np.float32)
                    if clash_pairs else None)
     # rigid aromatic templates as padded arrays: ring_rows [R, K] (-1 pad),

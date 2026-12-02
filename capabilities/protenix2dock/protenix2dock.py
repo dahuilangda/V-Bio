@@ -409,13 +409,6 @@ def main(argv=None):
 
     if (args.mode == "score" and args.input
             and not getattr(args, "_rerouted", False)):
-        # Protein/protein complex (receptor + peptide/protein binder, no
-        # small-molecule entity): the ligand pipeline would cast the second
-        # polymer chain as an SDF ligand — no proteinChain identity, no MSA
-        # (measured on 1YCR: peptide pLDDT 0.51 mis-cast vs 0.92 correct).
-        # Route to the peptide engine's score path instead: both chains are
-        # proteinChains with MSA and the confidence heads score the input
-        # pose directly.
         polymers, nonpolymers = classify_complex_chains(
             Path(args.input).expanduser().resolve())
         if len(polymers) >= 2 and not nonpolymers:
@@ -462,21 +455,6 @@ def main(argv=None):
     os.environ["PROTENIX_DISABLE_TFG"] = "0" if guidance else "1"
     if args.mode not in ("peptide", "rediffuse"):
         if args.mode == "dock":
-            # NATIVE blind inpainting (protocol decision; the
-            # hand-rolled placement ensemble + steric anchor search removed):
-            #   - protein atoms WITH source coordinates are held to the
-            #     input pose by the SE(3)-equivariant restraint (same
-            #     contract as peptide mode; zero-coordinate rows stay free)
-            #   - the ligand denoises from PURE NOISE on the FULL schedule —
-            #     the engine's own trained docking task; no external pose
-            #     prior is invented
-            #   - ligand covalent chemistry rides the TFG channel
-            #     (RDKit topology, pose-independent)
-            #   - the steric term keeps the binder out of the receptor wall
-            #     the run is blind (whole-surface search)
-            # protein atoms WITH source coordinates are restrained to the
-            # input pose by the SE(3)-equivariant reference potential (same
-            # contract as peptide mode; zero-coordinate rows stay free)
             lig_rows = info["ligand_rows"]
             dock_ref_mask = np.zeros(len(coords), dtype=np.float32)
             protein_rows = np.setdiff1d(
@@ -545,10 +523,6 @@ def main(argv=None):
 
     summary = collect_results(output_dir)
     summary["mode"] = args.mode
-    # ipSAE ligand chain: user-declared interface second group, else the
-    # entity after the protein chains (auto letters A, B, ... follow
-    # input.json entity order); hardcoding "B" silently scores the wrong
-    # interface on multi-chain receptors (homodimers)
     interface = (args.interface_chains or "").replace(" ", "").upper() or None
     if interface:
         ligand_chain = interface.split(",")[-1][0]
