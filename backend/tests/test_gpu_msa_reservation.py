@@ -113,6 +113,13 @@ class _FakeRedis:
     # --- lua ---
     def eval(self, script: str, numkeys: int, *args):
         if "hget" in script and "hdel" in script:
+            if "rpush" in script and numkeys == 2:
+                in_use_key, pool_key, field, value = args[0], args[1], args[2], args[3]
+                if self.hashes.get(in_use_key, {}).get(str(field)) == str(value):
+                    self.hashes[in_use_key].pop(str(field))
+                    self.rpush(pool_key, field)
+                    return 1
+                return 0
             key, field, value = args[0], args[1], args[2]
             if self.hashes.get(key, {}).get(str(field)) == str(value):
                 self.hashes[key].pop(str(field))

@@ -73,11 +73,12 @@ def _nvidia_smi_query_via_docker(gpu_id: int, query: str) -> str | None:
         if proc.returncode == 0:
             _DOCKER_SMI_PROBE_STATE["image"] = image
             return proc.stdout
-        # 容器内可见的唯一 GPU 就是目标卡；镜像缺失/入口不存在都会走这里，换下一个候选。
         logger.debug(
             "docker nvidia-smi 探针未成功 (GPU %s, %s): %s",
             gpu_id, image, (proc.stderr or "").strip()[:200],
         )
+    if _DOCKER_SMI_PROBE_STATE["image"] is None:
+        _DOCKER_SMI_PROBE_STATE["disabled"] = True
     return None
 
 
@@ -123,8 +124,8 @@ def _read_gpu_pool_state(client: redis.Redis) -> tuple[set[int], list[int], dict
     valid_raw = client.smembers(config.GPU_VALID_SET_KEY)
     available_raw = client.lrange(config.GPU_POOL_KEY, 0, -1)
     in_use_raw = client.hgetall(config.GPU_IN_USE_HASH_KEY)
-    valid = {int(item) for item in valid_raw}
-    available = [int(item) for item in available_raw]
+    valid = {parsed for item in valid_raw if (parsed := _to_int(item)) is not None}
+    available = [parsed for item in available_raw if (parsed := _to_int(item)) is not None]
     return valid, available, in_use_raw
 
 
@@ -782,6 +783,19 @@ redis.call('HSET', in_use, gpu_id, task_id)
 return 1
 """
 
+_RELEASE_LEASE_LUA = (
+    "if redis.call('hget', KEYS[1], ARGV[1]) == ARGV[2] then "
+    "redis.call('hdel', KEYS[1], ARGV[1]); "
+    "redis.call('rpush', KEYS[2], ARGV[1]); "
+    "return 1 else return 0 end"
+)
+
+
+def _return_claimed_gpu(client: redis.Redis, pool_key: str, gpu_id: int, task_id: str) -> bool:
+    return bool(
+        int(client.eval(_RELEASE_LEASE_LUA, 2, config.GPU_IN_USE_HASH_KEY, pool_key, str(gpu_id), task_id) or 0)
+    )
+
 
 def acquire_gpu(
     task_id: str, timeout: int = 0, priority: str = "default", cancel_check=None
@@ -851,15 +865,13 @@ def acquire_gpu(
                     continue  # another task holds the lease; retry blpop
                 still_blocked = _yield_reason(client, task_id, priority)
                 if still_blocked:
-                    client.hdel(config.GPU_IN_USE_HASH_KEY, gpu_id)
-                    client.rpush(pool_key, gpu_id)
+                    _return_claimed_gpu(client, pool_key, gpu_id, task_id)
                     time.sleep(0.5)
                     continue
                 admitted, detail = _gpu_admission_check(gpu_id, task_id)
                 if not admitted:
                     rejected_gpu_ids.add(gpu_id)
-                    client.hdel(config.GPU_IN_USE_HASH_KEY, gpu_id)
-                    client.rpush(pool_key, gpu_id)
+                    _return_claimed_gpu(client, pool_key, gpu_id, task_id)
                     time.sleep(0.5)
                     continue
                 logger.info(f"✅ 任务 {task_id}: 已获取 GPU {gpu_id}。")
@@ -956,12 +968,12 @@ def acquire_gpu_for_peptide_worker(
                     first_yield_at = now
                 elif now - first_yield_at > _YIELD_GRACE_SECONDS:
                     logger.warning(
-                        "任务 %s: waiting_non_peptide=%d 已持续 %d0+s（疑似幽灵条目），"
+                        "任务 %s: waiting_non_peptide=%d 已持续 %ds（疑似幽灵条目），"
                         "跳过礼让继续取卡。",
                         task_id, waiting_non_peptide,
                         int(now - first_yield_at),
                     )
-                    first_yield_at = None  # re-arm only after a no-waiter cycle
+                    first_yield_at = None
                 else:
                     if remaining is None:
                         time.sleep(sleep_step)
@@ -975,7 +987,6 @@ def acquire_gpu_for_peptide_worker(
                 blpop_timeout = max(1, int(round(sleep_step)))
             else:
                 blpop_timeout = max(1, min(int(remaining), int(round(sleep_step))))
-            # 让位检查（MSA 软保留 + 优先级让位，与 acquire_gpu 同一判定）。
             yield_reason = _yield_reason(client, task_id, priority)
             if yield_reason:
                 if remaining is None:
@@ -983,15 +994,20 @@ def acquire_gpu_for_peptide_worker(
                 else:
                     time.sleep(min(sleep_step, max(0.2, remaining)))
                 continue
-            result = client.blpop(config.GPU_POOL_KEY, timeout=blpop_timeout)
+            try:
+                result = client.blpop(config.GPU_POOL_KEY, timeout=blpop_timeout)
+            except (redis.exceptions.TimeoutError, redis.exceptions.ConnectionError) as exc:
+                logger.warning(
+                    "任务 %s: GPU 池 redis 读取失败（%s），继续重试。", task_id, exc
+                )
+                time.sleep(1.0)
+                continue
             if result is None:
-                # 池空：节流 reconcile 自愈后重试。公平性检查（上方）不受影响。
                 last_reconcile = _run_throttled_reconcile(client, task_id, last_reconcile)
                 continue
 
             _, gpu_id_str = result
             gpu_id = int(gpu_id_str)
-            # 原子认领先行（与 acquire_gpu 相同的窗口语义），再复核让位。
             claimed = client.eval(
                 _CLAIM_LEASE_LUA, 2,
                 config.GPU_IN_USE_HASH_KEY, config.GPU_POOL_KEY,
@@ -1000,15 +1016,12 @@ def acquire_gpu_for_peptide_worker(
                 continue
             still_blocked = _yield_reason(client, task_id, priority)
             if still_blocked:
-                client.hdel(config.GPU_IN_USE_HASH_KEY, gpu_id)
-                client.rpush(config.GPU_POOL_KEY, gpu_id)
+                _return_claimed_gpu(client, config.GPU_POOL_KEY, gpu_id, task_id)
                 time.sleep(min(sleep_step, 0.5))
                 continue
             admitted, detail = _gpu_admission_check(gpu_id, task_id)
             if not admitted:
-                # 池外计算型占用：放回队尾换下一块，等待语义由外层循环与 deadline 保证。
-                client.hdel(config.GPU_IN_USE_HASH_KEY, gpu_id)
-                client.rpush(config.GPU_POOL_KEY, gpu_id)
+                _return_claimed_gpu(client, config.GPU_POOL_KEY, gpu_id, task_id)
                 time.sleep(min(sleep_step, 0.5))
                 continue
             logger.info(f"✅ 任务 {task_id}: 多肽子任务已获取 GPU {gpu_id}。")
@@ -1254,17 +1267,7 @@ def release_gpu(gpu_id: int, task_id: str):
     if not _wait_gpu_memory_reclaimed(gpu_id, task_id):
         return
 
-    # 条件删除:仅当租约仍归本任务时才解除并回池。owner 校验与删除之间隔着
-    # 最长 90s 的显存等待,期间 reconcile 可能已回收租约并把卡再分配;无条件
-    # hdel 会删掉新任务的租约、把使用中的卡放回池(三任务同卡)。
-    script = (
-        "if redis.call('hget', KEYS[1], ARGV[1]) == ARGV[2] then "
-        "redis.call('hdel', KEYS[1], ARGV[1]); "
-        "redis.call('rpush', KEYS[2], ARGV[1]); "
-        "return 1 else return 0 end"
-    )
-    removed = int(client.eval(script, 2, config.GPU_IN_USE_HASH_KEY, config.GPU_POOL_KEY,
-                              str(gpu_id), task_id) or 0)
+    removed = _return_claimed_gpu(client, config.GPU_POOL_KEY, gpu_id, task_id)
     if not removed:
         logger.warning(
             "任务 %s: GPU %s 租约已被并发回收/转移,跳过释放以防误还。", task_id, gpu_id,
@@ -1274,10 +1277,9 @@ def release_gpu(gpu_id: int, task_id: str):
     logger.info(f"✅ 任务 {task_id}: 已将 GPU {gpu_id} 释放回池中。")
 
 def get_gpu_status() -> dict:
-    """一个用于监控所有 GPU 状态的辅助工具。"""
     client = get_redis_client()
     valid_raw = client.smembers(config.GPU_VALID_SET_KEY)
-    valid = sorted([int(item) for item in valid_raw])
+    valid = sorted(parsed for item in valid_raw if (parsed := _to_int(item)) is not None)
     in_use = client.hgetall(config.GPU_IN_USE_HASH_KEY)
     available = client.lrange(config.GPU_POOL_KEY, 0, -1)
     return {
@@ -1393,12 +1395,13 @@ if __name__ == '__main__':
             available_gpus = configured_gpus.copy()
             logger.info(f"使用环境变量 GPU_DEVICE_IDS 指定的 GPU 列表: {available_gpus}")
 
-            if torch_detected_count is not None:
-                invalid_gpus = [gpu for gpu in available_gpus if not (0 <= gpu < torch_detected_count)]
+            if detected_gpus:
+                detected_set = set(detected_gpus)
+                invalid_gpus = [gpu for gpu in available_gpus if gpu not in detected_set]
                 if invalid_gpus:
                     logger.warning(f"GPU_DEVICE_IDS 包含无效的 GPU ID，将忽略: {invalid_gpus}")
-                available_gpus = [gpu for gpu in available_gpus if 0 <= gpu < torch_detected_count]
-                if not available_gpus and detected_gpus:
+                available_gpus = [gpu for gpu in available_gpus if gpu in detected_set]
+                if not available_gpus:
                     logger.warning("GPU_DEVICE_IDS 中无有效 GPU，将回退到自动检测结果。")
                     available_gpus = detected_gpus.copy()
         else:
