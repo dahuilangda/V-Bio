@@ -143,7 +143,8 @@ def _p2d_tensor(p2d: dict[str, Any], key: str) -> Any:
 from protenix.model.modules.primitives import LinearNoBias
 from protenix.model.triangular.layers import LayerNorm
 from protenix.model.utils import simple_merge_dict_list
-from protenix.tfg.config import protenix2dock_guidance
+from protenix.tfg.config import parse_tfg_config, protenix2dock_guidance
+from protenix.tfg.pocket import pocket_guidance_features
 from protenix.utils.logger import get_logger
 from protenix.utils.offload import TensorOffloader
 from protenix.utils.permutation.permutation import SymmetricPermutation
@@ -484,6 +485,16 @@ class Protenix(nn.Module):
             sample_diffusion
         )(**_configs, **kwargs)
 
+    def _guides_pocket(self) -> bool:
+        guidance = parse_tfg_config(
+            protenix2dock_guidance(
+                self.configs.sample_diffusion.to_dict().get("guidance")
+            )
+        )
+        return guidance.enable and any(
+            term.name == "PocketPotential" for term in guidance.terms
+        )
+
     def run_confidence_head(self, *args: Any, **kwargs: Any) -> Any:
         """
         Runs the confidence head with optional automatic mixed precision (AMP) disabled.
@@ -820,6 +831,25 @@ class Protenix(nn.Module):
             logger.info(
                 f"protenix2dock: injected {idx.shape[0]} contact pairs into TFG."
             )
+        pocket_seed_rows = None
+        if not self.constraint_embedder.pocket_embedder_config.get("enable", False):
+            pocket_guidance = pocket_guidance_features(
+                input_feature_dict, s_inputs.device
+            )
+            if pocket_guidance is not None:
+                if not self._guides_pocket():
+                    raise RuntimeError(
+                        "the pocket constraint has no enforcement path: this "
+                        "checkpoint has no pocket embedder and guidance carries "
+                        "no PocketPotential term"
+                    )
+                input_feature_dict.update(pocket_guidance)
+                pocket_seed_rows = torch.unique(pocket_guidance["pocket_pair_index"][1])
+                logger.info(
+                    "protenix2dock: pocket guidance active -- %d pairs over %d residues",
+                    pocket_guidance["pocket_pair_index"].shape[1],
+                    int(pocket_guidance["pocket_pair_group"].max().item()) + 1,
+                )
         # Free-chain covalent bonds also enter the official TFG soft channel
         # (is_bond=1): PairwiseDistancePotential applies its bond buffer,
         # VDW clamps and angles-then-bonds projection ordering to the x0
@@ -979,6 +1009,7 @@ class Protenix(nn.Module):
                     else None
                 ),
                 init_noise_scale=float(p2d.get("noise_scale", 0.0)),
+                seed_rows=pocket_seed_rows,
                 # Free-chain covalent bonds as their OWN projection family:
                 # the generator projects them AFTER the clash bands
                 # each step (official angle->bond ordering in

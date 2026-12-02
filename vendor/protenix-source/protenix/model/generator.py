@@ -238,6 +238,7 @@ def sample_diffusion(
     pin_mask: Optional[torch.Tensor] = None,
     init_mask: Optional[torch.Tensor] = None,
     init_noise_scale: float = 0.0,
+    seed_rows: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
     """Implements Algorithm 18 in AF3.
     It performances denoising steps from time 0 to time T.
@@ -277,6 +278,8 @@ def sample_diffusion(
             init_coords, 0 = start from noise). [N_atom].
         init_noise_scale (float): fraction of the schedule's initial noise level
             mixed into the initialised coordinates (0.0 = pure init).
+        seed_rows (Optional[torch.Tensor]): atom rows whose init_coords mean is
+            the centre of the free chains' noise cloud; defaults to the pinned rows.
 
     Returns:
         torch.Tensor: the denoised coordinates of x in inference stage
@@ -491,7 +494,10 @@ def sample_diffusion(
                 # pose/conformation stay model-generated.
                 _free_rows = init_mask.to(device) == 0
                 if bool(_free_rows.any()):
-                    _pin_rows = init_mask.to(device) == 1
+                    _pin_rows = (
+                        init_mask.to(device) == 1 if seed_rows is None
+                        else seed_rows.to(device)
+                    )
                     _ref_c = init_base[_pin_rows].mean(dim=0)
                     _free_c = x_l[..., _free_rows, :].mean(
                         dim=-2, keepdim=True)

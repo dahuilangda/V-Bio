@@ -852,6 +852,82 @@ class PairwiseDistancePotential(Potential):
         return delta_x_bond + delta_x_clash + delta_x_angle
 
 
+@register
+class PocketPotential(Potential):
+    """Soft-min upper bound per pocket residue.
+
+    Each pocket residue is one group of (binder atom, pocket atom) pairs; the
+    group is satisfied when at least one of its pairs lies within ``upper``.
+    A pair closer than ``repulse_floor`` pays a penalty outside the soft-min so
+    the attraction cannot drag the binder into the receptor. The projection
+    keeps the binder chain, as a rigid shift, within the largest upper bound
+    of a point one binder radius outside the pocket centroid, so the denoiser's
+    prior cannot carry it away and the clash terms stay satisfiable.
+
+    Expected `feats`:
+        - `pocket_pair_index`: `[2, M]` binder-atom/pocket-atom pairs
+        - `pocket_pair_group`: `[M]` pocket residue id of each pair
+        - `pocket_pair_upper`: `[M]` per-pair upper bound in A
+    """
+
+    def __init__(self, default_params: Optional[dict[str, Any]] = None):
+        defaults = {"k": 1.0, "softmin_lambda": 8.0, "repulse_floor": 3.0}
+        if default_params is not None:
+            defaults.update(default_params)
+        super().__init__(defaults)
+
+    def _eval(self, coords, feats, params, need_grad: bool):
+        idx = feats["pocket_pair_index"]
+        group = feats["pocket_pair_group"].to(torch.long)
+        upper = feats["pocket_pair_upper"]
+        if idx.numel() == 0 or group.numel() == 0:
+            return (
+                _zeros_energy_and_grad(coords) if need_grad else _zeros_energy(coords)
+            )
+        lam = max(float(params["softmin_lambda"]), 1e-3)
+        k = float(params["k"])
+        floor = float(params["repulse_floor"])
+        d, grad_d = _distance_value_and_grad(coords, idx, need_grad)
+        excess = k * torch.relu(d - upper)
+        overlap = k * torch.relu(floor - d)
+        in_group = (
+            torch.nn.functional.one_hot(group, int(group.max().item()) + 1)
+            .to(excess.dtype)
+            .transpose(-1, -2)
+            .bool()
+        )
+        neg = (-lam * excess).unsqueeze(-2)
+        padded = torch.where(in_group, neg, torch.full_like(neg, float("-inf")))
+        energy = _sum_energy(-(1.0 / lam) * torch.logsumexp(padded, dim=-1))
+        energy = energy + _sum_energy(overlap)
+        if not need_grad:
+            return energy
+        soft_w = torch.softmax(padded, dim=-1)
+        dE_dexcess = (
+            torch.where(in_group, soft_w, torch.zeros_like(soft_w)).sum(dim=-2) * k
+        )
+        dE_dd = dE_dexcess * (d > upper).to(d.dtype)
+        dE_dd = dE_dd - k * (d < floor).to(d.dtype)
+        return energy, _aggregate_atom_gradients(coords, idx, grad_d, dE_dd)
+
+    def _project(self, coords, feats, params):
+        idx = feats["pocket_pair_index"]
+        if idx.numel() == 0:
+            return torch.zeros_like(coords)
+        binder_rows, pocket_rows = torch.unique(idx[0]), torch.unique(idx[1])
+        binder = coords.index_select(-2, binder_rows)
+        pocket = coords.index_select(-2, pocket_rows).mean(dim=-2)
+        rest = coords.sum(dim=-2) - binder.sum(dim=-2)
+        outward = pocket - rest / (coords.shape[-2] - binder_rows.numel())
+        outward = outward / outward.norm(dim=-1, keepdim=True).clamp_min(1e-8)
+        gyration = (binder - binder.mean(dim=-2, keepdim=True)).norm(dim=-1).pow(2).mean(dim=-1).sqrt()
+        offset = pocket + outward * gyration.unsqueeze(-1) - binder.mean(dim=-2)
+        distance = offset.norm(dim=-1, keepdim=True)
+        radius = feats["pocket_pair_upper"].max().to(coords.dtype)
+        shift = offset * (torch.relu(distance - radius) / distance.clamp_min(1e-8))
+        shift = shift.unsqueeze(-2).expand(*shift.shape[:-1], binder_rows.numel(), 3)
+        return torch.zeros_like(coords).index_copy(-2, binder_rows, shift)
+
 
 @register
 class StereoBondPotential(Potential):

@@ -195,6 +195,9 @@ _REQUIRED_FEATURES: dict[str, set[str]] = {
     },
     "InterchainBondPotential": {"interchain_bond_index"},
     "PocketPotential": {
+        "pocket_pair_index",
+        "pocket_pair_group",
+        "pocket_pair_upper",
     },
     "VinaStericPotential": {
         "asym_id",
@@ -542,40 +545,88 @@ def parse_tfg_config(guidance_cfg: Mapping[str, Any] | None) -> TFGConfig:
     )
 
 
+def _env_on(name: str) -> bool:
+    return os.environ.get(name, "").strip() in ("1", "true")
+
+
+def _pocket_term() -> dict[str, Any]:
+    return {
+        "interval": 1,
+        "weight": {
+            "type": "piecewise",
+            "thresholds": [0.25, 0.75],
+            "values": [0.0, 0.5, 1.0],
+        },
+        "softmin_lambda": {
+            "type": "exp_interpolation",
+            "start": 8.0,
+            "end": 0.0,
+            "alpha": -2.0,
+        },
+    }
+
+
 def protenix2dock_guidance(guidance_cfg):
     """protenix2dock TFG activation: steric hardening on the constraints
-    side channel. The stock config ships guidance ``enable: False``;
-    peptide/dock runs write the inter-chain VDW constraints npz, whose
-    presence activates a gentle VinaSteric mu-gradient (projected channel
-    EMPTY under energy-only -- the projected pairs are the aromatic-ring
-    boat mechanism).
+    side channel and pocket guidance when PROTENIX_POCKET_GUIDANCE is set.
+    The stock config ships guidance ``enable: False``; peptide/dock runs
+    write the inter-chain VDW constraints npz, whose presence activates a
+    gentle VinaSteric mu-gradient (projected channel EMPTY under energy-only
+    -- the projected pairs are the aromatic-ring boat mechanism).
 
     Env switches (checked in priority order):
+      PROTENIX_POCKET_GUIDANCE=1  -- add the PocketPotential term
       PROTENIX_TFG_ENERGY_ONLY=1 -- keep only the soft steric mu-gradient,
         zero projected steps, zero injected pairs (the blind default)
       PROTENIX_DISABLE_TFG=1     -- force guidance.enable=False
     """
+    has_pocket = _env_on("PROTENIX_POCKET_GUIDANCE")
     constraints_path = os.environ.get("PROTENIX_TFG_CONSTRAINTS_PATH", "").strip()
     has_constraints = bool(constraints_path) and os.path.exists(constraints_path)
-    if not has_constraints:
+    if not has_constraints and not has_pocket:
         return guidance_cfg
-    if os.environ.get("PROTENIX_TFG_ENERGY_ONLY", "").strip() in ("1", "true"):
+    disabled = _env_on("PROTENIX_DISABLE_TFG")
+    if disabled and has_pocket:
+        raise RuntimeError(
+            "PROTENIX_DISABLE_TFG=1 leaves a pocket constraint without an "
+            "enforcement path"
+        )
+    stereo = _env_on("PROTENIX_TFG_STEREO")
+    if not has_constraints:
+        if not isinstance(guidance_cfg, dict):
+            raise RuntimeError(
+                "pocket guidance needs a guidance config, got "
+                f"{type(guidance_cfg).__name__}"
+            )
+        out = dict(guidance_cfg)
+        out["enable"] = True
+        out["mu"] = max(float(out.get("mu") or 0.0), 0.3)
+        out["terms"] = {
+            **(out.get("terms") or {}), "PocketPotential": _pocket_term()}
+        return out
+    if _env_on("PROTENIX_TFG_ENERGY_ONLY"):
         if not isinstance(guidance_cfg, dict):
             return guidance_cfg
         out = dict(guidance_cfg)
         out["enable"] = True
         out["mu"] = max(float(out.get("mu") or 0.0), 0.3)
         out["steps"] = dict(out.get("steps") or {})
-        out["steps"]["projection_outer"] = 0
-        out["steps"]["projection_inner"] = 0
-        out["terms"] = {
+        terms = {
             "VinaStericPotential": {
                 "interval": 1, "weight": 0.3, "buffer": 0.15},
         }
-        if os.environ.get("PROTENIX_TFG_STEREO", "").strip() in ("1", "true"):
-            out["terms"]["StereoBondPotential"] = {"interval": 1, "weight": 1.0}
+        if stereo:
+            terms["StereoBondPotential"] = {"interval": 1, "weight": 1.0}
+        if has_pocket:
+            out["steps"]["projection_outer"] = 2
+            out["steps"]["projection_inner"] = 10
+            terms["PocketPotential"] = _pocket_term()
+        else:
+            out["steps"]["projection_outer"] = 0
+            out["steps"]["projection_inner"] = 0
+        out["terms"] = terms
         return out
-    if os.environ.get("PROTENIX_DISABLE_TFG", "").strip() in ("1", "true"):
+    if disabled:
         # Force-disable, not just skip augmentation: run_protenix sets
         # guidance.enable=true unless --no_guidance was passed, and the
         # stock-true config carries the full physical-potential stack
@@ -610,7 +661,9 @@ def protenix2dock_guidance(guidance_cfg):
     }
     # peptide-bond omega planarity (feats injected with the constraints
     # npz; X-Pro quadruples are simply absent, so cis-Pro stays legal)
-    if os.environ.get("PROTENIX_TFG_STEREO", "").strip() in ("1", "true"):
+    if stereo:
         terms["StereoBondPotential"] = {"interval": 1, "weight": 1.0}
+    if has_pocket:
+        terms["PocketPotential"] = _pocket_term()
     augmented["terms"] = terms
     return augmented

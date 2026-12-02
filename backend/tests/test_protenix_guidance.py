@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import ast
+import importlib
+import sys
+from pathlib import Path
+
+import pytest
+
+_VENDOR = Path(__file__).resolve().parents[2] / "vendor" / "protenix-source"
+_GUIDANCE_KEYS = ("PROTENIX_POCKET_GUIDANCE", "PROTENIX_TFG_ENERGY_ONLY", "PROTENIX_TFG_CONSTRAINTS_PATH",
+                  "PROTENIX_DISABLE_TFG", "PROTENIX_TFG_STEREO")
+
+
+def _engine(name: str):
+    pytest.importorskip("torch")
+    saved = sys.path[:]
+    sys.path.insert(0, str(_VENDOR))
+    try:
+        return importlib.import_module(name)
+    finally:
+        sys.path[:] = saved
+
+
+def _guidance(monkeypatch, **env):
+    for key in _GUIDANCE_KEYS:
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    config = _engine("protenix.tfg.config")
+    return config.parse_tfg_config(config.protenix2dock_guidance(
+        {"enable": False, "mu": 0.1, "terms": {"VinaStericPotential": {"interval": 1, "weight": 0.1}},
+         "steps": {"projection_outer": 2, "projection_inner": 10}}))
+
+
+def test_pocket_potential_pulls_the_binder_to_the_pocket_and_never_into_it():
+    torch = pytest.importorskip("torch")
+    potentials = _engine("protenix.tfg.potentials")
+    potential = potentials.PocketPotential()
+    feats = {"pocket_pair_index": torch.tensor([[0, 1, 2, 3], [10, 10, 11, 11]]),
+             "pocket_pair_group": torch.tensor([0, 0, 1, 1]),
+             "pocket_pair_upper": torch.tensor([8.0, 8.0, 6.0, 6.0], dtype=torch.float64)}
+    coords = torch.randn(2, 12, 3, dtype=torch.float64)
+    energy, gradient = potential.energy_and_grad(coords, feats, {"softmin_lambda": 8.0})
+    traced = coords.clone().requires_grad_(True)
+    potential.energy(traced, feats, {"softmin_lambda": 8.0}).sum().backward()
+    assert torch.allclose(traced.grad, gradient)
+    assert energy.shape == (2,)
+
+    def energy(pocket_atom):
+        coords = torch.zeros(1, 12, 3, dtype=torch.float64)
+        coords[0, :4] = torch.tensor([[0.0, 0, 0], [1.5, 0, 0], [2.4, 1.2, 0], [3.5, 1.2, 0]])
+        coords[0, 10] = torch.tensor(pocket_atom, dtype=torch.float64)
+        coords[0, 11] = 100.0
+        return potential.energy(coords, feats, None).item()
+
+    assert energy((20.0, 0, 0)) > energy((7.9, 0, 0))
+    assert energy((7.9, 0, 0)) == energy((5.0, 0, 0))
+    assert energy((1.0, 0, 0)) > energy((5.0, 0, 0))
+    empty = {"pocket_pair_index": torch.zeros(2, 0, dtype=torch.long), "pocket_pair_group": torch.zeros(0, dtype=torch.long),
+             "pocket_pair_upper": torch.zeros(0)}
+    assert potential.energy(coords, empty, None).eq(0).all()
+
+    coords = torch.zeros(2, 12, 3)
+    coords[:, :4, 0] = torch.tensor([18.0, 22.0, 18.0, 22.0])
+    coords[:, 4:10, 0] = -6.0
+    delta = potential.project(coords, feats, None)
+    assert torch.allclose(delta[:, :4, 0], torch.full((2, 4), -10.0)) and float(delta[..., 1:].abs().sum()) == 0.0
+    assert float(delta[:, 4:].abs().sum()) == 0.0
+    assert float(potential.project(coords + delta, feats, None).abs().sum()) == 0.0
+    assert float(potential.project(coords, empty, None).abs().sum()) == 0.0
+
+
+def test_pocket_features_group_every_binder_atom_by_pocket_residue():
+    torch = pytest.importorskip("torch")
+    pocket = _engine("protenix.tfg.pocket")
+    feature = torch.zeros(5, 5, 1)
+    feature[0, 2, 0] = 8.0
+    feature[1, 3, 0] = 8.0
+    feature[1, 4, 0] = 6.0
+    features = {"constraint_feature": {"pocket": feature},
+                "atom_to_token_idx": torch.tensor([[0, 0, 1, 1, 2, 3, 3, 3, 4]])}
+    built = pocket.pocket_guidance_features(features, torch.device("cpu"))
+    assert built["pocket_pair_index"].tolist() == [[0, 1, 2, 2, 2, 3, 3, 3, 2, 3], [4, 4, 5, 6, 7, 5, 6, 7, 8, 8]]
+    assert built["pocket_pair_group"].tolist() == [0, 0, 1, 1, 1, 1, 1, 1, 2, 2]
+    assert built["pocket_pair_upper"].tolist() == [8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 6.0, 6.0]
+    features["constraint_feature"]["pocket"] = torch.zeros(5, 5, 1)
+    assert pocket.pocket_guidance_features(features, torch.device("cpu")) is None
+
+
+@pytest.mark.parametrize("env, terms, mu, projection", [
+    ({}, ["VinaStericPotential"], 0.1, (2, 10)),
+    ({"PROTENIX_POCKET_GUIDANCE": "1"}, ["PocketPotential", "VinaStericPotential"], 0.3, (2, 10)),
+    ({"PROTENIX_POCKET_GUIDANCE": "1", "PROTENIX_TFG_ENERGY_ONLY": "1",
+      "PROTENIX_TFG_CONSTRAINTS_PATH": "/etc/hostname"}, ["PocketPotential", "VinaStericPotential"], 0.3, (2, 10)),
+    ({"PROTENIX_TFG_ENERGY_ONLY": "1", "PROTENIX_TFG_CONSTRAINTS_PATH": "/etc/hostname"},
+     ["VinaStericPotential"], 0.3, (0, 0)),
+])
+def test_pocket_guidance_adds_the_term_beside_the_sterics(monkeypatch, env, terms, mu, projection):
+    guidance = _guidance(monkeypatch, **env)
+    assert sorted(term.name for term in guidance.terms) == terms
+    assert guidance.enable is bool(env) and guidance.mu == mu
+    assert (guidance.projection_outer_steps, guidance.projection_inner_steps) == projection
+
+
+def test_disabling_guidance_under_a_pocket_is_refused(monkeypatch):
+    with pytest.raises(RuntimeError, match="without an enforcement path"):
+        _guidance(monkeypatch, PROTENIX_POCKET_GUIDANCE="1", PROTENIX_DISABLE_TFG="1")
+    assert _guidance(monkeypatch, PROTENIX_DISABLE_TFG="1").enable is False
+
+
+def test_model_modules_are_built_by_the_initialiser_only():
+    tree = ast.parse((_VENDOR / "protenix" / "model" / "protenix.py").read_text())
+    model = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Protenix")
+    built = {"input_embedder", "diffusion_module", "confidence_head", "distogram_head", "pairformer_stack",
+             "template_embedder", "msa_module", "constraint_embedder"}
+    owners = {method.name for method in model.body if isinstance(method, ast.FunctionDef)
+              for target in (node.targets[0] for node in method.body if isinstance(node, ast.Assign))
+              if isinstance(target, ast.Attribute) and target.attr in built}
+    assert owners == {"__init__"}
