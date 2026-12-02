@@ -8,6 +8,7 @@ did not choose."""
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -375,15 +376,17 @@ def dock_batch(sequences: list[str], cfg: OracleConfig, run_root: Path,
         i, seq, parent = entry
         gpu = gpus[i % len(gpus)]
         run_dir = run_root / f"c{i:02d}"
-        if parent is not None and parent.exists():
-            res = refill_candidate(seq, parent, cfg, run_dir, gpu, seed + i)
-        else:
-            res = dock_candidate(seq, cfg, run_dir, gpu, seed + i)
-        if res.error:
-            # one retry with a fresh run dir: shared-GPU CUDA OOM is
-            # usually transient
-            res = dock_candidate(seq, cfg, run_root / f"c{i:02d}r", gpu,
-                                 seed + i + 5000)
+        retry_dir = run_root / f"c{i:02d}r"
+        try:
+            if parent is not None and parent.exists():
+                res = refill_candidate(seq, parent, cfg, run_dir, gpu, seed + i)
+            else:
+                res = dock_candidate(seq, cfg, run_dir, gpu, seed + i)
+            if res.error:
+                res = dock_candidate(seq, cfg, retry_dir, gpu, seed + i + 5000)
+        finally:
+            for directory in (run_dir, retry_dir):
+                shutil.rmtree(directory, ignore_errors=True)
         if res.error:
             log(f"[oracle] c{i:02d} {seq}: {res.error}")
         else:
