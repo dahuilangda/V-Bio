@@ -36,6 +36,7 @@ _adapter_dirty = False
 _MAX_LIVE_OPTIMIZERS = max(1, int(os.environ.get(
     "ESM3_MAX_LIVE_OPTIMIZERS", "4")))
 _loaded_adapter_key: str | None = None
+_initial_adapter_weights: dict | None = None
 policy: ESM3Policy | None = None
 
 
@@ -43,14 +44,16 @@ def _log(message: str) -> None:
     print(f"[esm3-gpu] {message}", file=sys.stderr, flush=True)
 
 
-def _sync_adapter(key: str, adapter_dir: str) -> None:
-    """保证常驻 policy 的权重 == 磁盘上 key 的 adapter(加载即权威)。
+def _snapshot_initial_adapter() -> None:
+    global _initial_adapter_weights
+    from peft.utils import get_peft_model_state_dict
+    _initial_adapter_weights = {
+        k: v.detach().cpu().clone()
+        for k, v in get_peft_model_state_dict(policy.model).items()
+    }
 
-    - key 变化(跨任务)或 learn 刚保存过(dirty)→ 从磁盘原位重载;
-    - 重载走 set_peft_model_state_dict(原位复制, 参数对象身份不变,
-      既有 optimizer 的引用保持有效);
-    - 跨任务残留因此不可能进入计算路径: 任何请求先经过本函数。
-    """
+
+def _sync_adapter(key: str, adapter_dir: str) -> None:
     global _loaded_adapter_key, _adapter_dirty
     if _loaded_adapter_key == key and not _adapter_dirty:
         return
@@ -60,9 +63,13 @@ def _sync_adapter(key: str, adapter_dir: str) -> None:
         from peft.utils import set_peft_model_state_dict
         weights = load_peft_weights(str(path), device=str(policy.device))
         set_peft_model_state_dict(policy.model, weights)
-        for p_ in policy.model.parameters():
-            if p_.requires_grad:
-                p_.data = p_.data.to(policy.device)
+    elif _initial_adapter_weights is not None:
+        from peft.utils import set_peft_model_state_dict
+        weights = {k: v.to(policy.device) for k, v in _initial_adapter_weights.items()}
+        set_peft_model_state_dict(policy.model, weights)
+    for p_ in policy.model.parameters():
+        if p_.requires_grad:
+            p_.data = p_.data.to(policy.device)
     _loaded_adapter_key = key
     _adapter_dirty = False
 
@@ -336,7 +343,7 @@ def _learn(req: dict) -> dict:
                 ref_scores = ref_lp.gather(
                     1, tok_tensor.unsqueeze(1)).squeeze(1)
                 delta = ref_scores - scores
-                kl = (torch.exp(delta.clamp(-20, 20)) + delta - 1.0).mean()
+                kl = (torch.exp(delta.clamp(-20, 20)) - delta - 1.0).mean()
                 # entropy bonus over the peptide positions
                 ent = -(lp.exp() * lp).sum(-1).mean()
                 credit_t = torch.tensor(
@@ -386,6 +393,7 @@ def main() -> None:
         device=device,
         dtype=torch.bfloat16,
     )
+    _snapshot_initial_adapter()
     _log(f"policy ready on {device} (pid {os.getpid()})")
     print(json.dumps({"event": "ready", "device": device}), flush=True)
 

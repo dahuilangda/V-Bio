@@ -183,7 +183,7 @@ def _prepare_and_run(
     run_scoring(
         processed_dir=processed,
         output_dir=output_dir,
-        cache_dir=Path("/data/boltz_cache"),
+        cache_dir=_boltz_cache(),
         checkpoint=None,
         devices=1,
         accelerator="gpu",

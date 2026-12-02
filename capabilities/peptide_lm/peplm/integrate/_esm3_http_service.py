@@ -105,7 +105,7 @@ class _GpuSubprocessManager:
             ready_info = json.loads(ready)
             loaded_device = str(ready_info.get("device") or "?")
         except (json.JSONDecodeError, TypeError):
-            self._discard_worker()
+            self._drop_worker()
             raise RuntimeError(f"gpu worker failed to start: {ready[:200]!r}")
         print(f"[esm3-http] worker ready on {loaded_device} "
               f"({'pool lease' if self._pooled else 'UNPOOLED fallback'})",
@@ -140,10 +140,10 @@ class _GpuSubprocessManager:
             proc.stdin.flush()
             line = proc.stdout.readline()
         except (BrokenPipeError, ValueError) as exc:
-            self._discard_worker()
+            self._drop_worker()
             return {"ok": False, "error": f"gpu worker died: {exc}"}
         if not line:
-            self._discard_worker()
+            self._drop_worker()
             return {"ok": False, "error": "gpu worker closed output (crashed?)"}
         try:
             return json.loads(line)
@@ -178,7 +178,7 @@ class _GpuSubprocessManager:
     # ── idle release ──────────────────────────────────────────────────────
     def idle_unload_if_due(self) -> None:
         with self._lock:
-            if self._proc is None:
+            if self._proc is None and self._gpu_id is None:
                 return
             if time.time() - self._last_request < _GPU_IDLE_RELEASE_SECONDS:
                 return

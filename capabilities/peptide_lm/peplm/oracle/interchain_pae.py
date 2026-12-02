@@ -50,7 +50,7 @@ def extract_boltz_pae(record_dir: Path, n_binder: int,
         n_t = pae.shape[0] - n_binder
         if n_t <= 0 or n_binder <= 0:
             return None
-        m = pae[:n_t, :n_binder]
+        m = pae[:n_t, n_t:]
         return InterchainPAE(matrix=m, min_ipae=float(m.min()),
                              mean_ipae=float(m.mean()), n_binder=n_binder)
     except Exception:

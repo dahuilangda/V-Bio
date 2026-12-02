@@ -289,7 +289,12 @@ class ESM3Proposer:
         # Sort elites by score so round-robin starts with the best
         elites = sorted(
             [e for e in elite_rows if e.get("sequence")],
-            key=lambda e: -(e.get("composite_score") or 0))
+            key=lambda e: -(
+                e["composite_score"]
+                if e.get("composite_score") is not None
+                else (e.get("score") or 0)
+            ),
+        )
         if not elites:
             return []
 
