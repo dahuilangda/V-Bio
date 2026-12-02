@@ -758,6 +758,7 @@ def build_templates(yaml_content: str, template_inputs: Optional[List[dict]], wo
                 _sanitize_release_date_text_with_gemmi(cif_text, None, include_loops=True), None),
             "queryIndices": query_indices,
             "templateIndices": template_indices,
+            "templateSequence": template_seq,
             "cif_path": str(cif_path),
             "author_path": author_path,
         })

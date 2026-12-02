@@ -436,3 +436,32 @@ def test_a_pocket_binder_that_differs_from_the_untemplated_chain_is_rejected():
             PredictionRequest.from_yaml(document + "constraints:\n  - pocket: {binder: B, contacts: [[A, 1]]}\n"), uploads)
     structure_backend("protenix2dock").validate_templates(
         PredictionRequest.from_yaml(document + "constraints:\n  - pocket: {binder: C, contacts: [[A, 1]]}\n"), uploads)
+
+
+def _gemmi_template(sequence: str) -> str:
+    import gemmi
+
+    structure = gemmi.Structure()
+    structure.add_model(gemmi.Model("1"))
+    chain = gemmi.Chain("A")
+    for index, letter in enumerate(sequence):
+        residue = gemmi.Residue()
+        residue.name, residue.seqid.num = {"A": "ALA", "C": "CYS"}[letter], index + 1
+        for name, element, x in (("N", "N", 0.0), ("CA", "C", 1.5), ("C", "C", 2.5), ("O", "O", 3.6)):
+            atom = gemmi.Atom()
+            atom.name, atom.element = name, gemmi.Element(element)
+            atom.pos = gemmi.Position(x + index * 3.8, 0.0, 0.0)
+            residue.add_atom(atom)
+        chain.add_residue(residue)
+    structure[0].add_chain(chain)
+    return structure.make_pdb_string()
+
+
+def test_receptor_templates_must_match_the_sequence_residue_by_residue():
+    from backend.runtime.backends import validate_prediction_input
+
+    with pytest.raises(UserInputError, match="第 2 位不一致"):
+        validate_prediction_input("protenix2dock", _DOCUMENT, [], [_upload("A", ["A"], content=_gemmi_template("ACA"))])
+    with pytest.raises(UserInputError, match="输入 3 个残基"):
+        validate_prediction_input("protenix2dock", _DOCUMENT, [], [_upload("A", ["A"], content=_gemmi_template("AAAA"))])
+    validate_prediction_input("protenix2dock", _DOCUMENT, [], [_upload("A", ["A"], content=_gemmi_template("AAA"))])

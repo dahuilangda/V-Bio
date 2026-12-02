@@ -36,7 +36,7 @@ def _is_single_character(chain_id: str) -> bool:
     return len(chain_id) == 1 and chain_id.isalnum()
 
 
-def _template_length(upload: dict) -> int:
+def _template_sequence(upload: dict) -> str:
     import base64
 
     from backend.runtime.templates import extract_chain_sequences_from_structure
@@ -45,10 +45,21 @@ def _template_length(upload: dict) -> int:
     text = base64.b64decode(upload.get("content_base64") or "").decode("utf-8", errors="replace")
     sequences = extract_chain_sequences_from_structure(text, fmt)
     chain_id = str(upload.get("template_chain_id") or "") or next(iter(sequences), "")
-    return len(sequences.get(chain_id, ""))
+    return sequences.get(chain_id, "")
 
 
-def _check_scaffold(request: PredictionRequest, templated: dict[str, tuple[str, str, int]]) -> str:
+def _check_receptor_sequence(chain_id: str, query: str, template: str) -> None:
+    query, template = query.upper(), template.upper()
+    mismatched = sorted(index + 1 for index, (a, b) in enumerate(zip(query, template)) if a != b)
+    if len(query) != len(template):
+        raise UserInputError(
+            f"受体链 {chain_id} 的序列必须与模板链逐一对应（输入 {len(query)} 个残基）。")
+    if mismatched:
+        raise UserInputError(
+            f"受体链 {chain_id} 的序列必须与模板链逐一对应，第 {', '.join(map(str, mismatched))} 位不一致。")
+
+
+def _check_scaffold(request: PredictionRequest, templated: dict[str, tuple[str, str, str]]) -> str:
     chains = request.polymer_chains()
     free = [chain for chain in chains if chain not in templated]
     binder = request.binder_chain()
@@ -67,11 +78,8 @@ def _check_scaffold(request: PredictionRequest, templated: dict[str, tuple[str, 
     template_chains = [template for _, template, _ in templated.values()]
     if len(templated) > 1 and (not all(template_chains) or len(set(template_chains)) != len(template_chains)):
         raise UserInputError("多条受体链的模板必须分别指定不同的 template_chain_id。")
-    for chain_id, (_, _, length) in templated.items():
-        expected = len(chains[chain_id].sequence)
-        if length != expected:
-            raise UserInputError(
-                f"受体链 {chain_id} 的序列必须与模板链逐一对应（输入 {expected} 个残基）。")
+    for chain_id, (_, _, template) in templated.items():
+        _check_receptor_sequence(chain_id, chains[chain_id].sequence, template)
     return binder if not templated else free[0]
 
 
@@ -83,11 +91,8 @@ def _scaffold(request: PredictionRequest) -> Scaffold:
                 raise UserInputError(f"链 {chain_id} 对应了多个模板。")
             templated[chain_id] = payload
     binder = _check_scaffold(request, {
-        chain_id: (payload["source_name"], payload["template_chain_id"], len(payload["templateIndices"]))
+        chain_id: (payload["source_name"], payload["template_chain_id"], payload["templateSequence"])
         for chain_id, payload in templated.items()})
-    for chain_id, payload in templated.items():
-        if payload["queryIndices"] != payload["templateIndices"]:
-            raise UserInputError(f"受体链 {chain_id} 的序列必须与模板链逐一对应。")
     return Scaffold(
         entity_chains=tuple(entity.ids[0] for entity in request.entities),
         structure_chains={chain_id: Path(payload["cif_path"]) for chain_id, payload in templated.items()},
@@ -158,7 +163,7 @@ class Protenix2DockBackend(ProtenixEngineBackend):
 
     def validate_templates(self, request: PredictionRequest, template_inputs=()) -> None:
         chains = request.polymer_chains()
-        templated: dict[str, tuple[str, str, int]] = {}
+        templated: dict[str, tuple[str, str, str]] = {}
         for upload in template_inputs or []:
             targets = [str(chain) for chain in upload.get("target_chain_ids") or []]
             if len(targets) != 1:
@@ -170,7 +175,7 @@ class Protenix2DockBackend(ProtenixEngineBackend):
             if chain_id in templated:
                 raise UserInputError(f"链 {chain_id} 对应了多个模板。")
             templated[chain_id] = (
-                str(upload.get("file_name")), str(upload.get("template_chain_id") or ""), _template_length(upload))
+                str(upload.get("file_name")), str(upload.get("template_chain_id") or ""), _template_sequence(upload))
         _check_scaffold(request, templated)
 
     def execute(self, request: PredictionRequest, ctx: BackendRunContext) -> None:
