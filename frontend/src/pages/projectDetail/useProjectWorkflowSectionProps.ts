@@ -473,7 +473,7 @@ export function useProjectWorkflowSectionProps({
   const normalizedBackend = String(backend || '').trim().toLowerCase();
   const isNessoBackend = normalizedBackend === 'nesso' || normalizedBackend === 'nesso1' || normalizedBackend === 'nesso-1';
   const takesFeature = (backend: string, feature: 'msa' | 'cyclic' | 'template') =>
-    !backend || engineSupportsFeature(backend, feature);
+    !backend || engineSupportsFeature(backend, feature, 'prediction');
   const projectResultsSectionProps = shouldBuildProjectResultsSection
     ? buildProjectResultsSectionProps({
         isPredictionWorkflow,
