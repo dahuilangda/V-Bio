@@ -45,8 +45,8 @@ def prepare_run_cache(work_dir: Path, base_cache: str = DEFAULT_BASE_CACHE,
         from rdkit import Chem
 
         from backend.runtime.custom_ccd_builder import (
-            _boltz_custom_ccd_aliases,
-            _build_custom_ccd_mol,
+            boltz_custom_ccd_aliases,
+            build_custom_ccd_mol,
         )
         items = [{"ccd": ccd, "smiles": meta["smiles"], "kind": "residue",
                   "base_residue": meta["base"], "label": meta["label"]}
@@ -54,9 +54,9 @@ def prepare_run_cache(work_dir: Path, base_cache: str = DEFAULT_BASE_CACHE,
         items += [m for m in (extra_molecules or []) if m.get("ccd") and m.get("smiles")]
         Chem.SetDefaultPickleProperties(Chem.PropertyPickleOptions.AllProps)
         for item in items:
-            mol = _build_custom_ccd_mol(item["smiles"], kind=item.get("kind") or "residue")
+            mol = build_custom_ccd_mol(item["smiles"], kind=item.get("kind") or "residue")
             mol.name = item["ccd"]
-            for alias in _boltz_custom_ccd_aliases(item["ccd"]):
+            for alias in boltz_custom_ccd_aliases(item["ccd"]):
                 out = mols / f"{alias}.pkl"
                 if out.exists() or out.is_symlink():
                     out.unlink()

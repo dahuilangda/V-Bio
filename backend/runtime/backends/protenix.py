@@ -159,7 +159,7 @@ class ProtenixBackend(ProtenixEngineBackend):
             resolve_backend_results_root,
             resolve_backend_work_root,
         )
-        from backend.runtime.custom_ccd_builder import _append_custom_residues_ccd_from_molecules
+        from backend.runtime.custom_ccd_builder import append_custom_residues_ccd_from_molecules
         from backend.runtime.docker_exec import remove_container, run_docker_streaming
         from backend.worker import docker_cmd
         from backend.worker.docker_cmd import collect_gpu_device_group_ids, readable_docker_failure_diagnosis
@@ -398,7 +398,7 @@ class ProtenixBackend(ProtenixEngineBackend):
             )
         )
 
-        _append_custom_residues_ccd_from_molecules(extra_files, custom_molecules, temp_dir, "protenix")
+        append_custom_residues_ccd_from_molecules(extra_files, custom_molecules, temp_dir, "protenix")
 
         create_protenix_archive(
             output_archive_path=ctx.output_archive_path,

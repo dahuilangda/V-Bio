@@ -15,7 +15,7 @@ from backend.core.engine_capabilities import (
 )
 from backend.runtime.backends import is_structure_backend, structure_backend
 from backend.runtime.backends.request import PredictionRequest
-from backend.runtime.custom_ccd_builder import _find_residue_backbone_topology, _normalize_custom_ccd_molecules
+from backend.runtime.custom_ccd_builder import find_residue_backbone_topology, normalize_custom_ccd_molecules
 
 
 def engine_capabilities(name: str) -> dict:
@@ -43,9 +43,9 @@ def resolve_molecule(raw: Any) -> dict:
         if mol is None:
             raise ValueError(f'无法解析 SMILES: {smiles or "(empty)"}')
         entry['ccd'] = f"U{hashlib.sha1(Chem.MolToSmiles(mol).encode()).hexdigest()[:7].upper()}"
-    molecule = _normalize_custom_ccd_molecules([entry])[0]
+    molecule = normalize_custom_ccd_molecules([entry])[0]
     if molecule['kind'] == 'residue' and not molecule['backbone']:
-        topology = _find_residue_backbone_topology(Chem.MolFromSmiles(molecule['smiles']))
+        topology = find_residue_backbone_topology(Chem.MolFromSmiles(molecule['smiles']))
         molecule['backbone'] = {
             'n': topology['n_idx'], 'ca': topology['path'][1], 'c': topology['c_idx'],
             'o': topology['o_idx'], 'oxt': topology['oxt_idx'],

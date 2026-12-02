@@ -238,8 +238,8 @@ class Af3Backend(StructureBackend):
         yaml_data = self._load_yaml_for_affinity(yaml_content)
 
         from backend.runtime.custom_ccd_builder import (
-            _append_custom_residues_ccd,
-            _build_custom_ccd_bundle,
+            append_custom_residues_ccd,
+            build_custom_ccd_bundle,
         )
         from backend.runtime.run_single_prediction import (
             _detect_bicyclic_linker_codes,
@@ -331,7 +331,7 @@ class Af3Backend(StructureBackend):
         _validate_amidated_terminal_constraints(yaml_content, custom_molecules)
         user_ccd_text = None
         if custom_molecules:
-            user_ccd_text, _ = _build_custom_ccd_bundle(custom_molecules)
+            user_ccd_text, _ = build_custom_ccd_bundle(custom_molecules)
         linker_codes = _detect_bicyclic_linker_codes(yaml_content)
         if linker_codes:
             linker_mmcif = _linker_ccd_mmcif_bundle(linker_codes)
@@ -514,7 +514,7 @@ class Af3Backend(StructureBackend):
             )
         )
 
-        _append_custom_residues_ccd(extra_archive_files, user_ccd_text, ctx.temp_dir, "af3")
+        append_custom_residues_ccd(extra_archive_files, user_ccd_text, ctx.temp_dir, "af3")
         if request.molecule_residues:
             residues_path = Path(input_dir) / "cyclic_residues.json"
             residues_path.write_text(json.dumps({

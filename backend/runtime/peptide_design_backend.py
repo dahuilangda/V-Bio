@@ -140,7 +140,7 @@ from backend.runtime import bicyclic_linkers
 import gemmi
 from rdkit import Chem
 from backend.runtime.ccd import normalize_ccd_code
-from backend.runtime.custom_ccd_builder import _normalize_custom_ccd_molecules
+from backend.runtime.custom_ccd_builder import normalize_custom_ccd_molecules
 
 from backend.runtime.msa_pipeline import MSA_CACHE_CONFIG, msa_cache_path
 from backend.runtime.constraints_pipeline import (
@@ -3659,7 +3659,7 @@ def run_peptide_design_backend(
             f"Unsupported bicyclic linker CCD '{linker_ccd}'. Supported: {sorted(linker_atom_map)}."
         )
 
-    custom_molecules = _normalize_custom_ccd_molecules(custom_ccd_molecules or [])
+    custom_molecules = normalize_custom_ccd_molecules(custom_ccd_molecules or [])
     natural_pool, unnatural_pool = _normalize_peptide_residue_pool(options.get("peptideResiduePool") or options.get("peptide_residue_pool"), custom_molecules)
     if design_mode in ("cyclic", "bicyclic") and any(row.get("placement") == "c_term" for row in unnatural_pool):
         raise ValueError("C-terminal amidated residues cannot be used in cyclic/bicyclic peptide design (no free C-terminus). Remove them or switch to linear mode.")

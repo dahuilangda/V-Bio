@@ -31,7 +31,7 @@ class CustomCCDError(UserInputError):
     always names the offending CCD code so HTTP-level rejections are actionable."""
 
 
-def _normalize_backbone_override(raw: Any) -> Optional[Dict[str, int]]:
+def normalize_backbone_override(raw: Any) -> Optional[Dict[str, int]]:
     """Validate/normalize a manual backbone override (5 non-negative integer slots)."""
     if not isinstance(raw, dict):
         return None
@@ -47,7 +47,7 @@ def _normalize_backbone_override(raw: Any) -> Optional[Dict[str, int]]:
     return backbone
 
 
-def _normalize_custom_ccd_molecules(raw_value: Any) -> List[Dict[str, Any]]:
+def normalize_custom_ccd_molecules(raw_value: Any) -> List[Dict[str, Any]]:
     if not isinstance(raw_value, list):
         raise UserInputError("custom_ccd_molecules 必须为列表。")
     molecules: List[Dict[str, Any]] = []
@@ -74,13 +74,13 @@ def _normalize_custom_ccd_molecules(raw_value: Any) -> List[Dict[str, Any]]:
             "base_residue": str(item.get("base_residue") or item.get("baseResidue") or "").strip().upper()[:1],
             "label": str(item.get("label") or "").strip()[:80],
             "kind": kind,
-            "backbone": _normalize_backbone_override(item.get("backbone")),
+            "backbone": normalize_backbone_override(item.get("backbone")),
             "cTerminalAmidated": bool(item.get("cTerminalAmidated")),
         })
     return molecules
 
 
-def _boltz_custom_ccd_aliases(ccd: str) -> List[str]:
+def boltz_custom_ccd_aliases(ccd: str) -> List[str]:
     code = re.sub(r"[^A-Za-z0-9_-]", "", str(ccd or "")).upper()
     aliases: List[str] = []
     for candidate in (code, code[:5]):
@@ -115,7 +115,7 @@ def _is_amide_like_nitrogen(mol: Chem.Mol, atom_idx: int) -> bool:
     return False
 
 
-def _find_residue_backbone_topology(mol: Chem.Mol, *, amidated: bool = False) -> Dict[str, Any]:
+def find_residue_backbone_topology(mol: Chem.Mol, *, amidated: bool = False) -> Dict[str, Any]:
     # Amidated residues terminate in -C(=O)NH2 (an amide) instead of -C(=O)OH (a carboxyl). The
     # match is still a 3-tuple (carbon, carbonyl-O, terminal-atom) where the terminal atom is O
     # for carboxyl or N for amide, so the downstream scoring heuristic below is shared verbatim.
@@ -235,7 +235,7 @@ def _set_custom_ccd_atom_properties(mol: Chem.Mol, *, kind: str, residue_topolog
         _set_atom_name(mol.GetAtomWithIdx(atom_idx), backbone_names[offset])
 
 
-def _strip_leaving_atoms(mol: Chem.Mol) -> Chem.Mol:
+def strip_leaving_atoms(mol: Chem.Mol) -> Chem.Mol:
     editable = Chem.RWMol(mol)
     for atom in sorted((a for a in mol.GetAtoms() if a.GetPropsAsDict().get("leaving_atom") is True),
                        key=lambda a: a.GetIdx(), reverse=True):
@@ -246,7 +246,7 @@ def _strip_leaving_atoms(mol: Chem.Mol) -> Chem.Mol:
     return editable.GetMol()
 
 
-def _residue_topology_from_backbone_override(mol: Chem.Mol, backbone: Dict[str, int], *, amidated: bool = False) -> Dict[str, Any]:
+def residue_topology_from_backbone_override(mol: Chem.Mol, backbone: Dict[str, int], *, amidated: bool = False) -> Dict[str, Any]:
     """Resolve a residue_topology from a user-supplied manual backbone assignment (0-based
     heavy-atom indices). Authoritative and validated: every slot's element and the carboxyl
     chemistry must match, else raise — never silently fall back to the topology heuristic.
@@ -331,7 +331,7 @@ def _residue_topology_from_backbone_override(mol: Chem.Mol, backbone: Dict[str, 
     }
 
 
-def _build_custom_ccd_mol(smiles: str, *, kind: str = "residue", backbone: Optional[Dict[str, int]] = None, amidated: bool = False) -> Chem.Mol:
+def build_custom_ccd_mol(smiles: str, *, kind: str = "residue", backbone: Optional[Dict[str, int]] = None, amidated: bool = False) -> Chem.Mol:
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         raise ValueError("RDKit failed to parse custom CCD SMILES.")
@@ -340,8 +340,8 @@ def _build_custom_ccd_mol(smiles: str, *, kind: str = "residue", backbone: Optio
         # A manual backbone override (user-clicked atoms) is authoritative and validated; the
         # topology heuristic is only a fallback when no override is supplied.
         residue_topology = (
-            _residue_topology_from_backbone_override(mol, backbone, amidated=amidated)
-            if backbone else _find_residue_backbone_topology(mol, amidated=amidated)
+            residue_topology_from_backbone_override(mol, backbone, amidated=amidated)
+            if backbone else find_residue_backbone_topology(mol, amidated=amidated)
         )
     else:
         residue_topology = None
@@ -524,7 +524,7 @@ def build_ligand_ccd_mmcif(ccd: str, mol: Chem.Mol, label: str = "") -> str:
     return _custom_ccd_mol_to_cif_block(ccd, mol, kind="ligand", label=label)
 
 
-def _append_custom_residues_ccd(
+def append_custom_residues_ccd(
     extra_files: List[Tuple[Path, str]],
     cif_text: Optional[str],
     temp_dir: str,
@@ -540,7 +540,7 @@ def _append_custom_residues_ccd(
     extra_files.append((dest, f"{prefix}/custom_residues.cif"))
 
 
-def _append_custom_residues_ccd_from_molecules(
+def append_custom_residues_ccd_from_molecules(
     extra_files: List[Tuple[Path, str]],
     custom_molecules: List[Dict[str, Any]],
     temp_dir: str,
@@ -551,19 +551,19 @@ def _append_custom_residues_ccd_from_molecules(
     from where the bundle was first built."""
     if not custom_molecules:
         return
-    cif_text, _ = _build_custom_ccd_bundle(custom_molecules)
-    _append_custom_residues_ccd(extra_files, cif_text, temp_dir, prefix)
+    cif_text, _ = build_custom_ccd_bundle(custom_molecules)
+    append_custom_residues_ccd(extra_files, cif_text, temp_dir, prefix)
 
 
-def _build_custom_ccd_bundle(molecules: List[Dict[str, str]]) -> Tuple[str, Dict[str, Chem.Mol]]:
+def build_custom_ccd_bundle(molecules: List[Dict[str, str]]) -> Tuple[str, Dict[str, Chem.Mol]]:
     blocks: List[str] = []
     mols: Dict[str, Chem.Mol] = {}
-    for item in _normalize_custom_ccd_molecules(molecules):
+    for item in normalize_custom_ccd_molecules(molecules):
         kind = item.get("kind") or "residue"
         ccd = item["ccd"]
         amidated = bool(item.get("cTerminalAmidated") or False)
         try:
-            mol = _build_custom_ccd_mol(item["smiles"], kind=kind, backbone=item.get("backbone"), amidated=amidated)
+            mol = build_custom_ccd_mol(item["smiles"], kind=kind, backbone=item.get("backbone"), amidated=amidated)
         except Exception as exc:
             raise CustomCCDError(f"CCD {ccd}: {exc}") from exc
         mol.name = ccd

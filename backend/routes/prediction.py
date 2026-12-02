@@ -19,7 +19,7 @@ from backend.runtime.backends import (
     validate_prediction_input,
 )
 from backend.runtime.design_strategy import rfd4_score_backend
-from backend.runtime.custom_ccd_builder import _normalize_backbone_override
+from backend.runtime.custom_ccd_builder import normalize_backbone_override
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.nesso_backend import normalize_nesso_screening_input_yaml
 from backend.runtime.screening_library import merge_screening_compounds_file_into_yaml
@@ -194,7 +194,7 @@ def _parse_custom_ccd_molecules(raw_value: Optional[str]) -> Optional[list[Dict[
         if base_residue and not re.fullmatch(r'[A-Z]', base_residue):
             return None
         backbone = item.get('backbone')
-        if backbone is not None and _normalize_backbone_override(backbone) is None:
+        if backbone is not None and normalize_backbone_override(backbone) is None:
             return None
         molecules.append({
             'ccd': ccd,
@@ -202,7 +202,7 @@ def _parse_custom_ccd_molecules(raw_value: Optional[str]) -> Optional[list[Dict[
             'base_residue': base_residue[:1],
             'label': str(item.get('label') or '').strip()[:80],
             'kind': kind,
-            'backbone': _normalize_backbone_override(backbone) if backbone is not None else None,
+            'backbone': normalize_backbone_override(backbone) if backbone is not None else None,
             'cTerminalAmidated': bool(item.get('cTerminalAmidated')),
         })
     return molecules

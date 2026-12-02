@@ -96,27 +96,27 @@ class StructureBackend(ABC):
 
     def build_ccd(self, molecules: list[dict]) -> None:
         from backend.runtime.custom_ccd_builder import (
-            _build_custom_ccd_bundle,
-            _build_custom_ccd_mol,
+            build_custom_ccd_bundle,
+            build_custom_ccd_mol,
         )
 
         if not self.serializes_ccd_blocks:
             for molecule in molecules:
                 if molecule["kind"] == "residue":
-                    _build_custom_ccd_mol(
+                    build_custom_ccd_mol(
                         molecule["smiles"], kind="residue", backbone=molecule["backbone"],
                         amidated=molecule["cTerminalAmidated"])
             return
-        bundle, _ = _build_custom_ccd_bundle(molecules)
+        bundle, _ = build_custom_ccd_bundle(molecules)
         if self.validates_ccd_mmcif:
             from backend.runtime.ccd_contract import validate_ccd_additions
             validate_ccd_additions(bundle)
 
     def validate_ccd_input(self, request: PredictionRequest, custom_ccd_molecules) -> CcdResolution:
-        from backend.runtime.custom_ccd_builder import _normalize_custom_ccd_molecules
+        from backend.runtime.custom_ccd_builder import normalize_custom_ccd_molecules
 
         self.validate_modifications(request, custom_ccd_molecules)
-        molecules = _normalize_custom_ccd_molecules(custom_ccd_molecules or [])
+        molecules = normalize_custom_ccd_molecules(custom_ccd_molecules or [])
         if self.injects_referenced_presets:
             from backend.runtime.peptide_design_backend import merge_referenced_preset_molecules
             molecules = merge_referenced_preset_molecules(molecules, request.source_yaml)
@@ -235,13 +235,13 @@ class StructureBackend(ABC):
     def prepare(self, request: PredictionRequest, custom_ccd_molecules=None, templates=None,
                 alignments=None) -> PredictionRequest:
         from backend.runtime.constraints_pipeline import remap_constraints_by_template_alignment
-        from backend.runtime.custom_ccd_builder import _normalize_custom_ccd_molecules
+        from backend.runtime.custom_ccd_builder import normalize_custom_ccd_molecules
 
         if templates and templates.payloads and self.template_mode is DeliveryMode.NONE:
             raise UserInputError(f"{self.name} 不支持结构模板。")
         if alignments and alignments.paths and self.msa_mode is DeliveryMode.NONE:
             raise UserInputError(f"{self.name} 不支持 MSA。")
-        molecules = _normalize_custom_ccd_molecules(custom_ccd_molecules or [])
+        molecules = normalize_custom_ccd_molecules(custom_ccd_molecules or [])
         request = self.resolve_cyclic(request, molecules)
         request.templates = templates
         request.alignments = alignments

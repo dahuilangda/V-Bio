@@ -6,8 +6,8 @@ from rdkit import Chem
 
 from backend.core.errors import UserInputError
 from backend.runtime.custom_ccd_builder import (
-    _find_residue_backbone_topology,
-    _residue_topology_from_backbone_override,
+    find_residue_backbone_topology,
+    residue_topology_from_backbone_override,
 )
 
 STANDARD_RESIDUE_SMILES = {
@@ -65,8 +65,8 @@ def build_cyclic_peptide(protein: Mapping[str, Any], custom_molecules: list[dict
         if mol is None:
             raise UserInputError(f"无法解析残基 SMILES: {smiles}")
         topology = (
-            _residue_topology_from_backbone_override(mol, backbone) if backbone
-            else _find_residue_backbone_topology(mol))
+            residue_topology_from_backbone_override(mol, backbone) if backbone
+            else find_residue_backbone_topology(mol))
         offset = combo.GetNumAtoms()
         combo.InsertMol(mol)
         ends.append(tuple(offset + topology[key] for key in ("n_idx", "c_idx", "oxt_idx")))

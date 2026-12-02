@@ -20,7 +20,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from backend.runtime.ccd_contract import CCDContractError, validate_ccd_additions  # noqa: E402
 from backend.runtime.custom_ccd_builder import (  # noqa: E402
-    _build_custom_ccd_mol,
+    build_custom_ccd_mol,
     _custom_ccd_mol_to_cif_block,
 )
 
@@ -72,14 +72,14 @@ def test_header_only_loop_is_rejected_with_named_ccd() -> None:
 
 
 def test_builder_normal_residue_emits_bond_rows_and_passes() -> None:
-    mol = _build_custom_ccd_mol("N[C@@H](C)C(=O)O", kind="residue")
+    mol = build_custom_ccd_mol("N[C@@H](C)C(=O)O", kind="residue")
     block = _custom_ccd_mol_to_cif_block("XAL", mol, kind="residue", base_residue="A")
     assert "_chem_comp_bond.atom_id_1" in block
     validate_ccd_additions(block)
 
 
 def test_builder_single_atom_ion_omits_bond_category() -> None:
-    mol = _build_custom_ccd_mol("[Mg+2]", kind="ligand")
+    mol = build_custom_ccd_mol("[Mg+2]", kind="ligand")
     for atom in mol.GetAtoms():
         if not atom.HasProp("name"):
             atom.SetProp("name", atom.GetSymbol().upper())
@@ -90,7 +90,7 @@ def test_builder_single_atom_ion_omits_bond_category() -> None:
 
 
 def test_builder_rejects_dot_disconnected_smiles_with_named_ccd() -> None:
-    mol = _build_custom_ccd_mol("CC.CC", kind="ligand")
+    mol = build_custom_ccd_mol("CC.CC", kind="ligand")
     for index, atom in enumerate(mol.GetAtoms()):
         atom.SetProp("name", f"{atom.GetSymbol().upper()}{index + 1}")
         atom.SetBoolProp("leaving_atom", False)

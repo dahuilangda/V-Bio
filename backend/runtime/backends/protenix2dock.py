@@ -183,7 +183,7 @@ class Protenix2DockBackend(ProtenixEngineBackend):
             resolve_backend_work_root,
         )
         from backend.runtime.ccd import apply_custom_ccd_code_remap
-        from backend.runtime.custom_ccd_builder import _append_custom_residues_ccd_from_molecules
+        from backend.runtime.custom_ccd_builder import append_custom_residues_ccd_from_molecules
         from backend.runtime.protenix_adapter import parse_yaml_for_protenix
         from backend.runtime.run_single_prediction import (
             _merge_custom_ccd_with_existing_cache,
@@ -238,7 +238,7 @@ class Protenix2DockBackend(ProtenixEngineBackend):
             extra_files.extend(
                 (path, f"protenix2dock/scaffold/{path.relative_to(p2d_work / 'scaffold')}")
                 for path in sorted((p2d_work / "scaffold").rglob("*")) if path.is_file())
-        _append_custom_residues_ccd_from_molecules(extra_files, ccd.molecules, ctx.temp_dir, "protenix")
+        append_custom_residues_ccd_from_molecules(extra_files, ccd.molecules, ctx.temp_dir, "protenix")
         create_protenix_archive(
             output_archive_path=ctx.output_archive_path,
             protenix_json=prep.payload,

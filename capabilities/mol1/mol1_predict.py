@@ -42,7 +42,7 @@ def _build_ccd_overlay(custom_molecules: list[dict], work_dir: Path) -> Path:
     import pickle
     from rdkit import Chem
 
-    from backend.runtime.custom_ccd_builder import _build_custom_ccd_bundle
+    from backend.runtime.custom_ccd_builder import build_custom_ccd_bundle
 
     source_common = Path("/cache/common")
     source_cif = source_common / "components.cif"
@@ -61,7 +61,7 @@ def _build_ccd_overlay(custom_molecules: list[dict], work_dir: Path) -> Path:
     if merged_cif.is_file() and merged_pkl.is_file():
         return overlay_root
 
-    custom_cif_text, custom_mols = _build_custom_ccd_bundle(custom_molecules)
+    custom_cif_text, custom_mols = build_custom_ccd_bundle(custom_molecules)
     if not custom_cif_text.strip():
         raise ValueError("custom_ccd_molecules 未产生任何有效残基。")
 

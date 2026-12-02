@@ -72,21 +72,21 @@ def _carboxyl_bonded_codes(request: PredictionRequest) -> set[str]:
 
 
 def inject_custom_ccd(request) -> None:
-    from backend.runtime.custom_ccd_builder import _build_custom_ccd_mol
+    from backend.runtime.custom_ccd_builder import build_custom_ccd_mol
     from esm.models.esmfold2.conformers import load_ccd
 
-    from backend.runtime.custom_ccd_builder import _strip_leaving_atoms
+    from backend.runtime.custom_ccd_builder import strip_leaving_atoms
 
     bonded_codes = _carboxyl_bonded_codes(request)
     ccd = load_ccd()
     for item in request.custom_ccd_molecules:
         if item.get("kind") != "residue":
             continue
-        mol = _build_custom_ccd_mol(item["smiles"], kind="residue",
+        mol = build_custom_ccd_mol(item["smiles"], kind="residue",
                                     backbone=item.get("backbone"),
                                     amidated=bool(item.get("cTerminalAmidated")))
         if item["ccd"] in bonded_codes:
-            mol = _strip_leaving_atoms(mol)
+            mol = strip_leaving_atoms(mol)
         for atom in mol.GetAtoms():
             props = atom.GetPropsAsDict()
             if "leaving_atom" in props:

@@ -154,7 +154,7 @@ from backend.runtime import bicyclic_linkers
 from backend.runtime.af3_adapter import AF3Preparation, safe_filename
 from backend.runtime.protenix_adapter import ProtenixPreparation
 from rdkit import Chem
-from backend.runtime.custom_ccd_builder import _boltz_custom_ccd_aliases, _build_custom_ccd_bundle, _build_custom_ccd_mol, _normalize_custom_ccd_molecules
+from backend.runtime.custom_ccd_builder import boltz_custom_ccd_aliases, build_custom_ccd_bundle, build_custom_ccd_mol, normalize_custom_ccd_molecules
 from backend.runtime.ccd_contract import validate_ccd_additions
 
 from backend.runtime.msa_pipeline import MSA_CACHE_CONFIG
@@ -791,7 +791,7 @@ def _merge_custom_ccd_with_existing_cache(
     overlay_common = overlay_root / "common"
     overlay_common.mkdir(parents=True, exist_ok=True)
 
-    custom_cif_text, custom_mols = _build_custom_ccd_bundle(custom_molecules) if custom_molecules else ("", {})
+    custom_cif_text, custom_mols = build_custom_ccd_bundle(custom_molecules) if custom_molecules else ("", {})
     additions = [text for text in (custom_cif_text.strip(), extra_cif_text.strip()) if text]
     # Contract-check appended blocks before the overlay is written: a header-only loop or
     # undefined bond atom must fail here with the CCD named, never during GPU featurization.
@@ -876,7 +876,7 @@ def _prepare_task_boltz_custom_mols_dir(
     source_mols_dir: Path,
     container_base_mols_dir: str,
 ) -> Optional[Path]:
-    custom_molecules = _normalize_custom_ccd_molecules(molecules)
+    custom_molecules = normalize_custom_ccd_molecules(molecules)
     if not custom_molecules:
         return None
     if not source_mols_dir.is_dir():
@@ -893,8 +893,8 @@ def _prepare_task_boltz_custom_mols_dir(
     Chem.SetDefaultPickleProperties(Chem.PropertyPickleOptions.AllProps)
     for item in custom_molecules:
         amidated = bool(item.get("cTerminalAmidated") or False)
-        custom_mol = _build_custom_ccd_mol(item["smiles"], kind=item.get("kind") or "residue", backbone=item.get("backbone"), amidated=amidated)
-        aliases = _boltz_custom_ccd_aliases(item["ccd"])
+        custom_mol = build_custom_ccd_mol(item["smiles"], kind=item.get("kind") or "residue", backbone=item.get("backbone"), amidated=amidated)
+        aliases = boltz_custom_ccd_aliases(item["ccd"])
         for alias in aliases:
             mol_path = task_mols / f"{alias}.pkl"
             if mol_path.exists() or mol_path.is_symlink():
