@@ -92,7 +92,7 @@ def normalize_chain_id_list(value: Any) -> list[str]:
     if value is None:
         return []
     if isinstance(value, (list, tuple, set)):
-        return [str(item).strip() for item in value if str(item).strip()]
+        return [text for text in (str(item).strip() for item in value if item is not None) if text]
     normalized = str(value).strip()
     return [normalized] if normalized else []
 

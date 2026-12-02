@@ -51,15 +51,6 @@ def build_chain_sequence_map(yaml_data: dict) -> Dict[str, str]:
     return mapping
 
 
-def _normalize_chain_id_list(value: Any) -> List[str]:
-    if value is None:
-        return []
-    if isinstance(value, (list, tuple, set)):
-        return [str(item) for item in value if item is not None and str(item).strip()]
-    text = str(value).strip()
-    return [text] if text else []
-
-
 def sanitize_constraints_for_chain_lengths(yaml_content: str) -> str:
     yaml_data = yaml.safe_load(yaml_content) or {}
     if not isinstance(yaml_data, dict):

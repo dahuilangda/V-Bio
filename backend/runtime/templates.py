@@ -11,8 +11,8 @@ from typing import Dict, List, Optional, Tuple
 import gemmi
 import yaml
 
+from backend.services.common_utils import normalize_chain_id_list
 from backend.runtime.constraints_pipeline import (
-    _normalize_chain_id_list,
     build_alignment_indices,
     build_chain_sequence_map,
 )
@@ -668,7 +668,7 @@ def _template_sources(declared: List[dict], uploads: List[dict], work_dir: str) 
         upload = uploads_by_name.get(path.name)
         if upload is not None:
             if not upload.get("target_chain_ids"):
-                upload["target_chain_ids"] = _normalize_chain_id_list(entry.get("chain_id"))
+                upload["target_chain_ids"] = normalize_chain_id_list(entry.get("chain_id"))
             continue
         resolved = path if path.is_absolute() else next(
             (candidate for candidate in (path, Path(work_dir) / path) if candidate.is_file()), path)
@@ -679,7 +679,7 @@ def _template_sources(declared: List[dict], uploads: List[dict], work_dir: str) 
             "format": "pdb" if path_key == "pdb" else "cif",
             "text": resolved.read_text(),
             "template_chain_id": _first(entry.get("template_id") or entry.get("template_chain_id")),
-            "target_chain_ids": _normalize_chain_id_list(entry.get("chain_id")),
+            "target_chain_ids": normalize_chain_id_list(entry.get("chain_id")),
             "author_path": str(resolved.resolve()),
             "document": {**entry, path_key: str(resolved.resolve())},
         })
@@ -694,7 +694,7 @@ def _template_sources(declared: List[dict], uploads: List[dict], work_dir: str) 
             "format": str(upload.get("format") or ("pdb" if suffix == ".pdb" else "cif")).lower(),
             "text": raw.decode("utf-8", errors="replace"),
             "template_chain_id": _first(upload.get("template_chain_id")),
-            "target_chain_ids": _normalize_chain_id_list(upload.get("target_chain_ids")),
+            "target_chain_ids": normalize_chain_id_list(upload.get("target_chain_ids")),
             "content": raw,
         })
     return sources

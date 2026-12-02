@@ -107,6 +107,7 @@ from backend.core.config import (
 from backend.runtime.storage import task_storage
 from backend.scheduling.capability_router import build_capability_queue
 from backend.services.common_utils import (
+    normalize_chain_id_list,
     normalize_peptide_design_mode,
     ProteinMsaMode,
     coerce_bool,
@@ -146,7 +147,6 @@ from backend.runtime.custom_ccd_builder import normalize_custom_ccd_molecules
 from backend.runtime.msa_pipeline import MSA_CACHE_CONFIG, msa_cache_path
 from backend.runtime.constraints_pipeline import (
     _build_template_residue_maps,
-    _normalize_chain_id_list,
     build_alignment_indices,
     build_chain_sequence_map,
 )
@@ -1664,7 +1664,7 @@ def _pocket_residues_centroid(
         path = Path(path_text) if path_text else None
         if path is None or not path.exists():
             continue
-        chain_ids = _normalize_chain_id_list(entry.get("chain_id") or entry.get("target_chain_ids"))
+        chain_ids = normalize_chain_id_list(entry.get("chain_id") or entry.get("target_chain_ids"))
         if not chain_ids:
             continue
         try:
@@ -1711,7 +1711,7 @@ def _template_residues_near_center(
         path = Path(path_text) if path_text else None
         if path is None or not path.exists():
             continue
-        chain_ids = _normalize_chain_id_list(entry.get("chain_id") or entry.get("target_chain_ids"))
+        chain_ids = normalize_chain_id_list(entry.get("chain_id") or entry.get("target_chain_ids"))
         if not chain_ids:
             continue
         try:
