@@ -94,17 +94,19 @@ def sanitize_constraints_for_chain_lengths(yaml_content: str) -> str:
 
         bond = constraint.get("bond")
         if isinstance(bond, dict):
-            atom2 = bond.get("atom2")
-            if isinstance(atom2, (list, tuple)) and len(atom2) >= 2:
-                chain_id = str(atom2[0] or "").strip()
+            for atom_key in ("atom1", "atom2"):
+                atom = bond.get(atom_key)
+                if not (isinstance(atom, (list, tuple)) and len(atom) >= 2):
+                    continue
+                chain_id = str(atom[0] or "").strip()
                 try:
-                    residue_number = int(atom2[1])
+                    residue_number = int(atom[1])
                 except Exception:
                     residue_number = 0
                 chain_len = int(chain_lengths.get(chain_id) or 0)
                 if not (chain_id and residue_number > 0 and (chain_len <= 0 or residue_number <= chain_len)):
                     invalid_bonds.append(f"{chain_id}:{residue_number}")
-                continue
+            continue
 
     if invalid_pocket_contacts or invalid_bonds:
         pocket_preview = ", ".join(invalid_pocket_contacts[:8]) if invalid_pocket_contacts else ""

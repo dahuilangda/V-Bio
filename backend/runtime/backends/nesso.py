@@ -18,14 +18,10 @@ class NessoBackend(StructureBackend):
         return EmptyCcdCatalog(self.name)
 
     def validate(self, request: PredictionRequest, custom_ccd_molecules=None) -> None:
-        from backend.core.engine_capabilities import engine_modification_support
-
         unsupported = sorted({e.kind for e in request.entities} - self.supported_entity_kinds)
         if unsupported:
             raise ValueError(f"{self.name} accepts protein and ligand chains only, not {', '.join(unsupported)}")
         super().validate(request, custom_ccd_molecules)
-        if not engine_modification_support(self.name)["standard_ccd"] and custom_ccd_molecules:
-            raise ValueError(f"{self.name} does not take custom residues")
 
     def execute(self, request: PredictionRequest, ctx: BackendRunContext) -> None:
         request = self.prepare(

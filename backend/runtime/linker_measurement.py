@@ -50,7 +50,7 @@ def append_staged_bicyclic_links(
     polymers = [
         c for c in st[0] if sum(1 for r in c if r.het_flag != "H") >= 3
     ]
-    if not polymers:
+    if len(polymers) < 2:
         return 0
     peptide_chain = min(polymers,
                         key=lambda c: sum(1 for r in c if r.het_flag != "H"))

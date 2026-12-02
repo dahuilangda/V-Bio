@@ -237,12 +237,17 @@ def _set_custom_ccd_atom_properties(mol: Chem.Mol, *, kind: str, residue_topolog
 
 def strip_leaving_atoms(mol: Chem.Mol) -> Chem.Mol:
     editable = Chem.RWMol(mol)
-    for atom in sorted((a for a in mol.GetAtoms() if a.GetPropsAsDict().get("leaving_atom") is True),
-                       key=lambda a: a.GetIdx(), reverse=True):
-        for hydrogen in [n.GetIdx() for n in editable.GetAtomWithIdx(atom.GetIdx()).GetNeighbors()
-                         if n.GetAtomicNum() == 1]:
-            editable.RemoveAtom(hydrogen)
-        editable.RemoveAtom(atom.GetIdx())
+    leaving = sorted(
+        (a.GetIdx() for a in mol.GetAtoms() if a.GetPropsAsDict().get("leaving_atom") is True),
+        reverse=True,
+    )
+    remove = set(leaving)
+    for atom_idx in leaving:
+        for neighbor in mol.GetAtomWithIdx(atom_idx).GetNeighbors():
+            if neighbor.GetAtomicNum() == 1:
+                remove.add(neighbor.GetIdx())
+    for atom_idx in sorted(remove, reverse=True):
+        editable.RemoveAtom(atom_idx)
     return editable.GetMol()
 
 

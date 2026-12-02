@@ -929,13 +929,14 @@ def find_ligand_chain_and_resname_in_structure(path: Path) -> Optional[Tuple[str
     except Exception:
         pass
 
+    is_cif = path.suffix.lower() in (".cif", ".mmcif")
     try:
         with path.open("r", encoding="utf-8", errors="replace") as handle:
             for line in handle:
                 if not line.startswith("HETATM"):
                     continue
 
-                if len(line) >= 22:
+                if not is_cif and len(line) >= 22:
                     chain_id = line[21].strip()
                     resname = line[17:20].strip().upper()
                     if resname and resname not in solvent_names:

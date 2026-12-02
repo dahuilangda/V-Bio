@@ -249,26 +249,29 @@ def yaml_to_mol_jobs(yaml_path: Path) -> list[dict]:
 
     bonds = [c for c in data.get("constraints") or [] if isinstance(c, dict) and "bond" in c]
 
-    # constraints.bond 的 [chain,pos,atom] 换算成 entity 序号
-    chain_to_entity = {}
+    chain_to_entity_copy = {}
     for entity_no, entry in enumerate(sequences, start=1):
         entity = next(iter(entry.values()))
-        for cid in entity.get("id") or []:
-            chain_to_entity[str(cid).upper()] = entity_no
+        raw_ids = entity.get("id")
+        chain_ids = raw_ids if isinstance(raw_ids, list) else ([raw_ids] if raw_ids else [])
+        for copy_no, cid in enumerate(chain_ids, start=1):
+            chain_to_entity_copy[str(cid).upper()] = (entity_no, copy_no)
 
     covalent = []
     for b in bonds:
         bond = b.get("bond") or b
         a1, a2 = bond.get("atom1") or {}, bond.get("atom2") or {}
         if isinstance(a1, list) and isinstance(a2, list):
-            e1 = chain_to_entity.get(str(a1[0]).upper())
-            e2 = chain_to_entity.get(str(a2[0]).upper())
-            if e1 is None or e2 is None:
+            ref1 = chain_to_entity_copy.get(str(a1[0]).upper())
+            ref2 = chain_to_entity_copy.get(str(a2[0]).upper())
+            if ref1 is None or ref2 is None:
                 raise ValueError(f"bond references unknown chain: {bond}")
+            e1, copy1 = ref1
+            e2, copy2 = ref2
             covalent.append({
-                "entity1": str(e1), "copy1": 1,
+                "entity1": str(e1), "copy1": copy1,
                 "position1": str(a1[1]), "atom1": str(a1[2]),
-                "entity2": str(e2), "copy2": 1,
+                "entity2": str(e2), "copy2": copy2,
                 "position2": str(a2[1]), "atom2": str(a2[2]),
             })
         elif isinstance(bond, dict):
@@ -320,7 +323,9 @@ def attach_templates(jobs: list[dict], manifest_path: Path) -> None:
                 continue
             ids = set(map(str, entity["id"]))
             matches = [group for group in manifest if ids & set(group["target_chain_ids"])]
-            if len(matches) != 1:
+            if not matches:
+                continue
+            if len(matches) > 1:
                 raise ValueError(f"templates match {len(matches)} groups for chains {sorted(ids)}")
             entity["templatesPath"] = str(manifest_path.parent / matches[0]["path"])
 
@@ -506,7 +511,7 @@ def main() -> None:
             if aligned and seq_len:
                 filled = [0] * seq_len
                 for r in aligned:
-                    for c, ch in enumerate(r):
+                    for c, ch in enumerate(r[:seq_len]):
                         if ch not in ("-", "."):
                             filled[c] += 1
                 coverage = [round(100 * n / depth) for n in filled]

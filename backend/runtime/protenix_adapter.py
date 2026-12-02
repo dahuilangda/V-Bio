@@ -246,7 +246,10 @@ def _pocket_constraint(
             "copy": assignment.copy_index,
             "position": _coerce_positive_int(position, "pocket contact residue"),
         })
-    max_distance = float(pocket.get("max_distance") or DEFAULT_POCKET_DISTANCE)
+    max_distance = pocket.get("max_distance")
+    if max_distance is None or (isinstance(max_distance, str) and not max_distance.strip()):
+        max_distance = DEFAULT_POCKET_DISTANCE
+    max_distance = float(max_distance)
     if max_distance < MIN_POCKET_DISTANCE:
         raise ValueError(
             f"Pocket max_distance must be at least {MIN_POCKET_DISTANCE} A, got {max_distance}."
@@ -356,9 +359,9 @@ def parse_yaml_for_protenix(
         elif entity_type == "ligand":
             chain_ids = prepare_chain_ids(raw_ids_list)
             ligand_text: Optional[str] = None
-            ligand_from_ccd = "ccd" in info or "ccdCodes" in info
+            ccd_value = info.get("ccd", info.get("ccdCodes"))
+            ligand_from_ccd = ccd_value is not None
             if ligand_from_ccd:
-                ccd_value = info.get("ccd", info.get("ccdCodes"))
                 if isinstance(ccd_value, list):
                     raw_codes = [str(code).strip().upper() for code in ccd_value if str(code).strip()]
                 else:

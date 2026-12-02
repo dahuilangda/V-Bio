@@ -6,7 +6,7 @@ import shlex
 import shutil
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 import yaml
 from contextlib import ExitStack
@@ -19,8 +19,10 @@ from backend.runtime.backends.base import (
 )
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.ccd import CcdCatalog, MmcifCcdCatalog, apply_custom_ccd_code_remap
-from backend.runtime.protenix_adapter import ProtenixPreparation
 from backend.runtime.templates import payload_path_for_chains, write_template_payloads
+
+if TYPE_CHECKING:
+    from backend.runtime.protenix_adapter import ProtenixPreparation
 
 _PROTENIX_INPUT_CONTAINER_DIR = "/workspace/protenix_input"
 

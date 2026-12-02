@@ -143,15 +143,19 @@ def build_sequences(request: PredictionRequest) -> list:
                 raise ValueError(f"ligand chain {chain} needs smiles or ccd")
 
     lengths = request.sequence_lengths()
+    known_chains = {chain for entity in request.entities for chain in entity.ids}
     for bond in request.bonds:
         for chain, residue in ((bond.chain1, bond.residue1),
                                (bond.chain2, bond.residue2)):
-            if chain not in lengths:
+            if chain not in known_chains:
                 raise ValueError(f"bond constraint references unknown chain: {chain}")
-            if not 1 <= residue <= lengths[chain]:
-                raise ValueError(
-                    f"bond residue {residue} out of range 1..{lengths[chain]} "
-                    f"for chain {chain}")
+            if chain in lengths:
+                if not 1 <= residue <= lengths[chain]:
+                    raise ValueError(
+                        f"bond residue {residue} out of range 1..{lengths[chain]} "
+                        f"for chain {chain}")
+            elif residue < 1:
+                raise ValueError(f"bond residue {residue} must be >= 1 for chain {chain}")
 
     return sequences
 

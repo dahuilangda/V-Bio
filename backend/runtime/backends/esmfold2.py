@@ -69,8 +69,9 @@ class EsmFold2Backend(StructureBackend):
         try:
             completed = subprocess.run(command, check=False, timeout=timeout_seconds)
         except subprocess.TimeoutExpired:
-            subprocess.run(["docker", "stop", _container_name(command)],
-                           capture_output=True)
+            container_name = _container_name(command)
+            if container_name:
+                subprocess.run(["docker", "stop", container_name], capture_output=True)
             raise RuntimeError(f"ESMFold2 inference timed out after {timeout_seconds}s")
         print(f"ESMFold2 inference finished ({time.time() - started:.0f}s, "
               f"exit={completed.returncode})", file=sys.stderr)
@@ -83,10 +84,9 @@ class EsmFold2Backend(StructureBackend):
 
     def _resolve_image(self) -> str:
         from backend.core.config import ESMFOLD2_DOCKER_IMAGE
-        from backend.worker.docker_cmd import ensure_image, image_and_python
+        from backend.worker.docker_cmd import ensure_image
         image = str(ESMFOLD2_DOCKER_IMAGE or "").strip()
         ensure_image(image)
-        image, _ = image_and_python(image)
         return image
 
     def _prepare_dirs(self, ctx: BackendRunContext) -> tuple[str, str, str]:
@@ -168,5 +168,8 @@ class EsmFold2Backend(StructureBackend):
                 zf.write(yaml_src, "esmfold2/input.yaml")
 
 
-def _container_name(command: list) -> str:
-    return command[command.index("--name") + 1]
+def _container_name(command: list) -> str | None:
+    if "--name" not in command:
+        return None
+    idx = command.index("--name")
+    return command[idx + 1] if idx + 1 < len(command) else None

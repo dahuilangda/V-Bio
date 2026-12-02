@@ -727,6 +727,8 @@ def build_templates(yaml_content: str, template_inputs: Optional[List[dict]], wo
         raw_path = templates_dir / f"{stem}{Path(name).suffix or '.cif'}"
         if source.get("content") is not None:
             raw_path.write_bytes(source["content"])
+        elif source.get("text") and not raw_path.exists():
+            raw_path.write_text(source["text"], encoding="utf-8")
         author_path = source.get("author_path") or str(raw_path)
         if fmt == "pdb":
             filtered_path = templates_dir / f"{stem}_chain{template_chain_id}.pdb"
@@ -739,16 +741,18 @@ def build_templates(yaml_content: str, template_inputs: Optional[List[dict]], wo
         chain_seq_map = build_chain_sequence_map(yaml_data)
         if not target_chain_ids:
             raise ValueError(f"模板 {name} 未指定目标链。")
-        if not set(target_chain_ids) & set(chain_seq_map):
+        aligned_target = next((cid for cid in target_chain_ids if cid in chain_seq_map), None)
+        if aligned_target is None:
             raise ValueError(f"模板 {name} 的目标链 {target_chain_ids} 不在输入的蛋白序列中。")
         for item in yaml_data.get("sequences", []):
             protein = item.get("protein") if isinstance(item, dict) else None
             if isinstance(protein, dict) and not protein.get("sequence") and set(_protein_chain_ids(protein)) & set(target_chain_ids):
                 protein["sequence"] = template_seq
                 chain_seq_map = build_chain_sequence_map(yaml_data)
-        query_indices, template_indices = build_alignment_indices(chain_seq_map[target_chain_ids[0]], template_seq)
+                aligned_target = next((cid for cid in target_chain_ids if cid in chain_seq_map), aligned_target)
+        query_indices, template_indices = build_alignment_indices(chain_seq_map[aligned_target], template_seq)
         if not query_indices:
-            raise ValueError(f"模板 {name} 与目标链 {target_chain_ids[0]} 无法比对。")
+            raise ValueError(f"模板 {name} 与目标链 {aligned_target} 无法比对。")
 
         bundle.payloads.append({
             "source_name": name,

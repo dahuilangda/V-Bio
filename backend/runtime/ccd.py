@@ -4,7 +4,7 @@ import subprocess
 from abc import ABC, abstractmethod
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterable, Mapping
+from typing import Any, Iterable, Mapping
 
 import yaml
 
@@ -22,6 +22,20 @@ def next_free_z_code(taken: set) -> str:
     return code
 
 
+def _remap_ccd_values(value: Any, remap: Mapping[str, str]) -> Any:
+    if isinstance(value, list):
+        return [_remap_ccd_values(item, remap) for item in value]
+    text = str(value or "").strip()
+    if not text:
+        return value
+    upper = text.upper()
+    if upper in remap:
+        return remap[upper]
+    if upper.startswith("CCD_") and upper[4:] in remap:
+        return f"CCD_{remap[upper[4:]]}"
+    return value
+
+
 def apply_custom_ccd_code_remap(yaml_content: str, remap: Mapping[str, str]) -> str:
     if not remap:
         return yaml_content
@@ -33,11 +47,11 @@ def apply_custom_ccd_code_remap(yaml_content: str, remap: Mapping[str, str]) -> 
             inner = entity.get(key)
             if not isinstance(inner, dict):
                 continue
-            if str(inner.get("ccd") or "").upper() in remap:
-                inner["ccd"] = remap[str(inner.get("ccd")).upper()]
+            if "ccd" in inner:
+                inner["ccd"] = _remap_ccd_values(inner.get("ccd"), remap)
             for mod in inner.get("modifications") or []:
-                if isinstance(mod, dict) and str(mod.get("ccd") or "").upper() in remap:
-                    mod["ccd"] = remap[str(mod.get("ccd")).upper()]
+                if isinstance(mod, dict) and "ccd" in mod:
+                    mod["ccd"] = _remap_ccd_values(mod.get("ccd"), remap)
     return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
 
 
@@ -77,6 +91,9 @@ class EmptyCcdCatalog(CcdCatalog):
     def __init__(self, name: str) -> None:
         super().__init__()
         self.name = name
+
+    def codes(self) -> frozenset[str]:
+        return frozenset()
 
     def read(self) -> frozenset[str]:
         return frozenset()

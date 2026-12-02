@@ -477,7 +477,16 @@ def generate_msa_for_sequences(yaml_content: str, temp_dir: str, msa_mode: str =
 
                         if MSA_CACHE_CONFIG['enable_cache']:
                             os.makedirs(cache_dir, exist_ok=True)
-                            shutil.copy2(output_path, cached_msa_path)
+                            tmp_cache_path = f"{cached_msa_path}.{os.getpid()}.{time.time_ns()}.tmp"
+                            try:
+                                shutil.copy2(output_path, tmp_cache_path)
+                                os.replace(tmp_cache_path, cached_msa_path)
+                            finally:
+                                if os.path.exists(tmp_cache_path):
+                                    try:
+                                        os.remove(tmp_cache_path)
+                                    except OSError:
+                                        pass
                             ensure_nonempty_a3m_file(
                                 cached_msa_path,
                                 sequence,

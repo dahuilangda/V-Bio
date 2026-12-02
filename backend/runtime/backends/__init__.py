@@ -49,7 +49,7 @@ def resolve_ccd_before_gpu(backend: str, yaml_content: str, custom_ccd_molecules
         return None
     engine = structure_backend(backend, workflow)
     request = PredictionRequest.from_yaml(yaml_content)
-    engine.prepare(request, custom_ccd_molecules)
+    request = engine.prepare(request, custom_ccd_molecules)
     resolution = engine.resolve_ccd_codes(
         request, engine.validate_ccd_input(request, custom_ccd_molecules))
     return {"molecules": resolution.molecules, "remap": resolution.remap}
