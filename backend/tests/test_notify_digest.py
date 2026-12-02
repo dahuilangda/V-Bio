@@ -19,20 +19,38 @@ sys.path.insert(0, str(ROOT))
 from backend.services import mailer  # noqa: E402
 
 
+class FakePipeline:
+    def __init__(self, client):
+        self.client = client
+        self._ops = []
+
+    def lrange(self, key, start, end):
+        self._ops.append(lambda: self.client.lrange(key, start, end))
+        return self
+
+    def delete(self, key):
+        self._ops.append(lambda: self.client.delete(key))
+        return self
+
+    def rpush(self, key, value):
+        self._ops.append(lambda: self.client.rpush(key, value))
+        return self
+
+    def execute(self):
+        return [op() for op in self._ops]
+
+
 class FakeRedis:
     def __init__(self):
         self.store: dict[str, str] = {}
         self.lists: dict[str, list[str]] = {}
 
-    def pipeline(self):
-        return self
+    def pipeline(self, transaction=True):
+        return FakePipeline(self)
 
     def rpush(self, key, value):
         self.lists.setdefault(key, []).append(value)
         return len(self.lists[key])
-
-    def execute(self):
-        return [True]
 
     def set(self, key, value, ex=None, nx=False):
         if nx and key in self.store:
@@ -68,7 +86,9 @@ class DigestWindowTests(unittest.TestCase):
         with mock.patch.object(mailer, "digest_window_seconds", return_value=900), \
              mock.patch("backend.core.celery_app.celery_app") as celery_app, \
              mock.patch("gpu_manager.get_redis_client", return_value=self.fake):
-            celery_app.send_task.side_effect = lambda name, args, countdown: sent_tasks.append((name, args, countdown))
+            celery_app.send_task.side_effect = (
+                lambda name, args, countdown, queue=None: sent_tasks.append((name, args, countdown, queue))
+            )
             for i in range(n):
                 mailer._enqueue_digest_event(
                     to_email="user@example.com",
@@ -79,10 +99,11 @@ class DigestWindowTests(unittest.TestCase):
     def test_first_event_claims_window_and_schedules_flush(self):
         scheduled = self._enqueue(1)
         self.assertEqual(len(scheduled), 1)
-        name, args, countdown = scheduled[0]
+        name, args, countdown, queue = scheduled[0]
         self.assertEqual(name, "backend.worker.tasks.flush_notification_digest")
         self.assertEqual(args, ["user@example.com"])
         self.assertEqual(countdown, 900)
+        self.assertEqual(queue, "cap.export.default")
         self.assertEqual(len(self.fake.lists["vbio:notify:pending:user@example.com"]), 1)
 
     def test_events_within_window_do_not_reschedule(self):
@@ -118,7 +139,9 @@ class DigestWindowTests(unittest.TestCase):
              mock.patch("gpu_manager.get_redis_client", return_value=self.fake), \
              mock.patch.object(mailer, "_smtp_configured", return_value=True):
             mailer.flush_notification_digest("user@example.com")
-        _, _, body = self.sent[0]
+        _, subject, body = self.sent[0]
+        self.assertIn("5 tasks", subject)
+        self.assertIn("5 tasks", body)
         self.assertIn("and 2 more", body)
 
     def test_send_task_notification_uses_digest_when_enabled(self):

@@ -1,16 +1,16 @@
-"""Task-completion email notifications (SwissDock/HDOCK submit pattern):
-optional notify_email at submit, sent via SMTP SSL from the owning worker.
-Email is auxiliary — failures are logged loudly, never fail or retry the task."""
 from __future__ import annotations
 
+import json
 import logging
 import re
+from datetime import datetime, timezone
 
 from backend.core import config
 
 logger = logging.getLogger(__name__)
 
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_DIGEST_QUEUE = "cap.export.default"
 
 
 def is_valid_notify_email(value: object) -> bool:
@@ -37,64 +37,61 @@ def _enqueue_digest_event(
     task_kind: str,
     project_id: str | None,
 ) -> None:
-    """Append one event to the recipient's pending digest.
-
-    First event atomically claims the window marker (SET NX EX) and schedules
-    the flush task with a countdown; later events just append. A lost flush
-    task self-heals via marker TTL expiry.
-    """
-    import json as _json
-
     from backend.core.celery_app import celery_app
     from gpu_manager import get_redis_client
 
     window = digest_window_seconds()
-    event = _json.dumps({
+    event = json.dumps({
         "task_id": task_id,
         "state": state,
         "kind": task_kind,
         "project_id": project_id or "",
-        "time": __import__("datetime").datetime.now(
-            __import__("datetime").timezone.utc).strftime("%H:%M:%S"),
+        "time": datetime.now(timezone.utc).strftime("%H:%M:%S"),
     })
     client = get_redis_client()
-    pipe = client.pipeline()
-    pipe.rpush(f"vbio:notify:pending:{to_email}", event)
-    pipe.execute()
+    client.rpush(f"vbio:notify:pending:{to_email}", event)
     claimed = client.set(
         f"vbio:notify:window:{to_email}", "1", ex=window, nx=True)
     if claimed:
         celery_app.send_task(
             "backend.worker.tasks.flush_notification_digest",
-            args=[to_email], countdown=window)
+            args=[to_email],
+            countdown=window,
+            queue=_DIGEST_QUEUE,
+        )
 
 
 def flush_notification_digest(to_email: str) -> bool:
-    """Drain the recipient's pending events and send ONE summary email."""
-    import json as _json
-
     from gpu_manager import get_redis_client
 
     client = get_redis_client()
     key = f"vbio:notify:pending:{to_email}"
-    raw = client.lrange(key, 0, -1)
+    pipe = client.pipeline(transaction=True)
+    pipe.lrange(key, 0, -1)
+    pipe.delete(key)
+    raw = pipe.execute()[0] or []
     if not raw:
         return True
-    client.delete(key)
     events = []
     for row in raw:
         try:
-            events.append(_json.loads(row))
+            events.append(json.loads(row))
         except Exception:
             logger.warning("dropping malformed digest event %r", row)
+    if not events:
+        return True
+    total = len(events)
     overflow = 0
-    if len(events) > _DIGEST_MAX_ROWS:
-        overflow = len(events) - _DIGEST_MAX_ROWS
+    if total > _DIGEST_MAX_ROWS:
+        overflow = total - _DIGEST_MAX_ROWS
         events = events[:_DIGEST_MAX_ROWS]
 
+    window_minutes = max(1, round(digest_window_seconds() / 60))
     frontend_base = str(getattr(config, "FRONTEND_URL", "") or "").rstrip("/")
-    lines = [f"Task summary — {len(events)} task{'s' if len(events) != 1 else ''} reached a terminal state:",
-             ""]
+    lines = [
+        f"Task summary — {total} task{'s' if total != 1 else ''} reached a terminal state:",
+        "",
+    ]
     for e in events:
         row = f"  [{e.get('state')}] {e.get('kind')} · {e.get('time')} UTC · {str(e.get('task_id'))[:8]}"
         if e.get("project_id"):
@@ -104,11 +101,13 @@ def flush_notification_digest(to_email: str) -> bool:
         lines.append(f"  … and {overflow} more")
     if frontend_base:
         lines += ["", f"Open V-Bio: {frontend_base}/projects"]
-    lines += ["", "One email per 15-minute window while tasks keep finishing.",
-              "You receive this because your account email is set as the notification address."]
+    lines += [
+        "",
+        f"One email per {window_minutes}-minute window while tasks keep finishing.",
+        "You receive this because your account email is set as the notification address.",
+    ]
 
-    subject = (f"[V-Bio] {len(events)} task{'s' if len(events) != 1 else ''} "
-               f"finished (batched)")
+    subject = f"[V-Bio] {total} task{'s' if total != 1 else ''} finished (batched)"
     return _send_plain(to_email, subject, "\n".join(lines))
 
 

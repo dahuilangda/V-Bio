@@ -12,7 +12,7 @@ import threading
 import time
 import zipfile
 import shlex
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -456,23 +456,17 @@ class TaskProgressTracker:
         self.heartbeat_key = f"task_heartbeat:{task_id}"
         self.status_key = f"task_status:{task_id}"
         self.process_key = f"task_process:{task_id}"
-        self._stop_heartbeat = False
+        self._stop_event = threading.Event()
         self._heartbeat_thread = None
-    
+
     def start_heartbeat(self):
-        """启动心跳线程"""
-        self._stop_heartbeat = False
+        self._stop_event.clear()
         self._heartbeat_thread = threading.Thread(target=self._heartbeat_worker, daemon=True)
         self._heartbeat_thread.start()
         logger.info(f"Task {self.task_id}: Started heartbeat monitoring")
-    
-    def stop_heartbeat(self, *, clear_status: bool = False):
-        """停止心跳线程.
 
-        Keep task_status by default so /status can still infer terminal state
-        when the Celery backend state is stale.
-        """
-        self._stop_heartbeat = True
+    def stop_heartbeat(self, *, clear_status: bool = False):
+        self._stop_event.set()
         if self._heartbeat_thread and self._heartbeat_thread.is_alive():
             self._heartbeat_thread.join(timeout=5)
         try:
@@ -482,37 +476,30 @@ class TaskProgressTracker:
                 self.redis_client.delete(self.status_key)
         except Exception as e:
             logger.warning(f"Failed to cleanup Redis keys for task {self.task_id}: {e}")
-    
-    def _heartbeat_worker(self):
-        """心跳工作线程.
 
-        Retry with capped backoff; only a stop signal or a sustained outage
-        (30 consecutive failures) ends the thread — a live task must never
-        look dead because of one Redis blip.
-        """
+    def _heartbeat_worker(self):
         consecutive_failures = 0
-        while not self._stop_heartbeat:
+        while not self._stop_event.is_set():
             try:
-                current_time = datetime.now().isoformat()
+                current_time = datetime.now(timezone.utc).isoformat()
                 self.redis_client.setex(self.heartbeat_key, HEARTBEAT_INTERVAL * 2, current_time)
                 publish_task_heartbeat(self.redis_client, task_id=self.task_id)
                 consecutive_failures = 0
-                time.sleep(HEARTBEAT_INTERVAL)
+                self._stop_event.wait(HEARTBEAT_INTERVAL)
             except Exception as e:
                 consecutive_failures += 1
                 logger.error(
                     f"Heartbeat error for task {self.task_id} (consecutive failures: {consecutive_failures}): {e}"
                 )
-                if self._stop_heartbeat or consecutive_failures >= 30:
+                if self._stop_event.is_set() or consecutive_failures >= 30:
                     break
-                time.sleep(min(HEARTBEAT_INTERVAL, 5 * consecutive_failures))
-    
+                self._stop_event.wait(min(HEARTBEAT_INTERVAL, 5 * consecutive_failures))
+
     def update_status(self, status, details=None, payload: Optional[dict] = None):
-        """更新任务状态"""
         try:
             status_data = {
                 "status": status,
-                "timestamp": datetime.now().isoformat(),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
                 "details": _truncate_text(details, MAX_STATUS_DETAILS_CHARS)
             }
             if isinstance(payload, dict) and payload:
@@ -529,9 +516,8 @@ class TaskProgressTracker:
             logger.info(f"Task {self.task_id}: Status updated to {status}")
         except Exception as e:
             logger.error(f"Failed to update status for task {self.task_id}: {e}")
-    
+
     def register_process(self, pid):
-        """注册进程ID"""
         try:
             pgid = None
             try:
@@ -541,7 +527,7 @@ class TaskProgressTracker:
             process_data = {
                 "pid": pid,
                 "pgid": pgid,
-                "start_time": datetime.now().isoformat()
+                "start_time": datetime.now(timezone.utc).isoformat()
             }
             self.redis_client.setex(self.process_key, 3600, json.dumps(process_data))
             logger.info(f"Task {self.task_id}: Registered process {pid}")
@@ -886,14 +872,14 @@ def _stream_process_output(
             line = None
             if on_poll is not None:
                 on_poll()
+        if deadline is not None and _time.time() > deadline:
+            raise SubprocessHardTimeout(
+                f"subprocess exceeded {timeout_seconds}s without completing.")
         if line is None:
             if not reader.is_alive():
                 break
             continue
         on_line(line.rstrip())
-        if deadline is not None and _time.time() > deadline:
-            raise SubprocessHardTimeout(
-                f"subprocess exceeded {timeout_seconds}s without completing.")
 
 
 def _write_smiles_to_sdf(smiles: str, out_path: str) -> None:
@@ -1134,6 +1120,7 @@ def predict_task(self, predict_args: dict):
     task_temp_dir = None 
     output_archive_path = ""
     tracker = None
+    is_peptide_design = False
     subprocess_timeout = SUBPROCESS_TIMEOUT
 
     try:
@@ -1522,78 +1509,75 @@ def peptide_candidate_worker_task(self, worker_payload: dict):
         candidate_lock_held = True
 
     task_id = self.request.id
-    if not isinstance(worker_payload, dict):
-        raise ValueError("peptide_candidate_worker_task requires a dict payload.")
-
-    candidate_dir = str(worker_payload.get("candidate_dir") or "").strip()
-    if not candidate_dir:
-        raise ValueError("peptide_candidate_worker_task requires candidate_dir.")
-    os.makedirs(candidate_dir, exist_ok=True)
-
-    archive_path = str(worker_payload.get("archive_path") or "").strip()
-    if not archive_path:
-        archive_path = os.path.join(candidate_dir, "result.zip")
-
-    args_path = str(worker_payload.get("worker_args_path") or "").strip()
-    if not args_path:
-        args_path = os.path.join(candidate_dir, "worker_args.json")
-
-    candidate_predict_args = worker_payload.get("predict_args", {}) or {}
-
-    payload = {
-        "__peptide_candidate_worker__": True,
-        "temp_dir": candidate_dir,
-        "yaml_content": worker_payload.get("candidate_yaml"),
-        "output_archive_path": archive_path,
-        "predict_args": candidate_predict_args,
-        "mol1_pocket_sequence_contacts": worker_payload.get("pocket_sequence_contacts"),
-        "model_name": worker_payload.get("model_name"),
-        "backend": str(worker_payload.get("backend") or "boltz"),
-        "__peptide_worker_acquire_gpu__": True,
-        "__peptide_worker_task_id__": str(task_id),
-    }
-    with open(args_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False)
-
-    proc_env = os.environ.copy()
-    proc_env.pop("CUDA_VISIBLE_DEVICES", None)
-    proc_env["VBIO_TASK_ID"] = str(task_id)
-    proc_env["VBIO_PEPTIDE_WORKER_TASK_ID"] = str(task_id)
-    # 取消可见性:孙进程等卡时轮询父任务取消标记,避免父取消后孤儿继续等卡跑完整推理
-    if parent_task_id:
-        proc_env["VBIO_PARENT_TASK_ID"] = str(parent_task_id)
-
-    command = [sys.executable, "-m", "backend.runtime.run_single_prediction", args_path]
-    self.update_state(state="PROGRESS", meta={"status": "Peptide candidate task started"})
-    process = subprocess.Popen(
-        command,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=proc_env,
-        start_new_session=True,
-    )
-
+    process = None
     try:
-        stdout, stderr = _communicate_with_optional_timeout(process, PEPTIDE_CANDIDATE_SUBPROCESS_TIMEOUT)
-    except subprocess.TimeoutExpired as exc:
-        stdout, stderr = _kill_process_group(process)
-        # 勿抛 builtin TimeoutError：autoretry_for 会把它当瞬时故障整跑重试。
-        raise SubprocessHardTimeout(
-            f"Peptide candidate task {task_id} timed out after {PEPTIDE_CANDIDATE_SUBPROCESS_TIMEOUT}s.\n"
-            f"Stderr (tail):\n{_truncate_text(stderr, MAX_STDIO_TAIL_CHARS, prefer_tail=True)}\n"
-            f"Stdout (tail):\n{_truncate_text(stdout, MAX_STDIO_TAIL_CHARS, prefer_tail=True)}"
-        ) from exc
-    finally:
-        # 清理被杀进程组遗留的容器，避免与重试容器争抢 GPU。
+        if not isinstance(worker_payload, dict):
+            raise ValueError("peptide_candidate_worker_task requires a dict payload.")
+
+        candidate_dir = str(worker_payload.get("candidate_dir") or "").strip()
+        if not candidate_dir:
+            raise ValueError("peptide_candidate_worker_task requires candidate_dir.")
+        os.makedirs(candidate_dir, exist_ok=True)
+
+        archive_path = str(worker_payload.get("archive_path") or "").strip()
+        if not archive_path:
+            archive_path = os.path.join(candidate_dir, "result.zip")
+
+        args_path = str(worker_payload.get("worker_args_path") or "").strip()
+        if not args_path:
+            args_path = os.path.join(candidate_dir, "worker_args.json")
+
+        candidate_predict_args = worker_payload.get("predict_args", {}) or {}
+
+        payload = {
+            "__peptide_candidate_worker__": True,
+            "temp_dir": candidate_dir,
+            "yaml_content": worker_payload.get("candidate_yaml"),
+            "output_archive_path": archive_path,
+            "predict_args": candidate_predict_args,
+            "mol1_pocket_sequence_contacts": worker_payload.get("pocket_sequence_contacts"),
+            "model_name": worker_payload.get("model_name"),
+            "backend": str(worker_payload.get("backend") or "boltz"),
+            "__peptide_worker_acquire_gpu__": True,
+            "__peptide_worker_task_id__": str(task_id),
+        }
+        with open(args_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+
+        proc_env = os.environ.copy()
+        proc_env.pop("CUDA_VISIBLE_DEVICES", None)
+        proc_env["VBIO_TASK_ID"] = str(task_id)
+        proc_env["VBIO_PEPTIDE_WORKER_TASK_ID"] = str(task_id)
+        if parent_task_id:
+            proc_env["VBIO_PARENT_TASK_ID"] = str(parent_task_id)
+
+        command = [sys.executable, "-m", "backend.runtime.run_single_prediction", args_path]
+        self.update_state(state="PROGRESS", meta={"status": "Peptide candidate task started"})
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=proc_env,
+            start_new_session=True,
+        )
+
         try:
-            _terminate_task_containers_by_task_id(task_id)
-        except Exception:
-            pass
+            stdout, stderr = _communicate_with_optional_timeout(process, PEPTIDE_CANDIDATE_SUBPROCESS_TIMEOUT)
+        except subprocess.TimeoutExpired as exc:
+            stdout, stderr = _kill_process_group(process)
+            raise SubprocessHardTimeout(
+                f"Peptide candidate task {task_id} timed out after {PEPTIDE_CANDIDATE_SUBPROCESS_TIMEOUT}s.\n"
+                f"Stderr (tail):\n{_truncate_text(stderr, MAX_STDIO_TAIL_CHARS, prefer_tail=True)}\n"
+                f"Stdout (tail):\n{_truncate_text(stdout, MAX_STDIO_TAIL_CHARS, prefer_tail=True)}"
+            ) from exc
+    finally:
+        if process is not None:
+            try:
+                _terminate_task_containers_by_task_id(task_id)
+            except Exception:
+                pass
         if candidate_lock_held:
-            # Release on EVERY exit of the subprocess wait (success, failure,
-            # timeout→retry): the retry must be able to start fresh, while the
-            # 24h TTL only bounds the SIGKILL-without-release leak.
             try:
                 get_redis_client().delete(f"vbio:cand-lock:{task_id}")
             except Exception:

@@ -43,6 +43,10 @@ def affinity_train_task(self, train_args: dict):
     tracker = _tasks.TaskProgressTracker(task_id, redis_client)
     tracker.start_heartbeat()
     gpu_id = -1
+    task_temp_dir = None
+    output_archive_path = ""
+    uploaded = False
+    keep_temp_dir = not bool(train_args.get("work_dir"))
 
     try:
         tracker.update_status("waiting_gpu", "Waiting for GPU allocation")
@@ -66,7 +70,7 @@ def affinity_train_task(self, train_args: dict):
             "--work_dir", work_dir,
             "--epochs", str(int(train_args.get("epochs", 1))),
             "--rel_weight", str(float(train_args.get("rel_weight", 2.0))),
-            "--msa_prob", str(float(train_args.get("msa_prob", 0.5))),
+            "--msa_prob", str(float(train_args.get("msa_prob", 0.0))),
             "--lr", str(float(train_args.get("lr", 1e-4))),
             "--max_seq_len", str(int(train_args.get("max_seq_len", 1200))),
             "--ckpt_every", str(int(train_args.get("ckpt_every", 0))),
@@ -95,10 +99,7 @@ def affinity_train_task(self, train_args: dict):
         command.extend([
             "--volume", f"{_TRAIN_DATA_ROOT}:{_TRAIN_DATA_ROOT}",
             "--workdir", "/workspace/vbio/capabilities/protenix2dock",
-            # The image's default entrypoint is the protenix CLI;
-            # PROTENIX_DOCKER_EXTRA_ARGS (--entrypoint=) overrides it so
-            # arbitrary python commands can run.
-            *shlex.split(str(getattr(config, "PROTENIX_DOCKER_EXTRA_ARGS", "") or "")),
+            *docker_cmd.engine_extra_args(str(getattr(config, "PROTENIX_DOCKER_EXTRA_ARGS", "") or "")),
         ])
         image, python_bin = docker_cmd.image_and_python()
         command.append(image)
@@ -179,6 +180,7 @@ def affinity_train_task(self, train_args: dict):
         upload_response = _tasks.upload_result_to_central_api(
             task_id, output_archive_path, os.path.basename(output_archive_path)
         )
+        uploaded = True
 
         final_meta = {
             "status": "Complete",
@@ -203,3 +205,5 @@ def affinity_train_task(self, train_args: dict):
         _tasks._terminate_task_containers_by_task_id(task_id)
         if gpu_id != -1:
             release_gpu(gpu_id=gpu_id, task_id=task_id)
+        if not keep_temp_dir:
+            _tasks._discard_task_workspace(task_id, task_temp_dir, output_archive_path, uploaded)

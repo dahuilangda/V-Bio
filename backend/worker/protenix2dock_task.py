@@ -345,7 +345,8 @@ def protenix2dock_task(self, score_args: dict):
                 if not base or not os.path.exists(conf_meta):
                     continue
                 try:
-                    payload = json.loads(open(conf_meta, encoding="utf-8").read())
+                    with open(conf_meta, encoding="utf-8") as fh:
+                        payload = json.load(fh)
                 except Exception:  # noqa: BLE001
                     logger.warning(
                         "dpeptide contract: skipping unparsable confidence "
@@ -414,13 +415,14 @@ def protenix2dock_task(self, score_args: dict):
                         src_dir, f"{src_base}_ipsae_sample_{sample_no}.json")
                     meta = None
                     if os.path.exists(ips_path):
-                        meta = json.loads(open(ips_path, encoding="utf-8").read())
+                        with open(ips_path, encoding="utf-8") as fh:
+                            meta = json.load(fh)
                     if meta is None:
-                        # engine also merges the display fields into the
-                        # per-sample summary confidence json
-                        summary = json.loads(open(
+                        with open(
                             os.path.join(src_dir, f"{src_base}_summary_confidence_sample_{sample_no}.json"),
-                            encoding="utf-8").read())
+                            encoding="utf-8",
+                        ) as fh:
+                            summary = json.load(fh)
                         meta = {
                             k: summary.get(k)
                             for k in ("ligand_ipsae_max", "ipsae_dom")
@@ -467,7 +469,8 @@ def protenix2dock_task(self, score_args: dict):
         summary: dict[str, Any] = {}
         if os.path.exists(summary_path):
             try:
-                summary = json.loads(open(summary_path, encoding="utf-8").read())
+                with open(summary_path, encoding="utf-8") as fh:
+                    summary = json.load(fh)
             except Exception:  # noqa: BLE001
                 summary = {}
 
@@ -490,10 +493,8 @@ def protenix2dock_task(self, score_args: dict):
     except Exception as e:  # noqa: BLE001
         logger.error(f"Task {task_id} failed: {e}", exc_info=True)
         tracker.update_status("failed", _tasks._truncate_text(e, _tasks.MAX_STATUS_DETAILS_CHARS))
-        # Transient failures (ConnectionError/TimeoutError) autoretry — hold
-        # the FAILURE email until the last attempt so a retried success does
-        # not send "failed" followed by "completed" for the same task.
-        if self.request.retries >= self.max_retries:
+        will_retry = isinstance(e, (ConnectionError, TimeoutError)) and self.request.retries < self.max_retries
+        if not will_retry:
             _tasks._notify_task_terminal(score_args, task_id, "FAILURE", "protenix2dock job")
         self.update_state(state="FAILURE", meta=_tasks._build_failure_meta(e))
         raise
