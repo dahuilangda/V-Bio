@@ -59,6 +59,9 @@ def _check_scaffold(request: PredictionRequest, templated: dict[str, tuple[str, 
     if not templated and binder is None:
         raise UserInputError(
             "protenix2 结构预测需要上传受体模板结构，或用 pocket 约束指定 binder 链。")
+    if templated and binder is not None and binder != free[0]:
+        raise UserInputError(
+            f"pocket 约束的 binder 链 {binder} 带有模板，与作为 binder 生成的链 {free[0]} 不一致。")
     if len({source for source, _, _ in templated.values()}) > 1:
         raise UserInputError("protenix2dock 要求所有受体链的模板来自同一个结构文件。")
     template_chains = [template for _, template, _ in templated.values()]

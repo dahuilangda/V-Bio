@@ -425,3 +425,14 @@ def test_a_crashed_engine_run_still_removes_the_custom_residue_overlay(tmp_path,
                                                     "alignments": _alignments(tmp_path, {"A": "AAA", "C": _BINDER})}))
 
     assert overlays and not any(path.exists() for path in overlays)
+
+
+def test_a_pocket_binder_that_differs_from_the_untemplated_chain_is_rejected():
+    document = "version: 1\nsequences:\n" + "".join(
+        _PROTEIN.format(id=chain, sequence="AAA") for chain in ("A", "B")) + _PROTEIN.format(id="C", sequence=_BINDER)
+    uploads = [_upload("A", ["A"]), _upload("B", ["B"], content=_TWO_CHAINS)]
+    with pytest.raises(UserInputError, match="binder 链 B 带有模板"):
+        structure_backend("protenix2dock").validate_templates(
+            PredictionRequest.from_yaml(document + "constraints:\n  - pocket: {binder: B, contacts: [[A, 1]]}\n"), uploads)
+    structure_backend("protenix2dock").validate_templates(
+        PredictionRequest.from_yaml(document + "constraints:\n  - pocket: {binder: C, contacts: [[A, 1]]}\n"), uploads)
