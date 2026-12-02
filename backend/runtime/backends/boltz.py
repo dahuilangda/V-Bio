@@ -31,6 +31,35 @@ def _boltz_cache_dirs() -> tuple[str, str]:
     return host_cache_dir, container_cache_dir
 
 
+PLATFORM_ONLY_KEYS = ("use_msa_server", "msa_server_url", "msa_mode", "notify_email", "project_id", "low_vram")
+LOW_VRAM_PRECISION = "bf16-mixed"
+
+
+def boltz_cli_arguments(predict_args, model_name, strict_contract, low_vram, data_path, out_dir) -> list[str]:
+    """Arguments of the wrapper's predict command for one job."""
+    cli_args = {key: value for key, value in predict_args.items() if key not in PLATFORM_ONLY_KEYS}
+    if model_name:
+        cli_args["model"] = model_name
+    if strict_contract:
+        cli_args["strict_ligand_confidence_contract"] = True
+    if low_vram:
+        cli_args["max_parallel_samples"] = 1
+        cli_args.setdefault("trainer_precision", LOW_VRAM_PRECISION)
+    cli_args["data"] = data_path
+    cli_args["out_dir"] = out_dir
+    positional = [str(cli_args.pop("data"))]
+    options = []
+    for key, value in cli_args.items():
+        if value is None:
+            continue
+        if isinstance(value, bool):
+            if value:
+                options.append(f"--{key}")
+            continue
+        options.extend([f"--{key}", str(value)])
+    return positional + options
+
+
 class BoltzBackend(StructureBackend):
     name = "boltz"
     cyclic_mode = CyclicMode.NATIVE
@@ -84,11 +113,11 @@ class BoltzBackend(StructureBackend):
             find_results_dir,
         )
         from backend.runtime.backends.support import (
-            determine_docker_gpu_arg,
             resolve_backend_results_root,
             resolve_backend_work_root,
         )
         from backend.runtime.docker_exec import remove_container, run_docker_streaming
+        from backend.worker import docker_cmd
         from backend.worker.docker_cmd import (
             collect_gpu_device_group_ids,
             docker_args_has_flag,
@@ -115,43 +144,16 @@ class BoltzBackend(StructureBackend):
         ensure_image(str(BOLTZ2_DOCKER_IMAGE or "").strip())
         print_constraint_residue_summary(normalized_yaml)
 
-        cli_args = dict(predict_args)
-        cli_args.pop("use_msa_server", None)
-        cli_args.pop("msa_server_url", None)
-        cli_args.pop("msa_mode", None)
-        cli_args.pop("notify_email", None)
-        cli_args.pop("project_id", None)
-
         results_root = resolve_backend_results_root(self.name, ctx.task_id, ctx.temp_dir)
         work_root = resolve_backend_work_root(results_root)
         tmp_yaml_path = str(work_root / 'data.yaml')
-        with open(tmp_yaml_path, 'w') as tmp_yaml:
+        with open(tmp_yaml_path, 'w', encoding="utf-8") as tmp_yaml:
             tmp_yaml.write(normalized_yaml)
-        cli_args['data'] = tmp_yaml_path
-        cli_args['out_dir'] = str(results_root)
+        cmd_args = boltz_cli_arguments(
+            predict_args, model_name, strict_ligand_confidence_contract, low_vram,
+            tmp_yaml_path, str(results_root))
 
-        POSITIONAL_KEYS = ['data']
-        cmd_positional = []
-        cmd_options = []
-        for key, value in cli_args.items():
-            if key in POSITIONAL_KEYS:
-                cmd_positional.append(str(value))
-            elif value is None:
-                continue
-            elif isinstance(value, bool):
-                if value:
-                    cmd_options.append(f'--{key}')
-            else:
-                cmd_options.append(f'--{key}')
-                cmd_options.append(str(value))
-        cmd_args = cmd_positional + cmd_options
-
-        visible_devices = os.environ.get("CUDA_VISIBLE_DEVICES")
-        try:
-            gpu_arg = determine_docker_gpu_arg(visible_devices)
-        except RuntimeError as gpu_err:
-            print(f"[boltz2] GPU env unavailable: {gpu_err}", file=sys.stderr)
-            raise
+        gpu_arg = f"device={docker_cmd.assigned_gpu_id()}"
 
         image = (BOLTZ2_DOCKER_IMAGE or "").strip()
         if not image:
@@ -261,13 +263,11 @@ class BoltzBackend(StructureBackend):
             )
         print(f"Boltz2 Docker 运行完成，日志已保存: {boltz_log_path}", file=sys.stderr)
 
-        assert_boltz_preprocessing_succeeded(str(results_root), normalized_yaml)
+        assert_boltz_preprocessing_succeeded(str(results_root / f"boltz_results_{Path(tmp_yaml_path).stem}"), normalized_yaml)
 
         output_directory_path = find_results_dir(str(results_root))
         if not os.listdir(output_directory_path):
-            raise NotADirectoryError(
-                f"Prediction result directory was found but is empty: {output_directory_path}"
-            )
+            raise RuntimeError(f"Boltz result directory is empty: {output_directory_path}. Full log: {boltz_log_path}")
 
         extra_archive_files: list[tuple[Path, str]] = []
         try:
