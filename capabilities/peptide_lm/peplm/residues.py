@@ -129,6 +129,8 @@ def register_user_residues(entries: list[dict]) -> list[str]:
             "placement": str(e.get("placement") or "any").lower(),
         }
         added.append(ccd)
+    if added:
+        residue_masses.cache_clear()
     return added
 
 
@@ -162,9 +164,7 @@ def placement_of(token: str) -> str:
 
 @lru_cache(maxsize=1)
 def residue_masses() -> dict[str, float]:
-    """Monoisotopic residue masses (free amino acid - H2O), NCAAs computed
-    from SMILES with RDKit so the numbers cannot drift from the structures
-    (user-registered residues included on cache miss after registration)."""
+    """Monoisotopic residue masses (free amino acid - H2O); NCAAs come from RDKit on their SMILES."""
     masses: dict[str, float] = {}
     try:
         from rdkit import Chem

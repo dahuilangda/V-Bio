@@ -70,11 +70,11 @@ class TestPredictRouteRealApp:
         assert resp.status_code == 400
         assert "已下线" in resp.get_json()["error"]
 
-    def test_protenix2dock_prediction_requires_receptor_templates(self, flask_app, api_token):
+    def test_protenix2dock_prediction_needs_templates_or_a_pocket(self, flask_app, api_token):
         with flask_app.test_client() as c:
             resp = _post_predict(c, api_token, backend="protenix2dock", workflow="prediction")
         assert resp.status_code == 400
-        assert "需要为受体链上传模板结构" in resp.get_json()["error"]
+        assert "上传受体模板结构，或用 pocket 约束指定 binder 链" in resp.get_json()["error"]
 
     def test_missing_yaml_file_part(self, flask_app, api_token):
         with flask_app.test_client() as c:

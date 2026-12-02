@@ -38,13 +38,13 @@ _RETRY_ATTEMPTS = 2
 _RETRY_DELAY_S = 3
 
 
-def _weighted_sample(items: list, probs: list, k: int) -> list:
+def _weighted_sample(items: list, probs: list, k: int, rng: random.Random) -> list:
     """Weighted sampling without replacement (no numpy dependency)."""
     items = list(items)
     probs = list(probs)
     chosen = []
     for _ in range(min(k, len(items))):
-        r = random.random() * sum(probs)
+        r = rng.random() * sum(probs)
         cum = 0.0
         for idx in range(len(items)):
             cum += probs[idx]
@@ -156,6 +156,7 @@ class ESM3Proposer:
         self._cyclic = bool(cyclic)
         self._log = log
         self._generation = 0
+        self._rng = random.Random(seed)
         self._endpoint = ESM3_SERVER_URL.rstrip("/")
         # GRPO 更新按 手性+靶点 维度的 LoRA adapter: L/D 不交叉写入, 不同靶点
         # 也不共享权重——共享会让多任务梯度互相拉扯, 单靶点学习信号被稀释。
@@ -248,7 +249,7 @@ class ESM3Proposer:
         else:
             n_groups = max(1, min(4, n))
             length_groups = sorted({
-                random.randint(*self.len_range) for _ in range(n_groups)})
+                self._rng.randint(*self.len_range) for _ in range(n_groups)})
         per_group = max(1, n // len(length_groups))
 
         proposals: list[tuple[str, list, list, str]] = []
@@ -328,9 +329,9 @@ class ESM3Proposer:
             # Sample positions (weighted categorical)
             total = sum(weights)
             probs = [w / total for w in weights]
-            k = random.choices(k_choices, weights=k_weights)[0]
+            k = self._rng.choices(k_choices, weights=k_weights)[0]
             k = min(k, pep_len)
-            positions = sorted(_weighted_sample(range(pep_len), probs, k))
+            positions = sorted(_weighted_sample(range(pep_len), probs, k, self._rng))
 
             # Ask ESM3 to refill only those positions
             mutated = None
@@ -340,7 +341,7 @@ class ESM3Proposer:
                     "receptor_sequence": self.receptor_sequence,
                     "parent_sequence": seq,
                     "remask_positions": positions,
-                    "temperature": 0.7 + 0.1 * random.random(),
+                    "temperature": 0.7 + 0.1 * self._rng.random(),
                     "adapter_key": self.adapter_key,
                     "adapter_dir": str(self.adapter_dir),
                     "excluded_aas": sorted(self._excluded_aas),
@@ -374,7 +375,7 @@ class ESM3Proposer:
                     allowed = [a for a in AA
                                if a != chars[pos] and a not in banned]
                     if allowed:
-                        chars[pos] = random.choice(allowed)
+                        chars[pos] = self._rng.choice(allowed)
                 mutated = "".join(chars)
 
             group = f"mut_{parent.get('sequence', '')[:8]}_g{self._generation}"
