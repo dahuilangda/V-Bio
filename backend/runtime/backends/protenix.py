@@ -191,6 +191,7 @@ class ProtenixBackend(ProtenixEngineBackend):
         }
         if not protein_entity_indices:
             raise RuntimeError("Protenix input does not contain protein entities.")
+        has_pocket = bool(prep.payload[0].get("constraint"))
 
         _validate_amidated_terminal_constraints(yaml_content, custom_molecules)
         linker_codes = [c for c in _detect_bicyclic_linker_codes(yaml_content)
@@ -281,6 +282,8 @@ class ProtenixBackend(ProtenixEngineBackend):
         ]
         if low_vram:
             protenix_container_env.append("PROTENIX_LOW_VRAM=1")
+        if has_pocket:
+            protenix_container_env.append("PROTENIX_POCKET_GUIDANCE=1")
 
         docker_command.extend(["--gpus", gpu_arg])
         for env_kv in protenix_container_env:
@@ -333,7 +336,7 @@ class ProtenixBackend(ProtenixEngineBackend):
             docker_command.extend(["--use_template", "True"])
         if seed is not None:
             docker_command.extend(["--seeds", str(int(seed))])
-        if linker_codes and os.environ.get("PROTENIX_DISABLE_TFG", "") != "1":
+        if (linker_codes and os.environ.get("PROTENIX_DISABLE_TFG", "") != "1") or has_pocket:
             docker_command.extend(["--sample_diffusion.guidance.enable", "True"])
         docker_command.extend(infer_extra_args)
 
