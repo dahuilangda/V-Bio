@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import { CircleCheck, Dna, Eye, FlaskConical, Target } from 'lucide-react';
 import { MolstarViewer, type MolstarAtomHighlight, type MolstarResiduePick } from './MolstarViewer';
+import { FileUploadInput } from '../common/FileUploadInput';
 import { JSMEEditor } from './JSMEEditor';
 import { Ligand2DPreview } from './Ligand2DPreview';
 import { LigandPropertyGrid } from './LigandPropertyGrid';
@@ -146,42 +147,38 @@ export function AffinityBasicsWorkspace({
     <section className="affinity-basics-panel">
       <div className="affinity-basics-controls">
         <div className="affinity-basics-upload-row">
-          <label className="field affinity-upload-field">
+          <div className="field affinity-upload-field">
             <span className="affinity-field-title">
               <Dna size={13} />
               Target <span className="required-mark">*</span>
               {targetFileName ? <CircleCheck size={13} className="affinity-upload-ok" /> : null}
             </span>
-            <input
-              type="file"
-              className="file-input-unified"
+            <FileUploadInput
               accept=".pdb,.ent,.cif,.mmcif"
+              fileName={targetFileName}
+              placeholder="Upload target (PDB/CIF)"
               disabled={!isEditable || isSubmitting}
-              onClick={(event) => {
-                (event.currentTarget as HTMLInputElement).value = '';
-              }}
-              onChange={(event) => onTargetFileChange(event.target.files?.[0] || null)}
+              ariaLabel="Target structure"
+              onSelectFile={(file) => onTargetFileChange(file)}
             />
-          </label>
+          </div>
 
           {!isDockMode ? (
-            <label className="field affinity-upload-field">
+            <div className="field affinity-upload-field">
               <span className="affinity-field-title">
                 <FlaskConical size={13} />
                 Ligand
                 {ligandFileName ? <CircleCheck size={13} className="affinity-upload-ok" /> : null}
               </span>
-              <input
-                type="file"
-                className="file-input-unified"
+              <FileUploadInput
                 accept=".sdf,.sd,.mol2,.mol,.pdb,.ent,.cif,.mmcif"
+                fileName={ligandFileName}
+                placeholder="Upload ligand (SDF/MOL2/PDB)"
                 disabled={!isEditable || isSubmitting}
-                onClick={(event) => {
-                  (event.currentTarget as HTMLInputElement).value = '';
-                }}
-                onChange={(event) => onLigandFileChange(event.target.files?.[0] || null)}
+                ariaLabel="Ligand structure"
+                onSelectFile={(file) => onLigandFileChange(file)}
               />
-            </label>
+            </div>
           ) : (
             <div className="field affinity-upload-field affinity-upload-field--docked" title="Dock mode takes the ligand from the SMILES editor below">
               <span className="affinity-field-title">

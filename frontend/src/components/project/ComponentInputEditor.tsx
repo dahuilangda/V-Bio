@@ -17,6 +17,7 @@ import {
   validateCustomResidueBackbone
 } from '../../utils/rdkitClient';
 import { BUILT_IN_PROTEIN_MODIFICATIONS } from './residueCatalog';
+import { FileUploadInput } from '../common/FileUploadInput';
 import { Field } from '../common/Field';
 
 interface ComponentInputEditorProps {
@@ -980,34 +981,18 @@ export function ComponentInputEditor({
                     <>
                     <div className="field protein-template-upload">
                       <span>Protein Structure (optional)</span>
-                      <input
-                        type="file"
-                        className="file-input-unified"
+                      <FileUploadInput
                         accept=".pdb,.cif,.mmcif"
+                        fileName={templateUpload?.fileName}
+                        fileMeta={templateUpload ? templateUpload.format.toUpperCase() : null}
+                        placeholder="Upload PDB or mmCIF template"
                         disabled={isDisabled}
-                        onChange={(event) => {
-                          const input = event.currentTarget;
-                          const file = input.files?.[0] || null;
-                          void handleProteinTemplateUpload(comp.id, file).finally(() => {
-                            input.value = '';
-                          });
+                        ariaLabel="Protein Structure (optional)"
+                        onSelectFile={(file) => {
+                          void handleProteinTemplateUpload(comp.id, file);
                         }}
+                        onClear={templateUpload ? () => patchTemplate(comp.id, null) : undefined}
                       />
-                      {templateUpload && (
-                        <div className="template-upload-meta">
-                          <span>
-                            {templateUpload.fileName} · {templateUpload.format.toUpperCase()}
-                          </span>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-compact"
-                            disabled={isDisabled}
-                            onClick={() => patchTemplate(comp.id, null)}
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      )}
                       {templateErrors[comp.id] && <span className="field-error">{templateErrors[comp.id]}</span>}
                     </div>
 

@@ -373,6 +373,8 @@ export function LeadOptimizationWorkspace({
           isLoading={reference.busy}
           isSubmitting={submitting}
           isReferenceReady={reference.referenceReady}
+          targetFileName={reference.persistedUploads?.target?.fileName}
+          ligandFileName={reference.persistedUploads?.ligand?.fileName}
           previewStructureText={reference.previewStructureText}
           previewStructureFormat={reference.previewStructureFormat}
           previewOverlayStructureText={reference.previewOverlayStructureText}

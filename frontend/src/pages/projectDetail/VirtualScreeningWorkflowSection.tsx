@@ -5,7 +5,6 @@ import {
   type RefObject,
   useEffect,
   useMemo,
-  useRef,
   useState
 } from 'react';
 import {
@@ -31,6 +30,7 @@ import {
   VIRTUAL_SCREENING_EXAMPLE
 } from '../../utils/virtualScreening';
 import { Field } from '../../components/common/Field';
+import { FileUploadInput } from '../../components/common/FileUploadInput';
 
 export type VirtualScreeningInputMode = 'upload' | 'paste';
 
@@ -110,7 +110,6 @@ export function VirtualScreeningWorkflowSection({
   screeningInputFileName,
   onScreeningLibraryChange
 }: VirtualScreeningWorkflowSectionProps) {
-  const uploadRef = useRef<HTMLInputElement | null>(null);
   const [validationState, setValidationState] = useState<'idle' | 'checking' | 'ready' | 'unavailable'>('idle');
   const [invalidIndexes, setInvalidIndexes] = useState<Set<number>>(new Set());
   const [validationWarnings, setValidationWarnings] = useState<string[]>([]);
@@ -249,8 +248,6 @@ export function VirtualScreeningWorkflowSection({
       setLibraryError('');
     } catch {
       setLibraryError('Unable to read this ligand-library file.');
-    } finally {
-      if (uploadRef.current) uploadRef.current.value = '';
     }
   };
 
@@ -374,24 +371,17 @@ export function VirtualScreeningWorkflowSection({
           {screeningInputMode === 'upload' ? (
             <div className="virtual-screening-library-source-panel">
               <Field label="SMILES / CSV / TSV file">
-                <input
-                  ref={uploadRef}
-                  type="file"
-                  className="file-input-unified"
+                <FileUploadInput
                   accept=".smi,.smiles,.txt,.csv,.tsv,.tab,text/plain,text/csv,text/tab-separated-values"
-                  onChange={(event) => {
-                    void importLibraryFile(event.currentTarget.files?.[0] || null);
-                  }}
+                  fileName={screeningInputFileName || (screeningInput ? 'Library file loaded' : '')}
+                  placeholder="No library file selected"
                   disabled={!canEdit}
+                  ariaLabel="SMILES / CSV / TSV file"
+                  onSelectFile={(file) => {
+                    void importLibraryFile(file);
+                  }}
                 />
               </Field>
-              <p className="small muted virtual-screening-source-caption">
-                {screeningInputFileName
-                  ? 'Loaded: ' + screeningInputFileName
-                  : screeningInput
-                    ? 'Library file loaded'
-                    : 'No library file selected'}
-              </p>
             </div>
           ) : (
             <label className="field virtual-screening-library-editor-field">

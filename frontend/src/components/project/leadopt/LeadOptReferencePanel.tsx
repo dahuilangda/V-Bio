@@ -4,6 +4,7 @@ import { LeadOptMolstarViewer } from './LeadOptMolstarViewer';
 import { combineLigandAndBoxOverlay } from '../../../utils/pocketBox';
 import { InfoTip } from '../../../components/common/InfoTip';
 import { Field } from '../../common/Field';
+import { FileUploadInput } from '../../common/FileUploadInput';
 
 interface LeadOptReferencePanelProps {
   sectionId?: string;
@@ -11,6 +12,8 @@ interface LeadOptReferencePanelProps {
   isLoading: boolean;
   isSubmitting: boolean;
   isReferenceReady: boolean;
+  targetFileName?: string | null;
+  ligandFileName?: string | null;
   previewStructureText: string;
   previewStructureFormat: 'cif' | 'pdb';
   previewOverlayStructureText: string;
@@ -36,6 +39,8 @@ export function LeadOptReferencePanel({
   isLoading,
   isSubmitting,
   isReferenceReady,
+  targetFileName,
+  ligandFileName,
   previewStructureText,
   previewStructureFormat,
   previewOverlayStructureText,
@@ -84,31 +89,27 @@ export function LeadOptReferencePanel({
     <section id={sectionId} className="panel subtle lead-opt-panel lead-opt-panel--reference">
       <div className="lead-opt-reference-grid">
         <Field label="Target (PDB/CIF)">
-          <input
-            type="file"
-            className="file-input-unified"
+          <FileUploadInput
             accept=".pdb,.cif,.mmcif,.ent"
-            onChange={async (event) => {
-              const input = event.currentTarget;
-              const nextTarget = event.target.files?.[0] || null;
-              await targetFileChangeAction(nextTarget);
-              input.value = '';
-            }}
+            fileName={targetFileName}
+            placeholder="Upload target (PDB/CIF)"
             disabled={!isEditable || isLoading || isSubmitting}
+            ariaLabel="Target (PDB/CIF)"
+            onSelectFile={(file) => {
+              void targetFileChangeAction(file);
+            }}
           />
         </Field>
         <Field label="Ligand (SDF/MOL2/PDB/CIF)">
-          <input
-            type="file"
-            className="file-input-unified"
+          <FileUploadInput
             accept=".sdf,.sd,.mol2,.mol,.pdb,.ent,.cif,.mmcif"
-            onChange={async (event) => {
-              const input = event.currentTarget;
-              const nextLigand = event.target.files?.[0] || null;
-              await ligandFileChangeAction(nextLigand);
-              input.value = '';
-            }}
+            fileName={ligandFileName}
+            placeholder="Upload ligand"
             disabled={!isEditable || isLoading || isSubmitting}
+            ariaLabel="Ligand (SDF/MOL2/PDB/CIF)"
+            onSelectFile={(file) => {
+              void ligandFileChangeAction(file);
+            }}
           />
         </Field>
       </div>

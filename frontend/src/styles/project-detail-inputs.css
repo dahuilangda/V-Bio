@@ -1129,8 +1129,7 @@
   font-size: var(--text-sm);
 }
 
-.affinity-inline-field input,
-.affinity-upload-field .file-input-unified {
+.affinity-inline-field input {
   height: 38px;
   min-height: 38px;
   font-size: var(--text-sm);
@@ -2258,18 +2257,6 @@ label.peptide-residue-usage-field input {
 .pocket-box-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-
-/* File input height/border alignment fix */
-.affinity-upload-field .file-input-unified {
-  height: 38px;
-  min-height: 38px;
-  line-height: 36px;
-  display: flex;
-  align-items: center;
-  border: 1px solid var(--line, #d6dfd9);
-  background: var(--surface, #fff);
-  border-radius: var(--radius-sm);
 }
 
 .affinity-upload-field--docked {

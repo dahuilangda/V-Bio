@@ -74,20 +74,6 @@
   background: #f5f6f9;
 }
 
-.template-upload-meta {
-  margin-top: 6px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  border: 1px solid #d7e4dc;
-  border-radius: var(--radius-md);
-  background: #f8fcf9;
-  padding: 8px 10px;
-  font-size: var(--text-xs);
-  color: #355547;
-}
-
 .field-error {
   color: var(--danger);
   font-size: var(--text-xs);
@@ -212,22 +198,13 @@
   }
 }
 
-/* Keep unified file input vertically centered inside component cards. */
-.component-card input.file-input-unified {
-  box-sizing: border-box;
-  height: 38px;
-  min-height: 38px;
-  line-height: 36px;
-  padding: 0 10px;
-  font-size: var(--text-sm);
+.component-card .file-upload-trigger,
+.component-card .file-upload-clear {
+  font-size: var(--text-xs);
 }
 
-.component-card input.file-input-unified::file-selector-button,
-.component-card input.file-input-unified::-webkit-file-upload-button {
-  height: 100%;
-  margin: 0 10px 0 -10px;
-  padding: 0 12px;
-  border-radius: 9px 0 0 9px;
+.component-card .file-upload-filename {
+  font-size: var(--text-sm);
 }
 
 .component-card textarea {
