@@ -1,10 +1,3 @@
-"""Tests for the compounds_file snapshot path and the mirrored library parser.
-
-The parser here must behave identically to ``backend/runtime/screening_library.py``
-(the runtime authority) — the parity test imports both and asserts the same records
-for a battery of library formats, so the two copies cannot drift.
-"""
-
 from __future__ import annotations
 
 import io
@@ -21,13 +14,9 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from management_api.gateway_task import forward_task_read
-from management_api.screening_library import parse_screening_compounds_file
 from management_api.task_snapshot import (
     TASK_INPUT_OPTIONS_KEY,
     build_prediction_task_snapshot_from_yaml,
-)
-from backend.runtime.screening_library import (
-    parse_screening_compounds_file as runtime_parse_screening_compounds_file,
 )
 
 TARGET_ONLY_YAML = """\
@@ -39,48 +28,6 @@ sequences:
 """
 
 FASTA_LIBRARY = ">aspirin\nCC(=O)OC1=CC=CC=C1C(=O)O\n>caffeine\nCn1c(=O)c2c(ncn2C)n(C)c1=O\n"
-
-PARITY_VECTORS = [
-    FASTA_LIBRARY,
-    "CCO ethanol\nc1ccccc1 benzene\n",
-    "CCO\nc1ccccc1\n",
-    "smiles,name\nCCO,ethanol\nc1ccccc1,benzene\n",
-    "canonical_smiles,compound_name\nCCO,ethanol\n",
-    "CCO\tethanol\nc1ccccc1\tbenzene\n",
-    'smiles,name\n"CCO","ethyl alcohol"\n',
-    ">dup\nCCO\n>dup\nCCS\n",
-    ">阿司匹林\nCCO\n",
-    ">aspirin\r\nCCO\r\n",
-    ">mixed\nCCO extra tokens\n",
-    "# comment only\n",
-    "",
-    ">\nCCO\n",
-    ">orphan\n>filled\nCCO\n",
-    "smiles,name\n,ethanol\n",
-    'smiles,name\n"CCO,ethanol\n',
-    "smiles,name\n,ethanol\nCCO,late\n",
-    "CCO\tname1\n\tCCN\tname2\n",
-    "CCO\tname1\t\n",
-    ">a\u064Bb\nCCO\n",
-]
-
-
-class ParserParityTests(unittest.TestCase):
-    def test_mirrored_parser_matches_runtime_for_all_vectors(self) -> None:
-        for vector in PARITY_VECTORS:
-            with self.subTest(vector=vector[:40]):
-                local_error = runtime_error = None
-                local = runtime = None
-                try:
-                    local = parse_screening_compounds_file(vector)
-                except ValueError as exc:
-                    local_error = str(exc)
-                try:
-                    runtime = runtime_parse_screening_compounds_file(vector)
-                except ValueError as exc:
-                    runtime_error = str(exc)
-                self.assertEqual(local, runtime)
-                self.assertEqual(local_error, runtime_error)
 
 
 class CompoundsFileSnapshotTests(unittest.TestCase):

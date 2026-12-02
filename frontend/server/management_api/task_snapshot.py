@@ -7,8 +7,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
+from backend.runtime.screening_library import parse_screening_compounds_file
 from management_api.runtime_proxy import read_upload_text
-from management_api.screening_library import parse_screening_compounds_file
 
 logger = logging.getLogger(__name__)
 
