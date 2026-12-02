@@ -234,6 +234,7 @@ def _learn(req: dict) -> dict:
     - Zero-advantage rollouts (identical rewards in a group) are dropped:
       they carry no gradient and would only trigger decay-style drift.
     """
+    global _loaded_adapter_key, _adapter_dirty
     import random
 
     data = req.get("rollouts", [])
@@ -354,7 +355,7 @@ def _learn(req: dict) -> dict:
     save_dir.mkdir(parents=True, exist_ok=True)
     policy.save_adapter(save_dir)
     _loaded_adapter_key = key
-    _adapter_dirty = True   # 下一个请求先从磁盘重载, 保证在盘/在存一致
+    _adapter_dirty = True
     return {
         "adapter_dir": str(save_dir),
         "n_updates": len(updates),
