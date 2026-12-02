@@ -374,15 +374,14 @@ def register_prediction_routes(
 
         backend = str(request.form.get('backend', '')).strip().lower()
         requested_workflow = str(request.form.get('workflow', 'prediction')).strip().lower()
-        if not backend:
-            # Defaults per workflow: prediction -> Protenix, peptide design -> Protenix2Dock.
-            backend = 'protenix2dock' if requested_workflow in {'peptide_design'} else 'protenix'
-        if backend in {'nesso1', 'nesso-1'}:
-            backend = 'nesso'
         if requested_workflow in {'peptide', 'peptide_designer', 'designer'}:
             requested_workflow = 'peptide_design'
         elif requested_workflow in {'virtual screening', 'virtual-screening', 'screening', 'vs'}:
             requested_workflow = 'virtual_screening'
+        if not backend:
+            backend = 'protenix2dock' if requested_workflow in {'peptide_design'} else 'protenix'
+        if backend in {'nesso1', 'nesso-1'}:
+            backend = 'nesso'
         # Docking engines (D-peptide capable) map onto the full predictors at
         # the engine level (target predicted first when not uploaded); they
         # differ only in workflow gating.

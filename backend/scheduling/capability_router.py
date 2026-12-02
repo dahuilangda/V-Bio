@@ -294,11 +294,12 @@ def build_worker_queue_list(
         queues.append(queue_name)
 
     for capability in capabilities:
+        host_capability = _CAPABILITY_QUEUE_HOST.get(capability, capability)
         priorities = CAPABILITY_QUEUE_PRIORITIES
         if normalized_type == "cpu" and include_high_priority is False:
             priorities = ("default",)
         for priority in priorities:
-            _append(build_capability_queue(capability, priority))
+            _append(build_capability_queue(host_capability, priority))
 
     return queues
 

@@ -53,12 +53,17 @@ def lead_optimization_halo_task(self, optimization_args: dict):
             if isinstance(upload, dict) and upload.get("content_base64"):
                 import base64
 
-                dest = run_dir / default_name
+                raw_name = str(upload.get("file_name") or "").strip()
+                if key == "protein":
+                    ext = Path(raw_name).suffix.lower()
+                    dest_name = f"target{ext}" if ext in (".pdb", ".cif", ".mmcif") else default_name
+                else:
+                    dest_name = default_name
+                dest = run_dir / dest_name
                 raw = base64.b64decode(upload["content_base64"], validate=True)
                 if key == "reference_sdf":
-                    # 引擎只读 SDF；其余上传格式（mol2/mol/pdb/cif）在此转成 SDF
                     dest.write_text(
-                        reference_ligand_sdf(str(upload.get("file_name") or ""), raw.decode("utf-8", errors="replace")),
+                        reference_ligand_sdf(raw_name, raw.decode("utf-8", errors="replace")),
                         encoding="utf-8",
                     )
                 else:

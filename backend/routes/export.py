@@ -78,19 +78,16 @@ def register_export_routes(
             return jsonify({"error": "Resolved queue is empty for the export capability."}), 500
 
         export_id = uuid.uuid4().hex
-        # Truncate once: the job record AND the broker message must both carry
-        # the bounded name (an unbounded project_name must not reach the worker).
+        celery_task_id = str(uuid.uuid4())
         project_name = str(payload.get("project_name") or "Tasks").strip()[:120] or "Tasks"
         dispatch_payload = {
             "export_id": export_id,
             "project_name": project_name,
             "tasks": raw_tasks,
         }
-        # Create the job record BEFORE dispatching so a fast worker can never
-        # update a record that does not exist yet (its updates would be lost).
         export_store.create(
             export_id=export_id,
-            celery_task_id="",
+            celery_task_id=celery_task_id,
             project_name=project_name,
             total=len(raw_tasks),
             queue=target_queue,
@@ -98,13 +95,13 @@ def register_export_routes(
         try:
             async_result = export_tasks_excel_task.apply_async(
                 args=[dispatch_payload],
+                task_id=celery_task_id,
                 queue=target_queue,
             )
         except Exception as exc:
             export_store.update(export_id, status="failure", error=f"Failed to dispatch: {exc}"[:2000])
             logger.exception("Failed to dispatch Excel export task: %s", exc)
             return jsonify({"error": "Failed to dispatch Excel export task."}), 500
-        export_store.update(export_id, celery_task_id=async_result.id)
         logger.info(
             "Dispatched Excel export %s (%d rows) to queue %s (celery task %s).",
             export_id,

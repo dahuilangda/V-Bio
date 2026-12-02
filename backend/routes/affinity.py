@@ -229,9 +229,11 @@ def register_affinity_routes(
             return jsonify({'error': f'Invalid numeric parameter: {exc}'}), 400
         if not 1 <= train_args['epochs'] <= 10000:
             return jsonify({'error': 'epochs must be within 1-10000.'}), 400
-        if train_args['lr'] <= 0 or train_args['rel_weight'] < 0:
-            return jsonify({'error': 'lr and rel_weight must be positive.'}), 400
-        if not 0 <= train_args['msa_prob'] <= 1 or not 0 <= train_args['dropout'] <= 1:
+        if not (math.isfinite(train_args['lr']) and train_args['lr'] > 0
+                and math.isfinite(train_args['rel_weight']) and train_args['rel_weight'] >= 0):
+            return jsonify({'error': 'lr must be positive and rel_weight must be non-negative.'}), 400
+        if not (math.isfinite(train_args['msa_prob']) and 0 <= train_args['msa_prob'] <= 1
+                and math.isfinite(train_args['dropout']) and 0 <= train_args['dropout'] <= 1):
             return jsonify({'error': 'msa_prob and dropout must be within 0-1.'}), 400
         if train_args['timeout_seconds'] < 0:
             return jsonify({'error': 'timeout_seconds must be non-negative.'}), 400
@@ -470,8 +472,7 @@ def register_affinity_routes(
         if is_protenix_backend:
             from backend.worker.protenix2dock_task import protenix2dock_task
 
-            # Surface options this engine ignores so callers can't believe they took effect.
-            # sampling_steps and diffusion_samples ARE forwarded — never listed here.
+            has_box_size = any((request.form.get(f) or '').strip() for f in ('size_x', 'size_y', 'size_z'))
             ignored_fields = [
                 key for key, enabled in (
                     ('enable_affinity', parse_bool(request.form.get('enable_affinity'), False)),
@@ -479,16 +480,17 @@ def register_affinity_routes(
                     ('recycling_steps', requested_recycling_steps is not None),
                     ('max_parallel_samples', requested_max_parallel_samples is not None),
                     ('structure_refine', parse_bool(request.form.get('structure_refine'), False)),
-                    ('compute_interactions', parse_bool(request.form.get('compute_interactions'), True)),
+                    ('compute_interactions',
+                     request.form.get('compute_interactions') is not None
+                     and parse_bool(request.form.get('compute_interactions'), False)),
                     ('compute_ipsae', requested_compute_ipsae),
                     ('ligand_chain', bool((request.form.get('ligand_chain') or '').strip())),
                     ('ligand_smiles_map', bool((request.form.get('ligand_smiles_map') or '').strip())),
-                    # box sizes only feed center-box residue selection; protenix
-                    # derives residues itself for residues/ligand pockets
                     ('size_x/size_y/size_z',
-                     bool(request.form.get('pocket_residues')
-                          or (request.files.get('pocket_ligand') is not None
-                              and getattr(request.files.get('pocket_ligand'), 'filename', '')))),
+                     has_box_size
+                     and bool(request.form.get('pocket_residues')
+                              or (request.files.get('pocket_ligand') is not None
+                                  and getattr(request.files.get('pocket_ligand'), 'filename', '')))),
                 ) if enabled
             ]
             if ignored_fields:

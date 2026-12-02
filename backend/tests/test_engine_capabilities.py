@@ -64,3 +64,25 @@ def test_workflow_overrides_narrow_an_engine_for_one_workflow_only(monkeypatch):
     assert engine_features("protenix", "prediction") == engine_features("protenix")
     assert engine_features("protenix2dock") == engine_features("protenix")
     assert engine_constraints("protenix2dock") == engine_constraints("protenix")
+
+
+def test_affinity_none_is_not_treated_as_supported():
+    from backend.core.engine_capabilities import engine_supports_feature
+
+    assert engine_supports_feature("mol1", "affinity") is False
+    assert engine_supports_feature("esmfold2", "affinity") is False
+    assert engine_supports_feature("boltz", "affinity") is True
+    assert engine_supports_feature("protenix", "affinity") is True
+
+
+def test_protenix2dock_worker_queue_maps_to_protenix_host():
+    from backend.core import config
+    from backend.scheduling.capability_router import build_worker_queue_list
+
+    queues = build_worker_queue_list(
+        config_module=config,
+        worker_type="gpu",
+        raw_capabilities="protenix2dock",
+    )
+    assert queues == ["cap.protenix.high", "cap.protenix.default"]
+

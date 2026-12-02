@@ -64,7 +64,10 @@ def engine_features(backend: str, workflow: str | None = None) -> dict:
 
 
 def engine_supports_feature(backend: str, feature: str, workflow: str | None = None) -> bool:
-    return bool(engine_features(backend, workflow).get(feature))
+    value = engine_features(backend, workflow).get(feature)
+    if isinstance(value, str):
+        return bool(value.strip()) and value.strip().lower() != "none"
+    return bool(value)
 
 
 def engine_modification_support(backend: str, workflow: str | None = None) -> dict:
@@ -95,5 +98,5 @@ def engines_for_workflow(workflow: str) -> list[str]:
 def engines_with_affinity(mode: str) -> list[str]:
     return [
         name for name in engines_for_workflow("lead_optimization")
-        if engine_features(name, "lead_optimization")["affinity"] == mode
+        if engine_features(name, "lead_optimization").get("affinity") == mode
     ]

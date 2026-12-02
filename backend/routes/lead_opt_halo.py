@@ -1,10 +1,8 @@
-"""HALO generative lead-optimization API: de novo, fragment replacement,
-scaffold hopping, scored by the platform's own prediction engines."""
 from __future__ import annotations
 
 import base64
 import logging
-from pathlib import Path
+import math
 from typing import Callable
 
 from flask import jsonify, request
@@ -61,7 +59,11 @@ def register_lead_opt_halo_routes(
         if mode not in MODES:
             return jsonify({'error': f"mode must be one of {', '.join(MODES)}."}), 400
 
-        meta = _scoring_engines()
+        try:
+            meta = _scoring_engines()
+        except Exception as exc:
+            logger.warning('HALO scoring engines unavailable: %s', exc)
+            return jsonify({'error': 'Lead optimization scoring is not configured on this node.'}), 503
         backend = str(payload.get('backend') or meta['default']).strip().lower()
         if backend not in meta['supported']:
             return jsonify({
@@ -97,12 +99,15 @@ def register_lead_opt_halo_routes(
         try:
             rounds = int(payload.get('rounds', 6))
             budget = int(payload.get('budget_per_round', 48))
+            oracle_timeout_s = int(payload.get('oracle_timeout_s', 7200))
         except (TypeError, ValueError):
-            return jsonify({'error': 'rounds and budget_per_round must be integers.'}), 400
+            return jsonify({'error': 'rounds, budget_per_round and oracle_timeout_s must be integers.'}), 400
         if not 1 <= rounds <= 100:
             return jsonify({'error': 'rounds must be within 1-100.'}), 400
         if not 1 <= budget <= 512:
             return jsonify({'error': 'budget_per_round must be within 1-512.'}), 400
+        if not 60 <= oracle_timeout_s <= 86400:
+            return jsonify({'error': 'oracle_timeout_s must be within 60-86400.'}), 400
 
         queue_info = select_queue_for_capability('lead_opt', priority=str(payload.get('priority') or 'default'))
         if not queue_info.get('online'):
@@ -120,7 +125,7 @@ def register_lead_opt_halo_routes(
             'pocket': pocket,
             'rounds': rounds,
             'budget_per_round': budget,
-            'oracle_timeout_s': payload.get('oracle_timeout_s', 7200),
+            'oracle_timeout_s': oracle_timeout_s,
             'seed': payload.get('seed', 0),
             'prior_dir': str(payload.get('prior_dir') or ''),
             'target_name': str(payload.get('target_name') or ''),
@@ -200,7 +205,6 @@ def register_lead_opt_halo_routes(
 
 def _is_float(value) -> bool:
     try:
-        float(value)
-        return True
+        return math.isfinite(float(value))
     except (TypeError, ValueError):
         return False
