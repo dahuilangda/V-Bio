@@ -84,10 +84,10 @@ def compute_free_chain_tfg_constraints(
     elements = np.char.upper(np.asarray(info["elements"]).astype(str))
     asym_to_entity = info["asym_to_entity"]
 
-    _aro = {"PHE", "TYR", "TRP", "HIS"}
+    aromatic_residues = {"PHE", "TYR", "TRP", "HIS"}
 
     def _is_aro_side(i: int) -> bool:
-        if str(comp_of[i]).upper() not in _aro:
+        if str(comp_of[i]).upper() not in aromatic_residues:
             return False
         return atom_names[i].lstrip("0123456789") not in (
             "N", "CA", "C", "O", "OXT")
@@ -169,11 +169,11 @@ def compute_free_chain_tfg_constraints(
                     if a in atoms and b in atoms:
                         bond(atoms[a], atoms[b])
             if graph is not None and ring_pairs is not None:
-                _rings = _RING_ATOM_SETS.get(comp)
-                if _rings:
+                rings = _RING_ATOM_SETS.get(comp)
+                if rings:
                     from core.sidechain import load_ccd_template
                     tpl = load_ccd_template(comp) or {}
-                    for ring in _rings:
+                    for ring in rings:
                         members = [n for n in ring if n in atoms and n in tpl]
                         for x in range(len(members)):
                             for y in range(x + 1, len(members)):
@@ -563,14 +563,14 @@ def compute_ccd_bond_bands(
     atom_names = [str(a) for a in np.asarray(info["atom_names"]).astype(str)]
 
     plausible = {"CC", "CN", "CO", "CS", "SS", "CP", "OP", "NP", "SP"}
-    _aro_side = {"PHE", "TYR", "TRP", "HIS"}
+    aromatic_side = {"PHE", "TYR", "TRP", "HIS"}
     aro_side_rows: set[int] = set()
     for row in range(len(asym)):
         if mask[row] <= 0:
             continue
         if free_entities is not None and asym_to_entity[int(asym[row])] not in free_entities:
             continue
-        if str(comp_ids[row]).upper() in _aro_side:
+        if str(comp_ids[row]).upper() in aromatic_side:
             nm = atom_names[row].lstrip("0123456789")
             if nm not in ("N", "CA", "C", "O", "OXT"):
                 aro_side_rows.add(row)
@@ -583,12 +583,12 @@ def compute_ccd_bond_bands(
     # pure chi1/chi2 rotation (least-squares onto the two torsion
     # velocity fields) so the steric push turns the side chain instead
     # of deforming the ring.
-    _bb_keep = ("N", "CA", "C", "O", "OXT")
+    backbone_names = ("N", "CA", "C", "O", "OXT")
     aro_dof_rows: list[list[int]] = []
-    _dof_by_res: dict[tuple[int, int], list[int]] = {}
+    dofs_by_residue: dict[tuple[int, int], list[int]] = {}
     for row in range(len(asym)):
         if row not in aro_side_rows and not (
-                str(comp_ids[row]).upper() in _aro_side
+                str(comp_ids[row]).upper() in aromatic_side
                 and atom_names[row].lstrip("0123456789") in ("CA", "CB", "CG")
                 and mask[row] > 0
                 and (free_entities is None
@@ -599,15 +599,15 @@ def compute_ccd_bond_bands(
         if free_entities is not None and asym_to_entity[int(asym[row])] not in free_entities:
             continue
         comp = str(comp_ids[row]).upper()
-        if comp not in _aro_side:
+        if comp not in aromatic_side:
             continue
         nm = atom_names[row].lstrip("0123456789")
         key = (int(asym[row]), int(res_ids[row]))
         if nm in ("CA", "CB", "CG"):
-            _dof_by_res.setdefault(key, {})[nm] = row
-        elif nm not in _bb_keep:
-            _dof_by_res.setdefault(key, {}).setdefault("side", []).append(row)
-    for key, d in _dof_by_res.items():
+            dofs_by_residue.setdefault(key, {})[nm] = row
+        elif nm not in backbone_names:
+            dofs_by_residue.setdefault(key, {}).setdefault("side", []).append(row)
+    for key, d in dofs_by_residue.items():
         if {"CA", "CB", "CG"} <= d.keys():
             aro_dof_rows.append([d["CA"], d["CB"], d["CG"]] + d.get("side", []))
     rows_by_asym: dict[int, list[int]] = {}
@@ -686,14 +686,14 @@ def compute_ccd_bond_bands(
             rest.append(ideal if ideal is not None
                         else float(np.linalg.norm(coords[i] - coords[j])))
 
-    _rigid_rings = {
+    rigid_rings = {
         "PHE": (("CB", "CG", "CD1", "CD2", "CE1", "CE2", "CZ"),),
         "TYR": (("CB", "CG", "CD1", "CD2", "CE1", "CE2", "CZ", "OH"),),
         "HIS": (("CB", "CG", "ND1", "CD2", "CE1", "NE2"),),
         "TRP": (("CB", "CG", "CD1", "NE1", "CE2", "CD2",
                  "CE3", "CZ3", "CH2", "CZ2"),),
     }
-    _ring_sets = {
+    ring_sets = {
         "PRO": (("N", "CA", "CB", "CG", "CD"),),
     }
     name_by_res: dict[tuple[int, int], dict[str, int]] = {}
@@ -717,7 +717,7 @@ def compute_ccd_bond_bands(
         for row in names.values():
             comp = str(comp_ids[row]).upper()
             break
-        if comp in _aro_side:
+        if comp in aromatic_side:
             continue
         if not (1 <= len(names) <= 40):
             continue
@@ -750,7 +750,7 @@ def compute_ccd_bond_bands(
     # rebuild mode (PROTENIX_AROMATIC_REBUILD=1). The default route hands
     # aromatic side chains to the network entirely (see aro_side_rows) --
     # constraints on those atoms degrade the network output.
-    _rebuild_mode = os.environ.get(
+    rebuild_mode = os.environ.get(
         "PROTENIX_AROMATIC_REBUILD", "").strip() in ("1", "true")
     for (a, r), rnames in name_by_res.items():
         comp = str(comp_ids[np.where(
@@ -759,7 +759,7 @@ def compute_ccd_bond_bands(
         # rigid aromatic templates supersede any ring bands for this
         # residue -- exact internal geometry AND planarity in one body
         body_names: set[str] = set()
-        for group in _rigid_rings.get(comp, ()) if _rebuild_mode else ():
+        for group in rigid_rings.get(comp, ()) if rebuild_mode else ():
             members = [n for n in group if n in rnames and n in tpl]
             if len(members) < 4:
                 continue
@@ -789,7 +789,7 @@ def compute_ccd_bond_bands(
         # Angle pairs ride the regular bond width (band, +-0.04 A =
         # ~+-2.5 deg) -- the ring pair marker (negative) is reserved for
         # the +-0.12 planarisation width.
-        if body_names and _rebuild_mode:
+        if body_names and rebuild_mode:
             res_heavy = [n for n in rnames if n in tpl]
             for xname in res_heavy:
                 if xname in body_names:
@@ -807,7 +807,7 @@ def compute_ccd_bond_bands(
                         pairs.append([rx, ry])
                         rest.append(ideal13)
                         angle_marks.append(len(pairs) - 1)
-        for ring in _ring_sets.get(comp, ()):
+        for ring in ring_sets.get(comp, ()):
             members = [n for n in ring if n in rnames and n in tpl]
             if len(members) < 4:
                 continue
@@ -848,26 +848,26 @@ def compute_ccd_bond_bands(
                 clash_pairs.append([int(a), int(b)])
                 clash_floors.append(2.6)
 
-    _res_id_arr = np.asarray(info["res_id"])
-    _asym_arr = np.asarray(info["asym"])
-    _elem_arr = np.char.upper(np.asarray(info["elements"]).astype(str))
+    res_ids = np.asarray(info["res_id"])
+    asym = np.asarray(info["asym"])
+    elements = np.char.upper(np.asarray(info["elements"]).astype(str))
     # Intra-chain deep-burial guard: non-bonded heavy pairs |i-j|>=2 within a
     # free chain stay above ~2.4 A (adjacent residues are valence-close and
     # belong to the bond bands; SG-SG may bond and is excluded). A ring
     # closure joins the terminal residues covalently: those pairs and their
     # flanking angles belong to the bond bands, not to the clash floor.
-    _bonded = {(min(a, b), max(a, b)) for a, b in (bonded_pairs or [])}
+    bonded = {(min(a, b), max(a, b)) for a, b in (bonded_pairs or [])}
     for _ia, a in enumerate(free_rows):
         for _ib, b in enumerate(free_rows):
             if _ib <= _ia:
                 continue
-            if _asym_arr[a] != _asym_arr[b]:
+            if asym[a] != asym[b]:
                 continue
-            if abs(int(_res_id_arr[a]) - int(_res_id_arr[b])) < 2:
+            if abs(int(res_ids[a]) - int(res_ids[b])) < 2:
                 continue
-            if (min(a, b), max(a, b)) in _bonded:
+            if (min(a, b), max(a, b)) in bonded:
                 continue
-            if _elem_arr[a] == "S" and _elem_arr[b] == "S":
+            if elements[a] == "S" and elements[b] == "S":
                 continue
             clash_pairs.append([int(a), int(b)])
             clash_floors.append(2.4)

@@ -312,79 +312,79 @@ def write_engine_state(
     # receptor contributes the clash-shell lower bounds (pinned atoms carry
     # zero correction in the projector, so the shell pushes only the
     # peptide).
-    _ccd_bands = compute_ccd_bond_bands(
+    ccd_bands = compute_ccd_bond_bands(
         info, coords, mask, free_entities=free_entities, bonded_pairs=seam_pairs)
     staged_to_auto = {
         name: chr(ord("A") + i)
         for i, name in enumerate(entity_chain_names)
     }
-    if _ccd_bands is not None:
-        (_chem_idx, _chem_up, _chem_lo, _clash_idx, _clash_lo,
-         _rigid, _aro_dof) = _ccd_bands
-        _band_npz = work_dir / "ccd_bond_bands.npz"
-        _band_payload: dict[str, Any] = {
-            "pair_index": _chem_idx, "upper": _chem_up, "lower": _chem_lo}
-        _sg_pairs = [p_ for p_, is_ht in zip(staged_bond_pairs, headtail_refs)
+    if ccd_bands is not None:
+        (chemistry_pairs, chemistry_upper, chemistry_lower, clash_pairs, clash_lower,
+         rigid_rings, aromatic_dofs) = ccd_bands
+        band_path = work_dir / "ccd_bond_bands.npz"
+        band_payload: dict[str, Any] = {
+            "pair_index": chemistry_pairs, "upper": chemistry_upper, "lower": chemistry_lower}
+        linker_pairs = [p_ for p_, is_ht in zip(staged_bond_pairs, headtail_refs)
                      if not is_ht and linker_entity is not None
                      and any(ref[0] == entity_chain_names[linker_entity] for ref in p_)]
-        if _sg_pairs:
-            _is_bi = any(ref[2] == "BI" for pair in _sg_pairs for ref in pair)
-            _rest, _half = (2.55, 0.35) if _is_bi else (1.81, 0.35)
-            _resolved = compute_bond_contact_pairs(
-                info, _sg_pairs, _rest + _half, staged_to_auto=staged_to_auto)
-            if _resolved is not None:
-                _n = len(_resolved[0])
-                _band_payload["pair_index"] = np.concatenate(
-                    [_chem_idx, _resolved[0]], axis=0)
-                _band_payload["upper"] = np.concatenate(
-                    [_chem_up, np.full(_n, _rest + _half, dtype=np.float32)])
-                _band_payload["lower"] = np.concatenate(
-                    [_chem_lo, np.full(_n, max(_rest - _half, 0.5),
+        if linker_pairs:
+            bismuth_anchor = any(ref[2] == "BI" for pair in linker_pairs for ref in pair)
+            rest_length, half_width = (2.55, 0.35) if bismuth_anchor else (1.81, 0.35)
+            resolved = compute_bond_contact_pairs(
+                info, linker_pairs, rest_length + half_width, staged_to_auto=staged_to_auto)
+            if resolved is not None:
+                linker_pair_count = len(resolved[0])
+                band_payload["pair_index"] = np.concatenate(
+                    [chemistry_pairs, resolved[0]], axis=0)
+                band_payload["upper"] = np.concatenate(
+                    [chemistry_upper, np.full(linker_pair_count, rest_length + half_width, dtype=np.float32)])
+                band_payload["lower"] = np.concatenate(
+                    [chemistry_lower, np.full(linker_pair_count, max(rest_length - half_width, 0.5),
                                        dtype=np.float32)])
                 log.info("SG-anchor covalent bands: %d two-sided pairs "
-                         "(rest=%.2f A)", _n, _rest)
-                if _is_bi and _n >= 2:
+                         "(rest=%.2f A)", linker_pair_count, rest_length)
+                if bismuth_anchor and linker_pair_count >= 2:
                     # Mutual SG-SG separation: a single-ion anchor can draw
                     # all three thiolates into one cramped fan (SG-Bi-SG
                     # down to 13 degrees, SG-SG 1.2 A). Bi(III) thiolate is
                     # trigonal-pyramidal: S-S ~3.6 A at ~90-100 degrees.
-                    _elements = np.char.upper(np.asarray(info["elements"]).astype(str))
-                    _sg_rows = sorted({int(r[0]) if _elements[int(r[0])] == "S"
-                                       else int(r[1]) for r in _resolved[0]})
-                    for i in range(len(_sg_rows)):
-                        for j in range(i + 1, len(_sg_rows)):
-                            _band_payload["pair_index"] = np.concatenate([
-                                _band_payload["pair_index"],
-                                np.array([[_sg_rows[i], _sg_rows[j]]],
+                    elements = np.char.upper(np.asarray(info["elements"]).astype(str))
+                    sg_rows = sorted({int(r[0]) if elements[int(r[0])] == "S"
+                                       else int(r[1]) for r in resolved[0]})
+                    for i in range(len(sg_rows)):
+                        for j in range(i + 1, len(sg_rows)):
+                            band_payload["pair_index"] = np.concatenate([
+                                band_payload["pair_index"],
+                                np.array([[sg_rows[i], sg_rows[j]]],
                                          dtype=np.int64)])
-                            _band_payload["upper"] = np.concatenate(
-                                [_band_payload["upper"], np.array([6.0],
+                            band_payload["upper"] = np.concatenate(
+                                [band_payload["upper"], np.array([6.0],
                                 dtype=np.float32)])
-                            _band_payload["lower"] = np.concatenate(
-                                [_band_payload["lower"], np.array([3.0],
+                            band_payload["lower"] = np.concatenate(
+                                [band_payload["lower"], np.array([3.0],
                                 dtype=np.float32)])
                     log.info("Bi SG-SG separation bands: %d pairs",
-                             len(_sg_rows) * (len(_sg_rows) - 1) // 2)
-        if _rigid is not None:
-            _band_payload["ring_rows"] = _rigid[0]
-            _band_payload["ring_coords"] = _rigid[1]
-            _band_payload["ring_bb_rows"] = _rigid[2]
-            _band_payload["ring_bb_coords"] = _rigid[3]
-        if _aro_dof is not None:
-            _band_payload["aro_dof"] = _aro_dof
+                             len(sg_rows) * (len(sg_rows) - 1) // 2)
+        if rigid_rings is not None:
+            band_payload["ring_rows"] = rigid_rings[0]
+            band_payload["ring_coords"] = rigid_rings[1]
+            band_payload["ring_bb_rows"] = rigid_rings[2]
+            band_payload["ring_bb_coords"] = rigid_rings[3]
+        if aromatic_dofs is not None:
+            band_payload["aro_dof"] = aromatic_dofs
             # rebuild 模式：解析侧链重建把界面原子对齐到精确 CCD 几何，
             # 无 clash 下限时这些修正会埋进钉死的受体；默认路由无重建。
             if os.environ.get("PROTENIX_AROMATIC_REBUILD", "") in ("1", "true"):
                 os.environ.setdefault("PROTENIX_CLASH_SHELL_PROJECT", "1")
-        np.savez(_band_npz, **_band_payload)
-        os.environ["PROTENIX_CCD_BOND_BANDS_PATH"] = str(_band_npz)
+        np.savez(band_path, **band_payload)
+        os.environ["PROTENIX_CCD_BOND_BANDS_PATH"] = str(band_path)
         log.info("CCD chemistry bands: %d bonds+rings + %d rigid aromatic "
-                 "templates", len(_chem_up),
-                 int(_rigid[0].shape[0]) if _rigid is not None else 0)
-        if _clash_idx is not None:
-            _clash_npz = work_dir / "clash_shell.npz"
-            np.savez(_clash_npz, pair_index=_clash_idx, lower=_clash_lo)
-            os.environ["PROTENIX_CLASH_SHELL_PATH"] = str(_clash_npz)
+                 "templates", len(chemistry_upper),
+                 int(rigid_rings[0].shape[0]) if rigid_rings is not None else 0)
+        if clash_pairs is not None:
+            clash_path = work_dir / "clash_shell.npz"
+            np.savez(clash_path, pair_index=clash_pairs, lower=clash_lower)
+            os.environ["PROTENIX_CLASH_SHELL_PATH"] = str(clash_path)
             # Default ON for the peptide route: the TFG projection cleans
             # the denoiser's x0, but the EMITTED state (Euler extrapolation
             # + noise + the chemistry projections below) is never itself
@@ -395,7 +395,7 @@ def write_engine_state(
             os.environ.setdefault("PROTENIX_CLASH_SHELL_PROJECT", "1")
             log.info("clash shell bands written: %d one-sided 2.6 A guard "
                      "floors (per-step pin-aware projection ON)",
-                     len(_clash_lo))
+                     len(clash_lower))
 
     pin_npz = work_dir / "pin_mask.npz"
     np.savez(pin_npz, pin=ref_mask)
