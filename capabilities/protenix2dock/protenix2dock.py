@@ -423,6 +423,7 @@ def main(argv=None):
                 # chain is the designed peptide
                 args.peptide_chain = polymers[-1]
 
+    peptide_info = None
     if args.mode in ("peptide", "rediffuse"):
         input_json, peptide_info = run_engine(args, work_dir)
         coords, mask = peptide_info["coords"], peptide_info["mask"]
@@ -550,14 +551,10 @@ def main(argv=None):
     interface = (args.interface_chains or "").replace(" ", "").upper() or None
     if interface:
         ligand_chain = interface.split(",")[-1][0]
-    elif args.mode == "peptide":
+    elif peptide_info is not None:
         ligand_chain = chr(ord("A") + peptide_info["peptide_entity"] % 26)
     else:
-        keep_chains = ([c for c in (args.target_chain or "").split(",") if c.strip()]
-                       or None)
-        ligand_chain = chr(
-            ord("A")
-            + len(parse_protein_chains(protein_path, keep_chains=keep_chains)))
+        ligand_chain = chr(ord("A") + len(chains))
     add_interface_metrics(summary, output_dir, ligand_chain=ligand_chain,
                           interface=interface)
 

@@ -366,3 +366,62 @@ def test_templates_from_different_files_are_rejected_again_at_execution(tmp_path
         _execute(tmp_path, monkeypatch, _TWO_RECEPTORS,
                  [_upload("A", ["A"]), _upload("B", ["B"], name="second.pdb")],
                  chains={"A": "AAA", "B": "AAA", "C": _BINDER})
+
+
+def test_malformed_bond_constraints_are_rejected_as_user_input():
+    base = _DOCUMENT + "constraints:\n"
+    malformed = {
+        "short atom": "  - bond: {atom1: [A], atom2: [A, 1, CA]}\n",
+        "null residue": "  - bond: {atom1: [A, null, CA], atom2: [A, 1, CA]}\n",
+        "non-integer residue": "  - bond: {atom1: [A, x, CA], atom2: [A, 1, CA]}\n",
+        "string bond": "  - bond: foo\n",
+    }
+    for label, constraint in malformed.items():
+        with pytest.raises(ValueError, match="bond") as failure:
+            PredictionRequest.from_yaml(base + constraint)
+        assert not isinstance(failure.value, IndexError)
+
+
+def test_engine_runner_labels_the_container_with_its_task(tmp_path, monkeypatch):
+    from backend.worker.docker_cmd import make_task_container_name, task_labels
+
+    labels = task_labels("abc 123", "protenix2dock")
+    assert labels == ["--name", "vbio-protenix2dock-abc-123", "--label", "boltz.task_id=abc 123",
+                      "--label", "boltz.runtime=protenix2dock"]
+    assert labels[1] == make_task_container_name("abc 123", "protenix2dock")
+
+
+def test_a_crashed_engine_run_still_removes_the_custom_residue_overlay(tmp_path, monkeypatch):
+    overlays = []
+    real_merge = __import__("backend.runtime.run_single_prediction", fromlist=["_merge_custom_ccd_with_existing_cache"])._merge_custom_ccd_with_existing_cache
+
+    def merge(source, overlay_root, molecules, **kwargs):
+        path = real_merge(source, overlay_root, molecules, **kwargs)
+        overlays.append(path)
+        return path
+
+    monkeypatch.setattr("backend.runtime.run_single_prediction._merge_custom_ccd_with_existing_cache", merge)
+    monkeypatch.setattr("backend.runtime.docker_exec.run_docker_streaming",
+                        lambda command, log_path: (_ for _ in ()).throw(RuntimeError("engine crashed")))
+    monkeypatch.setattr("backend.runtime.docker_exec.remove_container", lambda name: None)
+    monkeypatch.setattr(docker_cmd, "build_task_docker_skeleton",
+                        lambda *, task_id, gpu_id, runtime_label, base_dir=None: (["docker", "run"], "p2d-test"))
+    monkeypatch.setattr(docker_cmd, "protenix_runtime_mounts", lambda command, common_cache_dir=None: None)
+    monkeypatch.setattr(docker_cmd, "image_and_python", lambda image=None: ("image", "python"))
+    common = tmp_path / "common"
+    common.mkdir()
+    (common / "components.cif").write_text("data_ALA\n")
+    (common / "components.cif.rdkit_mol.pkl").write_bytes(pickle.dumps({}))
+    monkeypatch.setattr("backend.core.config.PROTENIX_COMMON_CACHE_DIR", str(common), raising=False)
+    monkeypatch.setenv("VBIO_ASSIGNED_GPU_ID", "0")
+    processed, bundle = build_templates(_MODIFICATIONS, [_upload("A", ["A"])], str(tmp_path / "templates"))
+    (tmp_path / "task").mkdir()
+
+    with pytest.raises(RuntimeError, match="engine crashed"):
+        structure_backend("protenix2dock").execute(
+            PredictionRequest.from_yaml(processed), BackendRunContext(
+                temp_dir=str(tmp_path / "task"), yaml_content=processed, output_archive_path=str(tmp_path / "task.zip"),
+                seed=42, task_id="task-1", options={"templates": bundle, "custom_ccd_molecules": [],
+                                                    "alignments": _alignments(tmp_path, {"A": "AAA", "C": _BINDER})}))
+
+    assert overlays and not any(path.exists() for path in overlays)
