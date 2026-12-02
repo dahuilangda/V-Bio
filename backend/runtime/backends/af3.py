@@ -372,7 +372,6 @@ class Af3Backend(StructureBackend):
 
         model_dir = ALPHAFOLD3_MODEL_DIR
         database_dir = ALPHAFOLD3_DATABASE_DIR
-        docker_image = image
         raw_extra_args = shlex.split(ALPHAFOLD3_DOCKER_EXTRA_ARGS) if ALPHAFOLD3_DOCKER_EXTRA_ARGS else []
         extra_args = sanitize_docker_extra_args(raw_extra_args, log=_docker_warn)
         if raw_extra_args and len(extra_args) != len(raw_extra_args):
@@ -409,8 +408,8 @@ class Af3Backend(StructureBackend):
             "--env", "PYTHONPATH=/workspace/af_input",
             "--volume", f"{input_dir}:{container_input_dir}",
             "--volume", f"{output_dir}:{container_output_dir}",
-            "--volume", f"{model_dir}:{container_model_dir}",
-            "--volume", f"{database_dir}:{container_database_dir}",
+            "--volume", f"{model_dir}:{container_model_dir}:ro",
+            "--volume", f"{database_dir}:{container_database_dir}:ro",
         ])
         if af3_ccd_one_letter_overrides:
             docker_command.extend([
@@ -453,7 +452,7 @@ class Af3Backend(StructureBackend):
             )
 
         docker_command.extend(extra_args)
-        docker_command.append(docker_image)
+        docker_command.append(image)
         docker_command.extend([
             "python",
             "run_alphafold.py",

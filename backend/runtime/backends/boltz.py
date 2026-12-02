@@ -157,8 +157,6 @@ class BoltzBackend(StructureBackend):
         gpu_arg = f"device={docker_cmd.assigned_gpu_id()}"
 
         image = (BOLTZ2_DOCKER_IMAGE or "").strip()
-        if not image:
-            raise RuntimeError("BOLTZ2_DOCKER_IMAGE 未配置，无法运行 Boltz2 Docker。")
 
         raw_extra_args = shlex.split(BOLTZ2_DOCKER_EXTRA_ARGS) if BOLTZ2_DOCKER_EXTRA_ARGS else []
         extra_args = sanitize_docker_extra_args(raw_extra_args, log=_docker_warn)
