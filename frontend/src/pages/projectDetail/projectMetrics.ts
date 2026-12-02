@@ -1,6 +1,11 @@
-import { toFiniteNumber } from '../projectTasks/recordReaders';
-import { isNumericToken } from '../projectTasks/taskDataConfidence';
 import { normalizeProbability } from '../projectTasks/taskDataCore';
+import {
+  normalizeChainToken,
+  readChainMeanPlddtForChain,
+  readPairIptmForChains
+} from '../../utils/confidenceMetrics';
+
+export { normalizeChainToken, readChainMeanPlddtForChain, readPairIptmForChains };
 export type MetricTone = 'excellent' | 'good' | 'medium' | 'low' | 'neutral';
 export type InterfaceMetricSource = 'ipsae' | 'iptm' | 'none';
 export type InterfaceMetricKind = 'ligand_ipsae' | 'ipsae_dom' | 'interface_metric' | 'pair_iptm' | 'iptm' | 'none';
@@ -158,178 +163,6 @@ export function readProbabilityMetric(data: Record<string, unknown> | null, path
   return normalizeProbability(readFirstFiniteMetric(data, paths));
 }
 
-export function normalizeChainToken(value: string): string {
-  return String(value || '').trim().toUpperCase();
-}
-
-function chainTokenEquals(a: string, b: string): boolean {
-  const left = normalizeChainToken(a);
-  const right = normalizeChainToken(b);
-  if (!left || !right) return false;
-  if (left === right) return true;
-  const compactLeft = left.replace(/[^A-Z0-9]/g, '');
-  const compactRight = right.replace(/[^A-Z0-9]/g, '');
-  if (compactLeft && compactRight && compactLeft === compactRight) return true;
-  const leftTokens = left.split(/[^A-Z0-9]+/).filter(Boolean);
-  if (leftTokens.includes(right) || (compactRight && leftTokens.includes(compactRight))) {
-    return true;
-  }
-  if (compactLeft && compactRight) {
-    if (compactLeft.startsWith(compactRight) || compactLeft.endsWith(compactRight)) {
-      return true;
-    }
-    if (compactRight.startsWith(compactLeft) || compactRight.endsWith(compactLeft)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function readPairValueFromNestedMap(
-  mapValue: unknown,
-  chainA: string,
-  chainB: string
-): number | null {
-  if (!mapValue || typeof mapValue !== 'object' || Array.isArray(mapValue)) return null;
-  const byChain = mapValue as Record<string, unknown>;
-  const rowA =
-    byChain[chainA] && typeof byChain[chainA] === 'object' && !Array.isArray(byChain[chainA])
-      ? (byChain[chainA] as Record<string, unknown>)
-      : (() => {
-          for (const [key, value] of Object.entries(byChain)) {
-            if (!chainTokenEquals(key, chainA) && !chainTokenEquals(chainA, key)) continue;
-            if (value && typeof value === 'object' && !Array.isArray(value)) {
-              return value as Record<string, unknown>;
-            }
-          }
-          return null;
-        })();
-  if (!rowA) return null;
-  const directValue = rowA[chainB];
-  if (directValue !== undefined) {
-    return normalizeProbability(toFiniteNumber(directValue));
-  }
-  for (const [key, value] of Object.entries(rowA)) {
-    if (!chainTokenEquals(key, chainB) && !chainTokenEquals(chainB, key)) continue;
-    return normalizeProbability(toFiniteNumber(value));
-  }
-  return null;
-}
-
-function readPairValueFromNumericMap(
-  mapValue: unknown,
-  chainA: string,
-  chainB: string,
-  chainOrderHints: string[],
-  preferredDirectionalIptm: number | null
-): number | null {
-  if (!mapValue || typeof mapValue !== 'object' || Array.isArray(mapValue)) return null;
-  const byChain = mapValue as Record<string, unknown>;
-  const keys = Object.keys(byChain).map((item) => String(item || '').trim()).filter(Boolean);
-  if (keys.length === 0 || !keys.every((item) => isNumericToken(item))) return null;
-
-  const idxA = chainOrderHints.findIndex((hint) => chainTokenEquals(hint, chainA));
-  const idxB = chainOrderHints.findIndex((hint) => chainTokenEquals(hint, chainB));
-  if (idxA >= 0 && idxB >= 0 && idxA !== idxB) {
-    const ligandToTarget = readPairValueFromNestedMap(byChain, String(idxB), String(idxA));
-    const targetToLigand = readPairValueFromNestedMap(byChain, String(idxA), String(idxB));
-    if (ligandToTarget !== null && targetToLigand !== null && preferredDirectionalIptm !== null) {
-      const ligandDelta = Math.abs(ligandToTarget - preferredDirectionalIptm);
-      const targetDelta = Math.abs(targetToLigand - preferredDirectionalIptm);
-      return ligandDelta <= targetDelta ? ligandToTarget : targetToLigand;
-    }
-    if (ligandToTarget !== null) return ligandToTarget;
-    if (targetToLigand !== null) return targetToLigand;
-  }
-
-  if (keys.length === 2 && preferredDirectionalIptm !== null) {
-    const [first, second] = keys.sort((a, b) => Number(a) - Number(b));
-    const forward = readPairValueFromNestedMap(byChain, first, second);
-    const backward = readPairValueFromNestedMap(byChain, second, first);
-    if (forward !== null && backward !== null) {
-      const forwardDelta = Math.abs(forward - preferredDirectionalIptm);
-      const backwardDelta = Math.abs(backward - preferredDirectionalIptm);
-      return forwardDelta <= backwardDelta ? forward : backward;
-    }
-    if (forward !== null) return forward;
-    if (backward !== null) return backward;
-  }
-  return null;
-}
-
-function readPairValueFromAnyTwoKeyMap(
-  mapValue: unknown,
-  preferredDirectionalIptm: number | null
-): number | null {
-  if (!mapValue || typeof mapValue !== 'object' || Array.isArray(mapValue)) return null;
-  if (preferredDirectionalIptm === null) return null;
-  const byChain = mapValue as Record<string, unknown>;
-  const keys = Object.keys(byChain).map((item) => String(item || '').trim()).filter(Boolean);
-  if (keys.length !== 2) return null;
-  const [first, second] = keys;
-  const forward = readPairValueFromNestedMap(byChain, first, second);
-  const backward = readPairValueFromNestedMap(byChain, second, first);
-  if (forward === null && backward === null) return null;
-  if (forward !== null && backward !== null) {
-    const forwardDelta = Math.abs(forward - preferredDirectionalIptm);
-    const backwardDelta = Math.abs(backward - preferredDirectionalIptm);
-    return forwardDelta <= backwardDelta ? forward : backward;
-  }
-  return forward ?? backward;
-}
-
-export function readPairIptmForChains(
-  confidence: Record<string, unknown> | null,
-  chainA: string | null,
-  chainB: string | null,
-  fallbackChainIds: string[]
-): number | null {
-  if (!confidence || !chainA || !chainB) return null;
-  const sameChain = chainTokenEquals(chainA, chainB);
-
-  const chainIdsRaw = readObjectPath(confidence, 'chain_ids');
-  const chainIds =
-    Array.isArray(chainIdsRaw) && chainIdsRaw.every((value) => typeof value === 'string')
-      ? (chainIdsRaw as string[])
-      : fallbackChainIds;
-  const preferredDirectionalIptm = normalizeProbability(
-    readFirstFiniteMetric(confidence, ['ligand_iptm', 'iptm'])
-  );
-
-  const pairMap = readObjectPath(confidence, 'pair_chains_iptm');
-  if (!sameChain) {
-    const ligandToTarget = readPairValueFromNestedMap(pairMap, chainB, chainA);
-    if (ligandToTarget !== null) return ligandToTarget;
-    const targetToLigand = readPairValueFromNestedMap(pairMap, chainA, chainB);
-    if (targetToLigand !== null) return targetToLigand;
-  }
-  const numericMapped = readPairValueFromNumericMap(pairMap, chainA, chainB, chainIds, preferredDirectionalIptm);
-  if (numericMapped !== null) return numericMapped;
-  const twoKeyMapped = readPairValueFromAnyTwoKeyMap(pairMap, preferredDirectionalIptm);
-  if (twoKeyMapped !== null) return twoKeyMapped;
-
-  const matrix = readObjectPath(confidence, 'chain_pair_iptm') ?? readObjectPath(confidence, 'chain_pair_iptm_global');
-  if (Array.isArray(matrix)) {
-    const i = chainIds.findIndex((value) => chainTokenEquals(value, chainA));
-    const j = chainIds.findIndex((value) => chainTokenEquals(value, chainB));
-    if (i >= 0 && j >= 0 && i !== j) {
-      const rowI = matrix[i];
-      const rowJ = matrix[j];
-      const ligandToTarget = Array.isArray(rowJ) ? normalizeProbability(toFiniteNumber(rowJ[i])) : null;
-      const targetToLigand = Array.isArray(rowI) ? normalizeProbability(toFiniteNumber(rowI[j])) : null;
-      if (ligandToTarget !== null && targetToLigand !== null && preferredDirectionalIptm !== null) {
-        const ligandDelta = Math.abs(ligandToTarget - preferredDirectionalIptm);
-        const targetDelta = Math.abs(targetToLigand - preferredDirectionalIptm);
-        return ligandDelta <= targetDelta ? ligandToTarget : targetToLigand;
-      }
-      if (ligandToTarget !== null) return ligandToTarget;
-      if (targetToLigand !== null) return targetToLigand;
-    }
-  }
-
-  return null;
-}
-
 export function readIpsaeDomMetric(confidence: Record<string, unknown> | null): number | null {
   return readProbabilityMetric(confidence, ['ipsae_dom', 'ipsaeDom']);
 }
@@ -338,26 +171,12 @@ export function readLigandIpsaeMaxMetric(confidence: Record<string, unknown> | n
   return readProbabilityMetric(confidence, ['ligand_ipsae_max', 'ligandIpsaeMax']);
 }
 
-/**
- * interface_metric channel: engines reporting a single interface score write
- * interface_metric + label/source instead of the legacy ipsae pair. Only
- * counts as IPSAE when the declared label/source says so.
- */
 export function readInterfaceMetricIpsaeChannel(confidence: Record<string, unknown> | null): number | null {
   if (!confidence) return null;
   const source = readFirstNonEmptyStringMetric(confidence, ['interface_metric_source', 'interfaceMetricSource']).toLowerCase();
   const label = readFirstNonEmptyStringMetric(confidence, ['interface_metric_label', 'interfaceMetricLabel']).toLowerCase();
   if (source !== 'ipsae' && label !== 'ipsae') return null;
   return readProbabilityMetric(confidence, ['interface_metric', 'interface_metric_value', 'interfaceMetricValue']);
-}
-
-export function readChainMeanPlddtForChain(confidence: Record<string, unknown> | null, chainId: string | null): number | null {
-  if (!confidence || !chainId) return null;
-  const map = readObjectPath(confidence, 'chain_mean_plddt');
-  if (!map || typeof map !== 'object' || Array.isArray(map)) return null;
-  const value = toFiniteNumber((map as Record<string, unknown>)[chainId]);
-  if (value === null) return null;
-  return value >= 0 && value <= 1 ? value * 100 : value;
 }
 
 export function readFiniteMetricSeries(data: Record<string, unknown>, paths: string[]): number[] {
