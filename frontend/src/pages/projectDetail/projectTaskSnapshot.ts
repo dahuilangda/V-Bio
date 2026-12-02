@@ -506,16 +506,17 @@ export function readTaskComponents(task: ProjectTask | null): InputComponent[] {
 
 function normalizeTaskTemplateUpload(value: unknown): ProteinTemplateUpload | null {
   if (!value || typeof value !== 'object') return null;
-  const fileName = typeof (value as any).fileName === 'string' ? (value as any).fileName.trim() : '';
-  const format = (value as any).format === 'cif' ? 'cif' : (value as any).format === 'pdb' ? 'pdb' : null;
-  const content = typeof (value as any).content === 'string' ? (value as any).content : '';
-  const chainId = typeof (value as any).chainId === 'string' ? (value as any).chainId.trim() : '';
-  const chainSequencesValue = (value as any).chainSequences;
+  const record = value as Record<string, unknown>;
+  const fileName = typeof record.fileName === 'string' ? record.fileName.trim() : '';
+  const format = record.format === 'cif' ? 'cif' : record.format === 'pdb' ? 'pdb' : null;
+  const content = typeof record.content === 'string' ? record.content : '';
+  const chainId = typeof record.chainId === 'string' ? record.chainId.trim() : '';
+  const chainSequencesValue = record.chainSequences;
   const chainSequences =
     chainSequencesValue && typeof chainSequencesValue === 'object'
       ? (chainSequencesValue as Record<string, string>)
       : {};
-  if (!fileName || !format || !content || !chainId) return null;
+  if (!fileName || !format || !chainId) return null;
   return {
     fileName,
     format,

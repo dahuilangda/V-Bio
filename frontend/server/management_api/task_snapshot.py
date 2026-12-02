@@ -398,6 +398,7 @@ def build_prediction_task_snapshot_from_yaml(request_obj: Any, logger: Any) -> D
         getattr(request_obj, "form", {}).get("custom_ccd_molecules"))
 
     components: List[Dict[str, Any]] = []
+    protein_by_chain: Dict[str, Dict[str, Any]] = {}
     first_protein_sequence = ""
     first_ligand_sequence = ""
 
@@ -453,7 +454,32 @@ def build_prediction_task_snapshot_from_yaml(request_obj: Any, logger: Any) -> D
                 component["modifications"] = modifications
             if sequence and not first_protein_sequence:
                 first_protein_sequence = sequence
+            for cid in chain_ids:
+                protein_by_chain[cid] = component
         components.append(component)
+
+    raw_templates = yaml_data.get("templates")
+    if isinstance(raw_templates, list):
+        for tpl in raw_templates:
+            if not isinstance(tpl, dict):
+                continue
+            path_ref = str(tpl.get("pdb") or tpl.get("cif") or tpl.get("mmcif") or "").strip()
+            if not path_ref:
+                continue
+            file_name = path_ref.replace("\\", "/").rsplit("/", 1)[-1]
+            fmt = "pdb" if "pdb" in tpl or file_name.lower().endswith(".pdb") else "cif"
+            template_chain = str(tpl.get("template_id") or tpl.get("template_chain_id") or "A").strip() or "A"
+            target_chains = _normalize_chain_id_list(
+                tpl.get("chain_id") or tpl.get("target_chain_ids") or tpl.get("chain_ids")
+            )
+            matched = next((protein_by_chain[cid] for cid in target_chains if cid in protein_by_chain), None)
+            if matched is not None and "templateUpload" not in matched:
+                matched["templateUpload"] = {
+                    "fileName": file_name,
+                    "format": fmt,
+                    "chainId": template_chain,
+                    "chainSequences": {},
+                }
 
     if not components:
         return {}

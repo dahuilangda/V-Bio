@@ -174,44 +174,48 @@ export function resolveRestoredEditorState(params: {
     return savedTaskTemplates[task.id] || {};
   };
 
+  const mergeTaskTemplates = (
+    embedded: Record<string, ProteinTemplateUpload>,
+    cached: Record<string, ProteinTemplateUpload>
+  ): Record<string, ProteinTemplateUpload> => {
+    if (!hasProteinTemplates(embedded)) return cached;
+    if (!hasProteinTemplates(cached)) return embedded;
+    const merged: Record<string, ProteinTemplateUpload> = {};
+    for (const [componentId, meta] of Object.entries(embedded)) {
+      const local = cached[componentId];
+      merged[componentId] = {
+        ...meta,
+        content: meta.content || local?.content || '',
+        chainSequences:
+          Object.keys(meta.chainSequences || {}).length > 0
+            ? meta.chainSequences
+            : local?.chainSequences || {}
+      };
+    }
+    return merged;
+  };
+
   const templateSource = (() => {
     const projectScopedTemplates = hasProteinTemplates(savedProjectTemplates) ? savedProjectTemplates : {};
     if (requestNewTask) {
       if (snapshotSourceTaskRow) {
-        const snapshotEmbedded = readTaskProteinTemplates(snapshotSourceTaskRow);
-        if (hasProteinTemplates(snapshotEmbedded)) return snapshotEmbedded;
-        const snapshotCached = readSavedTaskTemplates(snapshotSourceTaskRow);
-        if (hasProteinTemplates(snapshotCached)) return snapshotCached;
+        const merged = mergeTaskTemplates(
+          readTaskProteinTemplates(snapshotSourceTaskRow),
+          readSavedTaskTemplates(snapshotSourceTaskRow)
+        );
+        if (hasProteinTemplates(merged)) return merged;
       }
       return projectScopedTemplates;
     }
-    if (requestedTaskRow) {
-      const requestedEmbedded = readTaskProteinTemplates(requestedTaskRow);
-      if (hasProteinTemplates(requestedEmbedded)) return requestedEmbedded;
-      const requestedCached = readSavedTaskTemplates(requestedTaskRow);
-      if (hasProteinTemplates(requestedCached)) return requestedCached;
-      if (hasProteinTemplates(projectScopedTemplates)) return projectScopedTemplates;
+    const targetTask = requestedTaskRow || activeTaskRow || latestDraftTask;
+    if (targetTask) {
+      const merged = mergeTaskTemplates(
+        readTaskProteinTemplates(targetTask),
+        readSavedTaskTemplates(targetTask)
+      );
+      if (hasProteinTemplates(merged)) return merged;
       return {};
     }
-
-    if (activeTaskRow) {
-      const activeEmbedded = readTaskProteinTemplates(activeTaskRow);
-      if (hasProteinTemplates(activeEmbedded)) return activeEmbedded;
-      const activeCached = readSavedTaskTemplates(activeTaskRow);
-      if (hasProteinTemplates(activeCached)) return activeCached;
-      if (hasProteinTemplates(projectScopedTemplates)) return projectScopedTemplates;
-      return {};
-    }
-
-    if (latestDraftTask) {
-      const latestDraftEmbedded = readTaskProteinTemplates(latestDraftTask);
-      if (hasProteinTemplates(latestDraftEmbedded)) return latestDraftEmbedded;
-      const latestDraftCached = readSavedTaskTemplates(latestDraftTask);
-      if (hasProteinTemplates(latestDraftCached)) return latestDraftCached;
-      if (hasProteinTemplates(projectScopedTemplates)) return projectScopedTemplates;
-      return {};
-    }
-
     return projectScopedTemplates;
   })();
 

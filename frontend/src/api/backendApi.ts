@@ -7,8 +7,15 @@ export {
 
 export { previewAffinityComplex, submitAffinityScoring } from './backendAffinityApi';
 
-export { downloadResultBlob, getTaskRuntimeIndex, getTaskStatus, getTaskStatuses, terminateTask } from './backendTaskApi';
-export type { TaskRuntimeIndexResponse } from './backendTaskApi';
+export {
+  downloadResultBlob,
+  fetchTaskProteinTemplates,
+  getTaskRuntimeIndex,
+  getTaskStatus,
+  getTaskStatuses,
+  terminateTask
+} from './backendTaskApi';
+export type { TaskRuntimeIndexResponse, TaskServerTemplatePayload } from './backendTaskApi';
 
 export {
   downloadResultFile,

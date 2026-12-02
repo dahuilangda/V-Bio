@@ -3,6 +3,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import type { CustomCcdMoleculeInput, Project, ProteinTemplateUpload, TaskState } from '../../types/models';
 import type { AffinityPersistedUploads } from '../../hooks/useAffinityWorkflow';
 import { saveProjectUiState } from '../../utils/projectInputs';
+import { saveTemplateBlobs } from '../../utils/templateBlobStore';
 import { getWorkflowDefinition, isPredictionLikeWorkflowKey } from '../../utils/workflows';
 import { allowedConstraintTypesForBackend } from './projectDraftUtils';
 import type { WorkspaceTab } from './workspaceTypes';
@@ -61,11 +62,6 @@ export function useProjectWorkspaceRuntimeUi({
     prevTaskStateRef.current = next;
   }, [project, setWorkspaceTab]);
 
-  // NOTE: a former 1s `setNowTs` interval lived here, ticking a top-level state that
-  // re-rendered the entire 2700-line workspace tree every second while a task ran —
-  // its only consumer was the header's elapsed-seconds chip, which now owns its own
-  // tick inside ProjectHeaderMeta's <ElapsedSeconds>.
-
   useEffect(() => {
     if (!project) return;
     saveProjectUiState(project.id, {
@@ -76,9 +72,10 @@ export function useProjectWorkspaceRuntimeUi({
       activeConstraintId,
       selectedConstraintTemplateComponentId
     });
-    // Keyed on project.id, not the project object: saveProjectUiState reads the project id
-    // only, and the runtime overlays refresh the project object on every poll — object-keyed
-    // deps re-serialized the whole (MB-scale) template/upload blob to localStorage per tick.
+    void saveTemplateBlobs(project.id, 'draft', proteinTemplates);
+    for (const [taskRowId, templates] of Object.entries(taskProteinTemplates)) {
+      void saveTemplateBlobs(project.id, taskRowId, templates);
+    }
   }, [
     project?.id,
     proteinTemplates,

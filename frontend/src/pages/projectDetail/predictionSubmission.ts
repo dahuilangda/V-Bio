@@ -533,10 +533,15 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
 
       const activeAssignments = assignChainIdsForComponents(activeComponents);
       const templateUploads: NonNullable<Parameters<typeof submitPrediction>[0]['templateUploads']> = [];
-      activeComponents.forEach((comp, index) => {
-        if (comp.type !== 'protein') return;
+      for (const [index, comp] of activeComponents.entries()) {
+        if (comp.type !== 'protein') continue;
         const template = taskProteinTemplates[comp.id];
-        if (!template) return;
+        if (!template) continue;
+        if (!String(template.content || '').trim()) {
+          throw new Error(
+            `Template "${template.fileName}" file content is not available; re-upload the structure file before running.`
+          );
+        }
         const targetChainIds = activeAssignments[index] || [];
         const suffix = template.format === 'pdb' ? '.pdb' : '.cif';
         templateUploads.push({
@@ -546,7 +551,7 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
           templateChainId: template.chainId,
           targetChainIds
         });
-      });
+      }
 
       const taskId = await submitPrediction({
         projectId: project.id,
@@ -642,6 +647,7 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
           if (existingRow && existingRow.id !== draftTaskRow.id) {
             const adoptedRow = await updateProjectTask(existingRow.id, queuedTaskPatch);
             syncedTaskRowId = adoptedRow.id;
+            rememberTemplatesForTaskRow(adoptedRow.id, taskProteinTemplates);
             await deleteProjectTask(draftTaskRow.id).catch(() => {});
             setProjectTasks((prev) => sortProjectTasks([
               adoptedRow,

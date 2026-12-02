@@ -370,3 +370,43 @@ export async function downloadResultBlob(
   }
   return await res.blob();
 }
+
+export interface TaskServerTemplatePayload {
+  fileName: string;
+  format: 'pdb' | 'cif';
+  content: string;
+}
+
+export async function fetchTaskProteinTemplates(
+  taskId: string,
+  projectId?: string | null
+): Promise<Record<string, TaskServerTemplatePayload>> {
+  const normalizedTaskId = String(taskId || '').trim();
+  if (!normalizedTaskId) return {};
+  const params = new URLSearchParams();
+  const normalizedProjectId = String(projectId || '').trim();
+  if (normalizedProjectId) {
+    params.set('project_id', normalizedProjectId);
+  }
+  const path = `/tasks/${encodeURIComponent(normalizedTaskId)}/templates`;
+  const url = apiUrl(params.size > 0 ? `${path}?${params.toString()}` : path);
+  const res = await fetchWithTimeout(url, {
+    headers: { ...API_HEADERS }
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to load task templates (${res.status}) from ${url}`);
+  }
+  const payload = (await res.json()) as { templates?: Record<string, TaskServerTemplatePayload> };
+  const raw = payload?.templates;
+  if (!raw || typeof raw !== 'object') return {};
+  const templates: Record<string, TaskServerTemplatePayload> = {};
+  for (const [componentId, entry] of Object.entries(raw)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const fileName = typeof entry.fileName === 'string' ? entry.fileName.trim() : '';
+    const format = entry.format === 'cif' ? 'cif' : entry.format === 'pdb' ? 'pdb' : null;
+    const content = typeof entry.content === 'string' ? entry.content : '';
+    if (!fileName || !format || !content.trim()) continue;
+    templates[componentId] = { fileName, format, content };
+  }
+  return templates;
+}

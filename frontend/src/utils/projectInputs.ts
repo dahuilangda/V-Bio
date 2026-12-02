@@ -1152,12 +1152,13 @@ function normalizeStoredProteinTemplates(
 
   for (const [componentId, upload] of Object.entries(value as Record<string, unknown>)) {
     if (!upload || typeof upload !== 'object') continue;
-    const fileName = typeof (upload as any).fileName === 'string' ? (upload as any).fileName : '';
-    const format = (upload as any).format === 'cif' ? 'cif' : (upload as any).format === 'pdb' ? 'pdb' : null;
-    const content = resolveTemplateContent((upload as any).content, contentPool);
-    const chainId = typeof (upload as any).chainId === 'string' ? (upload as any).chainId : '';
-    if (!fileName || !format || !content) continue;
-    const chainSequencesValue = (upload as any).chainSequences;
+    const record = upload as Record<string, unknown>;
+    const fileName = typeof record.fileName === 'string' ? record.fileName.trim() : '';
+    const format = record.format === 'cif' ? 'cif' : record.format === 'pdb' ? 'pdb' : null;
+    const content = resolveTemplateContent(record.content, contentPool);
+    const chainId = typeof record.chainId === 'string' ? record.chainId.trim() : '';
+    if (!fileName || !format || !chainId) continue;
+    const chainSequencesValue = record.chainSequences;
     const chainSequences =
       chainSequencesValue && typeof chainSequencesValue === 'object' ? (chainSequencesValue as Record<string, string>) : {};
     proteinTemplates[componentId] = {
@@ -1182,9 +1183,7 @@ function hashTemplateContent(content: string): string {
 }
 
 function serializeProteinTemplates(
-  templates: Record<string, ProteinTemplateUpload> | undefined,
-  contentPool: Record<string, string>,
-  usedPoolKeys: Set<string>
+  templates: Record<string, ProteinTemplateUpload> | undefined
 ): Record<string, ProteinTemplateUpload> {
   const serialized: Record<string, ProteinTemplateUpload> = {};
   if (!templates || typeof templates !== 'object') return serialized;
@@ -1193,16 +1192,12 @@ function serializeProteinTemplates(
     if (!upload || typeof upload !== 'object') continue;
     const fileName = typeof upload.fileName === 'string' ? upload.fileName.trim() : '';
     const format = upload.format === 'cif' ? 'cif' : upload.format === 'pdb' ? 'pdb' : null;
-    const content = typeof upload.content === 'string' ? upload.content : '';
     const chainId = typeof upload.chainId === 'string' ? upload.chainId.trim() : '';
-    if (!fileName || !format || !content.trim()) continue;
-    const key = `tpl-${hashTemplateContent(content)}-${content.length.toString(36)}`;
-    contentPool[key] = content;
-    usedPoolKeys.add(key);
+    if (!fileName || !format || !chainId) continue;
     serialized[componentId] = {
       fileName,
       format,
-      content: `${TEMPLATE_CONTENT_REF_PREFIX}${key}`,
+      content: '',
       chainId,
       chainSequences: upload.chainSequences && typeof upload.chainSequences === 'object' ? upload.chainSequences : {}
     };
@@ -1364,7 +1359,7 @@ export function saveProjectUiState(projectId: string, uiState: ProjectUiState): 
     readScopedStorageItem<Record<string, unknown>>(storageKey) || readUiStore()[scopedProjectKey] || null;
   const contentPool = normalizeTemplateContentPool(uiState.templateContentPool || (currentStoredState as any)?.templateContentPool);
   const usedPoolKeys = new Set<string>();
-  const proteinTemplates = serializeProteinTemplates(uiState.proteinTemplates, contentPool, usedPoolKeys);
+  const proteinTemplates = serializeProteinTemplates(uiState.proteinTemplates);
   const affinityUploads = {
     target: serializeAffinityUpload(uiState.affinityUploads?.target || null, contentPool, usedPoolKeys),
     ligand: serializeAffinityUpload(uiState.affinityUploads?.ligand || null, contentPool, usedPoolKeys)
@@ -1393,7 +1388,7 @@ export function saveProjectUiState(projectId: string, uiState: ProjectUiState): 
   if (uiState.taskProteinTemplates && typeof uiState.taskProteinTemplates === 'object') {
     for (const [taskRowId, templates] of Object.entries(uiState.taskProteinTemplates)) {
       if (!taskRowId) continue;
-      const serialized = serializeProteinTemplates(templates, contentPool, usedPoolKeys);
+      const serialized = serializeProteinTemplates(templates);
       if (Object.keys(serialized).length === 0) continue;
       taskProteinTemplates[taskRowId] = serialized;
     }
@@ -1411,22 +1406,9 @@ export function saveProjectUiState(projectId: string, uiState: ProjectUiState): 
     activeConstraintId: uiState.activeConstraintId || null,
     selectedConstraintTemplateComponentId: uiState.selectedConstraintTemplateComponentId || null
   };
-  const fallbackState: ProjectUiState = {
-    proteinTemplates: {},
-    customResidueLibrary,
-    taskProteinTemplates: {},
-    taskAffinityUploads: {},
-    affinityUploads: {
-      target: null,
-      ligand: null
-    },
-    activeConstraintId: uiState.activeConstraintId || null,
-    selectedConstraintTemplateComponentId: uiState.selectedConstraintTemplateComponentId || null
-  };
 
   writeScopedStorageItem(storageKey, serializedState, {
-    legacyStoreKey: UI_STATE_KEY,
-    fallbackValue: fallbackState
+    legacyStoreKey: UI_STATE_KEY
   });
 }
 

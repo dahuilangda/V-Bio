@@ -36,6 +36,7 @@ from management_api.jwt_clients import JwtClientStore
 from management_api.jwt_auth import JwtTokenError, JwtUserService, decode_login_jwt, issue_login_jwt
 from management_api.task_store import ProjectTaskStore
 from management_api.ccd_download import build_task_ccd_response
+from management_api.task_templates import build_task_templates_response
 from management_api.copilot import CopilotAssistant
 from management_api.copilot_complete import CopilotCompleter, completion_config_from_env
 from management_api.copilot_settings import (
@@ -1339,12 +1340,10 @@ def get_results_screening(task_id: str) -> Tuple[Response, int]:
 
 @app.get("/vbio-api/tasks/<task_id>/ccd")
 def get_task_ccd(task_id: str) -> Tuple[Response, int]:
-    # Same project auth as other task reads — otherwise a guessed task_id leaks CCD artifacts.
     try:
         project_id = gateway._read_project_id_from_query()
         token_plain = (request.headers.get("X-API-Token") or "").strip()
-        token = gateway._authorize_project_read(project_id, token_plain)
-        # Platform tokens skip the scoped lookup; project tokens must match a visible task row.
+        gateway._authorize_project_read(project_id, token_plain)
         if project_id:
             task_row = gateway.task_store.find_project_task(task_id, project_id)
             if not task_row:
@@ -1355,6 +1354,25 @@ def get_task_ccd(task_id: str) -> Tuple[Response, int]:
         logger.exception("CCD download auth failed for task %s", task_id)
         return jsonify({"error": "Authorization failed"}), 403
     return build_task_ccd_response(task_id)
+
+
+@app.get("/vbio-api/tasks/<task_id>/templates")
+def get_task_templates(task_id: str) -> Tuple[Response, int]:
+    task_row = None
+    try:
+        project_id = gateway._read_project_id_from_query()
+        token_plain = (request.headers.get("X-API-Token") or "").strip()
+        gateway._authorize_project_read(project_id, token_plain)
+        if project_id:
+            task_row = gateway.task_store.find_project_task(task_id, project_id)
+            if not task_row:
+                return jsonify({"error": "Task not found"}), 404
+    except PermissionError as exc:
+        return jsonify({"error": str(exc)}), 403
+    except Exception:
+        logger.exception("Template download auth failed for task %s", task_id)
+        return jsonify({"error": "Authorization failed"}), 403
+    return build_task_templates_response(task_id, task_row=task_row)
 
 
 register_lead_opt_routes(

@@ -1,3 +1,4 @@
+import { fetchTaskProteinTemplates } from '../../api/backendApi';
 import {
   getProjectAccessInfo,
   getProjectById,
@@ -11,6 +12,8 @@ import type { CustomCcdMoleculeInput, Project, ProjectInputConfig, ProjectTask, 
 import { normalizeAffinityBackend } from '../apiAccessHelpers';
 import { pocketOptionsWithRestoredTemplate } from '../../utils/peptidePocket';
 import { loadProjectInputConfig, loadProjectUiState } from '../../utils/projectInputs';
+import { extractProteinChainSequences } from '../../utils/structureParser';
+import { loadTemplateBlobs } from '../../utils/templateBlobStore';
 import { getWorkflowDefinition, isPredictionLikeWorkflowKey } from '../../utils/workflows';
 import { resolveRestoredEditorState, resolveTaskSnapshotContext } from './projectLoadHelpers';
 import { enrichPeptideResiduePoolFromLibrary } from './peptideCustomResidues';
@@ -236,7 +239,7 @@ export async function loadProjectFlow(params: {
   };
 
   const {
-    restoredTemplates,
+    restoredTemplates: restoredTemplatesMeta,
     savedTaskTemplates,
     hydratedTaskAffinityUploads,
     restoredAffinityUploads,
@@ -254,8 +257,78 @@ export async function loadProjectFlow(params: {
     readTaskAffinityUploads,
   });
 
-  // Pocket picks reference the uploaded target structure; when the restore
-  // carries no structure content they are dropped (plain sequence picks stay).
+  const templateOwnerTask = snapshotSourceTaskRow || requestedTaskRow || activeTaskRow || latestDraftTask;
+  const restoredTemplates: Record<string, ProteinTemplateUpload> = { ...restoredTemplatesMeta };
+  const needsContentHydration = Object.values(restoredTemplates).some(
+    (template) => !String(template?.content || '').trim()
+  );
+  const ownerBackendTaskId = String(templateOwnerTask?.task_id || '').trim();
+  const shouldFetchServerTemplates =
+    Boolean(ownerBackendTaskId) &&
+    (needsContentHydration ||
+      (Object.keys(restoredTemplates).length === 0 &&
+        loadedDraft.inputConfig.components.some((c) => c.type === 'protein') &&
+        isPredictionLikeWorkflow));
+
+  if (shouldFetchServerTemplates && ownerBackendTaskId) {
+    try {
+      const serverTemplates = await fetchTaskProteinTemplates(ownerBackendTaskId, accessibleProject.id);
+      const validProteinIds = new Set(
+        loadedDraft.inputConfig.components.filter((c) => c.type === 'protein').map((c) => c.id)
+      );
+      for (const [componentId, remote] of Object.entries(serverTemplates)) {
+        if (!validProteinIds.has(componentId) || !remote.content.trim()) continue;
+        const existing = restoredTemplates[componentId];
+        const parsedChains =
+          existing && Object.keys(existing.chainSequences || {}).length > 0
+            ? existing.chainSequences
+            : extractProteinChainSequences(remote.content, remote.format);
+        const chainId = existing?.chainId || Object.keys(parsedChains)[0] || 'A';
+        restoredTemplates[componentId] = {
+          fileName: existing?.fileName || remote.fileName,
+          format: existing?.format || remote.format,
+          content: remote.content,
+          chainId,
+          chainSequences: parsedChains,
+        };
+      }
+    } catch {
+      void 0;
+    }
+  }
+
+  const stillMissingContent = Object.values(restoredTemplates).some(
+    (template) => !String(template?.content || '').trim()
+  );
+  if (stillMissingContent) {
+    const candidateScopes = [
+      templateOwnerTask?.id || '',
+      'draft',
+    ].filter(Boolean);
+    for (const scope of candidateScopes) {
+      const blobs = await loadTemplateBlobs(accessibleProject.id, scope);
+      for (const [componentId, template] of Object.entries(restoredTemplates)) {
+        if (String(template.content || '').trim()) continue;
+        const content = blobs[componentId];
+        if (!content || !content.trim()) continue;
+        const chainSequences =
+          Object.keys(template.chainSequences || {}).length > 0
+            ? template.chainSequences
+            : extractProteinChainSequences(content, template.format);
+        restoredTemplates[componentId] = {
+          ...template,
+          content,
+          chainSequences,
+        };
+      }
+    }
+  }
+
+  const hydratedTaskTemplates: Record<string, Record<string, ProteinTemplateUpload>> = { ...savedTaskTemplates };
+  if (templateOwnerTask?.id && hasProteinTemplates(restoredTemplates)) {
+    hydratedTaskTemplates[templateOwnerTask.id] = restoredTemplates;
+  }
+
   const hasRestoredTargetTemplate = Object.values(restoredTemplates).some(
     (template) => String(template?.content || '').trim().length > 0
   );
@@ -309,7 +382,7 @@ export async function loadProjectFlow(params: {
     savedAffinityUploadsFingerprint: createAffinityUploadsFingerprint(restoredAffinityUploads),
     proteinTemplates: restoredTemplates,
     customResidueLibrary: savedUiState?.customResidueLibrary || [],
-    taskProteinTemplates: savedTaskTemplates,
+    taskProteinTemplates: hydratedTaskTemplates,
     taskAffinityUploads: hydratedTaskAffinityUploads,
     activeConstraintId: savedUiState?.activeConstraintId || null,
     selectedConstraintTemplateComponentId: savedUiState?.selectedConstraintTemplateComponentId || null,

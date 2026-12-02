@@ -90,7 +90,7 @@ export function useConstraintTemplateContext({
       if (component.type !== 'protein') continue;
       proteinOrder += 1;
       const upload = proteinTemplates[component.id];
-      if (!upload) continue;
+      if (!upload || !String(upload.content || '').trim()) continue;
       options.push({
         componentId: component.id,
         label: `Protein ${proteinOrder}`,

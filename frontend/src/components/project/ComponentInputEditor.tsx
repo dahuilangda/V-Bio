@@ -1379,7 +1379,7 @@ export function ComponentInputEditor({
                   <div className="component-template-full component-target-pocket">
                     {renderTargetPocketPanel({ component: comp, upload: templateUpload })}
                   </div>
-                ) : isProteinTemplatesAllowed && templateUpload && renderProteinTemplateViewer ? (
+                ) : isProteinTemplatesAllowed && templateUpload && templateUpload.content.trim() && renderProteinTemplateViewer ? (
                   <div className="field component-template-full">
                     {renderProteinTemplateViewer({ component: comp, upload: templateUpload })}
                   </div>
