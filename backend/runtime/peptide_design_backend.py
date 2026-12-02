@@ -3447,7 +3447,6 @@ def _build_esm3_strategy(
     finally:
         sys.path.remove(sys_path)
 
-    gpu = os.environ.get("ESM3_GPU_ID", "0")
     proposer = ESM3Proposer(
         chirality=peptide_chirality,
         project_id=str(predict_args.get("project_id") or ""),
@@ -3461,14 +3460,12 @@ def _build_esm3_strategy(
         excluded_aas=excluded_aas,
         fixed_prefix=proposer_prefix,
         fixed_suffix=proposer_suffix,
-        device=f"cuda:{gpu}",
         seed=random_seed,
-        work_dir=str(Path(temp_dir) / "esm3_proposer"),
         log=log,
     )
     log(
         f"ESM3 proposal engine ready (length={binder_length or 'adaptive'}, "
-        f"mode={design_mode}, structure={structure_mode}, GPU={gpu})")
+        f"mode={design_mode}, structure={structure_mode})")
     return Esm3Strategy(proposer, natural_pool, unnatural_pool)
 
 

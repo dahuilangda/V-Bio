@@ -37,3 +37,25 @@ def test_the_proposer_draws_from_its_own_seeded_generator():
     state = random.getstate()
     draws(proposer(7))
     assert random.getstate() == state
+
+
+def test_the_learning_gate_follows_the_chirality_of_the_proposer(monkeypatch):
+    from backend.runtime import design_constants
+    from peplm.integrate import esm3_proposer
+
+    monkeypatch.setattr(design_constants, "DPEPTIDE_PLDDT_GATE_D_DEFAULT", 50.0)
+    monkeypatch.setattr(design_constants, "DPEPTIDE_PLDDT_GATE_DEFAULT", 55.0)
+    monkeypatch.delenv("DPEPTIDE_PLDDT_GATE_D", raising=False)
+    monkeypatch.delenv("DPEPTIDE_PLDDT_GATE", raising=False)
+    rows = [{"sequence": "ACDEFGHIK", "composite_score": 1.0, "plddts": [0.52] * 9},
+            {"sequence": "ACDEFGHIL", "composite_score": 1.0, "plddts": [0.52] * 9}]
+    rewards = {}
+    for chirality in ("l", "d"):
+        proposer = esm3_proposer.ESM3Proposer(receptor_sequence="M" * 30, chirality=chirality,
+                                              log=lambda *args, **kwargs: None)
+        captured = {}
+        monkeypatch.setattr(proposer, "_post", lambda payload: captured.setdefault("payload", payload) and {"ok": True})
+        proposer.learn(list(rows), list(rows))
+        rewards[chirality] = captured["payload"]["rollouts"][0]["reward"]
+    assert rewards["l"] < 1.0
+    assert rewards["d"] == 1.0

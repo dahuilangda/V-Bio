@@ -19,16 +19,10 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-try:
-    from backend.core.config import (
-        ESM3_SERVER_URL, ESM3_TIMEOUT_SECONDS,
-        ESM3_SS_PROFILE, ESM3_PEPTIDE_FIRST,
-    )
-except ImportError:
-    ESM3_SERVER_URL = "http://localhost:9333"
-    ESM3_TIMEOUT_SECONDS = 600
-    ESM3_SS_PROFILE = "H"
-    ESM3_PEPTIDE_FIRST = False
+from backend.core.config import (
+    ESM3_SERVER_URL, ESM3_TIMEOUT_SECONDS,
+    ESM3_SS_PROFILE, ESM3_PEPTIDE_FIRST,
+)
 
 from peplm import sequence_quality
 from peplm.integrate.ss_modes import normalize_mode
@@ -141,7 +135,6 @@ class ESM3Proposer:
         fixed_prefix: str = "",
         fixed_suffix: str = "",
         log=print,
-        **_unused: Any,
     ):
         self.receptor_sequence = receptor_sequence
         self.peptide_length = peptide_length
@@ -163,8 +156,8 @@ class ESM3Proposer:
         # adapter 持久化在磁盘, 学习结果跨服务重启存活。
         import hashlib
         chir = str(chirality or "l").strip().lower()
-        target_tag = hashlib.md5(
-            (receptor_sequence or "").encode()).hexdigest()[:8] or "notarget"
+        self._chirality = chir
+        target_tag = hashlib.md5((receptor_sequence or "").encode()).hexdigest()[:8]
         # adapter 按 项目/靶点 隔离存储: 不同项目、不同靶点绝不共享权重,
         # 持久化在平台状态区，服务重启存活。
         self.project_id = str(project_id or "").strip() or "default"
@@ -397,15 +390,10 @@ class ESM3Proposer:
             return None
 
     def learn(self, elite_rows: list[dict], all_rows: list[dict]):
-        """GRPO with per-residue pLDDT credit + foldability prerequisite.
+        """GRPO with per-residue pLDDT credit; candidates below the chirality's pLDDT gate are damped."""
+        from backend.runtime.design_constants import plddt_gate_for_chirality
 
-        Positions with low pLDDT get higher gradient weight — the model
-        learns to change what's broken, not what works. Candidates below
-        the pLDDT gate have their reward dampened proportionally: GRPO
-        never reinforces contact-maximizing junk as a positive advantage
-        (measured without this: H 19% / G 16% / hydrophobic 8% after 7
-        auto-mode generations)."""
-        PLDDT_GATE = float(os.environ.get("DPEPTIDE_PLDDT_GATE", "55"))
+        gate = plddt_gate_for_chirality(self._chirality)
         rollouts = []
         for r in all_rows:
             score = r.get("composite_score")
@@ -419,9 +407,8 @@ class ESM3Proposer:
                 # for every candidate lacking confidence output.
                 if plddts:
                     mean_plddt = sum(plddts) / len(plddts) * 100
-                    if mean_plddt < PLDDT_GATE:
-                        score = float(score) * (
-                            0.1 + 0.9 * mean_plddt / PLDDT_GATE)
+                    if mean_plddt < gate:
+                        score = float(score) * (0.1 + 0.9 * mean_plddt / gate)
                 rollouts.append({
                     "sequence": r["sequence"],
                     "reward": float(score),
