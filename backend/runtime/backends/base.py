@@ -166,9 +166,9 @@ class StructureBackend(ABC):
             return request
         if any(e.cyclic and e.kind != "protein" for e in request.entities):
             raise UserInputError(f"{self.name} 只支持蛋白链首尾环化。")
-        from backend.runtime.run_single_prediction import _validate_amidated_terminal_constraints
+        from backend.runtime.run_single_prediction import validate_amidated_terminal_constraints
 
-        _validate_amidated_terminal_constraints(request.source_yaml, custom_ccd_molecules)
+        validate_amidated_terminal_constraints(request.source_yaml, custom_ccd_molecules)
         data = yaml.safe_load(request.source_yaml)
         if self.cyclic_mode is CyclicMode.BOND:
             return PredictionRequest.from_yaml(

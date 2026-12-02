@@ -94,10 +94,10 @@ class ProtenixEngineBackend(StructureBackend):
         )
         from backend.runtime.protenix_adapter import parse_yaml_for_protenix
         from backend.runtime.run_single_prediction import (
-            _validate_amidated_terminal_constraints,
+            validate_amidated_terminal_constraints,
         )
         yaml_text = sanitize_constraints_for_chain_lengths(request.source_yaml)
-        _validate_amidated_terminal_constraints(
+        validate_amidated_terminal_constraints(
             yaml_text, request.custom_ccd_molecules)
         parse_yaml_for_protenix(yaml_text)
         return self._document(request, yaml_text)
@@ -134,12 +134,12 @@ class ProtenixBackend(ProtenixEngineBackend):
             PROTENIX_USE_HOST_USER,
         )
         from backend.runtime.run_single_prediction import (
-            _detect_bicyclic_linker_codes,
-            _linker_ccd_mmcif_bundle,
-            _merge_custom_ccd_with_existing_cache,
-            _normalize_protenix_output_permissions,
-            _raise_if_protenix_reported_error_without_structure,
-            _validate_amidated_terminal_constraints,
+            detect_bicyclic_linker_codes,
+            linker_ccd_mmcif_bundle,
+            merge_custom_ccd_with_existing_cache,
+            normalize_protenix_output_permissions,
+            raise_if_protenix_reported_error_without_structure,
+            validate_amidated_terminal_constraints,
             run_protenix_affinity_pipeline,
         )
         from backend.runtime.peptide_design_backend import (
@@ -197,12 +197,12 @@ class ProtenixBackend(ProtenixEngineBackend):
             raise RuntimeError("Protenix input does not contain protein entities.")
         has_pocket = bool(prep.payload[0].get("constraint"))
 
-        _validate_amidated_terminal_constraints(yaml_content, custom_molecules)
-        linker_codes = [c for c in _detect_bicyclic_linker_codes(yaml_content)
+        validate_amidated_terminal_constraints(yaml_content, custom_molecules)
+        linker_codes = [c for c in detect_bicyclic_linker_codes(yaml_content)
                         if get_linker(c).protenix_overlay]
-        linker_extra_cif = _linker_ccd_mmcif_bundle(linker_codes) if linker_codes else ""
+        linker_extra_cif = linker_ccd_mmcif_bundle(linker_codes) if linker_codes else ""
         linker_extra_mols = _linker_ccd_mols(linker_codes) if linker_codes else {}
-        protenix_common_overlay_root = _merge_custom_ccd_with_existing_cache(
+        protenix_common_overlay_root = merge_custom_ccd_with_existing_cache(
             protenix_common_dir,
             protenix_work_root / "protenix_common_overlay",
             custom_molecules,
@@ -314,7 +314,7 @@ class ProtenixBackend(ProtenixEngineBackend):
         protenix_log_path = str(protenix_results_root / "protenix_docker.log")
         return_code, output_tail_text = run_docker_streaming(docker_command, protenix_log_path)
 
-        _normalize_protenix_output_permissions(
+        normalize_protenix_output_permissions(
             temp_dir=temp_dir,
             image=image,
             paths=[protenix_input_dir, protenix_output_dir, protenix_log_path],
@@ -360,7 +360,7 @@ class ProtenixBackend(ProtenixEngineBackend):
                 f"{hint}\nFull log: {protenix_log_path}"
             )
 
-        _raise_if_protenix_reported_error_without_structure(Path(protenix_output_dir), prep.input_name)
+        raise_if_protenix_reported_error_without_structure(Path(protenix_output_dir), prep.input_name)
 
         yaml_data: dict = {}
         try:

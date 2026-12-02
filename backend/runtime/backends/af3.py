@@ -223,10 +223,10 @@ class Af3Backend(StructureBackend):
 
     def post_validate(self, request: PredictionRequest) -> PredictionRequest:
         from backend.runtime.run_single_prediction import (
-            _validate_amidated_terminal_constraints,
+            validate_amidated_terminal_constraints,
         )
         yaml_text = request.source_yaml
-        _validate_amidated_terminal_constraints(
+        validate_amidated_terminal_constraints(
             yaml_text, request.custom_ccd_molecules)
         return request
 
@@ -242,10 +242,10 @@ class Af3Backend(StructureBackend):
             build_custom_ccd_bundle,
         )
         from backend.runtime.run_single_prediction import (
-            _detect_bicyclic_linker_codes,
-            _extract_user_ccd_one_letter_overrides,
-            _linker_ccd_mmcif_bundle,
-            _validate_amidated_terminal_constraints,
+            detect_bicyclic_linker_codes,
+            extract_user_ccd_one_letter_overrides,
+            linker_ccd_mmcif_bundle,
+            validate_amidated_terminal_constraints,
             build_af3_model_seeds,
             run_af3_affinity_pipeline,
             validate_af3_database_files,
@@ -328,13 +328,13 @@ class Af3Backend(StructureBackend):
         use_msa_server = bool(alignments and alignments.fetched)
         af3_results_root = resolve_backend_results_root(self.name, ctx.task_id, ctx.temp_dir)
         af3_work_root = resolve_backend_work_root(af3_results_root)
-        _validate_amidated_terminal_constraints(yaml_content, custom_molecules)
+        validate_amidated_terminal_constraints(yaml_content, custom_molecules)
         user_ccd_text = None
         if custom_molecules:
             user_ccd_text, _ = build_custom_ccd_bundle(custom_molecules)
-        linker_codes = _detect_bicyclic_linker_codes(yaml_content)
+        linker_codes = detect_bicyclic_linker_codes(yaml_content)
         if linker_codes:
-            linker_mmcif = _linker_ccd_mmcif_bundle(linker_codes)
+            linker_mmcif = linker_ccd_mmcif_bundle(linker_codes)
             user_ccd_text = f"{user_ccd_text}\n{linker_mmcif}" if user_ccd_text else linker_mmcif
 
         fasta_content = build_af3_fasta(prep)
@@ -346,7 +346,7 @@ class Af3Backend(StructureBackend):
             model_seeds=model_seeds,
             user_ccd=user_ccd_text,
         )
-        af3_ccd_one_letter_overrides = _extract_user_ccd_one_letter_overrides(user_ccd_text)
+        af3_ccd_one_letter_overrides = extract_user_ccd_one_letter_overrides(user_ccd_text)
 
         if template_payloads:
             for entry in af3_json.get("sequences", []):

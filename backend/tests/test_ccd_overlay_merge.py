@@ -1,5 +1,5 @@
 """Contract tests for the Protenix common-cache overlay built by
-``_merge_custom_ccd_with_existing_cache``.
+``merge_custom_ccd_with_existing_cache``.
 
 The overlay must contain exactly two unique files per task (the merged
 ``components.cif`` and ``components.cif.rdkit_mol.pkl``); every other entry of
@@ -25,7 +25,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from backend.runtime.run_single_prediction import _merge_custom_ccd_with_existing_cache
+from backend.runtime.run_single_prediction import merge_custom_ccd_with_existing_cache
 
 LINKER_SEZ_CIF = REPO_ROOT / "backend" / "runtime" / "linker_ccd" / "SEZ.cif"
 
@@ -65,7 +65,7 @@ def test_merge_shares_static_cache_and_merges_ccd(tmp_path: Path) -> None:
     src = _make_source_common_cache(tmp_path)
     overlay_root = tmp_path / "task_overlay"
 
-    result = _merge_custom_ccd_with_existing_cache(
+    result = merge_custom_ccd_with_existing_cache(
         src,
         overlay_root,
         custom_molecules=[],
@@ -118,7 +118,7 @@ def test_fallback_full_copy_when_hardlinks_fail(tmp_path: Path, monkeypatch: pyt
 
     monkeypatch.setattr(os, "link", _refuse_link)
 
-    result = _merge_custom_ccd_with_existing_cache(
+    result = merge_custom_ccd_with_existing_cache(
         src,
         overlay_root,
         custom_molecules=[],
@@ -141,7 +141,7 @@ def test_fallback_full_copy_when_hardlinks_fail(tmp_path: Path, monkeypatch: pyt
 
     overlay_root_two = tmp_path / "task_overlay_unused"
     assert (
-        _merge_custom_ccd_with_existing_cache(src, overlay_root_two, custom_molecules=[])
+        merge_custom_ccd_with_existing_cache(src, overlay_root_two, custom_molecules=[])
         is None
     ), "no custom CCD content should skip the overlay entirely"
     assert not overlay_root_two.exists()

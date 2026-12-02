@@ -393,14 +393,14 @@ def test_engine_runner_labels_the_container_with_its_task(tmp_path, monkeypatch)
 
 def test_a_crashed_engine_run_still_removes_the_custom_residue_overlay(tmp_path, monkeypatch):
     overlays = []
-    real_merge = __import__("backend.runtime.run_single_prediction", fromlist=["_merge_custom_ccd_with_existing_cache"])._merge_custom_ccd_with_existing_cache
+    real_merge = __import__("backend.runtime.run_single_prediction", fromlist=["merge_custom_ccd_with_existing_cache"]).merge_custom_ccd_with_existing_cache
 
     def merge(source, overlay_root, molecules, **kwargs):
         path = real_merge(source, overlay_root, molecules, **kwargs)
         overlays.append(path)
         return path
 
-    monkeypatch.setattr("backend.runtime.run_single_prediction._merge_custom_ccd_with_existing_cache", merge)
+    monkeypatch.setattr("backend.runtime.run_single_prediction.merge_custom_ccd_with_existing_cache", merge)
     monkeypatch.setattr("backend.runtime.docker_exec.run_docker_streaming",
                         lambda command, log_path: (_ for _ in ()).throw(RuntimeError("engine crashed")))
     monkeypatch.setattr("backend.runtime.docker_exec.remove_container", lambda name: None)

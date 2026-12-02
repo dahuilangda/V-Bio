@@ -70,9 +70,9 @@ def sanitize_constraints_for_chain_lengths(yaml_content: str) -> str:
 
     from backend.runtime.run_single_prediction import (
         _extract_protein_chain_lengths_from_yaml,
-        _extract_sequence_chain_types_from_yaml,
+        extract_sequence_chain_types_from_yaml,
     )
-    _extract_sequence_chain_types_from_yaml(yaml_data)
+    extract_sequence_chain_types_from_yaml(yaml_data)
     chain_lengths = _extract_protein_chain_lengths_from_yaml(yaml_data)
     if not chain_lengths:
         return yaml_content

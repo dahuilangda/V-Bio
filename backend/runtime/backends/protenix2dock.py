@@ -186,8 +186,8 @@ class Protenix2DockBackend(ProtenixEngineBackend):
         from backend.runtime.custom_ccd_builder import append_custom_residues_ccd_from_molecules
         from backend.runtime.protenix_adapter import parse_yaml_for_protenix
         from backend.runtime.run_single_prediction import (
-            _merge_custom_ccd_with_existing_cache,
-            _raise_if_protenix_reported_error_without_structure,
+            merge_custom_ccd_with_existing_cache,
+            raise_if_protenix_reported_error_without_structure,
             locate_protenix_structure_file,
         )
         from backend.worker import docker_cmd
@@ -213,7 +213,7 @@ class Protenix2DockBackend(ProtenixEngineBackend):
         msa_sources, _ = stage_msa(prep, request.alignments, msa_dir, str(msa_dir))
         input_json = input_dir / "input.json"
         input_json.write_text(json.dumps(prep.payload, indent=2, ensure_ascii=False), encoding="utf-8")
-        overlay_root = _merge_custom_ccd_with_existing_cache(
+        overlay_root = merge_custom_ccd_with_existing_cache(
             Path(str(config.PROTENIX_COMMON_CACHE_DIR).strip()), work_root / "common_overlay", ccd.molecules)
         with ExitStack() as stack:
             if overlay_root is not None:
@@ -226,7 +226,7 @@ class Protenix2DockBackend(ProtenixEngineBackend):
                 f"Protenix2Dock Docker run failed with exit code {return_code}. "
                 f"{readable_docker_failure_diagnosis(return_code, tail_text)}\n"
                 f"Last output:\n{tail_text}\nFull log: {log_path}")
-        _raise_if_protenix_reported_error_without_structure(output_dir, prep.input_name)
+        raise_if_protenix_reported_error_without_structure(output_dir, prep.input_name)
         if locate_protenix_structure_file(output_dir, prep.input_name) is None:
             raise RuntimeError(f"Protenix2Dock finished without a structure.\nLast output:\n{tail_text}\nFull log: {log_path}")
 

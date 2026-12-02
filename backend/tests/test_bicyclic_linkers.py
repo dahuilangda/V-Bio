@@ -9,7 +9,7 @@ from backend.runtime import rfd4_adapter as rb
 from backend.runtime import bicyclic_linkers as bcl
 from backend.runtime.run_single_prediction import (
     BICYCLIC_LINKER_ATOM_MAP,
-    _linker_ccd_mmcif_bundle,
+    linker_ccd_mmcif_bundle,
 )
 
 
@@ -97,4 +97,4 @@ def test_linker_bundle_has_descriptor_category():
         str(Path(rb.__file__).parent / "linker_ccd" / "ZBR.cif")).sole_block()
     assert blk.find_value("_chem_comp.id") == "ZBR"
     assert len(blk.find("_pdbx_chem_comp_descriptor.", ["type"])) > 0
-    assert _linker_ccd_mmcif_bundle(["ZBR"])
+    assert linker_ccd_mmcif_bundle(["ZBR"])

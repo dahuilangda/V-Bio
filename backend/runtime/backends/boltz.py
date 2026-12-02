@@ -82,10 +82,10 @@ class BoltzBackend(StructureBackend):
     def post_validate(self, request: PredictionRequest) -> PredictionRequest:
         from backend.runtime.constraints_pipeline import sanitize_constraints_for_chain_lengths
         from backend.runtime.run_single_prediction import (
-            _validate_amidated_terminal_constraints,
+            validate_amidated_terminal_constraints,
         )
         yaml_text = sanitize_constraints_for_chain_lengths(request.source_yaml)
-        _validate_amidated_terminal_constraints(
+        validate_amidated_terminal_constraints(
             yaml_text, request.custom_ccd_molecules)
         return self._document(request, yaml_text)
 
@@ -109,7 +109,7 @@ class BoltzBackend(StructureBackend):
             _docker_warn,
         )
         from backend.runtime.run_single_prediction import (
-            _prepare_task_boltz_custom_mols_dir,
+            prepare_task_boltz_custom_mols_dir,
         )
         from backend.runtime.ipsae_postprocess import (
             _run_boltz_ipsae_postprocess,
@@ -217,7 +217,7 @@ class BoltzBackend(StructureBackend):
         container_base_mols_dir = "/root/.boltz_base_mols"
         custom_mols_dir: Optional[Path] = None
         if custom_molecules:
-            custom_mols_dir = _prepare_task_boltz_custom_mols_dir(
+            custom_mols_dir = prepare_task_boltz_custom_mols_dir(
                 ctx.temp_dir,
                 custom_molecules,
                 Path(host_cache_dir) / "mols",

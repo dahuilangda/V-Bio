@@ -425,7 +425,7 @@ def _read_protenix_error_report(protenix_output_dir: Path, max_chars: int = 6000
     return "\n\n".join(chunks)[:max_chars]
 
 
-def _raise_if_protenix_reported_error_without_structure(protenix_output_dir: Path, input_name: str) -> None:
+def raise_if_protenix_reported_error_without_structure(protenix_output_dir: Path, input_name: str) -> None:
     if locate_protenix_structure_file(protenix_output_dir, input_name) is not None:
         return
     report = _read_protenix_error_report(protenix_output_dir)
@@ -554,7 +554,7 @@ def _resolve_backend_work_root(results_root: Path) -> Path:
     return resolve_backend_work_root(results_root)
 
 
-def _extract_sequence_chain_types_from_yaml(yaml_data: Dict[str, Any]) -> Dict[str, str]:
+def extract_sequence_chain_types_from_yaml(yaml_data: Dict[str, Any]) -> Dict[str, str]:
     chain_types: Dict[str, str] = {}
     if not isinstance(yaml_data, dict):
         return chain_types
@@ -592,7 +592,7 @@ def _extract_sequence_chain_types_from_yaml(yaml_data: Dict[str, Any]) -> Dict[s
     return chain_types
 
 
-def _normalize_protenix_output_permissions(
+def normalize_protenix_output_permissions(
     temp_dir: str,
     image: str,
     paths: List[str],
@@ -636,7 +636,7 @@ def _normalize_protenix_output_permissions(
 BICYCLIC_LINKER_ATOM_MAP: Dict[str, List[str]] = bicyclic_linkers.atom_map()
 
 
-def _detect_bicyclic_linker_codes(yaml_content: str) -> List[str]:
+def detect_bicyclic_linker_codes(yaml_content: str) -> List[str]:
     data = yaml.safe_load(yaml_content) or {}
     found: List[str] = []
     for block in data.get("sequences", []) or []:
@@ -648,7 +648,7 @@ def _detect_bicyclic_linker_codes(yaml_content: str) -> List[str]:
     return found
 
 
-def _linker_ccd_mmcif_bundle(codes: Iterable[str]) -> str:
+def linker_ccd_mmcif_bundle(codes: Iterable[str]) -> str:
     linker_dir = Path(__file__).resolve().parent / "linker_ccd"
     parts: List[str] = []
     for code in codes:
@@ -659,7 +659,7 @@ def _linker_ccd_mmcif_bundle(codes: Iterable[str]) -> str:
     return "\n".join(parts)
 
 
-def _extract_user_ccd_one_letter_overrides(user_ccd_text: Optional[str]) -> Dict[str, str]:
+def extract_user_ccd_one_letter_overrides(user_ccd_text: Optional[str]) -> Dict[str, str]:
     overrides: Dict[str, str] = {}
     current_id = ""
     current_parent = ""
@@ -702,7 +702,7 @@ def _extract_user_ccd_one_letter_overrides(user_ccd_text: Optional[str]) -> Dict
     return overrides
 
 
-def _validate_amidated_terminal_constraints(yaml_text: str, custom_molecules: List[Dict[str, Any]]) -> None:
+def validate_amidated_terminal_constraints(yaml_text: str, custom_molecules: List[Dict[str, Any]]) -> None:
     amidated_codes = {
         str(m.get("ccd") or "").upper()
         for m in custom_molecules or []
@@ -742,7 +742,7 @@ def _clear_peptide_subtask_registry(parent_task_id: str) -> None:
     candidate_pool.forget_subtasks(parent_task_id)
 
 
-def _binder_msa_assignment(binder_sequence: str) -> str:
+def binder_msa_assignment(binder_sequence: str) -> str:
     from backend.runtime.msa_pipeline import msa_cache_path
 
     sequence = str(binder_sequence or "").strip().upper()
@@ -768,7 +768,7 @@ ENGAGE_MIN_CONTACTS = 8
 POCKET_CONTACT_MAX_A = 5.0
 
 
-def _merge_custom_ccd_with_existing_cache(
+def merge_custom_ccd_with_existing_cache(
     source_common_dir: Path,
     overlay_root: Path,
     custom_molecules: List[Dict[str, str]],
@@ -870,7 +870,7 @@ def _merge_custom_ccd_with_existing_cache(
 
     return overlay_root
 
-def _prepare_task_boltz_custom_mols_dir(
+def prepare_task_boltz_custom_mols_dir(
     temp_dir: str,
     molecules: List[Dict[str, str]],
     source_mols_dir: Path,

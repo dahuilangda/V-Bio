@@ -1352,13 +1352,13 @@ def _prefetch_generation_binder_msas(
         return {}
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
-    from backend.runtime.run_single_prediction import _binder_msa_assignment
+    from backend.runtime.run_single_prediction import binder_msa_assignment
 
     max_workers = max(1, min(_msa_search_concurrency(), len(unique)))
     t0 = time.time()
     assignments: Dict[str, str] = {}
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futures = {pool.submit(_binder_msa_assignment, sequence): sequence for sequence in unique}
+        futures = {pool.submit(binder_msa_assignment, sequence): sequence for sequence in unique}
         done_count = 0
         for future in as_completed(futures):
             sequence = futures[future]
