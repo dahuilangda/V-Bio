@@ -77,7 +77,7 @@ HTS 阳性要求在**独立 assay** 有定量测量（Ki/Kd/XC50）佐证。
 BindingDB/ChEMBL）**：序列+SMILES+亲和力，trunk 自己 co-fold——与推理分布
 完全一致、量大；标签噪声大，必须全套策展。**建议 A 预热 + B 主训**。
 
-### 质量过滤清单（prepare_affinity_data.py 实现）
+### 质量过滤清单
 
 boltz2 四层 + nesso 增补，全部落地：
 - [ ] 测量类型 ∈ {Ki, Kd, IC50, EC50}；log10(µM) 标准化

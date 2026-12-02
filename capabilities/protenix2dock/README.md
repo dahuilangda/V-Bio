@@ -98,30 +98,6 @@ is pickled once and reloaded in seconds:
 - measured on CDK2: 125.7 s cold to 37.9 s warm (score) / 44.3 s (dock);
   cold/warm differences are within ordinary GPU forward nondeterminism.
 
-### Structure-based training shards
-
-`generate_structure_shards.py` produces structure-mode training data with
-dock mode for curated records whose ligands have no crystal pose:
-
-```bash
-python generate_structure_shards.py \
-  --records records.json \          # [{"name","smiles","pic50"}, ...]
-  --protein target_structure.pdb \
-  --center_x .. --center_y .. --center_z .. --size_x 20 --size_y 20 --size_z 20 \
-  --out /data/affinity_training/<target>_struct --gpus 0,0,1,1,2,2,3,3
-```
-
-- Each record docks once; the protein and ligand chains are extracted from
-  the same output complex CIF (same frame, no post-alignment), and the
-  ligand atom order is verified against the input SMILES before writing.
-- Output: `<out>/proteins/<name>.pdb`, `<out>/poses/<name>.sdf`,
-  `<out>/index.csv` (the `--index_csv` format of `train_affinity.py`:
-  name,pic50,active,protein_path,ligand_path). Resumable; failures are
-  recorded in `failures.csv`.
-- Throughput on RTX 4090 with a warm module cache, two workers per GPU:
-  about 26 s per ligand per GPU. CDK2 (P24941, 1H1Q structure, 9058
-  complexes) takes roughly 17 h on 4 GPUs.
-
 ### Training
 
 ```bash
@@ -140,11 +116,10 @@ published Boltz-2/Nesso-1 recipe: Huber on the value, focal BCE on the
 binder score, and an up-weighted intra-assay relative-difference term
 (`--rel_weight`; assay-grouped partner sampling at 50%).
 
-Curate raw assay exports with `prepare_affinity_data.py` (measurement
-type/temperature filters, assay-variance floor, PAINS and size windows,
-MW-correlation assay guard, median deduplication, 90%-identity
-cluster-disjoint splits, and a per-split MW-baseline Spearman audit).
-`docs/affinity_training_data.md` documents the curation study.
+`docs/affinity_training_data.md` documents the curation study behind the
+training index: measurement type/temperature filters, an assay-variance
+floor, PAINS and size windows, a MW-correlation assay guard, median
+deduplication and 90%-identity cluster-disjoint splits.
 
 ### Evaluation status
 
@@ -171,26 +146,25 @@ per epoch on a single card).
    protein with gemmi, removes crystallographic artifacts (waters, ions,
    buffers, caps), normalises non-standard residues (CCD modifications where
    available), embeds or places the ligand (dock: ETKDG conformer
-   translated to the pocket centre; other modes: the provided SDF pose),
+   translated to the protein centroid; other modes: the provided SDF pose),
    resolves MSAs (the md5-keyed shared cache first, then the ColabFold
    server), and builds the Protenix input json.
 2. Atom-order alignment: the same `SampleDictToFeatures` pipeline runs on
    that json, so user coordinates map onto exactly the atom order the model
-   assembles. Atoms without a source coordinate (mask 0) fall back to the
-   Gaussian start unless rebuilt from CCD reference geometry.
-3. Engine integration (vendored tree, environment-driven):
+   assembles. Atoms without a source coordinate come from the CCD reference
+   geometry (`core/alignment.py`).
+3. Engine integration (`vendor/protenix-source`, environment-driven):
    - `PROTENIX_INIT_COORDS_PATH`: diffusion starts from the aligned input
-     coordinates instead of pure noise.
+     coordinates instead of pure noise; rows with mask 0 start from noise.
+   - `PROTENIX_PIN_MASK_PATH`: per-step receptor fixing (true inpainting).
+   - `PROTENIX_TFG_CONSTRAINTS_PATH`, `PROTENIX_TFG_CONTACTS_PATH`,
+     `PROTENIX_CCD_BOND_BANDS_PATH`, `PROTENIX_CLASH_SHELL_PATH`: the
+     geometry constraints described above.
+   - `PROTENIX_POCKET_GUIDANCE=1`: the json `constraint.pocket` block steers
+     the binder (soft-min potential plus a rigid localisation projection;
+     `protenix/tfg/potentials.py::PocketPotential`).
    - `PROTENIX_SCORE_ONLY=1`: bypasses diffusion; the confidence heads
      score the input coordinates (score mode).
-   - `PROTENIX_PIN_MASK_PATH`: per-step receptor fixing (true inpainting).
-   - `PROTENIX_ANCHOR_PAIRS_PATH` / `PROTENIX_COVALENT_BONDS_PATH`: the
-     pocket, clash-floor and covalent-bond distance bands of the geometry
-     constraint section above.
-   - `PROTENIX_TFG_CONTACTS_PATH`: ligand–pocket contact pairs injected
-     into the TFG `PairwiseDistancePotential` feats (angle category so the
-     upper bound survives; clash-category pairs have `upper=inf`),
-     reproducing Boltz2Score's anchored refinement.
 4. Inference (`core/runner.py`): the stock `InferenceRunner` with mode
    config overrides (`sample_diffusion.N_step/N_sample`,
    `inference_noise_scheduler.s_max`, `sample_diffusion.guidance.enable`).
@@ -206,20 +180,15 @@ docker run --rm --entrypoint= --gpus device=0 \
   -v /data/V-Bio:/workspace/vbio:ro \
   -v /data/protenix/common_cache:/cache/common:ro \
   -v /data/protenix/model:/workspace/model:ro \
-  -v $OUT:$OUT -v $WORK_INPUTS:$WORK_INPUTS -v /dev/shm:/dev/shm \
+  -v $OUT:$OUT -v $WORK:$WORK -v /dev/shm:/dev/shm \
   --env PYTHONPATH=/workspace/vbio/vendor/protenix-source \
   --env PROTENIX_ROOT_DIR=/cache \
   vbio-protenix-v2-runtime:2.0.0 \
   /usr/local/micromamba/envs/protenix/bin/python \
   /workspace/vbio/capabilities/protenix2dock/protenix2dock.py \
-  --mode dock \
-  --protein_file /inputs/target.pdb \
-  --ligand_smiles 'CC(C)Cc1ccc(C(=O)O)cc1' \
-  --center_x -4.8 --center_y 11.9 --center_z -9.7 \
-  --target_chain A \
-  --output_dir $OUT \
-  --msa_server_url http://<host>:8080 \
-  --seed 42 --low_vram
+  --mode peptide --input $WORK/complex.pdb \
+  --peptide_chain B --bond_pairs 'B:1:N,B:12:C' --blind_peptide \
+  --output_dir $OUT --seed 42 --low_vram
 ```
 
 - `--low_vram` sets `PROTENIX_LOW_VRAM=1` (bf16 trunk, chunked kernels, one
@@ -229,19 +198,20 @@ docker run --rm --entrypoint= --gpus device=0 \
 - The MSA cache reads `/data/boltz_msa_cache` (the same md5 keys as the
   V-Bio backend) when mounted at `--msa_cache_dir`.
 
-## Cross-engine affinity bridge (`run_with_affinity.sh`)
+## Platform peptide route
 
-Protenix produces the pose; the Boltz2 affinity head
-(`capabilities/boltz2score`) scores that pose in a second container. On the
-cdk8 benchmark (33 ligands) this raises Spearman vs pIC50 from +0.28
-(Protenix confidence alone) to +0.40 (p<0.05); the same head on native
-Boltz2 poses reaches +0.70, so the pose remains the bottleneck — treat
-bridge numbers as a ranking signal, not calibrated pIC50.
+The V-Bio `protenix2dock` backend submits a Protenix input json together
+with `--input_json` and `--entity_chains` (`backend/runtime/backends/protenix2dock.py`),
+so residue modifications, custom residues, covalent bonds and pocket
+constraints travel through the same adapter as the `protenix` backend.
 
-On this series, iptm and `ligand_ipsae_max` show no positive correlation
-with activity, consistent with the upstream benchmark note that only
-affinity outputs carry activity signal. ipSAE keeps its designed role:
-selecting the best sample among diffusion replicas.
+- `--input` present: the file stages the receptor chains; they are pinned at
+  their uploaded coordinates and the binder is generated from noise.
+- `--input` omitted: `core/scaffold.py` first runs a stock Protenix
+  prediction of the whole complex on the full schedule, the best-ranked
+  sample becomes the staged complex and every sample is kept under
+  `<work_dir>/scaffold/`; the peptide route then pins its receptor. The
+  binder is the chain named by the json pocket constraint.
 
 ### ipSAE on Protenix poses
 
@@ -265,16 +235,3 @@ cdk8 measurements (33 ligands, Spearman vs pIC50):
 ipSAE carries more activity signal on Protenix poses (+0.51) than on
 Boltz2's own poses (+0.17): `ligand_ipsae_max` saturates on this series
 while `ipsae_dom` (global interface PAE confidence) dominates.
-
-```bash
-capabilities/protenix2dock/run_with_affinity.sh -- \
-  --mode dock --protein_file /inputs/target.pdb \
-  --ligand_smiles 'CC(C)Cc1ccc(C(=O)O)cc1' \
-  --center_x -4.8 --center_y 11.9 --center_z -9.7 \
-  --target_chain A --output_dir $OUT \
-  --msa_server_url http://host:8080 --seed 42 --low_vram
-```
-
-Writes `affinity_bridge_summary.json` (Protenix best pose plus Boltz2
-affinity/confidence on it) next to the engine's own summary. Requires both
-runtime images and the shared mounts listed in the script.

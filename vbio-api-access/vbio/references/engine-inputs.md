@@ -76,11 +76,10 @@ A template is an uploaded structure whose coordinates guide the engine for the c
 
 ## Scaffold prediction
 
-In the `prediction` workflow `protenix2dock` uses templates as a rigid scaffold rather than as features: every templated protein chain is held at the uploaded coordinates and the one chain without a template is generated from noise around it. This keeps a receptor in the uploaded conformation instead of relaxing it towards the model's prior.
+In the `prediction` workflow `protenix2dock` generates one binder chain against the other protein chains and holds the receptors at a structure it trusts. With `template_files` every templated protein chain is held at the uploaded coordinates and the one chain without a template is generated from noise around it. This keeps a receptor in the uploaded conformation instead of relaxing it towards the model's prior.
 
-- Exactly one protein chain has no template; it is the binder.
-- A receptor sequence must match its template chain residue by residue. A modified receptor residue keeps the template coordinates of the atoms it shares and takes the rest from the component's reference geometry.
-- One template entry carries one receptor chain; receptor templates come from one file, with a distinct `template_chain_id` per chain.
+- With templates: exactly one protein chain has no template; it is the binder. One template entry carries one receptor chain, receptor templates come from one file with a distinct `template_chain_id` per chain, and a receptor sequence must match its template chain residue by residue. A modified receptor residue keeps the template coordinates of the atoms it shares and takes the rest from the component's reference geometry.
+- Without templates: a stock `protenix` prediction of the whole complex runs first, its best sample becomes the receptor structure, and `protenix2dock` then regenerates the binder against it. The binder is the chain named by the `pocket` constraint, so a submission without templates needs one. Every sample of that first prediction is kept under `protenix2dock/scaffold/` in the archive.
 - Chain ids are single letters or digits and each protein chain is declared on its own; only protein chains are accepted.
 - `modifications`, `custom_ccd_molecules`, `cyclic`, covalent bonds and pocket constraints are accepted as in every Protenix job.
 - The archive follows the `protenix/output/` layout; coordinates are centred on the receptor centroid with its orientation preserved.
