@@ -253,7 +253,7 @@ def normalize_main_args(
     return args
 
 
-def _validate_main_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> tuple[bool, bool]:
+def validate_main_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> tuple[bool, bool]:
     if args.structure_refine and args.no_structure_refine:
         raise ValueError("Cannot set both --structure_refine and --no_structure_refine.")
     if args.anchored_refine and not args.structure_refine:
@@ -485,7 +485,7 @@ def build_execution_plan(
     load_ligand_entries: Callable[[Path], list[dict[str, object]]],
     slugify_identifier: Callable[[str, str], str],
 ) -> ExecutionPlan:
-    has_input, has_separate = _validate_main_args(args, parser)
+    has_input, has_separate = validate_main_args(args, parser)
     del has_input
     (
         structure_refine,

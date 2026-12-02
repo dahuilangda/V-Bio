@@ -89,7 +89,7 @@ def _safe_sample_schedule(self, num_sampling_steps=None):
     return F.pad(sigmas, (0, 1), value=0.0)
 
 
-def _install_sample_schedule_patch(structure_module) -> None:
+def install_sample_schedule_patch(structure_module) -> None:
     """Replace AtomDiffusion.sample_schedule with the N=1-safe variant."""
     if getattr(structure_module, "_boltz2score_schedule_patch", False):
         return
@@ -345,7 +345,7 @@ class Boltz2ScoreModel(Boltz2):
                 self.structure_module,
             )
             self.structure_module._boltz2score_input_init_patch = True
-        _install_sample_schedule_patch(self.structure_module)
+        install_sample_schedule_patch(self.structure_module)
         self.structure_module._boltz2score_sampling_init_source = str(
             self.predict_args.get("sampling_init_source", "noise")
         ).strip().lower()
@@ -652,7 +652,7 @@ def _select_strategy(devices, num_records: int):
     return strategy, devices
 
 
-class _GPUCleanupCallback(Callback):
+class GPUCleanupCallback(Callback):
     """Clear the CUDA cache before Lightning teardown when reusing a model.
 
     PyTorch Lightning's ``strategy.teardown()`` calls ``model.cpu()`` which
@@ -670,7 +670,7 @@ class _GPUCleanupCallback(Callback):
             torch.cuda.empty_cache()
 
 
-def _fast_load_from_checkpoint(
+def fast_load_from_checkpoint(
     model_cls,
     checkpoint_path: Path,
     *,
@@ -820,7 +820,7 @@ def load_score_model(
     )
 
     model_module = load_or_build_model(
-        lambda: _fast_load_from_checkpoint(Boltz2ScoreModel, checkpoint, explicit_kwargs=explicit_kwargs),
+        lambda: fast_load_from_checkpoint(Boltz2ScoreModel, checkpoint, explicit_kwargs=explicit_kwargs),
         cache_dir=cache_dir,
         checkpoint=checkpoint,
         # explicit_kwargs fully determines the constructed model
@@ -982,7 +982,7 @@ def run_scoring(
     trainer = Trainer(
         default_root_dir=output_dir,
         strategy=strategy,
-        callbacks=[pred_writer, _GPUCleanupCallback()],
+        callbacks=[pred_writer, GPUCleanupCallback()],
         accelerator=accelerator,
         devices=devices,
         precision=resolved_precision,

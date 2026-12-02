@@ -576,7 +576,7 @@ def test_engine_reward_failure_propagates():
 def test_geometry_tables_bond_graphs():
     """All 20 AA bond graphs match PDB CCD expectations."""
     import sys as _sys
-    _sys.path.insert(0, "/data/V-Bio/capabilities/protenix2dock")
+    _sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "protenix2dock"))
     from core.geometry_tables import STD_AA_BONDS
 
     expected = {'ALA': 1, 'ARG': 7, 'ASN': 4, 'ASP': 4, 'CYS': 2,
@@ -593,7 +593,7 @@ def test_geometry_tables_bond_graphs():
 def test_geometry_tables_bond_lengths():
     """Residue-specific bond lengths distinguish aromatic/sp2/sp3."""
     import sys as _sys
-    _sys.path.insert(0, "/data/V-Bio/capabilities/protenix2dock")
+    _sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "protenix2dock"))
     from core.geometry_tables import ideal_bond_length_residue, ideal_bond_angle
 
     assert abs(ideal_bond_length_residue('ASP', 'C', 'O', 'CG', 'OD1') - 1.25) < 0.03

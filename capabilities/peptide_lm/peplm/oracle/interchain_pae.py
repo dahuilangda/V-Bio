@@ -35,11 +35,11 @@ def extract_boltz_pae(record_dir: Path, n_binder: int,
     try:
         import numpy as np
 
-        from peplm.oracle.peptide_boltz import _pick_best_model
+        from peplm.oracle.peptide_boltz import pick_best_model
 
         record_dir = Path(record_dir)
         if mi is None:
-            mi = _pick_best_model(record_dir)
+            mi = pick_best_model(record_dir)
         if mi is None:
             return None
         stem = record_dir.name

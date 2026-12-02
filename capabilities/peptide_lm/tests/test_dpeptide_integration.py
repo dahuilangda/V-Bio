@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 
-VBIO_ROOT = Path("/data/V-Bio")
+VBIO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(VBIO_ROOT))
 
 

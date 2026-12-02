@@ -6,7 +6,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from core.cli import build_main_parser, normalize_main_args, _validate_main_args
+from core.cli import build_main_parser, normalize_main_args, validate_main_args
 from core.modes import SCORE_MODE
 from core.pipeline import run_high_level_mode_pipeline
 
@@ -17,7 +17,7 @@ def main() -> None:
     args = normalize_main_args(parser.parse_args(), parser)
 
     # Validate input contract for all modes (including dock) before dispatch.
-    _validate_main_args(args, parser)
+    validate_main_args(args, parser)
 
     output_dir = Path(args.output_dir).expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import io
 import os
+from pathlib import Path
 import sys
 
 import pytest
@@ -25,9 +26,10 @@ YAML = """sequences:
 """
 
 
-if os.getcwd() != "/data/V-Bio":
-    os.chdir("/data/V-Bio")
-sys.path.insert(0, "/data/V-Bio")
+VBIO_ROOT = str(Path(__file__).resolve().parents[3])
+if os.getcwd() != VBIO_ROOT:
+    os.chdir(VBIO_ROOT)
+sys.path.insert(0, VBIO_ROOT)
 
 
 @pytest.fixture(scope="module")

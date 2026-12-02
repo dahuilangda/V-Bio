@@ -134,7 +134,7 @@ class LearnedPropertyHeads:
         return out
 
 
-def _load_learned_heads():
+def load_learned_heads():
     try:
         return LearnedPropertyHeads()
     except Exception:

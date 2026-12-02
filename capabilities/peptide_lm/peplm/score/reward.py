@@ -14,7 +14,7 @@ import numpy as np
 
 from peplm.candidate import Candidate
 from peplm.props.descriptors import compute_props
-from peplm.score.learned_props import _load_learned_heads
+from peplm.score.learned_props import load_learned_heads
 
 
 def _sigmoid(x, lo, hi):
@@ -116,7 +116,7 @@ class PeptideReward:
             # small = confident interface. Ramp: >=1.0 at <=6 A -> ~0 at >14 A.
             parts["min_ipae"] = float(1.0 / (1.0 + math.exp((float(mp) - 9.0) / 2.0)))
         if self._learned is None:
-            self._learned = _load_learned_heads()
+            self._learned = load_learned_heads()
         if self._learned is not None:
             lh = self._learned(cand.residues)
             if lh:

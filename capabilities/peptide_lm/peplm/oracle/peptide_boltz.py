@@ -174,7 +174,7 @@ def parse_cif_plddts(cif_path: Path, chain_id: str) -> list[float]:
     return rows
 
 
-def _pick_best_model(record_dir: Path) -> int | None:
+def pick_best_model(record_dir: Path) -> int | None:
     """Best diffusion sample by ipTM (production best_confidence rule)."""
     best, best_i = None, None
     for conf in record_dir.glob("confidence_*_model_*.json"):
@@ -189,7 +189,7 @@ def _pick_best_model(record_dir: Path) -> int | None:
 def _parse_record(record_dir: Path, binder_id: str, use_ipsae: bool,
                   n_binder_tokens: int | None = None) -> dict:
     out: dict = {}
-    mi = _pick_best_model(record_dir)
+    mi = pick_best_model(record_dir)
     if mi is None:
         return out
     stem = record_dir.name

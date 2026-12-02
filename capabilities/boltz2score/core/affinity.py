@@ -350,7 +350,7 @@ def load_affinity_model(
     steering_args.physical_guidance_update = False
     steering_args.contact_guidance_update = False
 
-    from core.inference import _fast_load_from_checkpoint
+    from core.inference import fast_load_from_checkpoint
     from core.model_cache import load_or_build_model
 
     explicit_kwargs = dict(
@@ -364,7 +364,7 @@ def load_affinity_model(
         use_kernels=not no_kernels,
     )
     model_module = load_or_build_model(
-        lambda: _fast_load_from_checkpoint(Boltz2, affinity_ckpt, explicit_kwargs=explicit_kwargs),
+        lambda: fast_load_from_checkpoint(Boltz2, affinity_ckpt, explicit_kwargs=explicit_kwargs),
         cache_dir=cache_dir,
         checkpoint=affinity_ckpt,
         config={"model_class": "Boltz2_affinity", "explicit_kwargs": explicit_kwargs},
@@ -373,11 +373,11 @@ def load_affinity_model(
     )
     # Affinity refinement drives the stock Boltz2 sample(), whose sigma
     # schedule NaNs out for single-step sampling (see _safe_sample_schedule).
-    from core.inference import _install_sample_schedule_patch  # local import avoids a cycle
+    from core.inference import install_sample_schedule_patch  # local import avoids a cycle
 
     structure_module = getattr(model_module, "structure_module", None)
     if structure_module is not None and hasattr(structure_module, "sample"):
-        _install_sample_schedule_patch(structure_module)
+        install_sample_schedule_patch(structure_module)
     return model_module
 
 
@@ -499,11 +499,11 @@ def run_affinity_prediction(
     else:
         resolved_precision = "bf16-mixed"  # fast affinity: safe + fast
 
-    from core.inference import _GPUCleanupCallback  # local import avoids a cycle
+    from core.inference import GPUCleanupCallback  # local import avoids a cycle
 
     trainer = Trainer(
         default_root_dir=output_dir / "affinity",
-        callbacks=[pred_writer, _GPUCleanupCallback()],
+        callbacks=[pred_writer, GPUCleanupCallback()],
         accelerator=accelerator,
         devices=devices,
         precision=resolved_precision,

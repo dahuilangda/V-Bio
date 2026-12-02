@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-VBIO = Path("/data/V-Bio")
+VBIO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(VBIO))
 
 YAML_MINIMAL = """sequences:
