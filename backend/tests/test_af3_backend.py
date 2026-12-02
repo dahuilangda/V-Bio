@@ -96,3 +96,13 @@ def test_af3_does_not_override_an_explicit_runtime_in_extra_args(tmp_path, monke
             BackendRunContext(temp_dir=str(tmp_path / "task"), yaml_content=_DOCUMENT,
                               output_archive_path=str(tmp_path / "task" / "results.zip"), seed=1, task_id="task-1"))
     assert [part for part in commands[0] if part == "--runtime" or part.startswith("--runtime=")] == ["--runtime=nvidia"]
+
+
+def test_a_null_ccd_falls_through_to_the_smiles():
+    from backend.runtime.af3_adapter import parse_yaml_for_af3
+
+    document = "sequences:\n  - protein: {id: A, sequence: MMMM, msa: empty}\n  - ligand: {id: L, ccd: null, smiles: CCO}\n"
+    molecule = parse_yaml_for_af3(document).other_molecules[0]
+
+    assert molecule.payload == "CCO"
+    assert molecule.moltype.name == "SMILES"

@@ -418,8 +418,8 @@ def parse_yaml_for_af3(
             payload: Union[str, List[str]]
             sequence_label: str
 
-            if "ccd" in info or "ccdCodes" in info:
-                ccd_value = info.get("ccd", info.get("ccdCodes"))
+            ccd_value = info.get("ccd") or info.get("ccdCodes")
+            if ccd_value:
                 if isinstance(ccd_value, list):
                     codes = [str(code).strip().upper() for code in ccd_value if str(code).strip()]
                 else:
