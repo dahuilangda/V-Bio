@@ -251,9 +251,6 @@ class Af3Backend(StructureBackend):
             build_af3_model_seeds,
             create_af3_archive,
             load_unpaired_msa,
-            docker_args_has_flag,
-            task_container_name,
-            task_labels,
             parse_yaml_for_af3,
             remove_container,
             run_af3_affinity_pipeline,
@@ -278,8 +275,11 @@ class Af3Backend(StructureBackend):
         from backend.worker import docker_cmd
         from backend.worker.docker_cmd import (
             collect_gpu_device_group_ids,
+            docker_args_has_flag,
             ensure_image,
             sanitize_docker_extra_args,
+            task_container_name,
+            task_labels,
         )
 
         seed = ctx.seed or 101
