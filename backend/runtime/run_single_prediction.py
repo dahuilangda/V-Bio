@@ -1069,8 +1069,8 @@ def main():
             raise ValueError(
                 "D-peptide design runs the mirror/refine workflow and requires "
                 "the protenix2dock backend; use protenix only for L designs.")
-        if backend == "protenix2dock" and str(
-                predict_args.get("workflow") or "prediction").strip().lower() != "prediction":
+        raw_workflow = str(predict_args.get("workflow") or "prediction").strip().lower()
+        if backend == "protenix2dock" and raw_workflow not in {"prediction", "lead_optimization"}:
             backend = "protenix"
         elif backend == "boltz2dock":
             backend = "boltz"
@@ -1083,8 +1083,10 @@ def main():
             workflow = "peptide_design"
         elif workflow in {"virtual screening", "virtual-screening", "screening", "vs"}:
             workflow = "virtual_screening"
-        if workflow not in {"prediction", "peptide_design", "virtual_screening"}:
+        if workflow not in {"prediction", "peptide_design", "virtual_screening", "lead_optimization"}:
             raise ValueError(f"Unsupported workflow '{workflow}'.")
+        if backend == "rfd4" and workflow != "peptide_design":
+            raise ValueError("RFD4 is only available for the peptide_design workflow.")
         if backend == "nesso" and workflow != "virtual_screening":
             raise ValueError(
                 "Nesso is an independent virtual-screening backend; use workflow=virtual_screening."

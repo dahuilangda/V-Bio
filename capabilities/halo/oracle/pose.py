@@ -74,21 +74,27 @@ def _mcs_align(mol: Chem.Mol, ref: Chem.Mol) -> tuple[Chem.Mol, float] | None:
     if best is None:
         return None
     conf_id, cmap = best
-    # rewrite single-conformer mol in aligned frame
     out = Chem.Mol(mol)
-    conf = out.GetConformer(conf_id)
-    aligned = Chem.Mol(out, False, conf_id)  # copy with that conformer only
-    _ = conf
+    rdMolAlign.AlignMol(out, ref, prbCid=conf_id, atomMap=cmap, reflect=False, maxIters=64)
+    aligned = Chem.Mol(out, False, conf_id)
     return aligned, best_rms
 
 
-def _centroid_place(mol: Chem.Mol, ref: Chem.Mol, seed: int = 7) -> Chem.Mol:
-    """Fallback: centroid + principal-axis alignment onto the reference."""
+def dummy_ref(xyz) -> Chem.Mol:
+    mol = Chem.AddHs(Chem.MolFromSmiles("C"))
+    conf = Chem.Conformer(mol.GetNumAtoms())
+    point = Point3D(*map(float, xyz))
+    for i in range(mol.GetNumAtoms()):
+        conf.SetAtomPosition(i, point)
+    mol.AddConformer(conf, assignId=True)
+    return mol
+
+
+def centroid_place(mol: Chem.Mol, ref: Chem.Mol, seed: int = 7) -> Chem.Mol:
     ref_conf = ref.GetConformer()
     ref_pos = np.array(ref_conf.GetPositions())
     ref_c = ref_pos.mean(0)
     out = Chem.Mol(mol)
-    # principal axes of reference
     rc = ref_pos - ref_c
     _, _, vt = np.linalg.svd(rc, full_matrices=False)
     for conf in out.GetConformers():
@@ -96,7 +102,11 @@ def _centroid_place(mol: Chem.Mol, ref: Chem.Mol, seed: int = 7) -> Chem.Mol:
         c = pos.mean(0)
         pc = pos - c
         _, _, vp = np.linalg.svd(pc, full_matrices=False)
-        R = vp.T @ vt.T
+        R = vp.T @ vt
+        if np.linalg.det(R) < 0:
+            vp = vp.copy()
+            vp[-1] *= -1.0
+            R = vp.T @ vt
         new = pc @ R + ref_c
         for i, p in enumerate(new):
             conf.SetAtomPosition(i, Point3D(*map(float, p)))
@@ -123,7 +133,7 @@ def build_poses(
             posed, rms = res
             method = "mcs"
         else:
-            posed = _centroid_place(mol, reference)
+            posed = centroid_place(mol, reference)
             method = "centroid"
             rms = None
         posed.SetProp("_Name", f"cand{i:05d}")

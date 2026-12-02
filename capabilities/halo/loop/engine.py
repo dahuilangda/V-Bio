@@ -378,7 +378,7 @@ class HaloLoop:
             for s in fb.accepted:
                 for t in fb.rejected:
                     self.pref.add_pair_from_smiles(s, t)
-                    if self.cfg.loop.use_dpo and self.dpo is not None:
+                    if self.cfg.loop.use_dpo:
                         fb.pairs.append((s, t))
         info = self.pref.fit()
         # DPO: align the generative agent directly on preference pairs

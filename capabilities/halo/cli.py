@@ -160,7 +160,8 @@ def cmd_pretrain(args) -> None:
         hist = pretrain_gpt2(model, train, val, vocab, epochs=args.epochs or 2,
                              batch_size=args.batch_size, lr=args.lr, device=device,
                              log=log, save_best=args.run_dir / "prior.pt")
-        torch.save(model.state_dict(), args.run_dir / "prior.pt")
+        if not (args.run_dir / "prior.pt").exists():
+            torch.save(model.state_dict(), args.run_dir / "prior.pt")
         import json as _json
 
         (args.run_dir / "model_meta.json").write_text(_json.dumps(
@@ -277,7 +278,8 @@ def cmd_focus(args) -> None:
     val, train = corpus[:n_val], corpus[n_val:]
     hist = pretrain_gpt2(model, train, val, vocab, epochs=args.epochs, batch_size=args.batch_size,
                          lr=args.lr, device=device, log=log, save_best=out_dir / "prior.pt")
-    torch.save(model.state_dict(), out_dir / "prior.pt")
+    if not (out_dir / "prior.pt").exists():
+        torch.save(model.state_dict(), out_dir / "prior.pt")
     model.to("cpu")
     torch.save(model.state_dict(), out_dir / "agent.pt")
     model.to(device)
@@ -350,15 +352,13 @@ def cmd_optimize(args) -> None:
         if rp.suffix in (".sdf", ".sd") and rp.exists():
             mols = [m for m in Chem.SDMolSupplier(str(rp), removeHs=False) if m]
         else:
-            from halo.oracle.pose import embed_conformers
+            from halo.oracle.pose import centroid_place, dummy_ref, embed_conformers
 
             m = embed_conformers(args.reference, 1) if Chem.MolFromSmiles(args.reference) else None
-            mols = [m] if m is not None else []
-            if not mols and args.pocket:  # place at pocket centroid
+            if m is not None and args.pocket:
                 xyz = [float(v) for v in args.pocket.split(",")]
-                from halo.oracle.pose import _centroid_place
-
-                mols = [_centroid_place(Chem.AddHs(Chem.MolFromSmiles(args.reference)), _dummy_ref(xyz))]
+                m = centroid_place(m, dummy_ref(xyz))
+            mols = [m] if m is not None else []
         if not mols:
             raise SystemExit("could not read reference molecules")
         w = Chem.SDWriter(str(ligand_sdf))
@@ -369,19 +369,17 @@ def cmd_optimize(args) -> None:
                 refs.append(smi)
         w.close()
     elif args.keep_fragment:
-        # scenario c: use the fragment (placed at pocket) as alignment seed and constraint
         kf = Chem.MolFromSmiles(args.keep_fragment)
         if kf is None:
             raise SystemExit("keep_fragment is not valid SMILES")
+        from halo.oracle.pose import centroid_place, dummy_ref, embed_conformers
+
+        kf3 = embed_conformers(args.keep_fragment, 1)
+        if kf3 is None:
+            raise SystemExit("could not embed keep_fragment")
         if args.pocket:
             xyz = [float(v) for v in args.pocket.split(",")]
-            from halo.oracle.pose import _centroid_place
-
-            kf3 = _centroid_place(Chem.AddHs(kf), _dummy_ref(xyz))
-        else:
-            from halo.oracle.pose import embed_conformers
-
-            kf3 = embed_conformers(args.keep_fragment, 1)
+            kf3 = centroid_place(kf3, dummy_ref(xyz))
         w = Chem.SDWriter(str(ligand_sdf))
         w.write(kf3)
         w.close()
@@ -448,19 +446,6 @@ def cmd_optimize(args) -> None:
     from halo.bench.analyze import summarize
 
     summarize(run_dir)
-
-
-def _dummy_ref(xyz):
-    """A 1-atom reference molecule at the given pocket centre (for placement)."""
-    from rdkit import Chem
-    from rdkit.Geometry import Point3D
-
-    m = Chem.MolFromSmiles("C")
-    m = Chem.AddHs(m)
-    conf = m.GetConformer()
-    for i in range(m.GetNumAtoms()):
-        conf.SetAtomPosition(i, Point3D(*xyz))
-    return m
 
 
 def _empty_sdf(run_dir: Path) -> Path:

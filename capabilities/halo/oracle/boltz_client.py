@@ -121,8 +121,13 @@ class BoltzOracle:
         env = dict(os.environ)
         env["CUDA_VISIBLE_DEVICES"] = str(gpu)
         score_out = out_dir / "score"
+        precision_idx = cmd.index("--trainer_precision")
         for attempt in range(2):
-            use_cmd = cmd if attempt == 0 else cmd[: cmd.index("--trainer_precision") + 1] + ["32"]
+            use_cmd = (
+                cmd
+                if attempt == 0
+                else cmd[: precision_idx + 1] + ["32"] + cmd[precision_idx + 2 :]
+            )
             try:
                 r = subprocess.run(
                     use_cmd, env=env, cwd=str(BOLTZ2SCORE_CLI.parent), timeout=self.timeout_s,
@@ -178,7 +183,7 @@ class BoltzOracle:
                     "ligand_iptm": c.get("ligand_iptm"),
                 })
                 # per-atom pLDDT in canonical-SMILES order -> structure-guided editing
-                plddts = c.get("ligand_atom_plddts__smiles_order_")
+                plddts = c.get("ligand_atom_smiles_order_plddts") or c.get("ligand_atom_plddts__smiles_order_")
                 if isinstance(plddts, list) and plddts:
                     row["atom_plddts_smiles_order"] = json.dumps([round(float(v), 1) for v in plddts])
                     low = [i for i, v in enumerate(plddts) if float(v) < 60.0]

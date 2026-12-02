@@ -44,10 +44,24 @@ _THREE_TO_ONE = {
 
 
 def extract_protein_sequence_from_pdb(pdb_path: Path, chain: str | None = None) -> str:
-    """Canonical one-letter sequence of the (first requested) protein chain."""
+    path = Path(pdb_path)
+    if path.suffix.lower() in (".cif", ".mmcif"):
+        import gemmi
+
+        structure = gemmi.read_structure(str(path))
+        if len(structure) == 0:
+            return ""
+        structure.setup_entities()
+        for ch in structure[0]:
+            if chain and ch.name != chain:
+                continue
+            residues = [r for r in ch if r.het_flag != "H" and r.name.strip().upper() in _STANDARD_AA]
+            if residues:
+                return "".join(_THREE_TO_ONE.get(r.name.strip().upper(), "X") for r in residues)
+        return ""
     seq: list[str] = []
     seen: set[str] = set()
-    with open(pdb_path, "r", encoding="utf-8", errors="ignore") as handle:
+    with open(path, "r", encoding="utf-8", errors="ignore") as handle:
         for line in handle:
             if not (line.startswith("ATOM") or line.startswith("HETATM")):
                 continue
@@ -181,24 +195,28 @@ class PredictOracle:
     def _submit(self, smiles: str, tag: str) -> str | None:
         import requests
 
-        protein_bytes = Path(self.target.protein_pdb).read_bytes()
+        protein_path = Path(self.target.protein_pdb)
+        protein_bytes = protein_path.read_bytes()
+        is_cif = protein_path.suffix.lower() in (".cif", ".mmcif")
+        tpl_name = "template.cif" if is_cif else "template.pdb"
+        tpl_fmt = "cif" if is_cif else "pdb"
+        tpl_mime = "chemical/x-mmcif" if is_cif else "chemical/x-pdb"
         data = {
             "backend": self.backend,
             "workflow": "lead_optimization",
             "priority": self.priority,
             "properties": json.dumps({"affinity": True, "ligand": "B", "binder": "B", "target": "A"}),
             "require_ipsae": "true",
-            # Pocket-bound complexes: no MSA round-trip per candidate.
             "use_msa_server": "false",
             "template_meta": json.dumps([
-                {"file_name": "template.pdb", "format": "pdb", "chain_id": "A", "target_chain_ids": ["A"]}
+                {"file_name": tpl_name, "format": tpl_fmt, "chain_id": "A", "target_chain_ids": ["A"]}
             ]),
         }
         if self.seed is not None:
             data["seed"] = str(self.seed)
         files = {
             "yaml_file": ("input.yaml", self._build_yaml(smiles).encode(), "text/yaml"),
-            "template_files": ("template.pdb", protein_bytes, "chemical/x-pdb"),
+            "template_files": (tpl_name, protein_bytes, tpl_mime),
         }
         try:
             r = requests.post(

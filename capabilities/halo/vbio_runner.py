@@ -50,33 +50,18 @@ def _resolve_prior_dir(prior_dir: Optional[str]) -> Path:
 def _embed_reference(smiles: str, out_sdf: Path, pocket_xyz=None) -> None:
     from rdkit import Chem
 
-    from halo.oracle.pose import embed_conformers
+    from halo.oracle.pose import centroid_place, dummy_ref, embed_conformers
 
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         raise ValueError(f"reference_smiles is not valid SMILES: {smiles}")
-    if pocket_xyz:
-        from halo.oracle.pose import _centroid_place
-
-        placed = _centroid_place(Chem.AddHs(mol), _dummy_ref(pocket_xyz))
-    else:
-        placed = embed_conformers(smiles, 1)
-    if placed is None:
+    embedded = embed_conformers(smiles, 1)
+    if embedded is None:
         raise ValueError(f"could not embed reference molecule: {smiles}")
+    placed = centroid_place(embedded, dummy_ref(pocket_xyz)) if pocket_xyz else embedded
     writer = Chem.SDWriter(str(out_sdf))
     writer.write(placed)
     writer.close()
-
-
-def _dummy_ref(xyz):
-    from rdkit import Chem
-    from rdkit.Geometry import Point3D
-
-    mol = Chem.AddHs(Chem.MolFromSmiles("C"))
-    conf = mol.GetConformer()
-    for i in range(mol.GetNumAtoms()):
-        conf.SetAtomPosition(i, Point3D(*xyz))
-    return mol
 
 
 class _RoundProgressWatcher(threading.Thread):
@@ -304,8 +289,10 @@ def run_halo_optimization(
         ligand_sdf = run_dir / "reference.sdf"
         from rdkit import Chem
 
+        from halo.oracle.pose import dummy_ref
+
         xyz = pocket_xyz or (0.0, 0.0, 0.0)
-        placeholder = _dummy_ref(xyz)
+        placeholder = dummy_ref(xyz)
         writer = Chem.SDWriter(str(ligand_sdf))
         writer.write(placeholder)
         writer.close()
