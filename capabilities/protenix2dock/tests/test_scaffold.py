@@ -189,3 +189,31 @@ def test_platform_route_uses_a_staged_complex_without_predicting(tmp_path, monke
     _input_json, state = engine.run_platform_engine(args, tmp_path)
 
     assert state["complex_path"] == str(complex_path)
+
+
+def test_structure_lookup_numbers_only_polymer_residues(tmp_path):
+    from core.alignment import _structure_atom_lookup
+
+    structure = gemmi.Structure()
+    structure.add_model(gemmi.Model("1"))
+    chain = _chain("A", 2, 0.0)
+    water = gemmi.Residue()
+    water.name, water.het_flag = "HOH", "H"
+    atom = gemmi.Atom()
+    atom.name, atom.element, atom.pos = "O", gemmi.Element("O"), gemmi.Position(99.0, 0.0, 0.0)
+    water.add_atom(atom)
+    chain.add_residue(water)
+    third = gemmi.Residue()
+    third.name, third.seqid.num = "ALA", 4
+    atom = gemmi.Atom()
+    atom.name, atom.element, atom.pos = "CA", gemmi.Element("C"), gemmi.Position(30.0, 0.0, 0.0)
+    third.add_atom(atom)
+    chain.add_residue(third)
+    structure[0].add_chain(chain)
+    path = tmp_path / "receptor.pdb"
+    structure.write_pdb(str(path))
+
+    lookup = _structure_atom_lookup(path)
+
+    assert {ordinal: lookup[("A", ordinal, "CA")][0] for ordinal in (1, 2, 3)} == {1: 1.458, 2: 5.258, 3: 30.0}
+    assert ("A", 4, "O") not in lookup

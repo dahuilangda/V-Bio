@@ -139,20 +139,19 @@ def _structure_atom_lookup(
 ) -> dict[tuple[str, int, str], tuple[float, float, float]]:
     """{(chain, residue_ordinal, atom_name): (x, y, z)} heavy atoms.
 
-    The ordinal is the residue's 1-based position within its chain in file
-    order. The assembled atom table numbers each entity's residues 1..n by
-    sequence position, so ordinals — not the source file's seqid — are the
-    correspondence key (crystal files routinely start at author numbering
-    26, 2, ...; keying by seqid silently shifts the sequence against the
-    coordinates).
+    The ordinal is the residue's 1-based position among the polymer residues
+    of its chain, the numbering the assembled atom table gives each entity.
     """
     import gemmi
+
+    from core.structure import is_polymer_residue
 
     structure = gemmi.read_structure(str(structure_path))
     structure.setup_entities()
     lookup: dict[tuple[str, int, str], tuple[float, float, float]] = {}
     for chain in structure[0]:
-        for ordinal, residue in enumerate(chain, start=1):
+        polymer = [residue for residue in chain if is_polymer_residue(residue)]
+        for ordinal, residue in enumerate(polymer, start=1):
             for atom in residue:
                 name = atom.name.strip()
                 if atom.element == gemmi.Element("H") or name.startswith("H"):
