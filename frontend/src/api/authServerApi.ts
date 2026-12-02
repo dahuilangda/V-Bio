@@ -49,6 +49,18 @@ export async function fetchMe(): Promise<ServerUser> {
   return payload.user;
 }
 
+function writeSessionToken(token: string): void {
+  try {
+    const raw = localStorage.getItem('vbio_session');
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    parsed.managementToken = token;
+    localStorage.setItem('vbio_session', JSON.stringify(parsed));
+  } catch {
+    return;
+  }
+}
+
 export async function updateProfile(patch: {
   email?: string;
   name?: string;
@@ -61,7 +73,10 @@ export async function updateProfile(patch: {
     body: JSON.stringify(patch)
   });
   if (!res.ok) throw new Error(await readError(res, 'Failed to update profile'));
-  const payload = (await res.json()) as { user: ServerUser };
+  const payload = (await res.json()) as { user: ServerUser; managementToken?: string };
+  if (payload.managementToken) {
+    writeSessionToken(payload.managementToken);
+  }
   return payload.user;
 }
 

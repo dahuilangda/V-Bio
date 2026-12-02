@@ -132,8 +132,10 @@ def _validate_claims(payload: Dict[str, Any], client: JwtClient) -> None:
         raise JwtTokenError("JWT token is not active yet")
     if iat is not None and iat > now + 30:
         raise JwtTokenError("JWT token issued-at is in the future")
-    if iat is not None and client.max_ttl_seconds > 0 and exp - iat > client.max_ttl_seconds:
-        raise JwtTokenError("JWT token lifetime is too long")
+    if client.max_ttl_seconds > 0:
+        lifetime = (exp - iat) if iat is not None else (exp - now)
+        if lifetime > client.max_ttl_seconds:
+            raise JwtTokenError("JWT token lifetime is too long")
     if client.issuer and str(payload.get("iss") or "") != client.issuer:
         raise JwtTokenError("JWT token issuer is not accepted")
     if client.audience and not _audience_matches(payload.get("aud"), client.audience):
@@ -209,7 +211,6 @@ class JwtUserService:
                 "email": email or existing.get("email"),
                 "avatar_url": avatar_url,
                 "last_login_at": login_at,
-                "deleted_at": None,
             }
             updated = self.postgrest.request(
                 "PATCH",

@@ -96,8 +96,8 @@ export function SettingsPage() {
       if (!currentPassword || !newPassword) {
         throw new Error('Current password and new password are required.');
       }
-      if (newPassword.length < 6) {
-        throw new Error('New password must be at least 6 characters.');
+      if (newPassword.length < 8) {
+        throw new Error('New password must be at least 8 characters.');
       }
       if (newPassword !== confirmPassword) {
         throw new Error('New password confirmation does not match.');

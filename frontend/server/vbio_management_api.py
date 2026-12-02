@@ -299,15 +299,18 @@ def _sign_management_session(payload: Dict[str, Any]) -> str:
     return f"{body}.{_b64url_encode(signature)}"
 
 
-def _issue_management_session(*, user_id: str, username: str, email: Any) -> str:
-    issued_at = int(time.time())
+def _issue_management_session(
+    *, user_id: str, username: str, email: Any, issued_at: float | None = None
+) -> str:
+    now = float(time.time() if issued_at is None else issued_at)
+    base_sec = int(now)
     return _sign_management_session({
         "sub": str(user_id or ""),
         "username": str(username or ""),
         "email": email,
-        "iat": issued_at,
-        "exp": issued_at + MANAGEMENT_SESSION_TTL_SECONDS,
-        "refresh_exp": issued_at + MANAGEMENT_SESSION_REFRESH_TTL_SECONDS,
+        "iat": now,
+        "exp": base_sec + MANAGEMENT_SESSION_TTL_SECONDS,
+        "refresh_exp": base_sec + MANAGEMENT_SESSION_REFRESH_TTL_SECONDS,
     })
 
 

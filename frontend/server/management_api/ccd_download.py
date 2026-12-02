@@ -24,14 +24,25 @@ from flask import Response, jsonify, make_response
 
 RESULTS_ROOT = os.environ.get("VBIO_RESULTS_ROOT", "/data/boltz_central_results")
 KNOWN_BACKENDS = ("protenix", "alphafold3", "boltz2", "boltz")
+_SAFE_TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+def _validated_task_id(task_id: str) -> Optional[str]:
+    tid = str(task_id or "").strip()
+    if not tid or ".." in tid or not _SAFE_TASK_ID_RE.match(tid):
+        return None
+    return tid
 
 
 def _find_task_dir(task_id: str) -> Tuple[Optional[str], Optional[str]]:
-    tid = str(task_id or "").strip()
+    tid = _validated_task_id(task_id)
     if not tid:
         return None, None
     for backend in KNOWN_BACKENDS:
-        candidate = os.path.join(RESULTS_ROOT, backend, tid)
+        base = os.path.realpath(os.path.join(RESULTS_ROOT, backend))
+        candidate = os.path.realpath(os.path.join(base, tid))
+        if not candidate.startswith(base + os.sep):
+            continue
         if os.path.isdir(candidate):
             return backend, candidate
     return None, None
@@ -162,20 +173,20 @@ def _zip_bytes(task_id: str, blocks: Dict[str, str]) -> bytes:
 
 
 def build_task_ccd_response(task_id: str) -> Tuple[Response, int]:
-    backend, task_dir = _find_task_dir(task_id)
+    safe_task_id = _validated_task_id(task_id)
+    if not safe_task_id:
+        return jsonify({"error": "Invalid task_id."}), 400
+    backend, task_dir = _find_task_dir(safe_task_id)
     if not task_dir:
         return jsonify({"error": "Task results directory not found."}), 404
     if backend != "protenix":
-        # Protenix merges every user CCD into one components.cif we can slice by code.
-        # AF3 / Boltz store CCDs differently (separate userCCD files / mol cache); support
-        # lands when those layouts are needed. Honest 501, never a wrong or empty file.
         return jsonify({"error": f"CCD download is not yet supported for backend '{backend}'."}), 501
     codes = _collect_protenix_ccd_codes(task_dir)
     cif_path = os.path.join(task_dir, "runtime", "protenix_common_overlay", "common", "components.cif")
     blocks = _extract_ccd_blocks(cif_path, codes) if codes else {}
     if not blocks:
         return jsonify({"error": "No custom CCD residues or ligand CCD entries found for this task."}), 404
-    resp = make_response(_zip_bytes(task_id, blocks))
+    resp = make_response(_zip_bytes(safe_task_id, blocks))
     resp.headers["Content-Type"] = "application/zip"
-    resp.headers["Content-Disposition"] = f'attachment; filename="ccd_{task_id}.zip"'
+    resp.headers["Content-Disposition"] = f'attachment; filename="ccd_{safe_task_id}.zip"'
     return resp, 200

@@ -45,6 +45,29 @@ class JwtIssuanceTests(unittest.TestCase):
         with self.assertRaisesRegex(JwtTokenError, "not active"):
             issue_login_jwt(disabled)
 
+    def test_omitted_iat_still_enforces_max_ttl(self) -> None:
+        import hashlib
+        import hmac
+        import json
+        import time
+
+        from management_api.jwt_auth import _b64url_encode
+
+        header = _b64url_encode(json.dumps({"alg": "HS256", "kid": self.client.client_id}).encode())
+        payload = _b64url_encode(
+            json.dumps({
+                "iss": "navigation",
+                "aud": "vbio",
+                "sub": "u1",
+                "exp": int(time.time()) + self.client.max_ttl_seconds + 3600,
+            }).encode()
+        )
+        sig = hmac.new(self.client.secret.encode(), f"{header}.{payload}".encode(), hashlib.sha256).digest()
+        token = f"{header}.{payload}.{_b64url_encode(sig)}"
+
+        with self.assertRaisesRegex(JwtTokenError, "lifetime is too long"):
+            decode_login_jwt(token, self.store)
+
 
 if __name__ == "__main__":
     unittest.main()
