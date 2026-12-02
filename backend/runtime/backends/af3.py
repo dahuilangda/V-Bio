@@ -250,10 +250,7 @@ class Af3Backend(StructureBackend):
             run_af3_affinity_pipeline,
             validate_af3_database_files,
         )
-        from backend.worker.docker_cmd import (
-            docker_warn,
-            readable_docker_failure_diagnosis,
-        )
+
         from backend.runtime.ipsae_postprocess import (
             run_af3_ipsae_postprocess,
         )
@@ -289,7 +286,6 @@ class Af3Backend(StructureBackend):
             collect_gpu_device_group_ids,
             docker_args_has_flag,
             ensure_image,
-            sanitize_docker_extra_args,
             task_container_name,
             task_labels,
         )
@@ -382,13 +378,7 @@ class Af3Backend(StructureBackend):
 
         model_dir = ALPHAFOLD3_MODEL_DIR
         database_dir = ALPHAFOLD3_DATABASE_DIR
-        raw_extra_args = shlex.split(ALPHAFOLD3_DOCKER_EXTRA_ARGS) if ALPHAFOLD3_DOCKER_EXTRA_ARGS else []
-        extra_args = sanitize_docker_extra_args(raw_extra_args, log=docker_warn)
-        if raw_extra_args and len(extra_args) != len(raw_extra_args):
-            print(
-                f"[WARN] 已忽略部分 ALPHAFOLD3_DOCKER_EXTRA_ARGS 参数，原始值: {raw_extra_args}",
-                file=sys.stderr,
-            )
+        extra_args = docker_cmd.engine_extra_args(ALPHAFOLD3_DOCKER_EXTRA_ARGS)
 
         if not model_dir or not os.path.isdir(model_dir):
             raise FileNotFoundError("ALPHAFOLD3_MODEL_DIR 未配置或目录不存在，无法运行 AlphaFold3 容器。")
@@ -479,13 +469,7 @@ class Af3Backend(StructureBackend):
         return_code, tail_text = run_docker_streaming(docker_command, af3_log_path)
 
         if return_code != 0:
-            print(f"[ERROR] AlphaFold3 Docker 运行失败: {tail_text}", file=sys.stderr)
-            raise RuntimeError(
-                f"AlphaFold3 Docker run failed with exit code {return_code}. "
-                f"{readable_docker_failure_diagnosis(return_code, tail_text)}\n"
-                f"Last output:\n{tail_text}\n"
-                f"Full log: {af3_log_path}"
-            )
+            raise docker_cmd.docker_failure("AlphaFold3", return_code, tail_text, af3_log_path)
 
         print(f"AlphaFold3 Docker 运行完成，日志已保存: {af3_log_path}", file=sys.stderr)
 

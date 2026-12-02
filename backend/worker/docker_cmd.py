@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -111,6 +112,27 @@ def readable_docker_failure_diagnosis(return_code: int, tail_text: str) -> str:
         return "诊断: docker 自身错误(配置/参数/镜像问题,见 Last output)"
     return ""
 
+
+
+def engine_extra_args(raw: str) -> list[str]:
+    return sanitize_docker_extra_args(shlex.split(raw or ""))
+
+
+def docker_failure(engine: str, return_code: int, tail_text: str, log_path, hint: str = "") -> RuntimeError:
+    """A docker run failure that carries the engine's own traceback, not only the output tail."""
+    traceback = ""
+    try:
+        lines = Path(log_path).read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    except OSError:
+        lines = []
+    starts = [index for index, line in enumerate(lines) if "Traceback (most recent call last):" in line]
+    if starts:
+        traceback = "\nTraceback:\n" + "".join(lines[starts[-1]:]).strip()
+    return RuntimeError(
+        f"{engine} Docker run failed with exit code {return_code}. "
+        f"{readable_docker_failure_diagnosis(return_code, tail_text)}\n"
+        f"Last output:\n{tail_text}{traceback}{hint}\nFull log: {log_path}"
+    )
 
 
 def ensure_image(image: str, *, timeout_seconds: int = IMAGE_PRECHECK_TIMEOUT_SECONDS) -> None:

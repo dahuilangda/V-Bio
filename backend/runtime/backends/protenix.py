@@ -79,6 +79,16 @@ def stage_msa(
     return host_paths, bool(required)
 
 
+def _protenix_failure_hint(tail_text: str) -> str:
+    tail = tail_text or ""
+    if "python: not found" in tail or "python3: not found" in tail:
+        return "\nHint: container Python executable not found. Set PROTENIX_PYTHON_BIN (e.g. python3 or python)."
+    if "No module named 'torch'" in tail or 'No module named "torch"' in tail:
+        return ("\nHint: torch is missing in the selected container Python env. "
+                "For official Protenix image, keep PROTENIX_USE_HOST_USER=false (run as container default root user).")
+    return ""
+
+
 class ProtenixEngineBackend(StructureBackend):
     ccd_code_pattern = r"[A-Z0-9]{1,12}"
     injects_referenced_presets = True
@@ -162,7 +172,7 @@ class ProtenixBackend(ProtenixEngineBackend):
         from backend.runtime.custom_ccd_builder import append_custom_residues_ccd_from_molecules
         from backend.runtime.docker_exec import remove_container, run_docker_streaming
         from backend.worker import docker_cmd
-        from backend.worker.docker_cmd import collect_gpu_device_group_ids, readable_docker_failure_diagnosis
+        from backend.worker.docker_cmd import collect_gpu_device_group_ids
 
         ipsae_ligand_chain_id = ctx.options.get("ipsae_ligand_chain_id")
         low_vram = bool(ctx.options.get("low_vram", False))
@@ -233,7 +243,7 @@ class ProtenixBackend(ProtenixEngineBackend):
         if not model_name:
             raise ValueError("PROTENIX_MODEL_NAME 不能为空。")
         checkpoint_filename = f"{model_name}.pt"
-        extra_args = docker_cmd.sanitize_docker_extra_args(shlex.split(PROTENIX_DOCKER_EXTRA_ARGS or ""))
+        extra_args = docker_cmd.engine_extra_args(PROTENIX_DOCKER_EXTRA_ARGS)
         infer_extra_args = shlex.split(PROTENIX_INFER_EXTRA_ARGS) if PROTENIX_INFER_EXTRA_ARGS else []
         if not model_dir or not os.path.isdir(model_dir):
             raise FileNotFoundError("PROTENIX_MODEL_DIR 未配置或目录不存在，无法运行 Protenix 容器。")
@@ -321,44 +331,8 @@ class ProtenixBackend(ProtenixEngineBackend):
         )
 
         if return_code != 0:
-            tail_text = output_tail_text
-            traceback_text = ""
-            try:
-                if os.path.isfile(protenix_log_path):
-                    with open(protenix_log_path, "r", encoding="utf-8", errors="replace") as f:
-                        full_lines = f.readlines()
-                    trace_idx = -1
-                    for idx in range(len(full_lines) - 1, -1, -1):
-                        if "Traceback (most recent call last):" in full_lines[idx]:
-                            trace_idx = idx
-                            break
-                    if trace_idx >= 0:
-                        traceback_text = "".join(full_lines[trace_idx:]).strip()
-            except Exception:
-                traceback_text = ""
-
-            hint = ""
-            if "python: not found" in tail_text or "python3: not found" in tail_text:
-                hint = (
-                    "\nHint: container Python executable not found. "
-                    "Set PROTENIX_PYTHON_BIN (e.g. python3 or python)."
-                )
-            elif "No module named 'torch'" in tail_text or 'No module named "torch"' in tail_text:
-                hint = (
-                    "\nHint: torch is missing in the selected container Python env. "
-                    "For official Protenix image, keep PROTENIX_USE_HOST_USER=false "
-                    "(run as container default root user)."
-                )
-            traceback_suffix = ""
-            if traceback_text:
-                traceback_suffix = f"\nTraceback:\n{traceback_text}"
-            raise RuntimeError(
-                f"Protenix Docker run failed with exit code {return_code}. "
-                f"{readable_docker_failure_diagnosis(return_code, tail_text)}\n"
-                f"Last output:\n{tail_text}"
-                f"{traceback_suffix}"
-                f"{hint}\nFull log: {protenix_log_path}"
-            )
+            raise docker_cmd.docker_failure("Protenix", return_code, output_tail_text, protenix_log_path,
+                                            hint=_protenix_failure_hint(output_tail_text))
 
         raise_if_protenix_reported_error_without_structure(Path(protenix_output_dir), prep.input_name)
 

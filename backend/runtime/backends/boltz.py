@@ -105,9 +105,7 @@ class BoltzBackend(StructureBackend):
         from backend.runtime.custom_ccd_builder import (
             append_custom_residues_ccd_from_molecules,
         )
-        from backend.worker.docker_cmd import (
-            docker_warn,
-        )
+
         from backend.runtime.run_single_prediction import (
             prepare_task_boltz_custom_mols_dir,
         )
@@ -133,8 +131,6 @@ class BoltzBackend(StructureBackend):
             ensure_image,
             task_container_name,
             task_labels,
-            readable_docker_failure_diagnosis,
-            sanitize_docker_extra_args,
         )
 
         predict_args = ctx.options.get("predict_args") or {}
@@ -164,13 +160,7 @@ class BoltzBackend(StructureBackend):
 
         image = (BOLTZ2_DOCKER_IMAGE or "").strip()
 
-        raw_extra_args = shlex.split(BOLTZ2_DOCKER_EXTRA_ARGS) if BOLTZ2_DOCKER_EXTRA_ARGS else []
-        extra_args = sanitize_docker_extra_args(raw_extra_args, log=docker_warn)
-        if raw_extra_args and len(extra_args) != len(raw_extra_args):
-            print(
-                f"[WARN] 已忽略部分 BOLTZ2_DOCKER_EXTRA_ARGS 参数，原始值: {raw_extra_args}",
-                file=sys.stderr,
-            )
+        extra_args = docker_cmd.engine_extra_args(BOLTZ2_DOCKER_EXTRA_ARGS)
         shm_size = str(BOLTZ2_DOCKER_SHM_SIZE or "").strip()
 
         runtime_task_id = str(ctx.task_id or os.environ.get("VBIO_TASK_ID") or "").strip()
@@ -258,12 +248,7 @@ class BoltzBackend(StructureBackend):
         return_code, tail_text = run_docker_streaming(docker_command, boltz_log_path)
 
         if return_code != 0:
-            raise RuntimeError(
-                f"Boltz2 Docker run failed with exit code {return_code}. "
-                f"{readable_docker_failure_diagnosis(return_code, tail_text)}\n"
-                f"Last output:\n{tail_text}\n"
-                f"Full log: {boltz_log_path}"
-            )
+            raise docker_cmd.docker_failure("Boltz2", return_code, tail_text, boltz_log_path)
         print(f"Boltz2 Docker 运行完成，日志已保存: {boltz_log_path}", file=sys.stderr)
 
         assert_boltz_preprocessing_succeeded(str(results_root / f"boltz_results_{Path(tmp_yaml_path).stem}"), normalized_yaml)
