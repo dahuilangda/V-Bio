@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import math
 from itertools import combinations
-from pathlib import Path
 from typing import Any
 
 import os
@@ -569,52 +568,22 @@ _CCD_BOND_GRAPH_CACHE: dict = {}
 
 def _ccd_bond_graph(res_name: str):
     """Atom coordinates (ideal where available) and bond name pairs for one
-    CCD component, read from the protenix components.cif. Returns
-    (coords_by_name, [(name1, name2), ...]) or None when the component has
-    no block (the distance heuristic keeps covering it)."""
-    if res_name in _CCD_BOND_GRAPH_CACHE:
-        return _CCD_BOND_GRAPH_CACHE[res_name]
+    CCD component. Returns (coords_by_name, [(name1, name2), ...]) or None
+    when the component has no block (the distance heuristic keeps covering it)."""
+    if res_name not in _CCD_BOND_GRAPH_CACHE:
+        from core.sidechain import _ideal_coordinates, ccd_block
 
-    import gemmi
-
-    result = None
-    ccd_path = Path(os.environ.get("PROTENIX_ROOT_DIR", "/cache")
-                    + "/common/components.cif")
-    if not ccd_path.exists():
-        ccd_path = Path("/data/protenix/common_cache/components.cif")
-    if ccd_path.exists():
+        result = None
         try:
-            doc = gemmi.cif.read(str(ccd_path))
-            block = doc.find_block(res_name.upper())
+            block = ccd_block(res_name)
             if block is not None:
-                coords = {}
-                atom_table = block.find(
-                    "_chem_comp_atom.",
-                    ["atom_id", "pdbx_model_Cartn_x_ideal",
-                     "pdbx_model_Cartn_y_ideal", "pdbx_model_Cartn_z_ideal",
-                     "model_Cartn_x", "model_Cartn_y", "model_Cartn_z"])
-                for row in atom_table:
-                    name = str(row[0]).strip()
-                    try:
-                        coords[name] = np.array([float(row[1]), float(row[2]),
-                                                 float(row[3])])
-                    except (ValueError, IndexError):
-                        try:
-                            coords[name] = np.array([float(row[4]),
-                                                     float(row[5]),
-                                                     float(row[6])])
-                        except (ValueError, IndexError):
-                            continue
-                bonds = []
-                bond_table = block.find("_chem_comp_bond.",
-                                        ["atom_id_1", "atom_id_2"])
-                for row in bond_table:
-                    bonds.append((str(row[0]).strip(), str(row[1]).strip()))
-                result = (coords, bonds)
+                bonds = [(str(row[0]).strip(), str(row[1]).strip())
+                         for row in block.find("_chem_comp_bond.", ["atom_id_1", "atom_id_2"])]
+                result = (_ideal_coordinates(block), bonds)
         except Exception:
             result = None
-    _CCD_BOND_GRAPH_CACHE[res_name] = result
-    return result
+        _CCD_BOND_GRAPH_CACHE[res_name] = result
+    return _CCD_BOND_GRAPH_CACHE[res_name]
 
 
 def compute_ccd_bond_bands(

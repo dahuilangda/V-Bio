@@ -15,32 +15,25 @@ import numpy as np
 log = logging.getLogger(__name__)
 
 _CCD_CACHE: dict[str, dict[str, np.ndarray]] = {}
+_CCD_DOCUMENT = None
 
 
-def _load_ccd_template(res_name: str) -> dict[str, np.ndarray] | None:
-    """Load ideal coordinates for a residue from the CCD components.cif."""
-    if res_name in _CCD_CACHE:
-        return _CCD_CACHE[res_name]
+def ccd_block(res_name: str):
+    """The dictionary block of a component, or None when it has no entry."""
+    global _CCD_DOCUMENT
+    if _CCD_DOCUMENT is None:
+        import gemmi
 
-    # CCD path: works both in-container (PROTENIX_ROOT_DIR=/cache) and host
-    import os
-    ccd_path = Path(os.environ.get("PROTENIX_ROOT_DIR", "/cache")
-                    + "/common/components.cif")
-    if not ccd_path.exists():
-        ccd_path = Path("/data/protenix/common_cache/components.cif")
-    if not ccd_path.exists():
-        return None
+        path = Path(os.environ.get("PROTENIX_ROOT_DIR", "/cache") + "/common/components.cif")
+        if not path.exists():
+            path = Path("/data/protenix/common_cache/components.cif")
+        _CCD_DOCUMENT = gemmi.cif.read(str(path)) if path.exists() else False
+    return _CCD_DOCUMENT.find_block(res_name.upper()) if _CCD_DOCUMENT else None
 
-    import gemmi
 
-    doc = gemmi.cif.read(str(ccd_path))
-    block = doc.find_block(res_name.upper())
-    if block is None:
-        _CCD_CACHE[res_name] = {}
-        return {}
-
-    # Prefer the ideal conformer (the refinement target); fall back to the
-    # experimental model coordinates when the entry lacks them.
+def _ideal_coordinates(block) -> dict[str, np.ndarray]:
+    """Reference atom positions of a component: the ideal conformer, else the
+    experimental model coordinates."""
     coords: dict[str, np.ndarray] = {}
     table = block.find("_chem_comp_atom.",
                        ["atom_id", "pdbx_model_Cartn_x_ideal",
@@ -49,17 +42,21 @@ def _load_ccd_template(res_name: str) -> dict[str, np.ndarray] | None:
     for row in table:
         name = str(row[0]).strip()
         try:
-            coords[name] = np.array([float(row[1]), float(row[2]),
-                                     float(row[3])])
+            coords[name] = np.array([float(row[1]), float(row[2]), float(row[3])])
         except (ValueError, IndexError):
             try:
-                coords[name] = np.array([float(row[4]), float(row[5]),
-                                         float(row[6])])
+                coords[name] = np.array([float(row[4]), float(row[5]), float(row[6])])
             except (ValueError, IndexError):
                 continue
-
-    _CCD_CACHE[res_name] = coords
     return coords
+
+
+def _load_ccd_template(res_name: str) -> dict[str, np.ndarray]:
+    """Load ideal coordinates for a residue from the CCD components.cif."""
+    if res_name not in _CCD_CACHE:
+        block = ccd_block(res_name)
+        _CCD_CACHE[res_name] = _ideal_coordinates(block) if block is not None else {}
+    return _CCD_CACHE[res_name]
 
 
 _BACKBONE = ("N", "CA", "C")
