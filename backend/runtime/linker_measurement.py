@@ -13,7 +13,7 @@ from backend.runtime.design_constants import SEZ_RING_BOND_CUTOFF_A
 BICYCLIC_LINKER_ATOM_MAP: Dict[str, List[str]] = _registry_atom_map()
 
 
-def _pdb_link_line(
+def pdb_link_line(
     atom1: str, res1: str, chain1: str, seq1: int,
     atom2: str, res2: str, chain2: str, seq2: int,
 ) -> str:
@@ -37,7 +37,7 @@ def _pdb_link_line(
     return "".join(cols).rstrip()
 
 
-def _append_staged_bicyclic_links(
+def append_staged_bicyclic_links(
     staged_path: Path,
     cys_positions: Optional[List[int]],
     linker_ccd: str,
@@ -79,7 +79,7 @@ def _append_staged_bicyclic_links(
         )
     link_lines = []
     for sg_resnum, anchor in zip(sg_resnums, anchors):
-        link_lines.append(_pdb_link_line(
+        link_lines.append(pdb_link_line(
             "SG", "CYS", peptide_chain.name, sg_resnum,
             anchor, linker_ccd, linker_chain_name, 1,
         ))
@@ -95,7 +95,7 @@ def _append_staged_bicyclic_links(
     return len(link_lines)
 
 
-def _cyclic_headtail_bond_report(structure_path: Path) -> Dict[str, Any]:
+def cyclic_headtail_bond_report(structure_path: Path) -> Dict[str, Any]:
     st = gemmi.read_structure(str(structure_path))
     st.setup_entities()
     polymer = sorted(
@@ -122,11 +122,11 @@ def _cyclic_headtail_bond_report(structure_path: Path) -> Dict[str, Any]:
     }
 
 
-def _rebuild_single_atom_linker_anchor(structure_path: Path, *, prefer_code: str | None = None) -> Optional[Dict[str, Any]]:
+def rebuild_single_atom_linker_anchor(structure_path: Path, *, prefer_code: str | None = None) -> Optional[Dict[str, Any]]:
     path = Path(structure_path)
     st = gemmi.read_structure(str(path))
     st.setup_entities()
-    anchor_map = _structure_linker_anchor_map(st, prefer_code=prefer_code)
+    anchor_map = structure_linker_anchor_map(st, prefer_code=prefer_code)
     linker_res = None
     linker_chain = None
     for chain in st[0]:
@@ -280,7 +280,7 @@ def _rebuild_single_atom_linker_anchor(structure_path: Path, *, prefer_code: str
     }
 
 
-def _structure_linker_anchor_map(st, prefer_code: str | None = None) -> Dict[str, List[str]]:
+def structure_linker_anchor_map(st, prefer_code: str | None = None) -> Dict[str, List[str]]:
     registry_present = any(
         residue.name in BICYCLIC_LINKER_ATOM_MAP
         for chain in st[0] for residue in chain)
@@ -303,10 +303,10 @@ def _structure_linker_anchor_map(st, prefer_code: str | None = None) -> Dict[str
     return {**BICYCLIC_LINKER_ATOM_MAP, **overlay}
 
 
-def _dpeptide_linker_bond_report(structure_path: Path, *, prefer_code: str | None = None) -> Dict[str, Any]:
+def dpeptide_linker_bond_report(structure_path: Path, *, prefer_code: str | None = None) -> Dict[str, Any]:
     st = gemmi.read_structure(str(structure_path))
     st.setup_entities()
-    anchor_map = _structure_linker_anchor_map(st, prefer_code=prefer_code)
+    anchor_map = structure_linker_anchor_map(st, prefer_code=prefer_code)
 
     linker_res = None
     linker_code = ""

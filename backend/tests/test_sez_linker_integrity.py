@@ -16,7 +16,7 @@ _REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO))
 
 from backend.runtime.run_single_prediction import (  # noqa: E402
-    _dpeptide_linker_bond_report,
+    dpeptide_linker_bond_report,
 )
 
 _LINKER_MOLS = _REPO / "backend" / "runtime" / "linker_ccd" / "linker_mols.pkl"
@@ -136,7 +136,7 @@ class LinkerBondGateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             overlap = Path(td) / "overlap.cif"
             _write_complex(overlap, self.template, sg_cd_distance=0.31)
-            report = _dpeptide_linker_bond_report(overlap)
+            report = dpeptide_linker_bond_report(overlap)
             self.assertFalse(report["all_bonded"])
             self.assertAlmostEqual(report["bonds"][0]["distance"], 0.31, places=2)
 
@@ -145,7 +145,7 @@ class LinkerBondGateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             bonded = Path(td) / "bonded.cif"
             _write_complex(bonded, self.template, sg_cd_distance=1.82)
-            report = _dpeptide_linker_bond_report(bonded)
+            report = dpeptide_linker_bond_report(bonded)
             self.assertTrue(report["all_bonded"])
 
     def test_gate_bi_window(self):
@@ -156,11 +156,11 @@ class LinkerBondGateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             good = Path(td) / "bi_good.cif"
             _write_bi_complex(good, sg_bi_distance=2.55)
-            report = _dpeptide_linker_bond_report(good)
+            report = dpeptide_linker_bond_report(good)
             self.assertTrue(report["all_bonded"])
             crash = Path(td) / "bi_crash.cif"
             _write_bi_complex(crash, sg_bi_distance=1.30)
-            report = _dpeptide_linker_bond_report(crash)
+            report = dpeptide_linker_bond_report(crash)
             self.assertFalse(report["all_bonded"])
 
 

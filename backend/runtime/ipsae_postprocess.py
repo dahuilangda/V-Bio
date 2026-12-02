@@ -24,7 +24,7 @@ from backend.runtime.peptide_design_backend import (
     PROJECT_ROOT,
 )
 from backend.worker.docker_cmd import (
-    _docker_warn,
+    docker_warn,
     collect_gpu_device_group_ids,
     ensure_image,
     task_container_name,
@@ -65,7 +65,7 @@ def _run_boltz2score_ipsae_postprocess_in_docker(
     ensure_image(image)
 
     raw_extra_args = shlex.split(BOLTZ2_DOCKER_EXTRA_ARGS) if BOLTZ2_DOCKER_EXTRA_ARGS else []
-    extra_args = sanitize_docker_extra_args(raw_extra_args, log=_docker_warn)
+    extra_args = sanitize_docker_extra_args(raw_extra_args, log=docker_warn)
     runtime_task_id = str(os.environ.get("VBIO_TASK_ID") or record_id).strip()
     scope = f"{record_id}-ipsae"
     container_name = task_container_name(runtime_task_id, "boltz2score-ipsae", scope)

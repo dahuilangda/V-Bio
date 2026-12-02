@@ -76,7 +76,7 @@ _SC_LIGAND_RADII = {
 }
 
 
-def _binding_record(properties: Any, constraints: Any) -> Dict[str, Any]:
+def binding_record(properties: Any, constraints: Any) -> Dict[str, Any]:
     if isinstance(properties, dict):
         properties = [properties]
     bonds = []
@@ -1475,7 +1475,7 @@ class ResultArchiveService:
         record = yaml.safe_load(src_zip.read(records[0]))
         if not isinstance(record, dict):
             return None
-        return _binding_record(record.get('properties'), record.get('constraints'))
+        return binding_record(record.get('properties'), record.get('constraints'))
 
     @staticmethod
     def _chain_label_map(src_zip) -> Dict[str, str]:

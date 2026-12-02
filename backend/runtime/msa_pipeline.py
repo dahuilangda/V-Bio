@@ -32,7 +32,7 @@ MSA_CACHE_CONFIG = {
 }
 
 
-def _get_redis_client_optional():
+def get_redis_client_optional():
     try:
         from gpu_manager import get_redis_client as get_redis_client_fn
         return get_redis_client_fn()
@@ -65,7 +65,7 @@ def _a3m_has_sequence_content(content: str) -> bool:
     return False
 
 
-def _ensure_nonempty_a3m_file(path: str, sequence: str, context: str = "", header: str = "query") -> bool:
+def ensure_nonempty_a3m_file(path: str, sequence: str, context: str = "", header: str = "query") -> bool:
     existing_content = ""
     if os.path.exists(path):
         try:
@@ -140,7 +140,7 @@ def _cancel_msa_ticket(ticket_id: str) -> None:
         pass
 
 
-def _msa_search_concurrency() -> int:
+def msa_search_concurrency() -> int:
     try:
         value = int(os.environ.get("VBIO_MSA_SEARCH_CONCURRENCY", "4"))
     except (TypeError, ValueError):
@@ -153,7 +153,7 @@ def _register_active_msa_ticket(ticket_id: str) -> None:
     if not task_id or not str(ticket_id or "").strip():
         return
     try:
-        client = _get_redis_client_optional()
+        client = get_redis_client_optional()
         if client is None:
             return
         key = f"msa_tickets:{task_id}"
@@ -168,7 +168,7 @@ def _release_active_msa_ticket(ticket_id: str) -> None:
     if not task_id or not str(ticket_id or "").strip():
         return
     try:
-        client = _get_redis_client_optional()
+        client = get_redis_client_optional()
         if client is None:
             return
         client.srem(f"msa_tickets:{task_id}", str(ticket_id))
@@ -435,7 +435,7 @@ def generate_msa_for_sequences(yaml_content: str, temp_dir: str, msa_mode: str =
 
             output_path = os.path.join(temp_dir, f"{safe_filename(protein_id)}_msa.a3m")
             if os.path.exists(output_path):
-                if _ensure_nonempty_a3m_file(
+                if ensure_nonempty_a3m_file(
                     output_path,
                     sequence,
                     context=f"{protein_id} 临时文件",
@@ -454,7 +454,7 @@ def generate_msa_for_sequences(yaml_content: str, temp_dir: str, msa_mode: str =
                 print(f"找到缓存的 MSA 文件: {cached_msa_path}", file=sys.stderr)
                 sanitize_a3m_file(cached_msa_path, context=f"{protein_id} 缓存原文件")
                 shutil.copy2(cached_msa_path, output_path)
-                if _ensure_nonempty_a3m_file(
+                if ensure_nonempty_a3m_file(
                     output_path,
                     sequence,
                     context=f"{protein_id} 缓存复制",
@@ -467,7 +467,7 @@ def generate_msa_for_sequences(yaml_content: str, temp_dir: str, msa_mode: str =
             msa_result = request_msa_from_server(sequence, timeout=msa_timeout, msa_mode=msa_mode)
             if msa_result:
                 if save_msa_result_to_file(msa_result, output_path):
-                    if _ensure_nonempty_a3m_file(
+                    if ensure_nonempty_a3m_file(
                         output_path,
                         sequence,
                         context=f"{protein_id} 下载写入",
@@ -478,7 +478,7 @@ def generate_msa_for_sequences(yaml_content: str, temp_dir: str, msa_mode: str =
                         if MSA_CACHE_CONFIG['enable_cache']:
                             os.makedirs(cache_dir, exist_ok=True)
                             shutil.copy2(output_path, cached_msa_path)
-                            _ensure_nonempty_a3m_file(
+                            ensure_nonempty_a3m_file(
                                 cached_msa_path,
                                 sequence,
                                 context=f"{protein_id} 缓存写入",

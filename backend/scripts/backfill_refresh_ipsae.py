@@ -13,7 +13,7 @@ DB_URL = os.environ.setdefault(
     'postgresql://postgres:postgres@127.0.0.1:54322/postgres')
 import psycopg2
 
-from backend.services.result_archive import ResultArchiveService, _binding_record
+from backend.services.result_archive import ResultArchiveService, binding_record
 
 logging.basicConfig(level=logging.CRITICAL)
 svc = ResultArchiveService.__new__(ResultArchiveService)
@@ -66,7 +66,7 @@ def refresh(row):
         if not os.path.exists(zip_path):
             return 'missing'
         with zipfile.ZipFile(zip_path) as zf:
-            binding = svc._input_binding(zf) or _binding_record(properties, constraints)
+            binding = svc._input_binding(zf) or binding_record(properties, constraints)
             pair_block = svc._extract_pair_ipsae(zf, binding)
             sc_block = svc._extract_interface_sc(zf, binding)
         payload, drop = {}, []

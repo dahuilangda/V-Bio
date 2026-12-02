@@ -1,6 +1,6 @@
 """Ligand SMILES extraction for the Boltz2Score affinity handoff."""
 
-from backend.runtime.run_single_prediction import _extract_ligand_smiles_list
+from backend.runtime.run_single_prediction import extract_ligand_smiles_list
 
 
 def test_string_form():
@@ -10,12 +10,12 @@ def test_string_form():
             {"ligand": "COc1ccccc1"},
         ]
     }
-    assert _extract_ligand_smiles_list(yaml_data) == ["COc1ccccc1"]
+    assert extract_ligand_smiles_list(yaml_data) == ["COc1ccccc1"]
 
 
 def test_dict_form():
     yaml_data = {"sequences": [{"ligand": {"ligand": "CC(O)C", "id": "C"}}]}
-    assert _extract_ligand_smiles_list(yaml_data) == ["CC(O)C"]
+    assert extract_ligand_smiles_list(yaml_data) == ["CC(O)C"]
 
 
 def test_multiple_ligands_keep_yaml_order():
@@ -27,13 +27,13 @@ def test_multiple_ligands_keep_yaml_order():
             {"ligand": {"ligand": "c1ccccc1C", "id": "C"}},
         ]
     }
-    assert _extract_ligand_smiles_list(yaml_data) == ["C(F)(F)F", "c1ccccc1C"]
+    assert extract_ligand_smiles_list(yaml_data) == ["C(F)(F)F", "c1ccccc1C"]
 
 
 def test_smiles_key_form_is_explicit():
     """本后端解析器的 `smiles:` 键是显式声明，短大写串也原样采用。"""
     yaml_data = {"sequences": [{"ligand": {"id": "C", "smiles": "CCO"}}]}
-    assert _extract_ligand_smiles_list(yaml_data) == ["CCO"]
+    assert extract_ligand_smiles_list(yaml_data) == ["CCO"]
 
 
 def test_user_rittac_yaml_form():
@@ -45,21 +45,21 @@ def test_user_rittac_yaml_form():
             {"ligand": {"id": "C", "smiles": "COc1cc(N2CCN(CC3(O))CC3)ccc1"}},
         ]
     }
-    assert _extract_ligand_smiles_list(yaml_data) == ["COc1cc(N2CCN(CC3(O))CC3)ccc1"]
+    assert extract_ligand_smiles_list(yaml_data) == ["COc1cc(N2CCN(CC3(O))CC3)ccc1"]
 
 
 def test_ccd_code_not_treated_as_smiles():
-    assert _extract_ligand_smiles_list({"sequences": [{"ligand": "ATP"}]}) == []
-    assert _extract_ligand_smiles_list({"sequences": [{"ligand": "L01"}]}) == []
+    assert extract_ligand_smiles_list({"sequences": [{"ligand": "ATP"}]}) == []
+    assert extract_ligand_smiles_list({"sequences": [{"ligand": "L01"}]}) == []
     # 全大写短串即使能解析成 SMILES 也按 CCD 处理（误判方向保守：退回有界
     # 坐标感知路径）。
-    assert _extract_ligand_smiles_list({"sequences": [{"ligand": "CCO"}]}) == []
+    assert extract_ligand_smiles_list({"sequences": [{"ligand": "CCO"}]}) == []
 
 
 def test_empty_and_missing():
-    assert _extract_ligand_smiles_list(None) == []
-    assert _extract_ligand_smiles_list({}) == []
-    assert _extract_ligand_smiles_list({"sequences": []}) == []
+    assert extract_ligand_smiles_list(None) == []
+    assert extract_ligand_smiles_list({}) == []
+    assert extract_ligand_smiles_list({"sequences": []}) == []
 
 
 def test_skips_non_ligand_entries():
@@ -70,7 +70,7 @@ def test_skips_non_ligand_entries():
             {"ligand": {"ligand": "c1ccccc1C", "id": "C"}},
         ]
     }
-    assert _extract_ligand_smiles_list(yaml_data) == ["c1ccccc1C"]
+    assert extract_ligand_smiles_list(yaml_data) == ["c1ccccc1C"]
 
 
 def test_whitespace_and_blank_ligand_ignored():
@@ -80,9 +80,9 @@ def test_whitespace_and_blank_ligand_ignored():
             {"ligand": {"ligand": " C(F)(F)F "}},
         ]
     }
-    assert _extract_ligand_smiles_list(yaml_data) == ["C(F)(F)F"]
+    assert extract_ligand_smiles_list(yaml_data) == ["C(F)(F)F"]
 
 
 def test_lowercase_short_smiles_accepted():
     # 小写芳香原子是大写 CCD 不会出现的形态
-    assert _extract_ligand_smiles_list({"sequences": [{"ligand": "c1ccn"}]}) == ["c1ccn"]
+    assert extract_ligand_smiles_list({"sequences": [{"ligand": "c1ccn"}]}) == ["c1ccn"]

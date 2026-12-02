@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import shape_complementarity
 
-from backend.services.result_archive import ResultArchiveService, _binding_record
+from backend.services.result_archive import ResultArchiveService, binding_record
 
 _CIF_TAGS = (
     'group_PDB', 'label_atom_id', 'label_comp_id', 'label_asym_id', 'label_seq_id',
@@ -106,10 +106,10 @@ def _stub_ipsae_cli(monkeypatch) -> list:
 
 
 def test_binding_record_accepts_yaml_and_row_shapes():
-    yaml_record = _binding_record(
+    yaml_record = binding_record(
         [{'ligand': 'C', 'binder': 'C', 'target': 'A'}],
         [{'bond': {'atom1': ['C', 1, 'SG'], 'atom2': ['L', 1, 'C1']}}, {'pocket': {'binder': 'C'}}])
-    row_record = _binding_record(
+    row_record = binding_record(
         {'binder': 'C', 'ligand': 'C', 'target': None, 'affinity': True},
         [{'type': 'bond', 'atom1_chain': 'C', 'atom2_chain': 'L',
           'atom1_residue': 1, 'atom2_residue': 1},
@@ -117,7 +117,7 @@ def test_binding_record_accepts_yaml_and_row_shapes():
     assert yaml_record == {'properties': [{'ligand': 'C', 'binder': 'C', 'target': 'A'}], 'bonds': [('C', 'L')]}
     assert row_record == {'properties': [{'binder': 'C', 'ligand': 'C', 'target': None, 'affinity': True}],
                           'bonds': [('C', 'L')]}
-    assert _binding_record(None, None) == {'properties': [], 'bonds': []}
+    assert binding_record(None, None) == {'properties': [], 'bonds': []}
 
 
 def test_cif_chain_atoms_are_keyed_by_label_asym_id():
@@ -237,7 +237,7 @@ def test_pair_ipsae_two_chain_system_has_no_virtual_row(tmp_path, monkeypatch):
 def test_pair_ipsae_uses_task_row_binding_when_archive_has_no_input(tmp_path, monkeypatch):
     _stub_ipsae_cli(monkeypatch)
     cif = _cif([('A', _polymer(3)), ('B', _polymer(3)), ('C', _polymer(1))])
-    binding = _binding_record({'binder': 'C', 'ligand': 'C', 'target': 'A', 'affinity': False}, [])
+    binding = binding_record({'binder': 'C', 'ligand': 'C', 'target': 'A', 'affinity': False}, [])
     out = ResultArchiveService._extract_pair_ipsae(_boltz_archive(tmp_path, cif), binding)
     assert out['pair_ipsae'][-1] == {'a': 'A+B', 'b': 'C', 'grouped': True,
                                      'a_to_b': _value('A+B', 'C'), 'b_to_a': _value('C', 'A+B')}

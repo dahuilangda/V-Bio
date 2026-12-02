@@ -107,12 +107,12 @@ def test_rebuild_places_anchor_at_rest_length_outside(tmp_path):
     # 锚点初始在远离 SG 的一角(模型乱放)
     _build_bicyclic_test_structure(path, anchor_offset=np.array([8.0, 8.0, 8.0]), sg_points=sg)
 
-    info = rsp._rebuild_single_atom_linker_anchor(path)
+    info = rsp.rebuild_single_atom_linker_anchor(path)
     assert info is not None and info["linker"] == "BS3"
     assert all(2.2 <= d <= 2.9 for d in info["anchor_sg_a"]), info
     assert info["self_clash_min_a"] >= 2.0, info
 
-    report = rsp._dpeptide_linker_bond_report(path)
+    report = rsp.dpeptide_linker_bond_report(path)
     assert report["all_bonded"] is True
     assert report["self_clash"] is False
 
@@ -125,7 +125,7 @@ def test_rebuild_moves_buried_anchor_out_of_backbone(tmp_path):
     _build_bicyclic_test_structure(
         path, anchor_offset=centroid + np.array([0.0, 0.0, -0.5]), sg_points=sg)
 
-    info = rsp._rebuild_single_atom_linker_anchor(path)
+    info = rsp.rebuild_single_atom_linker_anchor(path)
     assert info is not None
     # 修复后清空显著改善且键长入带
     assert info["self_clash_min_a"] >= 2.0, info
@@ -156,7 +156,7 @@ def test_rebuild_skips_multi_atom_linker(tmp_path):
     st.setup_entities()
     st.write_pdb(str(path))
 
-    assert rsp._rebuild_single_atom_linker_anchor(path) is None
+    assert rsp.rebuild_single_atom_linker_anchor(path) is None
 
 
 def test_bond_report_flags_buried_anchor(tmp_path):
@@ -178,7 +178,7 @@ def test_bond_report_flags_buried_anchor(tmp_path):
     st.setup_entities()
     st.write_pdb(str(path))
 
-    report = rsp._dpeptide_linker_bond_report(path)
+    report = rsp.dpeptide_linker_bond_report(path)
     assert report["self_clash"] is True
     assert report["all_bonded"] is False
     assert report["anchor_self_clash_min_a"] < 2.0
@@ -189,6 +189,6 @@ def test_bond_report_passes_ideal_coordination(tmp_path):
     path = tmp_path / "good.pdb"
     _build_bicyclic_test_structure(path, anchor_offset=np.array([0.0, 0.0, 2.6]), sg_points=sg)
 
-    report = rsp._dpeptide_linker_bond_report(path)
+    report = rsp.dpeptide_linker_bond_report(path)
     assert report["all_bonded"] is True
     assert report["self_clash"] is False

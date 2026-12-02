@@ -143,7 +143,7 @@ class ProtenixBackend(ProtenixEngineBackend):
             run_protenix_affinity_pipeline,
         )
         from backend.runtime.peptide_design_backend import (
-            _linker_ccd_mols,
+            linker_ccd_mols,
         )
         from backend.runtime.ipsae_postprocess import (
             run_protenix_ipsae_postprocess,
@@ -201,7 +201,7 @@ class ProtenixBackend(ProtenixEngineBackend):
         linker_codes = [c for c in detect_bicyclic_linker_codes(yaml_content)
                         if get_linker(c).protenix_overlay]
         linker_extra_cif = linker_ccd_mmcif_bundle(linker_codes) if linker_codes else ""
-        linker_extra_mols = _linker_ccd_mols(linker_codes) if linker_codes else {}
+        linker_extra_mols = linker_ccd_mols(linker_codes) if linker_codes else {}
         protenix_common_overlay_root = merge_custom_ccd_with_existing_cache(
             protenix_common_dir,
             protenix_work_root / "protenix_common_overlay",

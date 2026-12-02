@@ -51,11 +51,11 @@ _BOLTZ_RESULT_CONF_RE = re.compile(r"^confidence_(.+)_model_(\d+)\.json$", re.IG
 
 from backend.runtime.constraints_pipeline import remap_constraints_by_template_alignment
 from backend.runtime.peptide_design_backend import (
-    _normalize_peptide_backend,
+    normalize_peptide_backend,
     run_peptide_design_backend,
 )
 from backend.runtime.rfd4_strategy import (
-    _assert_bond_capable_scorer,
+    assert_bond_capable_scorer,
     run_rfd4_backend,
 )
 from backend.runtime import candidate_pool
@@ -66,14 +66,14 @@ from backend.runtime.backends.base import BackendRunContext, DeliveryMode
 from backend.runtime.backends.request import PredictionRequest
 
 from backend.runtime.affinity_support import (
-    _run_boltz2score_affinity_postprocess,
-    _extract_ligand_smiles_list,
+    run_boltz2score_affinity_postprocess,
+    extract_ligand_smiles_list,
     extract_affinity_config_from_yaml,
     find_ligand_resname_in_cif,
 )
 from backend.runtime.msa_pipeline import (
-    _ensure_nonempty_a3m_file,
-    _get_redis_client_optional,
+    ensure_nonempty_a3m_file,
+    get_redis_client_optional,
     build_alignments,
     request_msa_from_server,
     sanitize_a3m_file,
@@ -388,14 +388,14 @@ def run_af3_affinity_pipeline(
 
     affinity_base = (results_root / "affinity") if results_root else (Path(temp_dir) / "af3_affinity")
     try:
-        return _run_boltz2score_affinity_postprocess(
+        return run_boltz2score_affinity_postprocess(
             affinity_base=affinity_base,
             model_path=model_path,
             requested_ligand_chain=binder_chain,
             ligand_resname=ligand_resname,
             source="alphafold3",
             archive_prefix="af3",
-            ligand_smiles_list=_extract_ligand_smiles_list(yaml_data),
+            ligand_smiles_list=extract_ligand_smiles_list(yaml_data),
         )
     except Exception as err:
         print(f"[WARN] 运行 Boltz2Score 亲和力后处理失败: {err}", file=sys.stderr)
@@ -530,14 +530,14 @@ def run_protenix_affinity_pipeline(
 
     affinity_base = (results_root / "affinity") if results_root else (Path(temp_dir) / "protenix_affinity")
     try:
-        return _run_boltz2score_affinity_postprocess(
+        return run_boltz2score_affinity_postprocess(
             affinity_base=affinity_base,
             model_path=model_path,
             requested_ligand_chain=binder_chain,
             ligand_resname=ligand_resname,
             source="protenix",
             archive_prefix="protenix",
-            ligand_smiles_list=_extract_ligand_smiles_list(yaml_data),
+            ligand_smiles_list=extract_ligand_smiles_list(yaml_data),
         )
     except Exception as err:
         print(f"[WARN] 运行 Boltz2Score 亲和力后处理失败: {err}", file=sys.stderr)
@@ -751,12 +751,12 @@ def binder_msa_assignment(binder_sequence: str) -> str:
     cached = msa_cache_path(sequence, "auto")
     if MSA_CACHE_CONFIG["enable_cache"] and cached.is_file():
         sanitize_a3m_file(str(cached), context="binder 缓存原文件")
-        if _ensure_nonempty_a3m_file(str(cached), sequence, context="binder 缓存校验", header="binder"):
+        if ensure_nonempty_a3m_file(str(cached), sequence, context="binder 缓存校验", header="binder"):
             return str(cached)
     msa_result = request_msa_from_server(sequence, timeout=1800, msa_mode="auto")
     if not msa_result or not save_msa_result_to_file(msa_result, str(cached)):
         raise RuntimeError(f"binder MSA 搜索失败（{sequence[:12]}…）— 请检查 MSA 服务健康状态")
-    if not _ensure_nonempty_a3m_file(str(cached), sequence, context="binder 下载写入", header="binder"):
+    if not ensure_nonempty_a3m_file(str(cached), sequence, context="binder 下载写入", header="binder"):
         raise RuntimeError(f"binder MSA 写入校验失败（{sequence[:12]}…）")
     print(f"binder MSA 就绪: {cached.name}", file=sys.stderr)
     return str(cached)
@@ -948,7 +948,7 @@ def main():
             worker_model_name = predict_args.pop("model_name", None)
             worker_backend = str(predict_args.pop("backend", "boltz") or "boltz").strip().lower()
             if worker_backend != "rfd4":
-                worker_backend = _normalize_peptide_backend(worker_backend)
+                worker_backend = normalize_peptide_backend(worker_backend)
             worker_acquire_gpu = bool(predict_args.pop("__peptide_worker_acquire_gpu__", True))
             worker_low_vram = resolve_low_vram(worker_predict_args)
             worker_task_id = str(predict_args.pop("__peptide_worker_task_id__", "")).strip() or "peptide-candidate-worker"
@@ -977,7 +977,7 @@ def main():
                     worker_release_gpu = worker_release_gpu_fn
                     def _raise_if_cancelled() -> None:
                         try:
-                            client = _get_redis_client_optional()
+                            client = get_redis_client_optional()
                             if client is None:
                                 return
                             own = os.environ.get("VBIO_PEPTIDE_WORKER_TASK_ID", "")
@@ -1146,7 +1146,7 @@ def main():
                 else:
                     score_backend_sel = backend
                 try:
-                    _assert_bond_capable_scorer(peptide_design_mode, score_backend_sel)
+                    assert_bond_capable_scorer(peptide_design_mode, score_backend_sel)
                     run_peptide_design_backend(
                         temp_dir=temp_dir,
                         yaml_content=processed_yaml,
@@ -1273,8 +1273,8 @@ def __getattr__(name: str):
         from backend.runtime.msa_pipeline import generate_msa_for_sequences as _v
         globals()[name] = _v
         return _v
-    if name == '_dpeptide_linker_bond_report':
-        from backend.runtime.linker_measurement import _dpeptide_linker_bond_report as _v
+    if name == 'dpeptide_linker_bond_report':
+        from backend.runtime.linker_measurement import dpeptide_linker_bond_report as _v
         globals()[name] = _v
         return _v
     from backend.runtime import peptide_design_backend as _pdb

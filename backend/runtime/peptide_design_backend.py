@@ -32,15 +32,15 @@ from backend.runtime.design_constants import (
     REFINE_PACKING_BAND_A,
 )
 from backend.runtime.linker_measurement import (
-    _append_staged_bicyclic_links,
-    _cyclic_headtail_bond_report,
-    _dpeptide_linker_bond_report,
-    _rebuild_single_atom_linker_anchor,
-    _structure_linker_anchor_map,
+    append_staged_bicyclic_links,
+    cyclic_headtail_bond_report,
+    dpeptide_linker_bond_report,
+    rebuild_single_atom_linker_anchor,
+    structure_linker_anchor_map,
 )
 from backend.runtime.msa_pipeline import (
-    _ensure_nonempty_a3m_file,
-    _msa_search_concurrency,
+    ensure_nonempty_a3m_file,
+    msa_search_concurrency,
     sanitize_a3m_content,
 )
 
@@ -117,11 +117,11 @@ from backend.services.common_utils import (
 )
 from backend.runtime.linker_measurement import (
     BICYCLIC_LINKER_ATOM_MAP,
-    _append_staged_bicyclic_links,
-    _cyclic_headtail_bond_report,
-    _dpeptide_linker_bond_report,
-    _pdb_link_line,
-    _rebuild_single_atom_linker_anchor,
+    append_staged_bicyclic_links,
+    cyclic_headtail_bond_report,
+    dpeptide_linker_bond_report,
+    pdb_link_line,
+    rebuild_single_atom_linker_anchor,
 )
 from backend.runtime import candidate_pool
 from backend.runtime.design_strategy import (
@@ -146,7 +146,7 @@ from backend.runtime.custom_ccd_builder import normalize_custom_ccd_molecules
 
 from backend.runtime.msa_pipeline import MSA_CACHE_CONFIG, msa_cache_path
 from backend.runtime.constraints_pipeline import (
-    _build_template_residue_maps,
+    build_template_residue_maps,
     build_alignment_indices,
     build_chain_sequence_map,
 )
@@ -226,7 +226,7 @@ def _extract_peptide_candidate_archive_for_metrics(candidate_dir: str, archive_p
     return find_results_dir(str(extract_root))
 
 
-def _extract_protein_chain_lengths_from_yaml(yaml_data: Dict[str, Any]) -> Dict[str, int]:
+def extract_protein_chain_lengths_from_yaml(yaml_data: Dict[str, Any]) -> Dict[str, int]:
     chain_lengths: Dict[str, int] = {}
     if not isinstance(yaml_data, dict):
         return chain_lengths
@@ -281,7 +281,7 @@ def _read_bool_option(options: Dict[str, Any], key: str, default: bool) -> bool:
     return default
 
 
-def _normalize_peptide_backend(raw: Any) -> str:
+def normalize_peptide_backend(raw: Any) -> str:
     token = str(raw or "").strip().lower()
     if token == "rfd4":
         raise ValueError(
@@ -305,7 +305,7 @@ def _is_docking_peptide_backend(raw: Any) -> bool:
 BICYCLIC_LINKER_ATOM_MAP: Dict[str, List[str]] = bicyclic_linkers.atom_map()
 
 
-def _linker_ccd_mols(codes: Iterable[str]) -> Dict[str, Chem.Mol]:
+def linker_ccd_mols(codes: Iterable[str]) -> Dict[str, Chem.Mol]:
     pkl_path = Path(__file__).resolve().parent / "linker_ccd" / "linker_mols.pkl"
     if not pkl_path.is_file():
         raise FileNotFoundError(f"Bicyclic linker CCD mols are missing: {pkl_path}")
@@ -1350,7 +1350,7 @@ def _prefetch_generation_binder_msas(
 
     from backend.runtime.run_single_prediction import binder_msa_assignment
 
-    max_workers = max(1, min(_msa_search_concurrency(), len(unique)))
+    max_workers = max(1, min(msa_search_concurrency(), len(unique)))
     t0 = time.time()
     assignments: Dict[str, str] = {}
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
@@ -1397,7 +1397,7 @@ def _dpeptide_predict_target_structure(
         _cached = str(msa_cache_path(sequence, "auto"))
         if not (MSA_CACHE_CONFIG["enable_cache"]
                 and os.path.exists(_cached)
-                and _ensure_nonempty_a3m_file(_cached, sequence,
+                and ensure_nonempty_a3m_file(_cached, sequence,
                                               context="受体预取缓存校验",
                                               header="target")):
             _msa = request_msa_from_server(sequence, timeout=900,
@@ -1493,7 +1493,7 @@ def _plain_positions_as_author_contacts(
     positions: List[int],
     target_chain_id: Optional[str],
 ) -> List[Tuple[str, int]]:
-    chain_lengths = _extract_protein_chain_lengths_from_yaml(base_yaml_data)
+    chain_lengths = extract_protein_chain_lengths_from_yaml(base_yaml_data)
     if not chain_lengths:
         raise ValueError(
             "Pocket positions need a protein target chain in the YAML."
@@ -1510,7 +1510,7 @@ def _plain_positions_as_author_contacts(
             "Pocket positions outside the target sequence (1-"
             f"{chain_length}): {', '.join(str(p) for p in out_of_range)}"
         )
-    mapping_by_chain = _build_template_residue_maps(
+    mapping_by_chain = build_template_residue_maps(
         base_yaml_data.get("templates") or [], base_yaml_data)
     residue_map = None
     for key in (resolved_chain, str(resolved_chain).upper(), str(resolved_chain).lower()):
@@ -1593,7 +1593,7 @@ def _pocket_contacts_for_staged_space(
     if not author_contacts:
         return [], []
 
-    mapping_by_chain = _build_template_residue_maps(
+    mapping_by_chain = build_template_residue_maps(
         base_yaml_data.get("templates") or [], base_yaml_data)
     if not mapping_by_chain:
         if not chain_prefixed_given:
@@ -1841,7 +1841,7 @@ def _relax_staged_bicyclic_strain(
 
     single_atom_rebuild = None
     if sum(1 for a in linker_res if a.element != gemmi.Element("H")) == 1:
-        single_atom_rebuild = _rebuild_single_atom_linker_anchor(
+        single_atom_rebuild = rebuild_single_atom_linker_anchor(
             staged_path, prefer_code=linker_res.name)
         st = gemmi.read_structure(str(staged_path))
         st.setup_entities()
@@ -1864,7 +1864,7 @@ def _relax_staged_bicyclic_strain(
 
     neighbor_bonds = []
     try:
-        mols = _linker_ccd_mols([linker_code])
+        mols = linker_ccd_mols([linker_code])
         mol = mols[linker_code]
         conf = mol.GetConformer(getattr(mol, "ref_conf_id", 0) or 0)
         anchor_names = {a for _, a in bond_specs}
@@ -1968,7 +1968,7 @@ def _relax_staged_bicyclic_strain(
 
     st.setup_entities()
     st.write_pdb(str(staged_path))
-    _append_staged_bicyclic_links(
+    append_staged_bicyclic_links(
         staged_path,
         [n - 1 for (n, _) in bond_specs],
         linker_code,
@@ -2312,7 +2312,7 @@ def _dpeptide_stage_conformer_in_pocket(
             best = min(remaining,
                        key=lambda row: float(np.linalg.norm(row[1] - av)))
             remaining.remove(best)
-            link_rows.append(_pdb_link_line(
+            link_rows.append(pdb_link_line(
                 "SG", "CYS", pep_chain_letter, best[0], anchor,
                 linker_name, "L", 1))
 
@@ -3161,7 +3161,7 @@ def _pocket_place_for_refine(
     st_pl.setup_entities()
     st_pl.write_pdb(str(staged_path))
     if require_bonds:
-        _append_staged_bicyclic_links(
+        append_staged_bicyclic_links(
             staged_path, bicyclic_cys_positions, linker_ccd)
 
 
@@ -3183,9 +3183,9 @@ def _pocket_collect_refine(
     integrity = _structure_integrity_report(Path(refined_path))
 
     if require_bonds:
-        rebuild_info = _rebuild_single_atom_linker_anchor(
+        rebuild_info = rebuild_single_atom_linker_anchor(
             Path(refined_path), prefer_code=linker_ccd)
-        bond_report = _dpeptide_linker_bond_report(
+        bond_report = dpeptide_linker_bond_report(
             Path(refined_path), prefer_code=linker_ccd)
         if not bond_report.get("all_bonded"):
             prefix = (f"anchor rebuild {rebuild_info}; " if rebuild_info else "")
@@ -3470,7 +3470,7 @@ def run_peptide_design_backend(
     random.seed(random_seed)
 
     docking_engine = _is_docking_peptide_backend(backend)
-    peptide_backend = _normalize_peptide_backend(backend)
+    peptide_backend = normalize_peptide_backend(backend)
     design_mode = normalize_peptide_design_mode(options.get("peptideDesignMode") or options.get("peptide_design_mode"))
     peptide_chirality = str(options.get("peptideChirality") or options.get("peptide_chirality") or "l").strip().lower()
     if peptide_chirality not in ("l", "d"):
@@ -3557,7 +3557,7 @@ def run_peptide_design_backend(
 
     resolved_target_chain_id = str(target_chain_id or "").strip()
     if not resolved_target_chain_id:
-        protein_chain_lengths = _extract_protein_chain_lengths_from_yaml(base_yaml_data)
+        protein_chain_lengths = extract_protein_chain_lengths_from_yaml(base_yaml_data)
         resolved_target_chain_id = next(iter(protein_chain_lengths.keys()), "")
     if resolved_target_chain_id and resolved_target_chain_id not in chain_order:
         chain_order.append(resolved_target_chain_id)
@@ -3842,7 +3842,7 @@ def run_peptide_design_backend(
             predict_args["template_inputs"] = template_inputs
         l_target, d_target_staged = _dpeptide_prepare_d_target(
             predict_args, base_yaml_data, options, target_chain_id,
-            _normalize_peptide_backend(backend),
+            normalize_peptide_backend(backend),
             Path(temp_dir) / "d_target_prep", int(seed if isinstance(seed, int) else 7),
         )
         dpeptide_reference_target = l_target
@@ -4259,7 +4259,7 @@ def run_peptide_design_backend(
                     and structure_file is not None
                     and Path(structure_file).is_file()):
                 try:
-                    native_rebuild = _rebuild_single_atom_linker_anchor(
+                    native_rebuild = rebuild_single_atom_linker_anchor(
                         Path(structure_file), prefer_code=linker_ccd)
                     if native_rebuild:
                         metrics.setdefault(
@@ -4321,7 +4321,7 @@ def run_peptide_design_backend(
                         d_space_refined = str(ctx["refined_cif"])
                         if design_mode == "bicyclic":
                             try:
-                                d_rebuild = _rebuild_single_atom_linker_anchor(
+                                d_rebuild = rebuild_single_atom_linker_anchor(
                                     Path(d_space_refined), prefer_code=linker_ccd)
                                 if d_rebuild:
                                     metrics.setdefault(
@@ -4329,7 +4329,7 @@ def run_peptide_design_backend(
                             except Exception as rebuild_exc:
                                 print(f"[d-peptide] anchor rebuild failed: "
                                       f"{rebuild_exc}", file=sys.stderr)
-                            bond_report = _dpeptide_linker_bond_report(
+                            bond_report = dpeptide_linker_bond_report(
                                 Path(d_space_refined), prefer_code=linker_ccd)
                             if not (bond_report and bond_report.get("all_bonded")):
                                 print(
@@ -4341,7 +4341,7 @@ def run_peptide_design_backend(
                     chirality_penalty = _dpeptide_refined_chirality_gate(
                         Path(d_space_refined))
                     if design_mode == "cyclic":
-                        ring = _cyclic_headtail_bond_report(Path(d_space_refined))
+                        ring = cyclic_headtail_bond_report(Path(d_space_refined))
                         if not ring.get("all_bonded"):
                             print(
                                 f"[d-peptide] candidate {candidate_sequence[:12]}… "
@@ -4432,11 +4432,11 @@ def run_peptide_design_backend(
                     d_space_refined = str(ctx["refined_cif"])
                     structure_file = Path(d_space_refined)
                     if design_mode == "bicyclic":
-                        rebuild_info = _rebuild_single_atom_linker_anchor(
+                        rebuild_info = rebuild_single_atom_linker_anchor(
                             Path(d_space_refined), prefer_code=linker_ccd)
                         if rebuild_info:
                             metrics["linker_anchor_rebuild"] = rebuild_info
-                        bond_report = _dpeptide_linker_bond_report(
+                        bond_report = dpeptide_linker_bond_report(
                             Path(d_space_refined), prefer_code=linker_ccd)
                         if not bond_report.get("all_bonded"):
                             raise ValueError(
@@ -4874,7 +4874,7 @@ def run_peptide_design_backend(
                     st_native.setup_entities()
                     st_native.write_pdb(staged_path)
                     if design_mode == "bicyclic":
-                        _append_staged_bicyclic_links(
+                        append_staged_bicyclic_links(
                             Path(staged_path),
                             job.get("cys_positions")
                             if isinstance(job.get("cys_positions"), list) else None,
@@ -4935,7 +4935,7 @@ def run_peptide_design_backend(
                     st_native.setup_entities()
                     st_native.write_pdb(staged_path)
                     if design_mode == "bicyclic":
-                        _append_staged_bicyclic_links(
+                        append_staged_bicyclic_links(
                             Path(staged_path),
                             job.get("cys_positions")
                             if isinstance(job.get("cys_positions"), list) else None,
@@ -5145,7 +5145,7 @@ def run_peptide_design_backend(
                         file=sys.stderr,
                     )
                 bond_report = (
-                    _dpeptide_linker_bond_report(_prod_path)
+                    dpeptide_linker_bond_report(_prod_path)
                     if design_mode == "bicyclic" else None
                 )
                 if _prod_path.exists():
@@ -5174,7 +5174,7 @@ def run_peptide_design_backend(
                 "pocket_min_distance": top_row.get("pocket_min_distance"),
                 "pocket_contacts_within_4p5": top_row.get("pocket_contacts_within_4p5"),
                 "linker_bonds": (
-                    _dpeptide_linker_bond_report(
+                    dpeptide_linker_bond_report(
                         Path(str(top_row.get("structure_source_path") or "")))
                     if design_mode == "bicyclic"
                     and str(top_row.get("structure_source_path") or "").strip()

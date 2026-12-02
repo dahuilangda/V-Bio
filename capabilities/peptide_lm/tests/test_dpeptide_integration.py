@@ -44,11 +44,11 @@ class TestDockingBackendTokens:
         assert not worker._is_docking_peptide_backend("alphafold3")
 
     def test_normalize_maps_dock_to_full_engine(self, worker):
-        assert worker._normalize_peptide_backend("boltz2dock") == "boltz"
-        assert worker._normalize_peptide_backend("protenix2dock") == "protenix"
-        assert worker._normalize_peptide_backend("boltz") == "boltz"
-        assert worker._normalize_peptide_backend("protenix") == "protenix"
-        assert worker._normalize_peptide_backend("anything-else") == "boltz"
+        assert worker.normalize_peptide_backend("boltz2dock") == "boltz"
+        assert worker.normalize_peptide_backend("protenix2dock") == "protenix"
+        assert worker.normalize_peptide_backend("boltz") == "boltz"
+        assert worker.normalize_peptide_backend("protenix") == "protenix"
+        assert worker.normalize_peptide_backend("anything-else") == "boltz"
 
 
 class TestRouteBackendValidation:

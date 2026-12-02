@@ -31,7 +31,7 @@ from backend.runtime.ipsae_postprocess import (
     read_log_tail,
 )
 from backend.worker.docker_cmd import (
-    _docker_warn,
+    docker_warn,
     collect_gpu_device_group_ids,
     docker_args_has_flag,
     ensure_image,
@@ -254,7 +254,7 @@ def _infer_affinity_chain_plan(
     }
 
 
-def _extract_ligand_smiles_list(yaml_data: Dict[str, Any]) -> List[str]:
+def extract_ligand_smiles_list(yaml_data: Dict[str, Any]) -> List[str]:
     smiles_list: List[str] = []
     for entry in (yaml_data or {}).get("sequences") or []:
         if not isinstance(entry, dict) or "ligand" not in entry:
@@ -275,7 +275,7 @@ def _extract_ligand_smiles_list(yaml_data: Dict[str, Any]) -> List[str]:
     return smiles_list
 
 
-def _run_boltz2score_affinity_postprocess(
+def run_boltz2score_affinity_postprocess(
     *,
     affinity_base: Path,
     model_path: Path,
@@ -371,7 +371,7 @@ def _run_boltz2score_affinity_postprocess(
     ensure_image(image)
 
     raw_extra_args = shlex.split(BOLTZ2_DOCKER_EXTRA_ARGS) if BOLTZ2_DOCKER_EXTRA_ARGS else []
-    extra_args = sanitize_docker_extra_args(raw_extra_args, log=_docker_warn)
+    extra_args = sanitize_docker_extra_args(raw_extra_args, log=docker_warn)
     if raw_extra_args and len(extra_args) != len(raw_extra_args):
         print(
             f"[WARN] 已忽略部分 BOLTZ2_DOCKER_EXTRA_ARGS 参数，原始值: {raw_extra_args}",

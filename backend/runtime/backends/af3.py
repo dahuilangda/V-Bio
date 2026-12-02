@@ -251,7 +251,7 @@ class Af3Backend(StructureBackend):
             validate_af3_database_files,
         )
         from backend.worker.docker_cmd import (
-            _docker_warn,
+            docker_warn,
             readable_docker_failure_diagnosis,
         )
         from backend.runtime.ipsae_postprocess import (
@@ -383,7 +383,7 @@ class Af3Backend(StructureBackend):
         model_dir = ALPHAFOLD3_MODEL_DIR
         database_dir = ALPHAFOLD3_DATABASE_DIR
         raw_extra_args = shlex.split(ALPHAFOLD3_DOCKER_EXTRA_ARGS) if ALPHAFOLD3_DOCKER_EXTRA_ARGS else []
-        extra_args = sanitize_docker_extra_args(raw_extra_args, log=_docker_warn)
+        extra_args = sanitize_docker_extra_args(raw_extra_args, log=docker_warn)
         if raw_extra_args and len(extra_args) != len(raw_extra_args):
             print(
                 f"[WARN] 已忽略部分 ALPHAFOLD3_DOCKER_EXTRA_ARGS 参数，原始值: {raw_extra_args}",

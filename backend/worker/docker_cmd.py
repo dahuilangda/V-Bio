@@ -21,7 +21,7 @@ REPO_MOUNT_CONTAINER = "/workspace/vbio"
 IMAGE_PRECHECK_TIMEOUT_SECONDS = 30
 
 
-def _docker_warn(message: str) -> None:
+def docker_warn(message: str) -> None:
     import sys
     print(f"[WARN] {message}", file=sys.stderr)
 

@@ -60,11 +60,11 @@ def sanitize_constraints_for_chain_lengths(yaml_content: str) -> str:
         return yaml_content
 
     from backend.runtime.run_single_prediction import (
-        _extract_protein_chain_lengths_from_yaml,
+        extract_protein_chain_lengths_from_yaml,
         extract_sequence_chain_types_from_yaml,
     )
     extract_sequence_chain_types_from_yaml(yaml_data)
-    chain_lengths = _extract_protein_chain_lengths_from_yaml(yaml_data)
+    chain_lengths = extract_protein_chain_lengths_from_yaml(yaml_data)
     if not chain_lengths:
         return yaml_content
 
@@ -150,7 +150,7 @@ def _load_template_chain_mappings(
     return chains
 
 
-def _build_template_residue_maps(
+def build_template_residue_maps(
     templates: List[dict],
     yaml_data: Dict[str, Any],
 ) -> Dict[str, Dict[int, int]]:
@@ -216,7 +216,7 @@ def remap_constraints_by_template_alignment(yaml_content: str, templates: Option
     if not isinstance(constraints, list) or not constraints:
         return yaml_content
 
-    mapping_by_chain = _build_template_residue_maps(templates or [], yaml_data)
+    mapping_by_chain = build_template_residue_maps(templates or [], yaml_data)
 
     if not mapping_by_chain:
         return yaml_content
@@ -264,8 +264,8 @@ def print_constraint_residue_summary(yaml_content: str) -> None:
         return
     if not isinstance(yaml_data, dict):
         return
-    from backend.runtime.run_single_prediction import _extract_protein_chain_lengths_from_yaml
-    chain_lengths = _extract_protein_chain_lengths_from_yaml(yaml_data)
+    from backend.runtime.run_single_prediction import extract_protein_chain_lengths_from_yaml
+    chain_lengths = extract_protein_chain_lengths_from_yaml(yaml_data)
     constraints = yaml_data.get("constraints")
     if not isinstance(constraints, list) or not constraints:
         return

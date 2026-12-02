@@ -241,7 +241,7 @@ def read_generation_archive(archive: Path, bicyclic: bool) -> List[Dict[str, Any
         ]
 
 
-def _assert_bond_capable_scorer(design_mode: str, score_backend: str) -> None:
+def assert_bond_capable_scorer(design_mode: str, score_backend: str) -> None:
     if design_mode not in ("cyclic", "bicyclic"):
         return
     from backend.core.engine_capabilities import engine_constraint_quality

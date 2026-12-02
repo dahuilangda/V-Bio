@@ -434,15 +434,6 @@ def write_engine_state(
             os.environ["PROTENIX_TFG_CONTACTS_PATH"] = str(contacts)
             log.info("TFG contacts: %d bond pairs", n_bond_pairs)
 
-    # Ring-bond enforcement contract (TFG-native):
-    #   - input.json covalent_bonds   -> featurizer bond features (the model
-    #     conditions on the ring topology)
-    #   - compute_bond_contact_pairs  -> TFG PairwiseDistancePotential pairs
-    #     (upper = --bond_upper), projected on x0 every guided step
-    #   - TFG projects only the denoiser's clean estimate, so intermediate
-    #     high-noise states may transiently break bonds; the orchestrator's
-    #     post-refine _dpeptide_linker_bond_report gate rejects candidates
-    #     whose final structure has broken ring bonds (no silent fallback).
     return {
         "coords": coords,
         "mask": mask,

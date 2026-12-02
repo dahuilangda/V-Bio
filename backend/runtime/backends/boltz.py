@@ -106,7 +106,7 @@ class BoltzBackend(StructureBackend):
             append_custom_residues_ccd_from_molecules,
         )
         from backend.worker.docker_cmd import (
-            _docker_warn,
+            docker_warn,
         )
         from backend.runtime.run_single_prediction import (
             prepare_task_boltz_custom_mols_dir,
@@ -165,7 +165,7 @@ class BoltzBackend(StructureBackend):
         image = (BOLTZ2_DOCKER_IMAGE or "").strip()
 
         raw_extra_args = shlex.split(BOLTZ2_DOCKER_EXTRA_ARGS) if BOLTZ2_DOCKER_EXTRA_ARGS else []
-        extra_args = sanitize_docker_extra_args(raw_extra_args, log=_docker_warn)
+        extra_args = sanitize_docker_extra_args(raw_extra_args, log=docker_warn)
         if raw_extra_args and len(extra_args) != len(raw_extra_args):
             print(
                 f"[WARN] 已忽略部分 BOLTZ2_DOCKER_EXTRA_ARGS 参数，原始值: {raw_extra_args}",
