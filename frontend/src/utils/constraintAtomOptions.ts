@@ -118,7 +118,7 @@ const BACKBONE_ATOM_NAMES = ['N', 'CA', 'C', 'O', 'OXT'] as const;
 // Element each backbone slot (in SMARTS query order) must sit on: N, alpha-C, carboxyl-C, carbonyl-O, terminal-O.
 const BACKBONE_EXPECTED_ELEMENTS = ['N', 'C', 'C', 'O', 'O'] as const;
 // Amidated variant: the 5th backbone atom is the C-terminal amide nitrogen (NXT) instead of the
-// carboxyl hydroxyl oxygen. Mirrors the backend amide path in _find_residue_backbone_topology.
+// carboxyl hydroxyl oxygen. Mirrors the backend amide path in find_residue_backbone_topology.
 const BACKBONE_EXPECTED_ELEMENTS_AMIDATED = ['N', 'C', 'C', 'O', 'N'] as const;
 
 // Parses an RDKit get_substruct_match payload into the ordered atom-index tuple of the
@@ -231,7 +231,7 @@ export function customResidueAtomNamesFromSmiles(
 // SMARTS for the 5 backbone atoms, in query order [N, CA, C, =O (carbonyl), O (hydroxyl)].
 // Mirrors the backend carboxyl pattern so a correct detection lines up with the backend's pick.
 // The α-nitrogen accepts any valence ([NH3+] protonated, [NH2] neutral, ring N …) to mirror the
-// backend _find_residue_backbone_topology, which enumerates every N (atomicnum==7) regardless of
+// backend find_residue_backbone_topology, which enumerates every N (atomicnum==7) regardless of
 // charge. The old [NX3] made JSME-drawn zwitterions ([NH3+]…[O-]) silently un-detectable.
 const CUSTOM_BACKBONE_DETECT_SMARTS = '[N;!$(NC=O)]-[C;X4]-[CX3](=[OX1])[OX1H0-,OX2H1]';
 const CUSTOM_BACKBONE_DETECT_SMARTS_AMIDATED = '[N;!$(NC=O)]-[C;X4]-[CX3](=[OX1])[NX3H2,NX3H1,NX4H2]';
@@ -388,7 +388,7 @@ function readMolblockElements(mol: { get_molblock?: () => string }): string[] | 
 
 // Parse a V2000 molblock into a bond list (0-based atom indices; order 1=SINGLE, 2=DOUBLE,
 // 3=TRIPLE, 4=AROMATIC). Pairs with readMolblockElements so the frontend can mirror the backend's
-// neighbor-set + bond-order checks in _residue_topology_from_backbone_override, which the RDKit JS
+// neighbor-set + bond-order checks in residue_topology_from_backbone_override, which the RDKit JS
 // binding does not otherwise expose per-atom.
 function readMolblockBonds(mol: { get_molblock?: () => string }): Array<{ a: number; b: number; order: number }> | null {
   const mb = typeof mol.get_molblock === 'function' ? mol.get_molblock() : '';
@@ -421,7 +421,7 @@ function readMolblockBonds(mol: { get_molblock?: () => string }): Array<{ a: num
 }
 
 // Per-slot backbone errors for a manual override. Empty object = all checks pass. Mirrors the
-// backend _residue_topology_from_backbone_override (custom_ccd_builder.py:228-310) check-for-check:
+// backend residue_topology_from_backbone_override (custom_ccd_builder.py) check-for-check:
 // range, distinctness, per-slot element, C bonded to O+terminal, C=O double (amide: C-NXT single),
 // CA bonded to N or C. Collects every independent slot error so the editor can mark each wrong
 // pill; submit-time surfacing takes the first error in slot order (n→ca→c→o→oxt). Topology checks
