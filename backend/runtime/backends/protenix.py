@@ -136,15 +136,23 @@ class ProtenixBackend(ProtenixEngineBackend):
         from backend.runtime.run_single_prediction import (
             _detect_bicyclic_linker_codes,
             _linker_ccd_mmcif_bundle,
-            _linker_ccd_mols,
             _merge_custom_ccd_with_existing_cache,
             _normalize_protenix_output_permissions,
             _raise_if_protenix_reported_error_without_structure,
-            _run_protenix_ipsae_postprocess,
             _validate_amidated_terminal_constraints,
-            create_protenix_archive,
-            parse_yaml_for_protenix,
             run_protenix_affinity_pipeline,
+        )
+        from backend.runtime.peptide_design_backend import (
+            _linker_ccd_mols,
+        )
+        from backend.runtime.ipsae_postprocess import (
+            _run_protenix_ipsae_postprocess,
+        )
+        from backend.runtime.archiving import (
+            create_protenix_archive,
+        )
+        from backend.runtime.protenix_adapter import (
+            parse_yaml_for_protenix,
         )
         from backend.runtime.bicyclic_linkers import get_linker
         from backend.runtime.backends.support import (

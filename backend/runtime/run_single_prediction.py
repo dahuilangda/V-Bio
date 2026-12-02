@@ -28,14 +28,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 sys.path.append(str(PROJECT_ROOT))
-from backend.worker.docker_cmd import (
-    _docker_warn,
-    readable_docker_failure_diagnosis,
-)
-from backend.core.config import (
-    MSA_SERVER_TIMEOUT_SECONDS,
-    PEPTIDE_GPU_ACQUIRE_TIMEOUT_SECONDS,
-)
+from backend.core.config import PEPTIDE_GPU_ACQUIRE_TIMEOUT_SECONDS
 from backend.services.common_utils import (
     coerce_bool,
 )
@@ -55,10 +48,7 @@ _PROTENIX_SUMMARY_CONF_RE = re.compile(r"_summary_confidence_sample_(\d+)\.json$
 _BOLTZ_RESULT_CONF_RE = re.compile(r"^confidence_(.+)_model_(\d+)\.json$", re.IGNORECASE)
 
 
-from backend.runtime.constraints_pipeline import (
-    _normalize_chain_id_list,
-    remap_constraints_by_template_alignment,
-)
+from backend.runtime.constraints_pipeline import remap_constraints_by_template_alignment
 from backend.runtime.peptide_design_backend import (
     _normalize_peptide_backend,
     _normalize_peptide_design_mode,
@@ -90,12 +80,6 @@ from backend.runtime.msa_pipeline import (
     save_msa_result_to_file,
 )
 
-from backend.runtime.archiving import (
-    assert_boltz_preprocessing_succeeded,
-    create_af3_archive,
-    create_archive_with_a3m,
-    create_protenix_archive,
-)
 AF3_DEFAULT_MODEL_SEED_COUNT = 5
 def build_af3_model_seeds(seed: Optional[int], count: int = AF3_DEFAULT_MODEL_SEED_COUNT) -> Optional[List[int]]:
     if seed is None:
@@ -165,36 +149,12 @@ def validate_af3_database_files(database_dir: str) -> None:
             raise RuntimeError(f"无法读取 AF3 数据库文件 {path}: {e}") from e
 
 
-from backend.runtime.ipsae_postprocess import (
-    _find_ligand_chain_and_resname_in_structure,
-    _run_af3_ipsae_postprocess,
-    _run_boltz_ipsae_postprocess,
-    _run_protenix_ipsae_postprocess,
-)
-from backend.runtime import bicyclic_linkers, rfd4_adapter
-from backend.runtime import rfd4_adapter
-from backend.runtime.af3_adapter import (
-    AF3Preparation,
-    build_af3_fasta,
-    build_af3_json,
-    load_unpaired_msa,
-    parse_yaml_for_af3,
-    safe_filename,
-)
-from backend.runtime.protenix_adapter import (
-    ProtenixPreparation,
-    apply_protein_msa_paths,
-    parse_yaml_for_protenix,
-)
+from backend.runtime.ipsae_postprocess import _find_ligand_chain_and_resname_in_structure
+from backend.runtime import bicyclic_linkers
+from backend.runtime.af3_adapter import AF3Preparation, safe_filename
+from backend.runtime.protenix_adapter import ProtenixPreparation
 from rdkit import Chem
-from backend.runtime.custom_ccd_builder import (
-    _append_custom_residues_ccd,
-    _append_custom_residues_ccd_from_molecules,
-    _boltz_custom_ccd_aliases,
-    _build_custom_ccd_bundle,
-    _build_custom_ccd_mol,
-    _normalize_custom_ccd_molecules,
-)
+from backend.runtime.custom_ccd_builder import _boltz_custom_ccd_aliases, _build_custom_ccd_bundle, _build_custom_ccd_mol, _normalize_custom_ccd_molecules
 from backend.runtime.ccd_contract import validate_ccd_additions
 
 from backend.runtime.msa_pipeline import MSA_CACHE_CONFIG
@@ -210,7 +170,6 @@ AF3_VALIDATE_MAX_LINES = int(AF3_VALIDATE_MAX_LINES) if AF3_VALIDATE_MAX_LINES e
 def resolve_low_vram(predict_args: Optional[Dict[str, Any]]) -> bool:
     return coerce_bool((predict_args or {}).get("low_vram"))
 
-from backend.runtime.docker_exec import remove_container, run_docker_streaming
 
 
 def _structure_candidate_priority(name: str, base_priority: int, jobname: str) -> int:

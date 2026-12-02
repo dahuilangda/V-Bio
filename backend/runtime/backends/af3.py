@@ -237,26 +237,38 @@ class Af3Backend(StructureBackend):
         yaml_content = request.source_yaml
         yaml_data = self._load_yaml_for_affinity(yaml_content)
 
-        from backend.runtime.run_single_prediction import (
+        from backend.runtime.custom_ccd_builder import (
             _append_custom_residues_ccd,
             _build_custom_ccd_bundle,
+        )
+        from backend.runtime.run_single_prediction import (
             _detect_bicyclic_linker_codes,
-            _docker_warn,
             _extract_user_ccd_one_letter_overrides,
             _linker_ccd_mmcif_bundle,
-            _run_af3_ipsae_postprocess,
             _validate_amidated_terminal_constraints,
+            build_af3_model_seeds,
+            run_af3_affinity_pipeline,
+            validate_af3_database_files,
+        )
+        from backend.worker.docker_cmd import (
+            _docker_warn,
+            readable_docker_failure_diagnosis,
+        )
+        from backend.runtime.ipsae_postprocess import (
+            _run_af3_ipsae_postprocess,
+        )
+        from backend.runtime.af3_adapter import (
             build_af3_fasta,
             build_af3_json,
-            build_af3_model_seeds,
-            create_af3_archive,
             load_unpaired_msa,
             parse_yaml_for_af3,
+        )
+        from backend.runtime.archiving import (
+            create_af3_archive,
+        )
+        from backend.runtime.docker_exec import (
             remove_container,
-            run_af3_affinity_pipeline,
             run_docker_streaming,
-            readable_docker_failure_diagnosis,
-            validate_af3_database_files,
         )
         from backend.core.config import (
             ALPHAFOLD3_DATABASE_DIR,

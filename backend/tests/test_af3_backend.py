@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from backend.core import config
-from backend.runtime import run_single_prediction
+from backend.runtime import docker_exec, ipsae_postprocess, run_single_prediction
 from backend.runtime.backends import structure_backend
 from backend.runtime.backends.base import BackendRunContext
 from backend.runtime.backends.request import PredictionRequest
@@ -36,11 +36,11 @@ def af3_env(tmp_path, monkeypatch):
         (Path(output) / "af3_model.cif").write_text("data_x\n")
         return 0, "ok"
 
-    monkeypatch.setattr(run_single_prediction, "run_docker_streaming", streaming)
-    monkeypatch.setattr(run_single_prediction, "remove_container", lambda name: None)
+    monkeypatch.setattr(docker_exec, "run_docker_streaming", streaming)
+    monkeypatch.setattr(docker_exec, "remove_container", lambda name: None)
     monkeypatch.setattr("backend.worker.docker_cmd.ensure_image", lambda image: None)
-    for name in ("_run_af3_ipsae_postprocess", "run_af3_affinity_pipeline"):
-        monkeypatch.setattr(run_single_prediction, name, lambda *args, **kwargs: [], raising=False)
+    monkeypatch.setattr(ipsae_postprocess, "_run_af3_ipsae_postprocess", lambda *args, **kwargs: [])
+    monkeypatch.setattr(run_single_prediction, "run_af3_affinity_pipeline", lambda *args, **kwargs: [])
     (tmp_path / "task").mkdir()
     structure_backend("alphafold3").execute(
         PredictionRequest.from_yaml(_DOCUMENT),
@@ -86,8 +86,8 @@ def test_af3_does_not_override_an_explicit_runtime_in_extra_args(tmp_path, monke
         Path(log_path).write_text("ok\n")
         return 1, "stop"
 
-    monkeypatch.setattr(run_single_prediction, "run_docker_streaming", streaming)
-    monkeypatch.setattr(run_single_prediction, "remove_container", lambda name: None)
+    monkeypatch.setattr(docker_exec, "run_docker_streaming", streaming)
+    monkeypatch.setattr(docker_exec, "remove_container", lambda name: None)
     monkeypatch.setattr("backend.worker.docker_cmd.ensure_image", lambda image: None)
     (tmp_path / "task").mkdir()
     with pytest.raises(RuntimeError):
