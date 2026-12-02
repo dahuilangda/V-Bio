@@ -128,14 +128,6 @@ def _bond_pairs(request: PredictionRequest, binder: str) -> str:
         for bond in request.bonds if binder in (bond.chain1, bond.chain2))
 
 
-def _assigned_gpu_id() -> int:
-    raw = str(os.environ.get("VBIO_ASSIGNED_GPU_ID") or os.environ.get("CUDA_VISIBLE_DEVICES") or "").strip()
-    tokens = [token for token in raw.split(",") if token.strip()]
-    if len(tokens) != 1 or not tokens[0].isdigit():
-        raise RuntimeError(f"protenix2dock needs exactly one assigned GPU, got {raw!r}.")
-    return int(tokens[0])
-
-
 class Protenix2DockBackend(ProtenixEngineBackend):
     name = "protenix2dock"
     workflow = "prediction"
@@ -265,7 +257,7 @@ class Protenix2DockBackend(ProtenixEngineBackend):
         output_dir = results_root / "output"
         runtime_task_id = str(ctx.task_id or os.environ.get("VBIO_TASK_ID") or "").strip()
         command, container_name = docker_cmd.build_task_docker_skeleton(
-            task_id=runtime_task_id, gpu_id=_assigned_gpu_id(), runtime_label="protenix2dock")
+            task_id=runtime_task_id, gpu_id=docker_cmd.assigned_gpu_id(), runtime_label="protenix2dock")
         for host_dir in (work_root, results_root):
             command.extend(["--volume", f"{host_dir}:{host_dir}"])
         docker_cmd.protenix_runtime_mounts(command, common_cache_dir=common_cache_dir)

@@ -16,7 +16,7 @@ from backend.core.errors import UserInputError
 from backend.runtime.backends import structure_backend
 from backend.runtime.backends.base import BackendRunContext
 from backend.runtime.backends.protenix import ProtenixBackend
-from backend.runtime.backends.protenix2dock import Protenix2DockBackend, _assigned_gpu_id
+from backend.runtime.backends.protenix2dock import Protenix2DockBackend
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.docker_exec import remove_container
 from backend.runtime.msa_pipeline import AlignmentBundle
@@ -287,9 +287,9 @@ def test_missing_structures_fail_even_when_the_engine_exits_zero(tmp_path, monke
 def test_gpu_assignment_must_be_a_single_device(monkeypatch):
     monkeypatch.setenv("VBIO_ASSIGNED_GPU_ID", "0,1")
     with pytest.raises(RuntimeError, match="exactly one assigned GPU"):
-        _assigned_gpu_id()
+        docker_cmd.assigned_gpu_id()
     monkeypatch.setenv("VBIO_ASSIGNED_GPU_ID", "2")
-    assert _assigned_gpu_id() == 2
+    assert docker_cmd.assigned_gpu_id() == 2
 
 
 def _app():

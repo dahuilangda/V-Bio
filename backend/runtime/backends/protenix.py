@@ -126,7 +126,6 @@ class ProtenixBackend(ProtenixEngineBackend):
             PROTENIX_CONTAINER_CHECKPOINT_PATH,
             PROTENIX_CONTAINER_MODEL_DIR,
             PROTENIX_DOCKER_EXTRA_ARGS,
-            PROTENIX_DOCKER_IMAGE,
             PROTENIX_INFER_EXTRA_ARGS,
             PROTENIX_MODEL_DIR,
             PROTENIX_MODEL_NAME,
@@ -135,7 +134,6 @@ class ProtenixBackend(ProtenixEngineBackend):
             PROTENIX_USE_HOST_USER,
         )
         from backend.runtime.run_single_prediction import (
-            _docker_warn,
             _detect_bicyclic_linker_codes,
             _linker_ccd_mmcif_bundle,
             _linker_ccd_mols,
@@ -150,19 +148,13 @@ class ProtenixBackend(ProtenixEngineBackend):
         )
         from backend.runtime.bicyclic_linkers import get_linker
         from backend.runtime.backends.support import (
-            determine_docker_gpu_arg,
             resolve_backend_results_root,
             resolve_backend_work_root,
         )
         from backend.runtime.custom_ccd_builder import _append_custom_residues_ccd_from_molecules
         from backend.runtime.docker_exec import remove_container, run_docker_streaming
-        from backend.worker.docker_cmd import (
-            collect_gpu_device_group_ids,
-            ensure_image,
-            make_scoped_container_name,
-            readable_docker_failure_diagnosis,
-            sanitize_docker_extra_args,
-        )
+        from backend.worker import docker_cmd
+        from backend.worker.docker_cmd import collect_gpu_device_group_ids, readable_docker_failure_diagnosis
 
         ipsae_ligand_chain_id = ctx.options.get("ipsae_ligand_chain_id")
         low_vram = bool(ctx.options.get("low_vram", False))
@@ -170,7 +162,6 @@ class ProtenixBackend(ProtenixEngineBackend):
         seed = ctx.seed or 101
         temp_dir = ctx.temp_dir
 
-        ensure_image(str(PROTENIX_DOCKER_IMAGE or "vbio-protenix-v2-runtime:2.0.0").strip())
         print("Using Protenix backend", file=sys.stderr)
 
         ccd = self.ccd_resolution(request, ctx.options)
@@ -234,9 +225,7 @@ class ProtenixBackend(ProtenixEngineBackend):
         if not model_name:
             raise ValueError("PROTENIX_MODEL_NAME 不能为空。")
         checkpoint_filename = f"{model_name}.pt"
-        image = PROTENIX_DOCKER_IMAGE or os.environ.get("P2D_IMAGE", "vbio-protenix-v2-runtime:2.0.0")
-        raw_extra_args = shlex.split(PROTENIX_DOCKER_EXTRA_ARGS) if PROTENIX_DOCKER_EXTRA_ARGS else []
-        extra_args = sanitize_docker_extra_args(raw_extra_args, log=_docker_warn)
+        extra_args = docker_cmd.sanitize_docker_extra_args(shlex.split(PROTENIX_DOCKER_EXTRA_ARGS or ""))
         infer_extra_args = shlex.split(PROTENIX_INFER_EXTRA_ARGS) if PROTENIX_INFER_EXTRA_ARGS else []
         if not model_dir or not os.path.isdir(model_dir):
             raise FileNotFoundError("PROTENIX_MODEL_DIR 未配置或目录不存在，无法运行 Protenix 容器。")
@@ -261,64 +250,29 @@ class ProtenixBackend(ProtenixEngineBackend):
         if protenix_common_overlay_root is not None:
             protenix_common_cache_mount = str(protenix_common_overlay_root / "common")
 
-        visible_devices = os.environ.get("CUDA_VISIBLE_DEVICES")
-        try:
-            gpu_arg = determine_docker_gpu_arg(visible_devices)
-        except RuntimeError as gpu_err:
-            print(f"[protenix] GPU env unavailable: {gpu_err}", file=sys.stderr)
-            raise
-
         runtime_task_id = str(ctx.task_id or os.environ.get("VBIO_TASK_ID") or "").strip()
-        task_container_name = make_scoped_container_name(runtime_task_id, prefix="boltz-af3")
-
-        runtime_overridden = any(token == "--runtime" for token in extra_args)
-        docker_command = ["docker", "run", "--rm"]
-        if task_container_name:
-            docker_command.extend(["--name", task_container_name])
-            docker_command.extend(["--label", f"boltz.task_id={runtime_task_id}"])
-            docker_command.extend(["--label", "boltz.runtime=protenix"])
-        if not runtime_overridden:
-            docker_command.extend(["--runtime", "nvidia"])
-
-        protenix_container_env = [
-            f"PYTHONPATH={container_app_dir}",
-            "PROTENIX_ROOT_DIR=/cache",
-            "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True",
-        ]
-        if low_vram:
-            protenix_container_env.append("PROTENIX_LOW_VRAM=1")
-        if has_pocket:
-            protenix_container_env.append("PROTENIX_POCKET_GUIDANCE=1")
-
-        docker_command.extend(["--gpus", gpu_arg])
-        for env_kv in protenix_container_env:
-            docker_command.extend(["--env", env_kv])
+        image, python_bin = docker_cmd.image_and_python()
+        docker_command, task_container_name = docker_cmd.build_task_docker_skeleton(
+            task_id=runtime_task_id, gpu_id=docker_cmd.assigned_gpu_id(), runtime_label="protenix")
+        docker_cmd.protenix_runtime_mounts(
+            docker_command,
+            common_cache_dir=str(protenix_common_overlay_root / "common")
+            if protenix_common_overlay_root is not None else None,
+            source=(source_dir, container_app_dir))
         docker_command.extend([
-            "--volume", f"{protenix_input_dir}:/workspace/protenix_input",
+            "--env", "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True",
+            "--volume", f"{protenix_input_dir}:{_PROTENIX_INPUT_CONTAINER_DIR}",
             "--volume", f"{protenix_output_dir}:/workspace/protenix_output",
-            "--volume", f"{protenix_common_cache_mount}:/root/common",
-            "--volume", f"{protenix_common_cache_mount}:/cache/common",
-            "--volume", f"{model_dir}:{container_model_dir}",
-            "--volume", f"{source_dir}:{container_app_dir}",
         ])
-        if os.path.exists("/dev/shm"):
-            docker_command.extend(["--volume", "/dev/shm:/dev/shm"])
-
-        use_host_user = str(PROTENIX_USE_HOST_USER or "").strip().lower() in {"1", "true", "yes", "on"}
-        if use_host_user:
-            host_uid = os.getuid()
-            host_gid = os.getgid()
+        if low_vram:
+            docker_command.extend(["--env", "PROTENIX_LOW_VRAM=1"])
+        if has_pocket:
+            docker_command.extend(["--env", "PROTENIX_POCKET_GUIDANCE=1"])
+        if str(PROTENIX_USE_HOST_USER or "").strip().lower() in {"1", "true", "yes", "on"}:
+            host_uid, host_gid = os.getuid(), os.getgid()
             docker_command.extend(["--user", f"{host_uid}:{host_gid}"])
             for gid in collect_gpu_device_group_ids():
                 docker_command.extend(["--group-add", str(gid)])
-            print(f"Protenix 容器使用宿主机用户: {host_uid}:{host_gid}", file=sys.stderr)
-        else:
-            print("Protenix 容器使用默认 root 用户（官方镜像推荐）", file=sys.stderr)
-        print("Protenix 资源模式: host-mounted（源码 + 权重 + common）", file=sys.stderr)
-        print(f"Protenix 缓存挂载: {protenix_common_cache_mount} -> /cache/common", file=sys.stderr)
-        if protenix_common_overlay_root is not None:
-            print(f"Protenix 原始 common cache: {protenix_common_cache_dir}", file=sys.stderr)
-
         docker_command.extend(extra_args)
 
         container_checkpoint_path = str(PROTENIX_CONTAINER_CHECKPOINT_PATH or "").strip()
@@ -327,12 +281,12 @@ class ProtenixBackend(ProtenixEngineBackend):
 
         docker_command.append(image)
         docker_command.extend([
-            (PROTENIX_PYTHON_BIN or "python3"),
+            python_bin,
             f"{container_app_dir}/runner/inference.py",
             "--model_name", model_name,
             "--load_checkpoint_dir", container_model_dir,
             "--load_checkpoint_path", container_checkpoint_path,
-            "--input_json_path", "/workspace/protenix_input/input.json",
+            "--input_json_path", f"{_PROTENIX_INPUT_CONTAINER_DIR}/input.json",
             "--dump_dir", "/workspace/protenix_output",
             "--need_atom_confidence", "True",
             "--use_msa", "true" if effective_use_msa else "false",

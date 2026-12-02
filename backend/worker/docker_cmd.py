@@ -5,6 +5,7 @@ builders compose on top."""
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -156,6 +157,14 @@ def ensure_image(image: str, *, timeout_seconds: int = IMAGE_PRECHECK_TIMEOUT_SE
     )
 
 
+def assigned_gpu_id() -> int:
+    raw = str(os.environ.get("VBIO_ASSIGNED_GPU_ID") or os.environ.get("CUDA_VISIBLE_DEVICES") or "").strip()
+    tokens = [token for token in raw.split(",") if token.strip()]
+    if len(tokens) != 1 or not tokens[0].isdigit():
+        raise RuntimeError(f"a task container needs exactly one assigned GPU, got {raw!r}")
+    return int(tokens[0])
+
+
 def task_labels(task_id: str, runtime_label: str) -> list[str]:
     return [
         "--name", make_task_container_name(task_id, runtime_label),
@@ -190,26 +199,30 @@ def build_task_docker_skeleton(
 
 
 def protenix_runtime_mounts(
-    command: list[str], common_cache_dir: str | None = None
+    command: list[str], common_cache_dir: str | None = None, source: tuple[str, str] | None = None
 ) -> list[str]:
     """Append the standard protenix runtime mounts/env (model, caches, shm).
 
     common_cache_dir replaces the shared CCD cache, e.g. with an overlay that
-    carries the job's custom residues.
+    carries the job's custom residues. source is a (host, container) pair that
+    mounts the engine tree at its own container path and points PYTHONPATH
+    there; the repository mount is used otherwise.
     """
     if not config.PROTENIX_MODEL_DIR:
         raise ValueError(
             "PROTENIX_MODEL_DIR is not configured; refusing to build a "
             "container with a literal 'None:/workspace/model:ro' volume")
     command.extend([
-        "--volume", f"{config.PROTENIX_MODEL_DIR}:/workspace/model:ro",
+        "--volume", f"{config.PROTENIX_MODEL_DIR}:{config.PROTENIX_CONTAINER_MODEL_DIR}:ro",
         "--volume", f"{common_cache_dir or config.PROTENIX_COMMON_CACHE_DIR}:/cache/common:ro",
         # rw：protenix2dock 回写共享 MSA 缓存
         "--volume", f"{config.VBIO_MSA_CACHE_DIR}:/data/msa_cache",
         "--volume", "/dev/shm:/dev/shm",
-        "--env", f"PYTHONPATH={REPO_MOUNT_CONTAINER}/vendor/protenix-source",
+        "--env", f"PYTHONPATH={source[1] if source else REPO_MOUNT_CONTAINER + '/vendor/protenix-source'}",
         "--env", "PROTENIX_ROOT_DIR=/cache",
     ])
+    if source:
+        command.extend(["--volume", f"{source[0]}:{source[1]}:ro"])
     # Writable whole-module cache: model construction takes ~80 s per task;
     # the pickled module loads in seconds.
     module_cache_dir = str(getattr(config, "PROTENIX_MODULE_CACHE_DIR", "") or "").strip()
