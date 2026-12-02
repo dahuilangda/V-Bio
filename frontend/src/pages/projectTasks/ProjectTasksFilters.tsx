@@ -1,5 +1,5 @@
 import { Activity, Filter, RefreshCcw, Search, SlidersHorizontal } from 'lucide-react';
-import { JSMEEditor } from '../../components/project/JSMEEditor';
+import { LazyJSMEEditor as JSMEEditor } from '../../components/project/LazyJSMEEditor';
 import type { ProjectTask } from '../../types/models';
 import { getWorkflowDefinition } from '../../utils/workflows';
 import type {

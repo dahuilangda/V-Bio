@@ -1,16 +1,24 @@
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
-import { CommandPalette } from './components/palette/CommandPalette';
-import './components/palette/CommandPalette.css';
 import { AppShell } from './components/layout/AppShell';
 import { AdminRoute, ProtectedRoute, SuperAdminRoute } from './components/layout/ProtectedRoute';
 import { ScrollToTop } from './components/router/ScrollToTop';
 import { RouteSkeleton } from './components/ui/RouteSkeleton';
-import { LoginPage } from './pages/LoginPage';
-import { ForgotPasswordPage } from './pages/ForgotPasswordPage';
-import { ResetPasswordPage } from './pages/ResetPasswordPage';
-import { JwtCallbackPage } from './pages/JwtCallbackPage';
-import { RegisterPage } from './pages/RegisterPage';
+
+const CommandPalette = lazy(() =>
+  import('./components/palette/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
+const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
+const ForgotPasswordPage = lazy(() =>
+  import('./pages/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage }))
+);
+const ResetPasswordPage = lazy(() =>
+  import('./pages/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage }))
+);
+const JwtCallbackPage = lazy(() =>
+  import('./pages/JwtCallbackPage').then((m) => ({ default: m.JwtCallbackPage }))
+);
+const RegisterPage = lazy(() => import('./pages/RegisterPage').then((m) => ({ default: m.RegisterPage })));
 
 const ProjectsPage = lazy(() => import('./pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage })));
 const SharesPage = lazy(() => import('./pages/SharesPage').then((m) => ({ default: m.SharesPage })));
@@ -21,6 +29,30 @@ const UsersPage = lazy(() => import('./pages/UsersPage').then((m) => ({ default:
 const JwtClientsPage = lazy(() => import('./pages/JwtClientsPage').then((m) => ({ default: m.JwtClientsPage })));
 const AdminMonitorPage = lazy(() => import('./pages/AdminMonitorPage').then((m) => ({ default: m.AdminMonitorPage })));
 const ApiAccessPage = lazy(() => import('./pages/ApiAccessPage').then((m) => ({ default: m.ApiAccessPage })));
+
+function DeferredCommandPalette() {
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    if (mounted) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing) return;
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setMounted(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mounted]);
+
+  if (!mounted) return null;
+  return (
+    <Suspense fallback={null}>
+      <CommandPalette initialOpen />
+    </Suspense>
+  );
+}
 
 function ShellPage({ children }: { children: JSX.Element }) {
   return <AppShell>{children}</AppShell>;
@@ -38,18 +70,14 @@ function ProjectApiAccessRedirect() {
 export default function App() {
   return (
     <>
-      {/* Route-change scroll policy: new navigations start at the top, back/forward
-          keep the browser's scroll restoration. Must live inside the Router. */}
       <ScrollToTop />
-      {/* Global ⌘K palette: lives inside the Router (navigation commands need it) and
-          above the routes so it overlays every page. */}
-      <CommandPalette />
+      <DeferredCommandPalette />
       <Routes>
-      <Route path="/login" element={<LoginPage />} />
-      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-      <Route path="/reset-password" element={<ResetPasswordPage />} />
-      <Route path="/auth/jwt" element={<JwtCallbackPage />} />
-      <Route path="/register" element={<RegisterPage />} />
+      <Route path="/login" element={<Suspense fallback={<RouteSkeleton />}><LoginPage /></Suspense>} />
+      <Route path="/forgot-password" element={<Suspense fallback={<RouteSkeleton />}><ForgotPasswordPage /></Suspense>} />
+      <Route path="/reset-password" element={<Suspense fallback={<RouteSkeleton />}><ResetPasswordPage /></Suspense>} />
+      <Route path="/auth/jwt" element={<Suspense fallback={<RouteSkeleton />}><JwtCallbackPage /></Suspense>} />
+      <Route path="/register" element={<Suspense fallback={<RouteSkeleton />}><RegisterPage /></Suspense>} />
 
       <Route
         path="/projects"

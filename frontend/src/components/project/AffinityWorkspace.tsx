@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { CircleCheck, Dna, Eye, FlaskConical, Target } from 'lucide-react';
 import { MolstarViewer, type MolstarAtomHighlight, type MolstarResiduePick } from './MolstarViewer';
 import { FileUploadInput } from '../common/FileUploadInput';
-import { JSMEEditor } from './JSMEEditor';
+import { LazyJSMEEditor as JSMEEditor } from './LazyJSMEEditor';
 import { Ligand2DPreview } from './Ligand2DPreview';
 import { LigandPropertyGrid } from './LigandPropertyGrid';
 import { MetricsPanel } from './MetricsPanel';

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { listProjects } from '../../api/supabaseLite';
+import './CommandPalette.css';
 import { useAuth } from '../../hooks/useAuth';
 import {
   filterCommands,
@@ -48,10 +49,10 @@ function writeCachedRecent(projects: Array<{ id: string; name: string; task_type
   }
 }
 
-export function CommandPalette() {
+export function CommandPalette({ initialOpen = false }: { initialOpen?: boolean }) {
   const navigate = useNavigate();
   const { session } = useAuth();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initialOpen);
   const [query, setQuery] = useState('');
   const [activeId, setActiveId] = useState('');
   const [recent, setRecent] = useState<Array<{ id: string; name: string; task_type: string }>>(

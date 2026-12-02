@@ -1,11 +1,21 @@
-import type { CSSProperties, KeyboardEvent, PointerEvent, RefObject } from 'react';
+import { Suspense, lazy, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
+import { LoadingLine } from '../../components/ui/Pending';
 import { ComponentInputEditor } from '../../components/project/ComponentInputEditor';
 import type { MolstarResiduePick } from '../../components/project/MolstarViewer';
-import { MolstarViewer } from '../../components/project/MolstarViewer';
 import type { CustomCcdMoleculeInput, InputComponent, ProteinTemplateUpload } from '../../types/models';
-import { PeptidePocketPicker, type PeptideTargetPocketContext } from './PeptidePocketPicker';
+import type { PeptideTargetPocketContext } from './PeptidePocketPicker';
 import { PredictionComponentsSidebar, type PredictionComponentsSidebarProps } from './PredictionComponentsSidebar';
-import { PredictionConstraintsWorkspace, type PredictionConstraintsWorkspaceProps } from './PredictionConstraintsWorkspace';
+import type { PredictionConstraintsWorkspaceProps } from './PredictionConstraintsWorkspace';
+
+const MolstarViewer = lazy(() =>
+  import('../../components/project/MolstarViewer').then((m) => ({ default: m.MolstarViewer }))
+);
+const PeptidePocketPicker = lazy(() =>
+  import('./PeptidePocketPicker').then((m) => ({ default: m.PeptidePocketPicker }))
+);
+const PredictionConstraintsWorkspace = lazy(() =>
+  import('./PredictionConstraintsWorkspace').then((m) => ({ default: m.PredictionConstraintsWorkspace }))
+);
 
 export type PredictionWorkspaceTab = 'results' | 'basics' | 'components' | 'constraints';
 
@@ -91,48 +101,56 @@ export function PredictionWorkflowSection({
             renderTargetPocketPanel={
               peptideTargetPocket
                 ? ({ upload }) => (
-                    <PeptidePocketPicker
-                      isEditable={canEdit}
-                      targetComponentId={peptideTargetPocket.componentId}
-                      targetTemplate={
-                        upload
-                          ? {
-                              fileName: upload.fileName,
-                              format: upload.format,
-                              content: upload.content,
-                              chainId: upload.chainId
-                            }
-                          : null
-                      }
-                      targetChainId={peptideTargetPocket.chainId}
-                      targetSequence={peptideTargetPocket.sequence}
-                      pocketCenter={peptideTargetPocket.pocketCenter}
-                      pocketResidues={peptideTargetPocket.pocketResidues}
-                      pocketBox={peptideTargetPocket.pocketBox}
-                      dockPocket={peptideTargetPocket.dockPocket}
-                      onPocketFieldChange={peptideTargetPocket.onPocketFieldChange}
-                      onDockPocketChange={peptideTargetPocket.onDockPocketChange}
-                    />
+                    <Suspense fallback={<LoadingLine>Loading pocket picker…</LoadingLine>}>
+                      <PeptidePocketPicker
+                        isEditable={canEdit}
+                        targetComponentId={peptideTargetPocket.componentId}
+                        targetTemplate={
+                          upload
+                            ? {
+                                fileName: upload.fileName,
+                                format: upload.format,
+                                content: upload.content,
+                                chainId: upload.chainId
+                              }
+                            : null
+                        }
+                        targetChainId={peptideTargetPocket.chainId}
+                        targetSequence={peptideTargetPocket.sequence}
+                        pocketCenter={peptideTargetPocket.pocketCenter}
+                        pocketResidues={peptideTargetPocket.pocketResidues}
+                        pocketBox={peptideTargetPocket.pocketBox}
+                        dockPocket={peptideTargetPocket.dockPocket}
+                        onPocketFieldChange={peptideTargetPocket.onPocketFieldChange}
+                        onDockPocketChange={peptideTargetPocket.onDockPocketChange}
+                      />
+                    </Suspense>
                   )
                 : undefined
             }
             renderProteinTemplateViewer={({ upload }) => (
               <section className="component-template-inline">
-                <MolstarViewer
-                  structureText={upload.content}
-                  format={upload.format}
-                  colorMode="default"
-                  isSequenceVisible={false}
-                  pickMode="alt-left"
-                  onResiduePick={(pick: MolstarResiduePick) => onProteinTemplateResiduePick(pick)}
-                />
+                <Suspense fallback={<LoadingLine>Loading 3D preview…</LoadingLine>}>
+                  <MolstarViewer
+                    structureText={upload.content}
+                    format={upload.format}
+                    colorMode="default"
+                    isSequenceVisible={false}
+                    pickMode="alt-left"
+                    onResiduePick={(pick: MolstarResiduePick) => onProteinTemplateResiduePick(pick)}
+                  />
+                </Suspense>
               </section>
             )}
             isDisabled={!canEdit}
           />
         )}
 
-        {workspaceTab === 'constraints' ? <PredictionConstraintsWorkspace isVisible {...constraintsWorkspaceProps} /> : null}
+        {workspaceTab === 'constraints' ? (
+          <Suspense fallback={<LoadingLine>Loading constraints editor…</LoadingLine>}>
+            <PredictionConstraintsWorkspace isVisible {...constraintsWorkspaceProps} />
+          </Suspense>
+        ) : null}
       </div>
 
       {workspaceTab === 'components' && (

@@ -1,31 +1,25 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { LoadingLine } from '../components/ui/Pending';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, RotateCcw } from 'lucide-react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { terminateTask as terminateBackendTask } from '../api/backendApi';
-import { rcsbCifUrl } from '../utils/structureParser';
-import { readStoredCopilotOpen, writeStoredCopilotOpen } from '../components/copilot/copilotSessionState';
-
-// Both render only on user action (API-access sub-view, share dialog); keep
-// their bundles out of the first paint of the task list.
-const ApiAccessPage = lazy(() => import('./ApiAccessPage').then((m) => ({ default: m.ApiAccessPage })));
-const SharingModal = lazy(() => import('../components/project/SharingModal').then((m) => ({ default: m.SharingModal })));
-
-// The modal drags in the whole Copilot chat UI; only its open state is read
-// during first render, so the component itself loads on first open.
-const ProjectCopilotModal = lazy(() => import('../components/copilot/ProjectCopilotModal').then((m) => ({ default: m.ProjectCopilotModal })));
-import { useAuth } from '../hooks/useAuth';
-import { useCopilotAvailability } from '../hooks/useCopilotAvailability';
-import { ProjectTasksHeader, type ExportProgressInfo } from './projectTasks/ProjectTasksHeader';
-import { ProjectTasksWorkspace } from './projectTasks/ProjectTasksWorkspace';
-import { exportTaskRowsToExcel } from './projectTasks/exportTaskRowsToExcel';
 import { cancelTasksExcelExport } from '../api/backendExportApi';
 import { countProjectTasks } from '../api/supabaseLite';
+import { readStoredCopilotOpen, writeStoredCopilotOpen } from '../components/copilot/copilotSessionState';
+import { LoadingLine } from '../components/ui/Pending';
 import { RouteSkeleton } from '../components/ui/RouteSkeleton';
+import { useAuth } from '../hooks/useAuth';
+import { useCopilotAvailability } from '../hooks/useCopilotAvailability';
+import { rcsbCifUrl } from '../utils/structureParser';
+import { ProjectTasksHeader, type ExportProgressInfo } from './projectTasks/ProjectTasksHeader';
+import { ProjectTasksWorkspace } from './projectTasks/ProjectTasksWorkspace';
 import type { TaskListRow } from './projectTasks/taskListTypes';
 import { useProjectTaskRowActions } from './projectTasks/useProjectTaskRowActions';
 import { useProjectTasksDataLoader } from './projectTasks/useProjectTasksDataLoader';
 import { useTaskListFiltering } from './projectTasks/useTaskListFiltering';
+
+const ApiAccessPage = lazy(() => import('./ApiAccessPage').then((m) => ({ default: m.ApiAccessPage })));
+const SharingModal = lazy(() => import('../components/project/SharingModal').then((m) => ({ default: m.SharingModal })));
+const ProjectCopilotModal = lazy(() => import('../components/copilot/ProjectCopilotModal').then((m) => ({ default: m.ProjectCopilotModal })));
 import { useProjectTasksWorkspaceContext } from './projectTasks/useProjectTasksWorkspaceContext';
 import { useProjectTasksWorkspaceView } from './projectTasks/useProjectTasksWorkspaceView';
 import { useProjectTasksApiContextSync } from './projectTasks/useProjectTasksApiContextSync';
@@ -312,6 +306,7 @@ export function ProjectTasksPage() {
         return;
       }
       let completionWarning = '';
+      const { exportTaskRowsToExcel } = await import('./projectTasks/exportTaskRowsToExcel');
       await exportTaskRowsToExcel({
         project,
         filteredRows: completeFilteredRows,

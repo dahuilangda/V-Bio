@@ -1,17 +1,27 @@
-import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
+import { Suspense, lazy, memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
+import { LoadingLine } from '../ui/Pending';
 import { useTabsKeyboard } from '../ui/useTabsKeyboard';
 import { OverviewLigandSequencePreview } from '../../pages/projectDetail/OverviewLigandSequencePreview';
-import { AffinityResultsWorkspace } from './AffinityWorkspace';
 import type { AffinitySignalCard, ResultsGridStyle } from './AffinityWorkspace';
 import { LigandPropertyGrid } from './LigandPropertyGrid';
 import { MetricsPanel } from './MetricsPanel';
-import { MolstarViewer } from './MolstarViewer';
-import { PeptideDesignResultsWorkspace } from './PeptideDesignResultsWorkspace';
-import { VirtualScreeningResultsSection } from './VirtualScreeningResultsSection';
 import type {
   InputComponent,
   VirtualScreeningPredictionRecord
 } from '../../types/models';
+
+const AffinityResultsWorkspace = lazy(() =>
+  import('./AffinityWorkspace').then((m) => ({ default: m.AffinityResultsWorkspace }))
+);
+const MolstarViewer = lazy(() =>
+  import('./MolstarViewer').then((m) => ({ default: m.MolstarViewer }))
+);
+const PeptideDesignResultsWorkspace = lazy(() =>
+  import('./PeptideDesignResultsWorkspace').then((m) => ({ default: m.PeptideDesignResultsWorkspace }))
+);
+const VirtualScreeningResultsSection = lazy(() =>
+  import('./VirtualScreeningResultsSection').then((m) => ({ default: m.VirtualScreeningResultsSection }))
+);
 
 export interface ProjectResultsSectionProps {
   isPredictionWorkflow: boolean;
@@ -434,44 +444,48 @@ export const ProjectResultsSection = memo(function ProjectResultsSection({
 
   if (isVirtualScreeningWorkflow) {
     return (
-      <VirtualScreeningResultsSection
-        screening={snapshotAffinity || {}}
-        projectTaskId={projectTaskId}
-        projectTaskState={projectTaskState}
-        progressPercent={progressPercent}
-        isStructurePredictionAllowed={isStructurePredictionAllowed}
-        components={virtualScreeningComponents}
-        predictionRecords={predictionRecords}
-        onPredictionRecordsChange={onPredictionRecordsChange}
-      />
+      <Suspense fallback={<LoadingLine>Loading virtual screening results…</LoadingLine>}>
+        <VirtualScreeningResultsSection
+          screening={snapshotAffinity || {}}
+          projectTaskId={projectTaskId}
+          projectTaskState={projectTaskState}
+          progressPercent={progressPercent}
+          isStructurePredictionAllowed={isStructurePredictionAllowed}
+          components={virtualScreeningComponents}
+          predictionRecords={predictionRecords}
+          onPredictionRecordsChange={onPredictionRecordsChange}
+        />
+      </Suspense>
     );
   }
 
   if (isPeptideDesignWorkflow) {
     return (
-      <PeptideDesignResultsWorkspace
-        projectTaskId={projectTaskId}
-        resultsGridRef={resultsGridRef}
-        isResultsResizing={isResultsResizing}
-        resultsGridStyle={resultsGridStyle}
-        onResizerPointerDown={onResizerPointerDown}
-        onResizerKeyDown={onResizerKeyDown}
-        snapshotConfidence={snapshotConfidence || {}}
-        displayStructureText={displayStructureText}
-        displayStructureFormat={displayStructureFormat}
-        displayStructureName={displayStructureName}
-        selectedResultTargetChainId={selectedResultTargetChainId}
-        selectedResultLigandChainId={selectedResultLigandChainId}
-        selectedResultLigandSequence={selectedResultLigandSequence}
-        confidenceBackend={confidenceBackend}
-        projectBackend={projectBackend}
-        fallbackPlddt={peptideFallbackPlddt}
-        fallbackIptm={peptideFallbackIptm}
-        statusInfo={statusInfo || {}}
-        projectTaskState={projectTaskState}
-        progressPercent={progressPercent}
-        onRequestStructure={requestStructureAction}
-      />
+      <Suspense fallback={<LoadingLine>Loading peptide design results…</LoadingLine>}>
+        <PeptideDesignResultsWorkspace
+          projectTaskId={projectTaskId}
+          resultsGridRef={resultsGridRef}
+          isResultsResizing={isResultsResizing}
+          resultsGridStyle={resultsGridStyle}
+          onResizerPointerDown={onResizerPointerDown}
+          onResizerKeyDown={onResizerKeyDown}
+          snapshotConfidence={snapshotConfidence || {}}
+          displayStructureText={displayStructureText}
+          displayStructureFormat={displayStructureFormat}
+          displayStructureName={displayStructureName}
+          selectedResultTargetChainId={selectedResultTargetChainId}
+          selectedResultLigandChainId={selectedResultLigandChainId}
+          selectedResultLigandSequence={selectedResultLigandSequence}
+          confidenceBackend={confidenceBackend}
+          projectBackend={projectBackend}
+          fallbackPlddt={peptideFallbackPlddt}
+          fallbackIptm={peptideFallbackIptm}
+          statusInfo={statusInfo || {}}
+          projectTaskState={projectTaskState}
+          progressPercent={progressPercent}
+          onRequestStructure={requestStructureAction}
+        />
+      </Suspense>
     );
   }
 
@@ -480,7 +494,8 @@ export const ProjectResultsSection = memo(function ProjectResultsSection({
       <>
         <div ref={resultsGridRef} className={`results-grid ${isResultsResizing ? 'is-resizing' : ''}`} style={resultsGridStyle}>
           <section className="structure-panel structure-panel--prediction">
-            <MolstarViewer
+            <Suspense fallback={<LoadingLine>Loading 3D viewer…</LoadingLine>}>
+              <MolstarViewer
               key={`prediction-results-viewer:${projectTaskId || '-'}:${selectedResultLigandChainId || '-'}`}
               structureText={predictionViewerStructureText}
               format={displayStructureFormat}
@@ -498,6 +513,7 @@ export const ProjectResultsSection = memo(function ProjectResultsSection({
                   : undefined
               }
             />
+            </Suspense>
           </section>
 
           <div
@@ -597,29 +613,31 @@ export const ProjectResultsSection = memo(function ProjectResultsSection({
 
   if (isAffinityWorkflow) {
     return (
-      <AffinityResultsWorkspace
-        hasStructure={hasAffinityDisplayStructure}
-        snapshotAffinity={snapshotAffinity || null}
-        structureText={affinityDisplayStructureText}
-        structureFormat={affinityDisplayStructureFormat}
-        colorMode={displayStructureColorMode}
-        confidenceBackend={confidenceBackend}
-        projectBackend={projectBackend}
-        ligandSmiles={affinityLigandSmiles}
-        ligandAtomPlddts={affinityLigandAtomPlddts}
-        ligandConfidenceHint={affinityLigandConfidenceHint}
-        snapshotCards={snapshotCards}
-        snapshotConfidence={snapshotConfidence || {}}
-        resultChainIds={resultChainIds}
-        selectedTargetChainId={selectedResultTargetChainId || affinityPrimaryTargetChainId}
-        selectedLigandChainId={selectedResultLigandChainId || null}
-        selectedLigandComponentType={selectedLigandComponentType || null}
-        resultsGridRef={resultsGridRef}
-        isResultsResizing={isResultsResizing}
-        resultsGridStyle={resultsGridStyle}
-        onResizerPointerDown={onResizerPointerDown}
-        onResizerKeyDown={onResizerKeyDown}
-      />
+      <Suspense fallback={<LoadingLine>Loading affinity results…</LoadingLine>}>
+        <AffinityResultsWorkspace
+          hasStructure={hasAffinityDisplayStructure}
+          snapshotAffinity={snapshotAffinity || null}
+          structureText={affinityDisplayStructureText}
+          structureFormat={affinityDisplayStructureFormat}
+          colorMode={displayStructureColorMode}
+          confidenceBackend={confidenceBackend}
+          projectBackend={projectBackend}
+          ligandSmiles={affinityLigandSmiles}
+          ligandAtomPlddts={affinityLigandAtomPlddts}
+          ligandConfidenceHint={affinityLigandConfidenceHint}
+          snapshotCards={snapshotCards}
+          snapshotConfidence={snapshotConfidence || {}}
+          resultChainIds={resultChainIds}
+          selectedTargetChainId={selectedResultTargetChainId || affinityPrimaryTargetChainId}
+          selectedLigandChainId={selectedResultLigandChainId || null}
+          selectedLigandComponentType={selectedLigandComponentType || null}
+          resultsGridRef={resultsGridRef}
+          isResultsResizing={isResultsResizing}
+          resultsGridStyle={resultsGridStyle}
+          onResizerPointerDown={onResizerPointerDown}
+          onResizerKeyDown={onResizerKeyDown}
+        />
+      </Suspense>
     );
   }
 

@@ -4,7 +4,7 @@ import { ChevronDown, ChevronRight, Dna, FlaskConical, Plus, Trash2 } from 'luci
 import type { CustomCcdMoleculeInput, CustomResidueBackbone, InputComponent, LigandInputMethod, MoleculeType, ProteinModification, ProteinModificationInputMethod, ProteinModificationTerminal, ProteinTemplateUpload } from '../../types/models';
 import { componentTypeLabel, createInputComponent, normalizeComponentSequence, randomId } from '../../utils/projectInputs';
 import { detectStructureFormat, extractProteinChainSequences } from '../../utils/structureParser';
-import { JSMEEditor } from './JSMEEditor';
+import { LazyJSMEEditor as JSMEEditor } from './LazyJSMEEditor';
 import { LigandPropertyGrid } from './LigandPropertyGrid';
 import { Ligand2DPreview } from './Ligand2DPreview';
 import { PROTEIN_REGEX } from '../../utils/inputValidation';

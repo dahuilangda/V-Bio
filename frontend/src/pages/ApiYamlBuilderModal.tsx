@@ -15,7 +15,7 @@ import type {
 import { ChevronDown, ChevronRight, Info, Plus, Trash2, X } from 'lucide-react';
 import { Field } from '../components/common/Field';
 import { ConstraintEditor } from '../components/project/ConstraintEditor';
-import { JSMEEditor } from '../components/project/JSMEEditor';
+import { LazyJSMEEditor as JSMEEditor } from '../components/project/LazyJSMEEditor';
 import type { ModalDialogProps } from '../components/ui/useModalDialog';
 import { CommandItem } from './ApiCommandItem';
 import type {

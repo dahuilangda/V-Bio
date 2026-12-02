@@ -1,21 +1,15 @@
-/**
- * Custom residue editor modal (controlled; draft state lives in the parent):
- * JSME editor, 2D preview with backbone-atom highlighting, slot assignment,
- * amidation toggle, validation status.
- */
-import { JSMEEditor } from '../../components/project/JSMEEditor';
-import { CUSTOM_RESIDUE_SCAFFOLD_SMILES } from './peptideCustomResidues';
+import { Field } from '../../components/common/Field';
+import { LazyJSMEEditor as JSMEEditor } from '../../components/project/LazyJSMEEditor';
 import { MemoLigand2DPreview } from '../../components/project/Ligand2DPreview';
+import type { CustomResidueBackbone } from '../../types/models';
 import { firstBackboneSlotError, generateCustomResidueCode } from '../../utils/constraintAtomOptions';
 import { toggleTerminalAmide } from '../../utils/rdkitClient';
+import { CUSTOM_RESIDUE_SCAFFOLD_SMILES } from './peptideCustomResidues';
 
 const CUSTOM_BACKBONE_SLOTS = ['n', 'ca', 'c', 'o', 'oxt'] as const;
 
 const CUSTOM_BACKBONE_SLOT_LABELS: Record<string, string> = { n: 'N', ca: 'CA', c: 'C', o: 'O', oxt: 'OXT' };
 const slotLabel = (slot: string) => CUSTOM_BACKBONE_SLOT_LABELS[slot] ?? slot.toUpperCase();
-
-import type { CustomResidueBackbone } from '../../types/models';
-import { Field } from '../../components/common/Field';
 
 interface Props {
   isOpen: boolean;
