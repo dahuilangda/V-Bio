@@ -149,7 +149,7 @@ def validate_af3_database_files(database_dir: str) -> None:
             raise RuntimeError(f"无法读取 AF3 数据库文件 {path}: {e}") from e
 
 
-from backend.runtime.ipsae_postprocess import _find_ligand_chain_and_resname_in_structure
+from backend.runtime.ipsae_postprocess import find_ligand_chain_and_resname_in_structure
 from backend.runtime import bicyclic_linkers
 from backend.runtime.af3_adapter import AF3Preparation, safe_filename
 from backend.runtime.protenix_adapter import ProtenixPreparation
@@ -511,7 +511,7 @@ def run_protenix_affinity_pipeline(
 
     ligand_resname = find_ligand_resname_in_cif(model_path, binder_chain)
     if not ligand_resname:
-        inferred = _find_ligand_chain_and_resname_in_structure(model_path)
+        inferred = find_ligand_chain_and_resname_in_structure(model_path)
         if inferred:
             inferred_chain, inferred_resname = inferred
             print(

@@ -112,7 +112,7 @@ class BoltzBackend(StructureBackend):
             prepare_task_boltz_custom_mols_dir,
         )
         from backend.runtime.ipsae_postprocess import (
-            _run_boltz_ipsae_postprocess,
+            run_boltz_ipsae_postprocess,
         )
         from backend.runtime.archiving import (
             assert_boltz_preprocessing_succeeded,
@@ -281,7 +281,7 @@ class BoltzBackend(StructureBackend):
             boltz_yaml_data = {}
         try:
             extra_archive_files.extend(
-                _run_boltz_ipsae_postprocess(
+                run_boltz_ipsae_postprocess(
                     postprocess_base=results_root / "ipsae",
                     results_dir=Path(output_directory_path),
                     yaml_data=boltz_yaml_data,

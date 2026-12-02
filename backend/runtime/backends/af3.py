@@ -255,7 +255,7 @@ class Af3Backend(StructureBackend):
             readable_docker_failure_diagnosis,
         )
         from backend.runtime.ipsae_postprocess import (
-            _run_af3_ipsae_postprocess,
+            run_af3_ipsae_postprocess,
         )
         from backend.runtime.af3_adapter import (
             build_af3_fasta,
@@ -495,7 +495,7 @@ class Af3Backend(StructureBackend):
         extra_archive_files: list[tuple[Path, str]] = []
         try:
             extra_archive_files.extend(
-                _run_af3_ipsae_postprocess(
+                run_af3_ipsae_postprocess(
                     postprocess_base=af3_results_root / "ipsae",
                     yaml_data=yaml_data,
                     prep=prep,

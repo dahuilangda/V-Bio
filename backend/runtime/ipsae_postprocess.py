@@ -33,7 +33,7 @@ from backend.worker.docker_cmd import (
 )
 
 
-def _iter_affinity_entries(properties: Any) -> Iterable[Dict[str, Any]]:
+def iter_affinity_entries(properties: Any) -> Iterable[Dict[str, Any]]:
     if properties is None:
         return []
 
@@ -46,7 +46,7 @@ def _iter_affinity_entries(properties: Any) -> Iterable[Dict[str, Any]]:
     return []
 
 
-def _load_json_object(path: Path) -> Dict[str, Any]:
+def load_json_object(path: Path) -> Dict[str, Any]:
     payload = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise ValueError(f"JSON payload at {path} is not an object: {type(payload).__name__}")
@@ -129,7 +129,7 @@ def _run_boltz2score_ipsae_postprocess_in_docker(
     if return_code != 0:
         raise RuntimeError(
             "Boltz Docker IPSAE 后处理失败。"
-            f" Tail:\n{_tail_lines(log_path, 120)}\n"
+            f" Tail:\n{read_log_tail(log_path, 120)}\n"
             f"Full log: {log_path}"
         )
 
@@ -330,7 +330,7 @@ def _extract_ligand_chain_ids_from_yaml_data(
         for value in values:
             add_chain_id(value)
 
-    for entry in _iter_affinity_entries(yaml_data.get("properties")):
+    for entry in iter_affinity_entries(yaml_data.get("properties")):
         add_chain_id(entry.get("ligand"))
         add_chain_id(entry.get("binder"))
         affinity_info = entry.get("affinity")
@@ -367,7 +367,7 @@ def _resolve_ligand_chain_annotations(
             "model_ligand_chain_id": existing_requested[0],
         }
 
-    inferred = _find_ligand_chain_and_resname_in_structure(structure_path)
+    inferred = find_ligand_chain_and_resname_in_structure(structure_path)
     if not inferred:
         return None
 
@@ -514,7 +514,7 @@ def _copy_structure_with_ipsae_ligand_layout(
 
 def _finalize_ipsae_archive_entries(record_dir: Path) -> List[Tuple[Path, str]]:
     best_confidence_path = record_dir / "best_confidence.json"
-    best_structure_path = _find_first_existing(
+    best_structure_path = find_first_existing(
         [record_dir / "best_model.cif", record_dir / "best_model.mmcif"]
     )
     if best_confidence_path.exists():
@@ -607,7 +607,7 @@ def _run_standalone_ipsae_postprocess(
     return entries
 
 
-def _run_boltz_ipsae_postprocess(
+def run_boltz_ipsae_postprocess(
     *,
     postprocess_base: Path,
     results_dir: Path,
@@ -627,7 +627,7 @@ def _run_boltz_ipsae_postprocess(
             continue
         current_record_id = str(match.group(1))
         model_index = int(match.group(2))
-        structure_path = _find_first_existing(
+        structure_path = find_first_existing(
             [
                 results_dir / f"{current_record_id}_model_{model_index}.cif",
                 results_dir / f"{current_record_id}_model_{model_index}.mmcif",
@@ -642,7 +642,7 @@ def _run_boltz_ipsae_postprocess(
             _log_ipsae_ligand_annotation_skip("boltz", requested_chain_ids, structure_path)
             continue
 
-        confidence_payload = _load_json_object(confidence_path)
+        confidence_payload = load_json_object(confidence_path)
         if not confidence_payload:
             continue
         confidence_payload.update(annotations)
@@ -716,7 +716,7 @@ def _build_af3_ipsae_confidence_payload(
     return payload
 
 
-def _run_af3_ipsae_postprocess(
+def run_af3_ipsae_postprocess(
     *,
     postprocess_base: Path,
     yaml_data: Dict[str, Any],
@@ -739,8 +739,8 @@ def _run_af3_ipsae_postprocess(
     if not summary_path or not confidences_path:
         return []
 
-    summary_payload = _load_json_object(summary_path)
-    confidences_payload = _load_json_object(confidences_path)
+    summary_payload = load_json_object(summary_path)
+    confidences_payload = load_json_object(confidences_path)
     pae_matrix = confidences_payload.get("pae")
     if not isinstance(pae_matrix, list):
         return []
@@ -828,7 +828,7 @@ def _build_protenix_ipsae_confidence_payload(
     return payload
 
 
-def _run_protenix_ipsae_postprocess(
+def run_protenix_ipsae_postprocess(
     *,
     postprocess_base: Path,
     yaml_data: Dict[str, Any],
@@ -842,7 +842,7 @@ def _run_protenix_ipsae_postprocess(
 
     scored_candidates: List[Tuple[float, Path]] = []
     for summary_path in summary_candidates:
-        payload = _load_json_object(summary_path)
+        payload = load_json_object(summary_path)
         ranking_score = _to_finite_float(payload.get("ranking_score"))
         if ranking_score is None:
             continue
@@ -857,9 +857,9 @@ def _run_protenix_ipsae_postprocess(
         return []
 
     sample_index = sample_match.group(1)
-    summary_payload = _load_json_object(summary_path)
+    summary_payload = load_json_object(summary_path)
     structure_stem = summary_path.name[: summary_path.name.rfind(f"_summary_confidence_sample_{sample_index}.json")]
-    structure_path = _find_first_existing(
+    structure_path = find_first_existing(
         [
             summary_path.parent / f"{structure_stem}_sample_{sample_index}.cif",
             summary_path.parent / f"{structure_stem}_sample_{sample_index}.mmcif",
@@ -869,7 +869,7 @@ def _run_protenix_ipsae_postprocess(
     if not structure_path or not structure_path.exists() or not full_data_path.exists():
         return []
 
-    full_data_payload = _load_json_object(full_data_path)
+    full_data_payload = load_json_object(full_data_path)
     pae_matrix = full_data_payload.get("token_pair_pae")
     if not isinstance(pae_matrix, list):
         return []
@@ -909,7 +909,7 @@ def _run_protenix_ipsae_postprocess(
     )
 
 
-def _find_ligand_chain_and_resname_in_structure(path: Path) -> Optional[Tuple[str, str]]:
+def find_ligand_chain_and_resname_in_structure(path: Path) -> Optional[Tuple[str, str]]:
     polymer_like_names = set(AMINO_ACID_MAPPING.keys()) | {
         "A", "C", "G", "U", "I",
         "DA", "DC", "DG", "DT", "DI", "DU",
@@ -953,7 +953,7 @@ def _find_ligand_chain_and_resname_in_structure(path: Path) -> Optional[Tuple[st
     return None
 
 
-def _tail_lines(path: Path, count: int = 80) -> str:
+def read_log_tail(path: Path, count: int = 80) -> str:
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except Exception:
@@ -961,7 +961,7 @@ def _tail_lines(path: Path, count: int = 80) -> str:
     return "\n".join(lines[-count:])
 
 
-def _find_first_existing(paths: List[Path]) -> Optional[Path]:
+def find_first_existing(paths: List[Path]) -> Optional[Path]:
     for path in paths:
         if path.exists():
             return path

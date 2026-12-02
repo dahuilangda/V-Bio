@@ -39,7 +39,7 @@ def af3_env(tmp_path, monkeypatch):
     monkeypatch.setattr(docker_exec, "run_docker_streaming", streaming)
     monkeypatch.setattr(docker_exec, "remove_container", lambda name: None)
     monkeypatch.setattr("backend.worker.docker_cmd.ensure_image", lambda image: None)
-    monkeypatch.setattr(ipsae_postprocess, "_run_af3_ipsae_postprocess", lambda *args, **kwargs: [])
+    monkeypatch.setattr(ipsae_postprocess, "run_af3_ipsae_postprocess", lambda *args, **kwargs: [])
     monkeypatch.setattr(run_single_prediction, "run_af3_affinity_pipeline", lambda *args, **kwargs: [])
     (tmp_path / "task").mkdir()
     structure_backend("alphafold3").execute(

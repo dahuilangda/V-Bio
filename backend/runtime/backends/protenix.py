@@ -146,7 +146,7 @@ class ProtenixBackend(ProtenixEngineBackend):
             _linker_ccd_mols,
         )
         from backend.runtime.ipsae_postprocess import (
-            _run_protenix_ipsae_postprocess,
+            run_protenix_ipsae_postprocess,
         )
         from backend.runtime.archiving import (
             create_protenix_archive,
@@ -372,7 +372,7 @@ class ProtenixBackend(ProtenixEngineBackend):
 
         extra_files: list = [(Path(protenix_log_path), "protenix/protenix_docker.log")]
         try:
-            ipsae_entries = _run_protenix_ipsae_postprocess(
+            ipsae_entries = run_protenix_ipsae_postprocess(
                 postprocess_base=protenix_results_root / "ipsae",
                 yaml_data=yaml_data,
                 prep=prep,

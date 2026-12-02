@@ -25,10 +25,10 @@ from backend.runtime.backends.support import determine_docker_gpu_arg
 from backend.runtime.design_constants import AMINO_ACID_MAPPING
 from backend.runtime.docker_exec import remove_container
 from backend.runtime.ipsae_postprocess import (
-    _find_first_existing,
-    _iter_affinity_entries,
-    _load_json_object,
-    _tail_lines,
+    find_first_existing,
+    iter_affinity_entries,
+    load_json_object,
+    read_log_tail,
 )
 from backend.worker.docker_cmd import (
     _docker_warn,
@@ -42,7 +42,7 @@ from backend.worker.docker_cmd import (
 
 
 def extract_affinity_config_from_yaml(yaml_data: Dict[str, Any]) -> Optional[Dict[str, str]]:
-    for entry in _iter_affinity_entries(yaml_data.get("properties")):
+    for entry in iter_affinity_entries(yaml_data.get("properties")):
         affinity_info = entry.get("affinity")
 
         if isinstance(affinity_info, dict):
@@ -55,7 +55,7 @@ def extract_affinity_config_from_yaml(yaml_data: Dict[str, Any]) -> Optional[Dic
             if binder:
                 return {"binder": str(binder).strip()}
 
-            for other_entry in _iter_affinity_entries(yaml_data.get("properties")):
+            for other_entry in iter_affinity_entries(yaml_data.get("properties")):
                 binder = other_entry.get("binder") or other_entry.get("chain")
                 if binder:
                     return {"binder": str(binder).strip()}
@@ -461,20 +461,20 @@ def _run_boltz2score_affinity_postprocess(
     if score_return != 0:
         print(
             "[WARN] Boltz2Score affinity 后处理失败，跳过 affinity_data.json。"
-            f" Tail:\n{_tail_lines(score_log, 120)}",
+            f" Tail:\n{read_log_tail(score_log, 120)}",
             file=sys.stderr,
         )
         try:
             (output_dir / "affinity_error.txt").write_text(
                 f"Boltz2Score affinity postprocess failed with exit code {score_return}.\n"
-                f"Log tail:\n{_tail_lines(score_log, 120)}\n",
+                f"Log tail:\n{read_log_tail(score_log, 120)}\n",
                 encoding="utf-8",
             )
         except OSError:
             pass
         return []
 
-    affinity_result_path = _find_first_existing(sorted(output_dir.rglob("affinity_*.json")))
+    affinity_result_path = find_first_existing(sorted(output_dir.rglob("affinity_*.json")))
     if affinity_result_path is None or not affinity_result_path.exists():
         print("[WARN] Boltz2Score affinity 未产生 affinity JSON，跳过 affinity_data.json。", file=sys.stderr)
         try:
@@ -487,7 +487,7 @@ def _run_boltz2score_affinity_postprocess(
         return []
 
     try:
-        affinity_result = _load_json_object(affinity_result_path)
+        affinity_result = load_json_object(affinity_result_path)
     except (json.JSONDecodeError, ValueError, OSError) as exc:
         print(f"[WARN] 读取 Boltz2Score affinity JSON 失败 ({exc})，跳过 affinity_data.json。", file=sys.stderr)
         return []
@@ -511,8 +511,8 @@ def _run_boltz2score_affinity_postprocess(
     )
 
     affinity_entries: List[Tuple[Path, str]] = [(affinity_json_path, "affinity_data.json")]
-    best_confidence_path = _find_first_existing(sorted(output_dir.rglob("best_confidence.json")))
-    best_ipsae_path = _find_first_existing(sorted(output_dir.rglob("best_ipsae.json")))
+    best_confidence_path = find_first_existing(sorted(output_dir.rglob("best_confidence.json")))
+    best_ipsae_path = find_first_existing(sorted(output_dir.rglob("best_ipsae.json")))
     if best_confidence_path and best_confidence_path.exists():
         affinity_entries.append((best_confidence_path, f"{archive_prefix}/best_confidence.json"))
     if best_ipsae_path and best_ipsae_path.exists():
