@@ -38,6 +38,7 @@ from core.input_prep import (
     place_dock_conformer,
     resolve_msa,
 )
+from core.ccd import ccd_root, ccd_templates
 from core.alignment import (
     align_complex_init_coords,
     align_init_coords,
@@ -244,19 +245,13 @@ def split_complex_file(complex_path: Path, work_dir: Path):
 
 
 def _restore_ligand_bond_orders(mol, ligand) -> None:
-    import pickle
 
     from rdkit import Chem
     from rdkit.Chem import AllChem
 
-    ccd_path = (Path(os.environ.get("PROTENIX_ROOT_DIR", "/cache"))
-                / "common" / "components.cif.rdkit_mol.pkl")
-    if not ccd_path.is_file():
-        raise RuntimeError(f"CCD rdkit 缓存不存在，无法回填键级: {ccd_path}")
-    with ccd_path.open("rb") as handle:
-        ccd_mols = pickle.load(handle)
-    if not isinstance(ccd_mols, dict) or not ccd_mols:
-        raise RuntimeError(f"CCD rdkit 缓存为空: {ccd_path}")
+    ccd_mols = ccd_templates()
+    if not ccd_mols:
+        raise RuntimeError(f"CCD rdkit 缓存为空: {ccd_root() / 'components.cif.rdkit_mol.pkl'}")
 
     conf = mol.GetConformer()
     conf_pos = conf.GetPositions()

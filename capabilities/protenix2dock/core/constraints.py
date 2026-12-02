@@ -17,6 +17,7 @@ import logging
 
 log = logging.getLogger("protenix2dock.core.constraints")
 
+from core.ccd import bond_graph
 from core.geometry_tables import (
     STD_AA_BONDS,
     ideal_bond_length,
@@ -183,8 +184,8 @@ def compute_free_chain_tfg_constraints(
                 # quality path.
                 _rings = _RING_ATOM_SETS.get(comp)
                 if _rings:
-                    from core.sidechain import _load_ccd_template
-                    tpl = _load_ccd_template(comp) or {}
+                    from core.sidechain import load_ccd_template
+                    tpl = load_ccd_template(comp) or {}
                     for ring in _rings:
                         members = [n for n in ring if n in atoms and n in tpl]
                         for x in range(len(members)):
@@ -563,29 +564,6 @@ def compute_vdw_shell_constraints(
 
 
 
-_CCD_BOND_GRAPH_CACHE: dict = {}
-
-
-def _ccd_bond_graph(res_name: str):
-    """Atom coordinates (ideal where available) and bond name pairs for one
-    CCD component. Returns (coords_by_name, [(name1, name2), ...]) or None
-    when the component has no block (the distance heuristic keeps covering it)."""
-    if res_name not in _CCD_BOND_GRAPH_CACHE:
-        from core.sidechain import _ideal_coordinates, ccd_block
-
-        result = None
-        try:
-            block = ccd_block(res_name)
-            if block is not None:
-                bonds = [(str(row[0]).strip(), str(row[1]).strip())
-                         for row in block.find("_chem_comp_bond.", ["atom_id_1", "atom_id_2"])]
-                result = (_ideal_coordinates(block), bonds)
-        except Exception:
-            result = None
-        _CCD_BOND_GRAPH_CACHE[res_name] = result
-    return _CCD_BOND_GRAPH_CACHE[res_name]
-
-
 def compute_ccd_bond_bands(
     info: dict[str, Any],
     coords: np.ndarray,
@@ -610,7 +588,7 @@ def compute_ccd_bond_bands(
     length comes from the CCD template when the residue is standard, else
     from the detected distance. Returns (pairs [M,2], upper, lower) or None.
     """
-    from core.sidechain import _load_ccd_template
+    from core.sidechain import load_ccd_template
 
     asym = np.asarray(info["asym"])
     asym_to_entity = info["asym_to_entity"]
@@ -757,7 +735,7 @@ def compute_ccd_bond_bands(
             bonded.add(key)
             ideal = None
             if res_ids[i] == res_ids[j] and asym[i] == asym[j]:
-                tpl = _load_ccd_template(str(comp_ids[i]).upper())
+                tpl = load_ccd_template(str(comp_ids[i]).upper())
                 if tpl:
                     ni = atom_names[i].lstrip("0123456789")
                     nj = atom_names[j].lstrip("0123456789")
@@ -811,7 +789,7 @@ def compute_ccd_bond_bands(
             continue
         if not (1 <= len(names) <= 40):
             continue
-        graph = _ccd_bond_graph(comp)
+        graph = bond_graph(comp)
         if graph is None:
             log.debug("ccd bond bands: no template for %s; "
                       "distance heuristic only", comp)
@@ -845,7 +823,7 @@ def compute_ccd_bond_bands(
     for (a, r), rnames in name_by_res.items():
         comp = str(comp_ids[np.where(
             (asym == a) & (res_ids == r))[0][0]]).upper()
-        tpl = _load_ccd_template(comp) or {}
+        tpl = load_ccd_template(comp) or {}
         # rigid aromatic templates supersede any ring bands for this
         # residue -- exact internal geometry AND planarity in one body
         body_names: set[str] = set()
