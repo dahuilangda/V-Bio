@@ -223,6 +223,8 @@ class BoltzBackend(StructureBackend):
                 container_base_mols_dir,
             )
 
+        if custom_mols_dir and not host_cache_dir:
+            raise RuntimeError("BOLTZ2_HOST_CACHE_DIR must be set to run Boltz with custom residues.")
         if host_cache_dir:
             os.makedirs(host_cache_dir, exist_ok=True)
             docker_command.extend(["--volume", f"{host_cache_dir}:{container_cache_dir}"])
