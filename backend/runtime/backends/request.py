@@ -97,9 +97,11 @@ class PredictionRequest:
 
         for constraint in data.get("constraints") or []:
             if not isinstance(constraint, dict):
-                continue
+                raise ValueError("each constraint must be a mapping")
             bond = constraint.get("bond")
-            if isinstance(bond, dict):
+            if "bond" in constraint:
+                if not isinstance(bond, dict):
+                    raise ValueError("constraint bond must be a mapping of atom1 and atom2")
                 bonds.append(_parse_bond(bond))
             else:
                 other.append(constraint)
@@ -215,9 +217,20 @@ def _parse_entity(kind: str, entity: dict) -> SequenceEntity:
     )
 
 
+def _parse_bond_atom(atom, name: str) -> tuple[str, int, str]:
+    if not isinstance(atom, (list, tuple)) or len(atom) != 3 or not all(part is not None for part in atom):
+        raise ValueError(f"bond {name} must be [chain_id, residue_index, atom_name]")
+    chain, residue, label = (str(part).strip() for part in atom)
+    if not chain or not label:
+        raise ValueError(f"bond {name} needs a chain id and an atom name")
+    try:
+        return chain, int(residue), label
+    except ValueError as exc:
+        raise ValueError(f"bond {name} residue index must be an integer, got {residue!r}") from exc
+
+
 def _parse_bond(bond: dict) -> BondSpec:
-    a1, a2 = bond.get("atom1") or [], bond.get("atom2") or []
-    return BondSpec(
-        chain1=str(a1[0]).strip(), residue1=int(a1[1]), atom1=str(a1[2]).strip(),
-        chain2=str(a2[0]).strip(), residue2=int(a2[1]), atom2=str(a2[2]).strip(),
-    )
+    chain1, residue1, atom1 = _parse_bond_atom(bond.get("atom1"), "atom1")
+    chain2, residue2, atom2 = _parse_bond_atom(bond.get("atom2"), "atom2")
+    return BondSpec(chain1=chain1, residue1=residue1, atom1=atom1,
+                    chain2=chain2, residue2=residue2, atom2=atom2)
