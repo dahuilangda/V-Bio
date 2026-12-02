@@ -79,23 +79,25 @@ def compute_ipsae_for_output(
                 ligand_plddts = atom_plddt[lig_mask].tolist()
 
             pae_npz = pred_dir / f"_p2d_pae_sample_{sample}.npz"
-            np.savez(pae_npz, pae=pae)
-            conf_stub = {
-                "model_ligand_chain_id": ligand_chain_id,
-                "ligand_atom_plddts": ligand_plddts,
-            }
             conf_path = pred_dir / f"_p2d_conf_sample_{sample}.json"
-            conf_path.write_text(json.dumps(conf_stub))
+            try:
+                np.savez(pae_npz, pae=pae)
+                conf_stub = {
+                    "model_ligand_chain_id": ligand_chain_id,
+                    "ligand_atom_plddts": ligand_plddts,
+                }
+                conf_path.write_text(json.dumps(conf_stub))
 
-            ipsae = compute_ligand_ipsae_from_files(
-                confidence_path=conf_path,
-                cif_path=cif_path,
-                pae_path=pae_npz,
-                pae_cutoff=pae_cutoff,
-                dist_cutoff=dist_cutoff,
-            )
-            pae_npz.unlink(missing_ok=True)
-            conf_path.unlink(missing_ok=True)
+                ipsae = compute_ligand_ipsae_from_files(
+                    confidence_path=conf_path,
+                    cif_path=cif_path,
+                    pae_path=pae_npz,
+                    pae_cutoff=pae_cutoff,
+                    dist_cutoff=dist_cutoff,
+                )
+            finally:
+                pae_npz.unlink(missing_ok=True)
+                conf_path.unlink(missing_ok=True)
 
             out_path = pred_dir / full_path.name.replace("_full_data_", "_ipsae_")
             out_path.write_text(json.dumps(ipsae, indent=2))
@@ -117,8 +119,9 @@ def compute_ipsae_for_output(
     if results:
         n = len(results)
         best = max(results.values(), key=lambda r: r.get("ligand_ipsae_max") or 0.0)
+        best_max = best.get("ligand_ipsae_max")
+        best_text = f"{best_max:.4f}" if isinstance(best_max, (int, float)) else "n/a"
         print(
-            f"[Info] IPSAE computed for {n} sample(s); best ligand_ipsae_max="
-            f"{best.get('ligand_ipsae_max'):.4f}."
+            f"[Info] IPSAE computed for {n} sample(s); best ligand_ipsae_max={best_text}."
         )
     return results

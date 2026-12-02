@@ -61,7 +61,8 @@ def load_reference(path, receptor=("A", "D", "E", "F", "G"), peptide="B"):
             continue
         atoms = _chain_atoms(chains[name])
         rec.extend((offset + pos, atom, p) for pos, atom, p in atoms)
-        offset = max(pos for pos, _a, _p in atoms) if atoms else offset
+        if atoms:
+            offset += max(pos for pos, _a, _p in atoms)
     pep = _chain_atoms(chains[peptide]) if peptide in chains else []
     return rec, pep
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 
 import numpy as np
@@ -12,16 +13,10 @@ from core.ipsae import compute_ipsae_for_output
 
 log = logging.getLogger("protenix2dock")
 
+_WATER_RESNAMES = frozenset({"HOH", "DOD", "WAT"})
+
 
 def cif_interface_geometry(cif_path, ligand_chain: str):
-    """Heavy-atom interface geometry of one predicted sample.
-
-    Returns (min_dist, clash_pairs) between the binder chain and every
-    other polymer chain, or None when the CIF is missing/unreadable. This
-    is the geometric gate the best-sample selection was missing: a sample
-    with a buried main-chain interpenetration can top the ipsae chart precisely BECAUSE the interface is
-    over-buried — score alone selects for it.
-    """
     try:
         import gemmi
         st = gemmi.read_structure(str(cif_path))
@@ -32,9 +27,12 @@ def cif_interface_geometry(cif_path, ligand_chain: str):
     rec_rows: list[list[float]] = []
     binder_rows: list[list[float]] = []
     for ch in st[0]:
-        target = binder_rows if ch.name == ligand_chain else rec_rows
+        is_binder = ch.name == ligand_chain
+        target = binder_rows if is_binder else rec_rows
         for r in ch:
-            if r.het_flag == 'H':
+            if r.name.strip().upper() in _WATER_RESNAMES:
+                continue
+            if not is_binder and r.het_flag == 'H':
                 continue
             for a in r:
                 if a.element == gemmi.Element('H'):
@@ -46,9 +44,6 @@ def cif_interface_geometry(cif_path, ligand_chain: str):
     binder = np.asarray(binder_rows)
     d = np.sqrt(((rec[:, None] - binder[None]) ** 2).sum(-1))
     return float(d.min()), int((d < 2.2).sum())
-
-
-import os
 
 
 def interface_weights() -> tuple[float, float, float]:

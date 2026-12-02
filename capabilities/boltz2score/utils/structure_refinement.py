@@ -295,12 +295,12 @@ def configure_anchored_refine_constraints(
                 ligand_chain = next(
                     chain for chain in structure.chains if int(chain["asym_id"]) == preferred_candidates[0][0]
                 )
-        elif requested_ligand_chain_id:
-            raise RuntimeError(
-                "Failed to resolve ligand chain for anchored refinement. "
-                f"Requested={requested_ligand_chain_id!r}, available={ligand_candidates}."
-            )
-        else:
+        if ligand_chain is None:
+            if requested_ligand_chain_id:
+                raise RuntimeError(
+                    "Failed to resolve ligand chain for anchored refinement. "
+                    f"Requested={requested_ligand_chain_id!r}, available={ligand_candidates}."
+                )
             raise RuntimeError(
                 "Anchored refinement requires exactly one nonpolymer ligand chain when --ligand_chain is not provided. "
                 f"Available ligand chains: {ligand_candidates}."
@@ -465,9 +465,9 @@ def configure_distal_self_templates(
     blocked_by_chain: dict[str, set[int]] = {}
     for row in contact_rows:
         chain_name = str(row.get("chain_name") or "").strip()
-        res_idx = int(row.get("res_idx"))
+        res_pos = int(row.get("res_idx")) + 1
         blocked = blocked_by_chain.setdefault(chain_name, set())
-        for pos in range(res_idx - pocket_margin, res_idx + pocket_margin + 1):
+        for pos in range(res_pos - pocket_margin, res_pos + pocket_margin + 1):
             if pos >= 1:
                 blocked.add(pos)
 

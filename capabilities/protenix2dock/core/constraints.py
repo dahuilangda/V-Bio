@@ -128,8 +128,9 @@ def compute_free_chain_tfg_constraints(
                 return
             chain_bonds.add(key)
             if rest is None:
+                res_comp = str(comp_of[i]).upper()
                 rest = _ideal_bond_length_residue(
-                    comp, elements[i], elements[j],
+                    res_comp, elements[i], elements[j],
                     atom_names[i], atom_names[j])
             index.append([i, j])
             upper.append(rest + bond_band)

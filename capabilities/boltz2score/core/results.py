@@ -82,7 +82,10 @@ def compute_and_write_ipsae(
 
 
 def _metric(payload: dict[str, object], key: str, default: float = 0.0) -> float:
-    return float(payload.get(key, default))
+    value = payload.get(key)
+    if value is None:
+        return default
+    return float(value)
 
 
 def interface_row_metrics(payload: dict[str, object]) -> dict[str, float]:

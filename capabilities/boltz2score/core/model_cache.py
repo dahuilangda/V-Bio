@@ -119,13 +119,20 @@ def load_or_build_model(
 
     model = builder()
 
+    tmp_path: str | None = None
     try:
         fd, tmp_path = tempfile.mkstemp(dir=cache_root, suffix=".tmp")
         os.close(fd)
         torch.save(model, tmp_path)
         os.replace(tmp_path, cache_path)
+        tmp_path = None
         print(f"[Info] {log_tag} module cache written: {cache_path.name}")
         _prune_cache_dir(cache_root, keep=cache_path)
     except Exception as exc:  # noqa: BLE001 — caching is best-effort
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
         print(f"[Warning] Module cache write failed ({exc}); continuing without cache.")
     return model

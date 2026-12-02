@@ -77,11 +77,12 @@ def _normalize_pdb_duplicate_atom_ids_for_writer(pdb_path: Path) -> int:
 
         record = line[:6].strip() or "ATOM"
         atom_name = line[12:16].strip()
+        alt_loc = line[16:17].strip() or ""
         res_name = line[17:20].strip() or "UNK"
         chain_id = line[21:22].strip() or "_"
         res_seq = line[22:26].strip() or "0"
         ins_code = line[26:27].strip() or ""
-        residue_key = (record, chain_id, res_seq, ins_code, res_name)
+        residue_key = (record, chain_id, res_seq, ins_code, res_name, alt_loc)
         used = used_names.setdefault(residue_key, set())
 
         if not atom_name:

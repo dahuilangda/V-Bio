@@ -45,7 +45,7 @@ _CCD_MODIFICATIONS: dict[str, str] = {
     "DAL": "A",  # D-alanine
     "BALA": "A",  # beta-alanine
     "PTR": "Y",  # phosphotyrosine
-    "MANS": "N", "MANT": "T", "MANN": "N",  # O-Man / N-Man
+    "MANS": "S", "MANT": "T", "MANN": "N",  # O-Man / N-Man
     "NAGS": "S", "NAGT": "T", "NAGN": "N",  # O/N-GlcNAc
     "GALS": "S", "GALT": "T",  # O-Gal
     "FUCS": "S", "GLCS": "S", "XYLS": "S",  # O-Fuc / O-Glc / O-Xyl

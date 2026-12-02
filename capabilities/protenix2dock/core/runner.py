@@ -116,7 +116,7 @@ def collect_results(output_dir: Path) -> dict[str, Any]:
         all_confidences.append(
             {
                 "sample": int(conf_file.stem.rsplit("_sample_", 1)[1]),
-                "seed": conf_file.parent.name,
+                "seed": conf_file.parent.parent.name,
                 "file": str(conf_file),
                 "ranking_score": payload.get("ranking_score"),
                 "iptm": payload.get("iptm"),

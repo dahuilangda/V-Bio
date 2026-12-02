@@ -79,7 +79,10 @@ def center_complex_on_receptor(
                     a.pos = gemmi.Position(a.pos.x - c[0], a.pos.y - c[1], a.pos.z - c[2])
     centered = work_dir / f"{complex_path.stem}_centered{complex_path.suffix}"
     work_dir.mkdir(parents=True, exist_ok=True)
-    st_full.write_pdb(str(centered))
+    if complex_path.suffix.lower() in (".cif", ".mmcif"):
+        st_full.make_mmcif_document().write_file(str(centered))
+    else:
+        st_full.write_pdb(str(centered))
     log.info("complex centred on receptor centroid (offset %.1f A applied; "
              "output ships in the centred frame)", float(np.linalg.norm(c)))
     return centered
