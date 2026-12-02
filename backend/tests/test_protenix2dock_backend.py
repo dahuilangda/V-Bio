@@ -83,6 +83,12 @@ def _execute(tmp_path, monkeypatch, document, uploads, *, code=0, seed=42, chain
         if code:
             return code, "engine failed"
         job = json.loads(Path(command[command.index("--input_json") + 1]).read_text())[0]
+        if "--input" not in command:
+            p2d = Path(command[command.index("--work_dir") + 1])
+            scaffold = p2d / "scaffold" / "scaffold" / "seed" / "predictions"
+            scaffold.mkdir(parents=True)
+            (scaffold / "boltz_protenix_sample_0.cif").write_text("data_scaffold\n")
+            (p2d / "scaffold.pdb").write_text("scaffold\n")
         predictions = Path(command[command.index("--output_dir") + 1]) / job["name"] / f"seed_{seed}" / "predictions"
         predictions.mkdir(parents=True)
         (predictions / "boltz_protenix_sample_0.cif").write_text("data_sample\n")
@@ -144,11 +150,18 @@ def test_submissions_breaking_the_scaffold_contract_are_rejected(error, message,
         structure_backend("protenix2dock").prepare(PredictionRequest.from_yaml(document))
 
 
-def test_templates_are_required_and_leave_exactly_one_binder():
+def test_without_templates_the_binder_comes_from_the_pocket_constraint():
+    engine = structure_backend("protenix2dock")
+    with pytest.raises(UserInputError, match="上传受体模板结构，或用 pocket 约束指定 binder 链"):
+        engine.validate_templates(PredictionRequest.from_yaml(_DOCUMENT), [])
+    with pytest.raises(UserInputError, match="binder 链 Z 不在输入的蛋白序列中"):
+        engine.prepare(PredictionRequest.from_yaml(_DOCUMENT + _POCKET.replace("binder: C", "binder: Z")))
+    assert engine.prepare(PredictionRequest.from_yaml(_DOCUMENT + _POCKET)).binder_chain() == "C"
+
+
+def test_templates_leave_exactly_one_binder():
     engine = structure_backend("protenix2dock")
     request = PredictionRequest.from_yaml(_DOCUMENT)
-    with pytest.raises(UserInputError, match="需要为受体链上传模板结构"):
-        engine.validate_templates(request, [])
     with pytest.raises(UserInputError, match="恰好一条没有模板的蛋白链"):
         engine.validate_templates(request, [_upload("A", ["A"]), _upload("A", ["C"])])
     with pytest.raises(UserInputError, match="恰好指定一条受体链"):
@@ -311,17 +324,33 @@ def _post(app, document=_DOCUMENT, upload=None):
     return app.test_client().post("/predict", data=data, content_type="multipart/form-data")
 
 
-def test_prediction_route_accepts_a_scaffold_submission_and_rejects_a_missing_template():
+def test_prediction_route_accepts_a_scaffold_submission_with_and_without_templates():
     app, predict_task = _app()
     response = _post(app)
     assert response.status_code == 400
-    assert "需要为受体链上传模板结构" in response.get_json()["error"]
+    assert "上传受体模板结构，或用 pocket 约束指定 binder 链" in response.get_json()["error"]
     predict_task.apply_async.assert_not_called()
 
     response = _post(app, upload=_upload("A", ["A"]))
     assert response.status_code == 202
-    predict_task.apply_async.assert_called_once()
     assert predict_task.apply_async.call_args.kwargs["queue"] == "cap.protenix2dock.default"
+
+    response = _post(app, document=_DOCUMENT + _POCKET)
+    assert response.status_code == 202
+    assert predict_task.apply_async.call_count == 2
+
+
+def test_without_templates_the_engine_predicts_the_scaffold_and_the_archive_keeps_it(tmp_path, monkeypatch):
+    command, archive = _execute(tmp_path, monkeypatch, _DOCUMENT + _POCKET, [])
+
+    assert "--input" not in command and "PROTENIX_POCKET_GUIDANCE=1" in command
+    assert _option(command, "--peptide_chain") == "C" and _option(command, "--entity_chains") == "A,C"
+    assert _engine_input(command)["constraint"]["pocket"]["binder_chain"] == {"entity": 2, "copy": 1}
+    with zipfile.ZipFile(archive) as zipped:
+        names = zipped.namelist()
+        assert {"protenix2dock/scaffold.pdb", "protenix2dock/scaffold/scaffold/seed/predictions/boltz_protenix_sample_0.cif",
+                "protenix/output/protenix2dock_peptide/seed_42/predictions/boltz_protenix_sample_0.cif"} <= set(names)
+        assert "protenix2dock/staged_complex.pdb" not in names
 
 
 def test_prediction_route_rejects_a_pocket_that_cannot_guide_at_submission():

@@ -18,6 +18,7 @@ from backend.runtime.backends.base import (
 )
 from backend.runtime.backends.protenix import ProtenixEngineBackend
 from backend.runtime.backends.request import PredictionRequest
+from capabilities.protenix2dock.core.structure import polymer_chain
 
 SAMPLE_NAME = "protenix2dock_peptide"
 
@@ -48,10 +49,14 @@ def _template_length(upload: dict) -> int:
 def _check_scaffold(request: PredictionRequest, templated: dict[str, tuple[str, str, int]]) -> str:
     chains = request.polymer_chains()
     free = [chain for chain in chains if chain not in templated]
-    if len(free) != 1:
+    binder = request.binder_chain()
+    if templated and len(free) != 1:
         raise UserInputError(
             f"protenix2dock 需要恰好一条没有模板的蛋白链作为 binder，当前 {len(free)} 条"
             f"{'（' + '、'.join(free) + '）' if free else ''}。")
+    if not templated and binder is None:
+        raise UserInputError(
+            "protenix2 结构预测需要上传受体模板结构，或用 pocket 约束指定 binder 链。")
     if len({source for source, _, _ in templated.values()}) > 1:
         raise UserInputError("protenix2dock 要求所有受体链的模板来自同一个结构文件。")
     template_chains = [template for _, template, _ in templated.values()]
@@ -62,7 +67,7 @@ def _check_scaffold(request: PredictionRequest, templated: dict[str, tuple[str, 
         if length != expected:
             raise UserInputError(
                 f"受体链 {chain_id} 的序列必须与模板链逐一对应（输入 {expected} 个残基）。")
-    return free[0]
+    return binder if not templated else free[0]
 
 
 def _scaffold(request: PredictionRequest) -> Scaffold:
@@ -90,12 +95,7 @@ def _polymer_chain(cif_path: Path, chain_id: str) -> "object":
     structure = gemmi.read_structure(str(cif_path))
     structure.setup_entities()
     structure.remove_alternative_conformations()
-    chain = structure[0][0]
-    chain.name = chain_id
-    for residue in list(chain):
-        if residue.entity_type != gemmi.EntityType.Polymer:
-            chain.remove_residue(residue)
-    return chain
+    return polymer_chain(structure[0][0], chain_id)
 
 
 def _write_staged_complex(scaffold: Scaffold, out_path: Path) -> None:
@@ -146,15 +146,15 @@ class Protenix2DockBackend(ProtenixEngineBackend):
         if shared:
             raise UserInputError(
                 f"protenix2dock 的每条蛋白链需要单独声明，以下链共用了同一个序列实体: {', '.join(shared)}")
+        binder = request.binder_chain()
+        if binder is not None and binder not in request.polymer_chains():
+            raise UserInputError(f"pocket 约束的 binder 链 {binder} 不在输入的蛋白序列中。")
         super().validate(request, custom_ccd_molecules)
 
     def validate_templates(self, request: PredictionRequest, template_inputs=()) -> None:
-        uploads = list(template_inputs or [])
-        if not uploads:
-            raise UserInputError("protenix2dock 结构预测需要为受体链上传模板结构。")
         chains = request.polymer_chains()
         templated: dict[str, tuple[str, str, int]] = {}
-        for upload in uploads:
+        for upload in template_inputs or []:
             targets = [str(chain) for chain in upload.get("target_chain_ids") or []]
             if len(targets) != 1:
                 raise UserInputError(
@@ -207,7 +207,8 @@ class Protenix2DockBackend(ProtenixEngineBackend):
         output_dir = results_root / "output"
         output_dir.mkdir(parents=True, exist_ok=True)
         staged_complex = input_dir / "staged_complex.pdb"
-        _write_staged_complex(scaffold, staged_complex)
+        if scaffold.structure_chains:
+            _write_staged_complex(scaffold, staged_complex)
         msa_dir = input_dir / "msa"
         msa_sources, _ = stage_msa(prep, request.alignments, msa_dir, str(msa_dir))
         input_json = input_dir / "input.json"
@@ -227,16 +228,17 @@ class Protenix2DockBackend(ProtenixEngineBackend):
         if prep.payload[0].get("constraint"):
             command.extend(["--env", "PROTENIX_POCKET_GUIDANCE=1"])
         image, python_bin = docker_cmd.image_and_python()
+        p2d_work = work_root / "p2d"
         command.extend([
             image, python_bin,
             f"{docker_cmd.REPO_MOUNT_CONTAINER}/capabilities/protenix2dock/protenix2dock.py",
             "--mode", "peptide",
-            "--input", str(staged_complex),
+            *(["--input", str(staged_complex)] if scaffold.structure_chains else []),
             "--input_json", str(input_json),
             "--entity_chains", ",".join(scaffold.entity_chains),
             "--peptide_chain", scaffold.binder,
             "--output_dir", str(output_dir),
-            "--work_dir", str(work_root / "p2d"),
+            "--work_dir", str(p2d_work),
             "--seed", str(seed),
             "--blind_peptide",
         ])
@@ -261,8 +263,14 @@ class Protenix2DockBackend(ProtenixEngineBackend):
         if locate_protenix_structure_file(output_dir, prep.input_name) is None:
             raise RuntimeError(f"Protenix2Dock finished without a structure.\nLast output:\n{tail_text}\nFull log: {log_path}")
 
-        extra_files = [(staged_complex, "protenix2dock/staged_complex.pdb"),
-                       (log_path, "protenix/protenix2dock_docker.log")]
+        extra_files = [(log_path, "protenix/protenix2dock_docker.log")]
+        if scaffold.structure_chains:
+            extra_files.append((staged_complex, "protenix2dock/staged_complex.pdb"))
+        else:
+            extra_files.append((p2d_work / "scaffold.pdb", "protenix2dock/scaffold.pdb"))
+            extra_files.extend(
+                (path, f"protenix2dock/scaffold/{path.relative_to(p2d_work / 'scaffold')}")
+                for path in sorted((p2d_work / "scaffold").rglob("*")) if path.is_file())
         _append_custom_residues_ccd_from_molecules(extra_files, ccd.molecules, ctx.temp_dir, "protenix")
         create_protenix_archive(
             output_archive_path=ctx.output_archive_path,

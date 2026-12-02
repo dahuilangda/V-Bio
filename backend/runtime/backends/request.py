@@ -69,6 +69,12 @@ class PredictionRequest:
     def sequence_lengths(self) -> dict[str, int]:
         return {chain: len(e.sequence) for chain, e in self.polymer_chains().items()}
 
+    def binder_chain(self) -> str | None:
+        for constraint in self.other_constraints:
+            if isinstance(constraint, dict) and isinstance(constraint.get("pocket"), dict):
+                return str(constraint["pocket"].get("binder") or "").strip() or None
+        return None
+
     @classmethod
     def from_yaml(cls, yaml_text: str) -> "PredictionRequest":
         data = yaml.safe_load(yaml_text)
