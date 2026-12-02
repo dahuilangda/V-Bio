@@ -47,9 +47,9 @@ export function useResizablePane(options: UseResizablePaneOptions): {
   const resizeRef = useRef<{ startX: number; startWidthPercent: number } | null>(null);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isResizing) return;
     window.localStorage.setItem(storageKey, mainWidth.toFixed(2));
-  }, [storageKey, mainWidth]);
+  }, [storageKey, mainWidth, isResizing]);
 
   useEffect(() => {
     if (!isResizing) return;

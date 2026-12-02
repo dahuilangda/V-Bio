@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useDeferredValue, useMemo } from 'react';
 import type { AffinityPersistedUploads } from '../../hooks/useAffinityWorkflow';
 import type { ProteinTemplateUpload } from '../../types/models';
 import type { ProjectWorkspaceDraft } from './workspaceTypes';
@@ -35,10 +35,14 @@ export function useProjectDirtyState({
   createProteinTemplatesFingerprint,
   createAffinityUploadsFingerprint
 }: UseProjectDirtyStateInput): UseProjectDirtyStateResult {
-  const currentDraftFingerprint = useMemo(() => (draft ? createDraftFingerprint(draft) : ''), [draft, createDraftFingerprint]);
+  const deferredDraft = useDeferredValue(draft);
+  const currentDraftFingerprint = useMemo(
+    () => (deferredDraft ? createDraftFingerprint(deferredDraft) : ''),
+    [deferredDraft, createDraftFingerprint]
+  );
   const currentComputationFingerprint = useMemo(
-    () => (draft ? createComputationFingerprint(draft) : ''),
-    [draft, createComputationFingerprint]
+    () => (deferredDraft ? createComputationFingerprint(deferredDraft) : ''),
+    [deferredDraft, createComputationFingerprint]
   );
   const currentTemplateFingerprint = useMemo(
     () => createProteinTemplatesFingerprint(proteinTemplates),

@@ -212,23 +212,26 @@ export function ProjectsPage() {
 
   useEffect(() => {
     if (!filtersHydrated || typeof window === 'undefined') return;
-    const snapshot = {
-      search,
-      typeFilter,
-      stateFilter,
-      sortBy,
-      showAdvancedFilters,
-      backendFilter,
-      activityFilter,
-      updatedWithinDays,
-      minTaskCount,
-      pageSize
-    };
-    try {
-      window.localStorage.setItem(projectsFiltersStorageKey, JSON.stringify(snapshot));
-    } catch {
-      // ignore storage quota errors
-    }
+    const timer = window.setTimeout(() => {
+      const snapshot = {
+        search,
+        typeFilter,
+        stateFilter,
+        sortBy,
+        showAdvancedFilters,
+        backendFilter,
+        activityFilter,
+        updatedWithinDays,
+        minTaskCount,
+        pageSize
+      };
+      try {
+        window.localStorage.setItem(projectsFiltersStorageKey, JSON.stringify(snapshot));
+      } catch {
+        void 0;
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
   }, [
     projectsFiltersStorageKey,
     filtersHydrated,

@@ -441,22 +441,25 @@ export function SharesPage() {
 
   useEffect(() => {
     if (!prefsHydrated || typeof window === 'undefined') return;
-    try {
-      window.localStorage.setItem(
-        sharesPrefsStorageKey,
-        JSON.stringify({
-          search,
-          directionFilter,
-          kindFilter,
-          accessFilter,
-          sortBy,
-          pageSize,
-          collapsedProjects
-        })
-      );
-    } catch {
-      // ignore storage quota errors
-    }
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(
+          sharesPrefsStorageKey,
+          JSON.stringify({
+            search,
+            directionFilter,
+            kindFilter,
+            accessFilter,
+            sortBy,
+            pageSize,
+            collapsedProjects
+          })
+        );
+      } catch {
+        void 0;
+      }
+    }, 250);
+    return () => window.clearTimeout(timer);
   }, [prefsHydrated, sharesPrefsStorageKey, search, directionFilter, kindFilter, accessFilter, sortBy, pageSize, collapsedProjects]);
 
   const incomingCount = useMemo(() => rows.filter((row) => row.direction === 'incoming').length, [rows]);
