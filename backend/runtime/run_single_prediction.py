@@ -30,6 +30,7 @@ if str(PROJECT_ROOT) not in sys.path:
 sys.path.append(str(PROJECT_ROOT))
 from backend.core.config import PEPTIDE_GPU_ACQUIRE_TIMEOUT_SECONDS
 from backend.services.common_utils import (
+    normalize_peptide_design_mode,
     coerce_bool,
 )
 from backend.runtime.linker_measurement import (
@@ -51,7 +52,6 @@ _BOLTZ_RESULT_CONF_RE = re.compile(r"^confidence_(.+)_model_(\d+)\.json$", re.IG
 from backend.runtime.constraints_pipeline import remap_constraints_by_template_alignment
 from backend.runtime.peptide_design_backend import (
     _normalize_peptide_backend,
-    _normalize_peptide_design_mode,
     run_peptide_design_backend,
 )
 from backend.runtime.rfd4_strategy import (
@@ -1125,7 +1125,7 @@ def main():
                 if templates:
                     processed_yaml = remap_constraints_by_template_alignment(processed_yaml, templates.payloads)
                     processed_yaml = with_document_templates(processed_yaml, templates.document)
-                peptide_design_mode = _normalize_peptide_design_mode(
+                peptide_design_mode = normalize_peptide_design_mode(
                     peptide_design_options.get("peptideDesignMode") or peptide_design_options.get("peptide_design_mode")
                 )
                 peptide_parent_task_id = str(runtime_task_id or os.environ.get("VBIO_TASK_ID") or "").strip()

@@ -171,8 +171,9 @@ class TestRingEngineRestriction:
     prior and breaks ring bonds under diffusion; TFG enforces them."""
 
     def _assert_backend(self, backend, design_mode):
-        from backend.runtime.run_single_prediction import _normalize_peptide_backend, _normalize_peptide_design_mode
-        return _normalize_peptide_backend(backend), _normalize_peptide_design_mode(design_mode)
+        from backend.runtime.run_single_prediction import _normalize_peptide_backend
+        from backend.services.common_utils import normalize_peptide_design_mode
+        return _normalize_peptide_backend(backend), normalize_peptide_design_mode(design_mode)
 
     def test_boltz_rings_are_rejected_by_production_guard(self):
                 # exercise the actual guard inside run_peptide_design_backend by

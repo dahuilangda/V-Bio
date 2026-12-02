@@ -107,6 +107,7 @@ from backend.core.config import (
 from backend.runtime.storage import task_storage
 from backend.scheduling.capability_router import build_capability_queue
 from backend.services.common_utils import (
+    normalize_peptide_design_mode,
     ProteinMsaMode,
     coerce_bool,
     extract_protein_msa_policies,
@@ -278,11 +279,6 @@ def _read_bool_option(options: Dict[str, Any], key: str, default: bool) -> bool:
     if token in {"0", "false", "no", "n", "off"}:
         return False
     return default
-
-
-def _normalize_peptide_design_mode(raw: Any) -> str:
-    from backend.services.common_utils import normalize_peptide_design_mode
-    return normalize_peptide_design_mode(raw)
 
 
 def _normalize_peptide_backend(raw: Any) -> str:
@@ -3475,7 +3471,7 @@ def run_peptide_design_backend(
 
     docking_engine = _is_docking_peptide_backend(backend)
     peptide_backend = _normalize_peptide_backend(backend)
-    design_mode = _normalize_peptide_design_mode(options.get("peptideDesignMode") or options.get("peptide_design_mode"))
+    design_mode = normalize_peptide_design_mode(options.get("peptideDesignMode") or options.get("peptide_design_mode"))
     peptide_chirality = str(options.get("peptideChirality") or options.get("peptide_chirality") or "l").strip().lower()
     if peptide_chirality not in ("l", "d"):
         raise ValueError(f"Invalid peptide chirality '{peptide_chirality}'. Must be 'l' or 'd'.")
