@@ -184,15 +184,21 @@ def build_task_docker_skeleton(
     return command, container_name
 
 
-def protenix_runtime_mounts(command: list[str]) -> list[str]:
-    """Append the standard protenix runtime mounts/env (model, caches, shm)."""
+def protenix_runtime_mounts(
+    command: list[str], common_cache_dir: str | None = None
+) -> list[str]:
+    """Append the standard protenix runtime mounts/env (model, caches, shm).
+
+    common_cache_dir replaces the shared CCD cache, e.g. with an overlay that
+    carries the job's custom residues.
+    """
     if not config.PROTENIX_MODEL_DIR:
         raise ValueError(
             "PROTENIX_MODEL_DIR is not configured; refusing to build a "
             "container with a literal 'None:/workspace/model:ro' volume")
     command.extend([
         "--volume", f"{config.PROTENIX_MODEL_DIR}:/workspace/model:ro",
-        "--volume", f"{config.PROTENIX_COMMON_CACHE_DIR}:/cache/common:ro",
+        "--volume", f"{common_cache_dir or config.PROTENIX_COMMON_CACHE_DIR}:/cache/common:ro",
         # rw：protenix2dock 回写共享 MSA 缓存
         "--volume", f"{config.VBIO_MSA_CACHE_DIR}:/data/msa_cache",
         "--volume", "/dev/shm:/dev/shm",

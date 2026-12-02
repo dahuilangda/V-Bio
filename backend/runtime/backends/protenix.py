@@ -18,6 +18,7 @@ from backend.runtime.backends.base import (
 )
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.ccd import CcdCatalog, MmcifCcdCatalog, apply_custom_ccd_code_remap
+from backend.runtime.protenix_adapter import ProtenixPreparation
 from backend.runtime.templates import payload_path_for_chains, write_template_payloads
 
 _PROTENIX_INPUT_CONTAINER_DIR = "/workspace/protenix_input"
@@ -37,12 +38,47 @@ def _attach_templates(
                 container_dir / payload_path_for_chains(manifest, chain_ids))
 
 
-class ProtenixBackend(StructureBackend):
-    name = "protenix"
-    cyclic_mode = CyclicMode.BOND
-    template_mode = DeliveryMode.PAYLOAD
-    msa_mode = DeliveryMode.PAYLOAD
-    scores_affinity = True
+def stage_msa(
+    prep: ProtenixPreparation,
+    alignments,
+    msa_dir: Path,
+    container_dir: str,
+) -> tuple[dict[str, str], bool]:
+    """Copy the chain alignments into msa_dir and point the payload at container_dir.
+
+    Returns the host path of every alignment, for the archive, and whether the
+    job uses MSA at all.
+    """
+    from backend.runtime.af3_adapter import safe_filename
+    from backend.runtime.protenix_adapter import apply_protein_msa_paths
+    from backend.services.common_utils import ProteinMsaMode
+
+    msa_dir.mkdir(parents=True, exist_ok=True)
+    local_paths: dict[str, str] = {}
+    host_paths: dict[str, str] = {}
+    for chain_id, path in ((alignments.paths if alignments else {}) or {}).items():
+        name = f"{safe_filename(chain_id)}.a3m"
+        shutil.copyfile(path, msa_dir / name)
+        local_paths[chain_id] = f"{container_dir}/{name}"
+        host_paths[chain_id] = str(path)
+    protein_entities = {
+        entity for entity, kind in prep.entity_kinds.items() if str(kind).lower() == "protein"}
+    required = {
+        entity for entity in protein_entities
+        if prep.entity_msa_modes[entity] is not ProteinMsaMode.DISABLED}
+    disabled_path = None
+    if required != protein_entities:
+        (msa_dir / "_disabled.a3m").write_text("")
+        disabled_path = f"{container_dir}/_disabled.a3m"
+    assigned = apply_protein_msa_paths(prep, local_paths, disabled_msa_path=disabled_path)
+    if assigned != len(required):
+        raise RuntimeError(
+            f"Protenix external MSA assignment incomplete: assigned={assigned}, "
+            f"required={len(required)}")
+    return host_paths, bool(required)
+
+
+class ProtenixEngineBackend(StructureBackend):
     ccd_code_pattern = r"[A-Z0-9]{1,12}"
     injects_referenced_presets = True
     validates_ccd_mmcif = True
@@ -55,13 +91,23 @@ class ProtenixBackend(StructureBackend):
         from backend.runtime.constraints_pipeline import (
             sanitize_constraints_for_chain_lengths,
         )
+        from backend.runtime.protenix_adapter import parse_yaml_for_protenix
         from backend.runtime.run_single_prediction import (
             _validate_amidated_terminal_constraints,
         )
         yaml_text = sanitize_constraints_for_chain_lengths(request.source_yaml)
         _validate_amidated_terminal_constraints(
             yaml_text, request.custom_ccd_molecules)
+        parse_yaml_for_protenix(yaml_text)
         return self._document(request, yaml_text)
+
+
+class ProtenixBackend(ProtenixEngineBackend):
+    name = "protenix"
+    cyclic_mode = CyclicMode.BOND
+    template_mode = DeliveryMode.PAYLOAD
+    msa_mode = DeliveryMode.PAYLOAD
+    scores_affinity = True
 
     def execute(self, request: PredictionRequest, ctx: BackendRunContext) -> None:
         request = self.prepare(
@@ -93,13 +139,9 @@ class ProtenixBackend(StructureBackend):
             _raise_if_protenix_reported_error_without_structure,
             _run_protenix_ipsae_postprocess,
             _validate_amidated_terminal_constraints,
-            apply_protein_msa_paths,
             create_protenix_archive,
             parse_yaml_for_protenix,
             run_protenix_affinity_pipeline,
-        )
-        from backend.runtime.af3_adapter import (
-            safe_filename,
         )
         from backend.runtime.bicyclic_linkers import get_linker
         from backend.runtime.backends.support import (
@@ -109,7 +151,6 @@ class ProtenixBackend(StructureBackend):
         )
         from backend.runtime.custom_ccd_builder import _append_custom_residues_ccd_from_molecules
         from backend.runtime.docker_exec import remove_container, run_docker_streaming
-        from backend.services.common_utils import ProteinMsaMode
         from backend.worker.docker_cmd import (
             collect_gpu_device_group_ids,
             ensure_image,
@@ -150,14 +191,6 @@ class ProtenixBackend(StructureBackend):
         }
         if not protein_entity_indices:
             raise RuntimeError("Protenix input does not contain protein entities.")
-        required_msa_entity_indices = {
-            entity_index
-            for entity_index in protein_entity_indices
-            if prep.entity_msa_modes[entity_index] is not ProteinMsaMode.DISABLED
-        }
-
-        chain_msa_paths_local: dict = {}
-        host_msa_paths_for_archive: dict = {}
 
         _validate_amidated_terminal_constraints(yaml_content, custom_molecules)
         linker_codes = [c for c in _detect_bicyclic_linker_codes(yaml_content)
@@ -174,38 +207,13 @@ class ProtenixBackend(StructureBackend):
                 extra_mols=linker_extra_mols,
             )
 
-        protenix_msa_dir = os.path.join(protenix_input_dir, "msa")
+        protenix_msa_dir = protenix_work_root / "input" / "msa"
         os.makedirs(protenix_input_dir, exist_ok=True)
         os.makedirs(protenix_output_dir, exist_ok=True)
-        os.makedirs(protenix_msa_dir, exist_ok=True)
-
-        alignments = request.alignments
-        for chain_id, path in (alignments.paths if alignments else {}).items():
-            dst_name = f"{safe_filename(chain_id)}.a3m"
-            shutil.copyfile(path, os.path.join(protenix_msa_dir, dst_name))
-            chain_msa_paths_local[chain_id] = f"/workspace/protenix_input/msa/{dst_name}"
-            host_msa_paths_for_archive[chain_id] = str(path)
-
-        effective_use_msa = bool(required_msa_entity_indices)
-        disabled_msa_path_local: Optional[str] = None
-        if effective_use_msa and required_msa_entity_indices != protein_entity_indices:
-            disabled_msa_host_path = Path(protenix_msa_dir) / "_disabled.a3m"
-            disabled_msa_host_path.write_text("")
-            disabled_msa_path_local = "/workspace/protenix_input/msa/_disabled.a3m"
-
-        assigned_count = apply_protein_msa_paths(
-            prep,
-            chain_msa_paths_local,
-            disabled_msa_path=disabled_msa_path_local,
-        )
-        protenix_json = prep.payload
-        required_protein_entities = len(required_msa_entity_indices)
-        if assigned_count != required_protein_entities:
-            raise RuntimeError(
-                f"Protenix external MSA assignment incomplete: assigned={assigned_count}, "
-                f"required={required_protein_entities}")
-        if assigned_count:
-            print(f"已为 {assigned_count} 个蛋白实体挂载 MSA", file=sys.stderr)
+        host_msa_paths_for_archive, effective_use_msa = stage_msa(
+            prep, request.alignments, protenix_msa_dir, f"{_PROTENIX_INPUT_CONTAINER_DIR}/msa")
+        if host_msa_paths_for_archive:
+            print(f"已为 {len(host_msa_paths_for_archive)} 条链挂载 MSA", file=sys.stderr)
 
         input_json_path = os.path.join(protenix_input_dir, "input.json")
         with open(input_json_path, "w", encoding="utf-8") as f:
