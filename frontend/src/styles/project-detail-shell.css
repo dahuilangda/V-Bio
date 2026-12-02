@@ -25,8 +25,8 @@
   top: 86px;
   left: 0;
   z-index: 2;
-  width: 36px;
-  margin-left: calc(-1 * min(78px, max(36px, ((100vw - 1480px) / 2) + 18px)));
+  width: 40px;
+  margin-left: calc(-1 * min(78px, max(40px, ((100vw - 1480px) / 2) + 18px)));
   overflow: visible;
   display: grid;
   gap: 10px;
@@ -36,7 +36,7 @@
 
 .workspace-stepper-track {
   position: absolute;
-  left: 17px;
+  left: 19.5px;
   top: 34px;
   bottom: 34px;
   width: 1px;

@@ -112,7 +112,7 @@
 
 .api-project-stats-controls {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
   gap: 10px;
@@ -123,11 +123,11 @@
 }
 
 .api-project-stats-controls-left {
-  flex: 1 1 auto;
+  flex: 1 1 560px;
   min-width: 0;
   display: grid;
   gap: 10px;
-  grid-template-columns: minmax(210px, 1.05fr) minmax(220px, 0.95fr) minmax(330px, 1.45fr);
+  grid-template-columns: minmax(180px, 1.05fr) minmax(180px, 0.95fr) minmax(240px, 1.45fr);
   align-items: end;
 }
 
@@ -161,14 +161,16 @@
   min-width: 0;
 }
 
-.api-project-search-field input,
-.api-project-filter-field select,
-.api-project-sort-field select {
+.api-project-search-field input {
   height: 36px;
+  padding: 0 10px;
+  line-height: 34px;
 }
 
 .api-project-filter-field select,
 .api-project-sort-field select {
+  height: 36px;
+  padding: 0 30px 0 10px;
   font-size: var(--text-xs);
 }
 
@@ -909,6 +911,9 @@
   .api-builder-resizable {
     grid-template-columns: 1fr;
     gap: 12px;
+  }
+  .api-builder-resizable .api-builder-controls {
+    margin-right: 0;
   }
   .api-prediction-affinity-grid {
     grid-template-columns: 1fr;

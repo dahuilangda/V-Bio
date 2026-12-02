@@ -1029,7 +1029,7 @@ export function ComponentInputEditor({
                           onChange={(e) => patchOne(comp.id, { sequence: e.target.value })}
                         />
                         {comp.type === 'protein' && comp.sequence.trim() && !PROTEIN_REGEX.test(comp.sequence) ? (
-                          <div className="alert error" role="alert" style={{ marginTop: 6 }}>
+                          <div className="alert error" role="alert">
                             Invalid characters — standard amino acids only (ACDEFGHIKLMNPQRSTVWY). Non-natural residues go through Residue Modifications.
                           </div>
                         ) : null}

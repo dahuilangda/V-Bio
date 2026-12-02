@@ -31,6 +31,8 @@ import {
 } from '../../utils/virtualScreening';
 import { Field } from '../../components/common/Field';
 import { FileUploadInput } from '../../components/common/FileUploadInput';
+import '../../styles/lead-optimization.css';
+import '../../styles/virtual-screening.css';
 
 export type VirtualScreeningInputMode = 'upload' | 'paste';
 

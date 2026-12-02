@@ -33,13 +33,20 @@
   letter-spacing: 0.2px;
   font-weight: 600;
 }
-.advanced-filter-field select,
 .advanced-filter-field input {
   border: 1px solid #dbe5df;
   border-radius: var(--radius-sm);
   background: #fdfefe;
   min-height: 32px;
   padding: 6px 10px;
+  font-size: var(--text-sm);
+}
+.advanced-filter-field select {
+  border: 1px solid #dbe5df;
+  border-radius: var(--radius-sm);
+  background-color: #fdfefe;
+  min-height: 32px;
+  padding: 6px 28px 6px 10px;
   font-size: var(--text-sm);
 }
 .advanced-filter-field select:focus,
@@ -147,10 +154,10 @@
 .project-table tbody tr:last-child td {
   border-bottom: 0;
 }
-.project-table td {
+.table.project-table td {
   vertical-align: middle;
-  padding-top: 16px;
-  padding-bottom: 16px;
+  padding-top: 14px;
+  padding-bottom: 14px;
   line-height: 1.35;
   font-size: var(--text-sm);
 }
@@ -264,6 +271,10 @@
 .project-col-actions .btn {
   height: 30px;
   font-size: var(--text-xs);
+}
+.project-col-actions .icon-btn {
+  width: 30px;
+  height: 30px;
 }
 .project-cancel-btn {
   background: #fff4e8;

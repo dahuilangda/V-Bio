@@ -339,7 +339,7 @@
   padding: 0;
   border-radius: 999px;
   border: 1px solid var(--line);
-  background: var(--panel);
+  background: var(--surface);
   color: var(--text);
   display: inline-grid;
   place-items: center;
@@ -347,10 +347,10 @@
 }
 
 .lead-opt-fragment-toolbar-btn:hover:not(:disabled) {
-  border-color: var(--line-strong);
-  background: var(--chip);
+  border-color: #aac0b4;
+  background: var(--surface-2);
   color: var(--text);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--line-strong) 28%, transparent);
+  box-shadow: 0 0 0 1px rgba(170, 192, 180, 0.28);
 }
 
 .lead-opt-query-inline {
@@ -635,9 +635,9 @@
   height: 30px;
   border: 1px solid #cfdcd4;
   border-radius: var(--radius-sm);
-  background: #fff;
+  background-color: #fff;
   color: #234337;
-  padding: 0 8px;
+  padding: 0 28px 0 8px;
   font-size: var(--text-xs);
 }
 
@@ -1981,10 +1981,10 @@
   height: 30px;
   border: 1px solid #c8ddd3;
   border-radius: var(--radius-sm);
-  background: #f4faf7;
+  background-color: #f4faf7;
   color: #24483e;
   font-size: var(--text-xs);
-  padding: 0 9px;
+  padding: 0 28px 0 9px;
 }
 
 .lead-opt-state-filter-select {
@@ -2683,7 +2683,6 @@
   }
 }
 
-/* ── HALO optimization panels (mmpdb query flow retired) ── */
 .lead-opt-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
@@ -2691,8 +2690,16 @@
   align-items: start;
 }
 
-/* Docking-style split: 3D reference left, fragments + params right, draggable
-   divider (declared after the base rule so the var() columns win the cascade). */
+.lead-opt-layout--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.lead-opt-main {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
 .lead-opt-layout--resizable {
   width: 100%;
   grid-template-columns: minmax(360px, var(--lead-opt-left-width, 720px)) 10px minmax(300px, 1fr);

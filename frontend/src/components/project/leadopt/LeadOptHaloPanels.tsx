@@ -54,21 +54,23 @@ export function LeadOptHaloParamsPanel({
     <section className="panel subtle lead-opt-panel">
       <div className="lead-opt-panel-title">Optimization</div>
       <div className="lead-opt-halo-grid">
-        <Field label="Scoring backend">
-          <select
-            value={backendOptions.some((option) => option.value === backend) ? backend : ''}
-            disabled={disabled || backendOptions.length === 0}
-            onChange={(e) => onBackendChange(e.target.value as LeadOptHaloBackend)}
-          >
-            {backendOptions.length === 0 ? (
-              <option value="">{backendsUnavailable ? 'Scoring engines unavailable' : 'Loading…'}</option>
-            ) : (
-              backendOptions.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))
-            )}
-          </select>
-        </Field>
+        <div className="field-span-2">
+          <Field label="Scoring backend">
+            <select
+              value={backendOptions.some((option) => option.value === backend) ? backend : ''}
+              disabled={disabled || backendOptions.length === 0}
+              onChange={(e) => onBackendChange(e.target.value as LeadOptHaloBackend)}
+            >
+              {backendOptions.length === 0 ? (
+                <option value="">{backendsUnavailable ? 'Scoring engines unavailable' : 'Loading…'}</option>
+              ) : (
+                backendOptions.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))
+              )}
+            </select>
+          </Field>
+        </div>
         <Field label="Iterations (rounds)">
           <input
             type="number"

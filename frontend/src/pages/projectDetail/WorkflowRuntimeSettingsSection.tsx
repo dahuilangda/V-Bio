@@ -19,6 +19,7 @@ import { InfoTip } from '../../components/common/InfoTip';
 import { CUSTOM_RESIDUE_SCAFFOLD_SMILES } from './peptideCustomResidues';
 import { PeptideCysSpectrum } from '../../components/project/PeptideCysSpectrum';
 import { Field } from '../../components/common/Field';
+import { FileUploadInput } from '../../components/common/FileUploadInput';
 import {
   resolveAnchorsAtLength,
   validateCysLayout,
@@ -1089,15 +1090,16 @@ export function WorkflowRuntimeSettingsSection({
                     </Field>
                   </div>
                   <div className="peptide-structure-seed-row">
-                  <Field label="Initial peptide structure (optional)">
-                  <div className="peptide-structure-upload">
-                  <input
-                    type="file"
+                  <div className="field peptide-structure-upload">
+                  <span>Initial peptide structure (optional)</span>
+                  <FileUploadInput
                     accept=".pdb,.cif,.mmcif"
+                    fileName={peptideStructureUpload?.fileName}
+                    fileMeta={peptideStructureUpload ? peptideStructureUpload.format.toUpperCase() : null}
+                    placeholder="Upload PDB or mmCIF structure"
                     disabled={!isEditable || peptideChirality !== 'd'}
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      e.target.value = '';
+                    ariaLabel="Initial peptide structure (optional)"
+                    onSelectFile={(file) => {
                       if (!file) return;
                       const format = file.name.toLowerCase().endsWith('.pdb') ? 'pdb' : 'cif';
                       setStructureUploadError(null);
@@ -1114,27 +1116,12 @@ export function WorkflowRuntimeSettingsSection({
                         }
                       );
                     }}
+                    onClear={peptideStructureUpload ? () => onPeptideStructureUploadChange(null) : undefined}
                   />
                   {structureUploadError ? (
-                    <p className="muted small">{structureUploadError}</p>
-                  ) : null}
-                  {peptideStructureUpload ? (
-                    <div className="peptide-structure-upload-meta">
-                      <span title={peptideStructureUpload.fileName}>
-                        {peptideStructureUpload.fileName}
-                      </span>
-                      <button
-                        type="button"
-                        className="ghost small"
-                        disabled={!isEditable}
-                        onClick={() => onPeptideStructureUploadChange(null)}
-                      >
-                        Remove
-                      </button>
-                    </div>
+                    <span className="field-error">{structureUploadError}</span>
                   ) : null}
                   </div>
-                  </Field>
                   <label className="switch-field peptide-runtime-switch peptide-initial-seq-toggle">
                     <input
                       type="checkbox"

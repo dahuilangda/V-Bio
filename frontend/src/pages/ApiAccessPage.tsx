@@ -1,11 +1,11 @@
 import {
-
   createApiToken as createApiTokenServer,
   deleteApiToken as deleteApiTokenServer,
   listApiTokens as listApiTokensServer,
   toApiToken,
   updateApiToken as updateApiTokenServer
 } from '../api/authServerApi';
+import { FileUploadInput } from '../components/common/FileUploadInput';
 import {
   FormEvent,
   KeyboardEvent as ReactKeyboardEvent,
@@ -2157,21 +2157,20 @@ ${submitTaskIdCapture}`;
                     disabled={vsLibraryFileMode}
                   />
                 </Field>
-                                  <Field label="Load library from file (.smi / .csv / .txt)">
-                  <input
-                  type="file"
-                  accept=".smi,.smiles,.csv,.tsv,.txt"
-                  disabled={vsLibraryFileMode}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    e.currentTarget.value = '';
-                    if (!file) return;
-                    void file.text().then((text) => {
-                      setBuilderVirtualScreeningInput(text.trim());
-                    });
-                  }}
+                <Field label="Load library from file (.smi / .csv / .txt)">
+                  <FileUploadInput
+                    accept=".smi,.smiles,.csv,.tsv,.txt"
+                    placeholder="Choose library file"
+                    disabled={vsLibraryFileMode}
+                    ariaLabel="Load library from file"
+                    onSelectFile={(file) => {
+                      if (!file) return;
+                      void file.text().then((text) => {
+                        setBuilderVirtualScreeningInput(text.trim());
+                      });
+                    }}
                   />
-                  </Field>
+                </Field>
                 <Field
                   label="Library file path"
                   hint="Uploads a compounds_file part; provide the library inline or as a file, never both."

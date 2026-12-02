@@ -67,7 +67,7 @@
   display: grid;
   gap: 10px;
   grid-template-columns: minmax(260px, 1fr) minmax(220px, 1fr);
-  align-items: start;
+  align-items: end;
 }
 
 .peptide-runtime-layout {
@@ -2065,7 +2065,25 @@ label.peptide-residue-usage-field input {
   margin-left: auto;
 }
 
-/* Touch: enlarge slider hit area on phones */
+.pocket-slider-head .pocket-ctrl-label {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--text, #111a15);
+}
+
+.pocket-axis-row {
+  display: grid;
+  grid-template-columns: 20px 1fr 1fr;
+  gap: 10px;
+  align-items: center;
+  padding: 4px 0;
+  border-bottom: 1px solid #edf2ee;
+}
+
+.pocket-axis-row:last-child {
+  border-bottom: none;
+}
+
 @media (max-width: 860px), (pointer: coarse) {
   .pocket-slider {
     height: 8px;
@@ -2091,26 +2109,6 @@ label.peptide-residue-usage-field input {
   .pocket-axis-row .pocket-slider-group:last-child {
     grid-column: 2;
   }
-}
-
-/* Value badge next to slider label */
-.pocket-slider-head .pocket-ctrl-label {
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  color: var(--text, #111a15);
-}
-
-/* Center slider group in axis row */
-.pocket-axis-row {
-  grid-template-columns: 20px 1fr 1fr;
-  gap: 10px;
-  align-items: center;
-  padding: 4px 0;
-  border-bottom: 1px solid #edf2ee;
-}
-
-.pocket-axis-row:last-child {
-  border-bottom: none;
 }
 
 .pocket-reset-btn {
@@ -2259,20 +2257,12 @@ label.peptide-residue-usage-field input {
   cursor: not-allowed;
 }
 
-.affinity-upload-field--docked {
-  border: 1px dashed var(--line, #d6dfd9);
-  background: var(--surface, #fff);
+.lead-opt-pocket-toolbar .pocket-box-btn {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
 }
 
-/* Simplify mode row spacing */
-.affinity-basics-upload-row {
-  align-items: center;
-  gap: 8px;
-}
-
-/* Remove old drawer toggle positioning (now inline in mode row) */
-
-/* ── Visual polish: tighter pocket panel ─────────────────────────── */
 .pocket-drawer-overlay .affinity-pocket-panel {
   gap: 6px;
 }

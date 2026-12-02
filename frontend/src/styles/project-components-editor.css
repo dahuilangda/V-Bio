@@ -186,9 +186,13 @@
   font-size: var(--text-xs);
 }
 
-.component-card input,
-.component-card select {
+.component-card input:not([type='checkbox']):not([type='radio']):not([type='range']) {
   padding: 8px 10px;
+  font-size: var(--text-sm);
+}
+
+.component-card select {
+  padding: 8px 30px 8px 10px;
   font-size: var(--text-sm);
 }
 
@@ -214,7 +218,8 @@
 }
 
 .component-card .switch-tight {
-  margin-top: 19px;
+  margin-top: 0;
+  min-height: 36px;
 }
 
 /* MSA mode selector: content-sized select inside component-meta's auto column.
@@ -293,7 +298,7 @@
 .protein-modifications {
   display: grid;
   gap: 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   padding: 10px;
   background: rgba(255, 255, 255, 0.58);
@@ -386,13 +391,21 @@
 
 .protein-mod-position input,
 .protein-mod-residue input,
+.protein-mod-ccd input {
+  width: 100%;
+  height: 34px;
+  min-height: 34px;
+  padding: 4px 8px;
+  line-height: 1.2;
+}
+
 .protein-mod-terminal select,
 .protein-mod-source select,
-.protein-mod-ccd input,
 .protein-mod-ccd select {
   width: 100%;
   height: 34px;
   min-height: 34px;
+  padding: 4px 28px 4px 8px;
   line-height: 1.2;
 }
 
@@ -404,7 +417,9 @@
 
 .protein-mod-remove {
   align-self: end;
-  margin-bottom: 1px;
+  width: 34px;
+  height: 34px;
+  margin-bottom: 0;
 }
 
 .protein-mod-jsme {
@@ -525,7 +540,7 @@
 @media (max-width: 980px) {
   .protein-modification-row,
   .protein-modification-row.is-custom {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) 32px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .protein-mod-terminal,
@@ -540,19 +555,12 @@
   }
 }
 
-@media (max-width: 520px) {
-  .protein-sequence-residue {
-    width: 28px;
-    height: 28px;
-  }
-}
-
 .protein-sequence-mod-preview {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
   padding: 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: rgba(255, 255, 255, 0.52);
 }
@@ -571,6 +579,13 @@
   font-size: 12px;
   line-height: 1;
   transition: transform 0.12s ease, box-shadow 0.12s ease, border-color var(--dur) var(--ease);
+}
+
+@media (max-width: 520px) {
+  .protein-sequence-residue {
+    width: 28px;
+    height: 28px;
+  }
 }
 
 .protein-sequence-residue:disabled {
@@ -691,7 +706,7 @@
   display: grid;
   place-items: center;
   min-height: 180px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: rgba(255, 255, 255, 0.8);
   overflow: hidden;
@@ -727,7 +742,7 @@
   min-width: 0;
   max-width: 100%;
   padding: 8px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: rgba(255, 255, 255, 0.68);
   overflow: hidden;

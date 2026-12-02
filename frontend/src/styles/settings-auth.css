@@ -3,7 +3,6 @@
 }
 
 .settings-panel {
-  height: 100%;
   align-content: start;
 }
 
@@ -11,7 +10,7 @@
   display: grid;
   gap: 14px;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  align-items: stretch;
+  align-items: start;
 }
 
 .settings-panel-head {

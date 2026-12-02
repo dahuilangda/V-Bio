@@ -289,7 +289,7 @@
 
 .virtual-screening-results-panel .spinning,
 .virtual-screening-viewer-loading .spinning {
-  animation: leadOptSpin 0.9s linear infinite;
+  animation: spin 0.9s linear infinite;
 }
 
 .virtual-screening-viewer-loading {

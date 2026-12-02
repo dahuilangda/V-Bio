@@ -36,6 +36,7 @@
   --text-3xl: clamp(26px, 1.5rem + 1.4vw, 32px);
   --lh-tight: 1.2;
   --lh-normal: 1.45;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   /* Breakpoint scale (media conditions can't use CSS vars). */
   --bp-sm: 600px;
@@ -485,7 +486,14 @@ h3 {
 }
 
 .switch-tight {
-  margin-top: 22px;
+  min-height: 36px;
+  align-self: end;
+}
+
+.field-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .field span,
@@ -499,7 +507,7 @@ h3 {
   font-weight: 700;
 }
 
-input,
+input:not([type='checkbox']):not([type='radio']):not([type='range']),
 textarea,
 select {
   width: 100%;
@@ -510,6 +518,26 @@ select {
   color: var(--text);
   font: inherit;
   font-size: var(--text-md);
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  width: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--primary);
+}
+
+input[type='range'] {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--primary);
 }
 
 .file-upload-control {
@@ -1002,6 +1030,11 @@ select:focus {
 }
 
 .alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
   border-radius: var(--radius-md);
   padding: 10px 12px;
   font-size: var(--text-md);
@@ -1348,15 +1381,32 @@ select:focus {
   }
 }
 
-/* 861-1100 band: the fixed-height header wraps badly with the full link set;
-   collapse to the hamburger one step earlier than the phone layout. */
 @media (max-width: 1100px) {
-
   .top-nav:not(.nav-open) .top-nav-links {
     display: none;
   }
 
+  .top-nav.nav-open .top-nav-links {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    z-index: 60;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    padding: 8px var(--gutter) 12px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+    box-shadow: 0 16px 30px rgba(26, 56, 43, 0.12);
+    animation: navDrawerDown 0.16s ease;
+  }
 
+  .top-nav.nav-open .top-nav-links .top-link {
+    padding: 11px 12px;
+    border-radius: var(--radius-md);
+  }
 }
 
 
@@ -1521,6 +1571,13 @@ button.peptide-residue-config-head .peptide-residue-selection-summary {
   font-size: var(--text-sm);
 }
 
+@media (max-width: 600px) {
+  .table th,
+  .table td {
+    padding: 6px 8px;
+  }
+}
+
 .table-wrap {
   overflow: auto;
 }
@@ -1557,7 +1614,14 @@ button.peptide-residue-config-head .peptide-residue-selection-summary {
 .project-page-size select {
   width: auto;
   min-width: 72px;
-  padding: 6px 28px 6px 10px;
+  height: 32px;
+  padding: 4px 28px 4px 10px;
+  font-size: var(--text-sm);
+}
+.project-page-size input {
+  width: 64px;
+  height: 32px;
+  padding: 4px 8px;
   font-size: var(--text-sm);
 }
 
@@ -1612,7 +1676,7 @@ button.peptide-residue-config-head .peptide-residue-selection-summary {
 
 /* 跨页共享：项目/任务工具栏与筛选基座（ProjectsPage、ProjectTasksPage 共用） */
 .project-toolbar {
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
   flex-wrap: wrap;
 }

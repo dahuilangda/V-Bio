@@ -325,7 +325,7 @@ export function LeadOptimizationWorkspace({
 
   if (viewMode === 'design') {
     return (
-      <div className="lead-opt-layout">
+      <div className="lead-opt-layout lead-opt-layout--single">
         <div className="lead-opt-main">
           <LeadOptHaloProgressPanel progress={halo.runState.progress} roundsLog={designRoundsLog} />
           {error || halo.error ? <div className="alert error" role="alert">{error || halo.error}</div> : null}
