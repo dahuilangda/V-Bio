@@ -350,8 +350,6 @@ class Af3Backend(StructureBackend):
                     {"mmcif": tpl["mmcif"], "queryIndices": tpl["queryIndices"],
                      "templateIndices": tpl["templateIndices"]}
                     for tpl in matched]
-                protein.setdefault("unpairedMsa", "")
-                protein.setdefault("pairedMsa", "")
 
         input_dir = str(af3_work_root / "input")
         output_dir = str(af3_results_root / "output")
