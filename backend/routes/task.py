@@ -1,29 +1,28 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
 import os
 import re
+import threading
 import time
 import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-
-# /status/batch 专用常驻线程池：每请求新建池会反复抖动线程
-_STATUS_BATCH_POOL = ThreadPoolExecutor(max_workers=16, thread_name_prefix="status-batch")
 from typing import Any, Callable, Dict, Optional, Tuple
-
-from backend.services.common_utils import error_payload
 
 from celery.result import AsyncResult
 from flask import jsonify, request, send_file, send_from_directory
 from werkzeug.utils import secure_filename
 
 from backend.runtime import peptide_archive_layout
+from backend.services.common_utils import error_payload
 
-# A 200-compound ranking is a few hundred KB; 32 MB bounds decompression of a crafted member.
+_STATUS_BATCH_POOL = ThreadPoolExecutor(max_workers=16, thread_name_prefix="status-batch")
+_STUB_SNAPSHOT_LOCK = threading.Lock()
 SCREENING_JSON_MAX_BYTES = 32 * 1024 * 1024
 
 
@@ -86,11 +85,10 @@ def _sync_project_task_terminal_state(task_id: str, zip_path: str, logger_,
         import psycopg2
 
         structure_name = _pick_structure_name_from_archive(zip_path)
-        with psycopg2.connect(database_url, connect_timeout=5,
-                              application_name="vbio-upload-result") as conn:
+        with contextlib.closing(
+            psycopg2.connect(database_url, connect_timeout=5, application_name="vbio-upload-result")
+        ) as conn, conn:
             with conn.cursor() as cur:
-                # PostgREST writes go through the anon role (RLS using(true) allows all);
-        # a direct connection must switch explicitly
                 cur.execute("SET ROLE anon")
                 cur.execute(
                     "SELECT submitted_at FROM project_tasks "
@@ -110,7 +108,7 @@ def _sync_project_task_terminal_state(task_id: str, zip_path: str, logger_,
                     "completed_at = NOW(), "
                     "duration_seconds = CASE WHEN %s::timestamptz IS NULL THEN NULL "
                     "ELSE EXTRACT(EPOCH FROM (NOW() - %s::timestamptz)) END, "
-                    "structure_name = CASE WHEN %s = '' THEN %s ELSE structure_name END, "
+                    "structure_name = CASE WHEN %s <> '' THEN %s ELSE structure_name END, "
                     "updated_at = NOW() "
                     "WHERE task_id = %s AND task_id <> '' "
                     "AND task_state NOT IN ('SUCCESS', 'FAILURE', 'REVOKED')",
@@ -146,8 +144,9 @@ def _sync_project_task_worker_lost(task_id: str, message: str, logger_) -> None:
     try:
         import psycopg2
 
-        with psycopg2.connect(database_url, connect_timeout=5,
-                              application_name="vbio-worker-lost") as conn:
+        with contextlib.closing(
+            psycopg2.connect(database_url, connect_timeout=5, application_name="vbio-worker-lost")
+        ) as conn, conn:
             with conn.cursor() as cur:
                 cur.execute("SET ROLE anon")
                 cur.execute(
@@ -199,8 +198,9 @@ def _sync_project_task_design_candidates(task_id: str, zip_path: str, logger_) -
                 break
         if not candidates:
             return
-        with psycopg2.connect(database_url, connect_timeout=5,
-                              application_name="vbio-upload-result") as conn:
+        with contextlib.closing(
+            psycopg2.connect(database_url, connect_timeout=5, application_name="vbio-upload-result")
+        ) as conn, conn:
             with conn.cursor() as cur:
                 cur.execute("SET ROLE anon")
                 cur.execute(
@@ -440,7 +440,12 @@ def register_task_routes(
         raw = str(_as_record(tracker_status).get('timestamp') or '').strip()
         if not raw:
             return None
-        return datetime.fromisoformat(raw).replace(tzinfo=timezone.utc).isoformat()
+        parsed = datetime.fromisoformat(raw)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        else:
+            parsed = parsed.astimezone(timezone.utc)
+        return parsed.isoformat()
 
     def build_task_status_response(task_id: str) -> Dict[str, Any]:
         response = _build_task_status_response(task_id)
@@ -680,7 +685,8 @@ def register_task_routes(
         now = time.monotonic()
         stubs = []
         for task_id in unique_task_ids:
-            cached = _stub_snapshot_cache.get(task_id)
+            with _STUB_SNAPSHOT_LOCK:
+                cached = _stub_snapshot_cache.get(task_id)
             if cached is not None and cached[1] > now:
                 stubs.append(cached[0])
                 continue
@@ -690,9 +696,10 @@ def register_task_routes(
                 logger.exception('Status stub failed for task %s.', task_id)
                 ver = 'unknown'
             stub = {'task_id': task_id, 'ver': ver}
-            _stub_snapshot_cache[task_id] = (stub, now + ttl_seconds)
-            if len(_stub_snapshot_cache) > 20000:
-                _stub_snapshot_cache.clear()
+            with _STUB_SNAPSHOT_LOCK:
+                _stub_snapshot_cache[task_id] = (stub, now + ttl_seconds)
+                if len(_stub_snapshot_cache) > 20000:
+                    _stub_snapshot_cache.clear()
             stubs.append(stub)
         return jsonify({'stubs': stubs})
 
@@ -927,7 +934,9 @@ def register_task_routes(
 
             compact = None
             try:
-                compact = get_compact_prediction_metrics(task_id, include_pae_matrix=True)
+                compact = get_compact_prediction_metrics(
+                    task_id, source_zip_path=save_path, include_pae_matrix=True
+                )
             except Exception as compact_exc:
                 logger.warning('compact metrics extraction failed for task %s: %s', task_id, compact_exc)
             _sync_project_task_terminal_state(task_id, save_path, logger, compact_metrics=compact)
@@ -966,7 +975,10 @@ def register_task_routes(
                 if not isinstance(worker_tasks, list):
                     continue
                 for task in worker_tasks:
-                    task_id = str((task or {}).get('id') or '').strip()
+                    if not isinstance(task, dict):
+                        continue
+                    entry = task.get('request') if isinstance(task.get('request'), dict) else task
+                    task_id = str(entry.get('id') or '').strip()
                     if task_id:
                         task_ids.append(task_id)
             return list(dict.fromkeys(task_ids))

@@ -105,7 +105,7 @@ class ResultArchiveService:
         self.get_redis_client = get_redis_client_fn
         self._compact_metrics_lock = threading.Lock()
         self._compact_metrics_cache: Dict[str, Dict[str, Any]] = {}
-        # task_id -> (archive_name|None, expires_at)；正/负结果统一短缓存
+        self._archive_cache_lock = threading.Lock()
         self._archive_cache: Dict[str, tuple] = {}
         self.ARCHIVE_CACHE_TTL_SECONDS = 5.0
 
@@ -114,13 +114,11 @@ class ResultArchiveService:
         if not base_dir or not os.path.isdir(base_dir):
             return None
 
-        # 状态轮询对同一 task 反复解析归档；正/负结果都做短 TTL 缓存，
-        # 避免 glob 兜底在批次轮询下放大为全目录扫描。归档在任务完成时
-        # 一次性出现，短 TTL 不影响可见性。
         now = time.monotonic()
-        cached = self._archive_cache.get(task_id)
-        if cached is not None and cached[1] > now:
-            return cached[0]
+        with self._archive_cache_lock:
+            cached = self._archive_cache.get(task_id)
+            if cached is not None and cached[1] > now:
+                return cached[0]
 
         candidates = list(ResultsArea.archive_names(task_id))
         resolved = None
@@ -138,10 +136,11 @@ class ResultArchiveService:
             except Exception as exc:
                 self.logger.warning('Failed to scan results directory for task %s: %s', task_id, exc)
 
-        self._archive_cache[task_id] = (resolved, now + self.ARCHIVE_CACHE_TTL_SECONDS)
-        if len(self._archive_cache) > 4096:  # 有界：批次轮询下的键空间可控
-            for stale_key in list(self._archive_cache)[:1024]:
-                self._archive_cache.pop(stale_key, None)
+        with self._archive_cache_lock:
+            self._archive_cache[task_id] = (resolved, now + self.ARCHIVE_CACHE_TTL_SECONDS)
+            if len(self._archive_cache) > 4096:
+                for stale_key in list(self._archive_cache)[:1024]:
+                    self._archive_cache.pop(stale_key, None)
         return resolved
 
     def resolve_result_archive_path(self, task_id: str) -> tuple[str, str]:
@@ -1005,12 +1004,16 @@ class ResultArchiveService:
                 return entries[0]
         return []
 
+    def _first_finite_float(self, payload: Dict[str, Any], keys: tuple[str, ...]) -> Optional[float]:
+        for key in keys:
+            value = self._to_finite_float(payload.get(key))
+            if value is not None:
+                return value
+        return None
+
     def _extract_pair_iptm(self, payload: Dict[str, Any]) -> Optional[float]:
-        direct = self._to_finite_float(
-            payload.get('pair_iptm_target_binder')
-            or payload.get('pair_iptm')
-            or payload.get('iptm')
-            or payload.get('confidence_score')
+        direct = self._first_finite_float(
+            payload, ('pair_iptm_target_binder', 'pair_iptm', 'iptm', 'confidence_score')
         )
         if direct is not None:
             return direct
@@ -1021,15 +1024,18 @@ class ResultArchiveService:
         return None
 
     def _extract_pair_pae(self, payload: Dict[str, Any]) -> Optional[float]:
-        direct = self._to_finite_float(
-            payload.get('complex_pde')
-            or payload.get('complex_pae')
-            or payload.get('pair_pae')
-            or payload.get('pair_pae_min')
-            or payload.get('pair_pde')
-            or payload.get('pair_gpde')
-            or payload.get('gpde')
-            or payload.get('pae')
+        direct = self._first_finite_float(
+            payload,
+            (
+                'complex_pde',
+                'complex_pae',
+                'pair_pae',
+                'pair_pae_min',
+                'pair_pde',
+                'pair_gpde',
+                'gpde',
+                'pae',
+            ),
         )
         if direct is not None:
             return direct
@@ -1070,13 +1076,13 @@ class ResultArchiveService:
         return total / float(count)
 
     def _extract_ligand_plddt(self, payload: Dict[str, Any], ligand_atom_plddts: Optional[list[float]] = None) -> Optional[float]:
-        direct = self._to_finite_float(payload.get('ligand_mean_plddt') or payload.get('ligand_plddt'))
+        direct = self._first_finite_float(payload, ('ligand_mean_plddt', 'ligand_plddt'))
         if direct is not None:
             return self._normalize_01_or_100(direct)
         atom_values = ligand_atom_plddts if isinstance(ligand_atom_plddts, list) else self._extract_ligand_atom_plddts(payload)
         if atom_values:
             return sum(atom_values) / float(len(atom_values))
-        fallback = self._to_finite_float(payload.get('complex_plddt') or payload.get('mean_plddt') or payload.get('plddt'))
+        fallback = self._first_finite_float(payload, ('complex_plddt', 'mean_plddt', 'plddt'))
         if fallback is not None:
             return self._normalize_01_or_100(fallback)
         return None
@@ -1192,12 +1198,16 @@ class ResultArchiveService:
         payload = sample.get('summary') or {}
         for key in ('ranking_score', 'confidence_score'):
             v = payload.get(key)
+            if isinstance(v, bool):
+                continue
             if isinstance(v, (int, float)) and math.isfinite(v):
                 return float(v)
             try:
-                return float(str(v))
+                parsed = float(str(v))
             except (TypeError, ValueError):
                 continue
+            if math.isfinite(parsed):
+                return parsed
         return 0.0
 
     @staticmethod
@@ -1305,7 +1315,9 @@ class ResultArchiveService:
         def pick(*keys):
             for k in keys:
                 v = payload.get(k)
-                if isinstance(v, (int, float)):
+                if isinstance(v, bool):
+                    continue
+                if isinstance(v, (int, float)) and math.isfinite(v):
                     return float(v)
             return None
         out = {}
@@ -1949,7 +1961,10 @@ class ResultArchiveService:
                     parsed_entries.append((score, dict(best)))
                 if not best:
                     return None
-                merged: Dict[str, Any] = {k: v for k, v in best.items() if v is not None}
+                merged: Dict[str, Any] = {
+                    k: v for k, v in best.items()
+                    if v is not None and v != [] and v != ''
+                }
                 for metric_key in (
                     'pair_iptm',
                     'pair_pae',

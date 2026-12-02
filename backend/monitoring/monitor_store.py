@@ -492,8 +492,8 @@ class MonitorStore:
         """
         with self._transaction() as cur:
             cur.execute(
-                "DELETE FROM monitor_events WHERE sequence IN ("
-                "  SELECT sequence FROM monitor_events"
+                "DELETE FROM public.monitor_events WHERE sequence IN ("
+                "  SELECT sequence FROM public.monitor_events"
                 "  WHERE occurred_at < NOW() - (%s || ' days')::interval"
                 "  ORDER BY occurred_at LIMIT %s)",
                 (str(retention_days), batch_limit),

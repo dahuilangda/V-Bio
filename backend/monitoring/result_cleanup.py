@@ -20,6 +20,7 @@ RESULTS_CLEANUP_INTERVAL_SECONDS 定期执行，也可作为 CLI 手动触发
 from __future__ import annotations
 
 import argparse
+import contextlib
 import logging
 import os
 import re
@@ -213,7 +214,7 @@ def active_task_ids_from_monitor(db_url: Optional[str] = None, *, timeout: float
         LOGGER.warning("VBIO_MONITOR_DATABASE_URL 未配置，跳过活动任务保护（仅按 mtime 判定）")
         return set()
     try:
-        with psycopg2.connect(url, connect_timeout=int(timeout)) as conn:
+        with contextlib.closing(psycopg2.connect(url, connect_timeout=int(timeout))) as conn, conn:
             with conn.cursor() as cur:
                 # 与 monitor_store 一致：authenticator 账户需切换到 service_role 才能读写
                 cur.execute("set local role service_role")

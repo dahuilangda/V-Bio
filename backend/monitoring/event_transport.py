@@ -9,6 +9,16 @@ from typing import Any, Mapping
 import redis
 
 from backend.core import config
+from backend.scheduling.capability_router import parse_capability_tokens
+
+_REDIS_CLIENT: redis.Redis | None = None
+
+
+def _monitor_redis_client() -> redis.Redis:
+    global _REDIS_CLIENT
+    if _REDIS_CLIENT is None:
+        _REDIS_CLIENT = redis.Redis.from_url(config.REDIS_URL, decode_responses=False)
+    return _REDIS_CLIENT
 
 
 MONITOR_STREAM_KEY = os.environ.get("VBIO_MONITOR_STREAM_KEY", "vbio:monitor:events").strip()
@@ -82,14 +92,16 @@ def publish_worker_metadata(
         or os.environ.get("WORKER_CAPABILITIES")
         or ""
     )
-    capabilities = sorted({item.strip().lower() for item in capabilities_raw.split(",") if item.strip()})
     if os.environ.get("GPU_WORKER_CAPABILITIES"):
         worker_type = "gpu"
+        capabilities = sorted(parse_capability_tokens(capabilities_raw, worker_type="gpu"))
     elif os.environ.get("CPU_WORKER_CAPABILITIES"):
         worker_type = "cpu"
+        capabilities = sorted(parse_capability_tokens(capabilities_raw, worker_type="cpu"))
     else:
         worker_type = "mixed"
-    client = redis.Redis.from_url(config.REDIS_URL, decode_responses=False)
+        capabilities = sorted(parse_capability_tokens(capabilities_raw))
+    client = _monitor_redis_client()
     return publish_monitor_event(client, {
         "kind": "worker",
         "event_type": event_type,

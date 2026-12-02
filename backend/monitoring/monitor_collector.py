@@ -16,6 +16,8 @@ from redis.exceptions import ResponseError
 
 from backend.core.celery_app import celery_app
 from backend.core.config import (
+    GPU_IN_USE_HASH_KEY,
+    GPU_POOL_KEY,
     MSA_CACHE_RETENTION_DAYS,
     RESULTS_CLEANUP_ENABLED,
     RESULTS_CLEANUP_INTERVAL_SECONDS,
@@ -133,9 +135,8 @@ class MonitorCollector:
         self.msa_health_sweep_seconds = max(
             30, int(os.environ.get("VBIO_MSA_HEALTH_SWEEP_SECONDS", "300"))
         )
-        # 与 celery worker / colabfold 包装器共用主池键（单一 GPU 账本），饥饿即告警
-        self.msa_pool_key = os.environ.get("VBIO_MSA_GPU_POOL_KEY", "boltz_gpu_pool:available")
-        self.msa_in_use_key = os.environ.get("VBIO_MSA_GPU_IN_USE_KEY", "boltz_gpu_pool:in_use")
+        self.msa_pool_key = os.environ.get("VBIO_MSA_GPU_POOL_KEY") or GPU_POOL_KEY
+        self.msa_in_use_key = os.environ.get("VBIO_MSA_GPU_IN_USE_KEY") or GPU_IN_USE_HASH_KEY
         self._events: queue.Queue[dict[str, Any]] = queue.Queue(
             maxsize=max(1_000, int(os.environ.get("VBIO_MONITOR_EVENT_QUEUE_SIZE", "20000")))
         )
@@ -319,12 +320,11 @@ class MonitorCollector:
         next_msa_sweep = time.monotonic()
         while not self._stop.is_set():
             try:
-                while self._retry:
+                for _ in range(len(self._retry)):
                     message_id, fields, attempts = self._retry[0]
                     try:
                         self._apply_stream_message(message_id, fields)
                     except Exception:
-                        # 队首坏消息不能阻塞整个循环（lease/MSA sweep、GC 调度都在此 try 内）。
                         if attempts + 1 >= self.MAX_MESSAGE_ATTEMPTS:
                             stream_id = message_id.decode() if isinstance(message_id, bytes) else str(message_id)
                             LOGGER.error(
