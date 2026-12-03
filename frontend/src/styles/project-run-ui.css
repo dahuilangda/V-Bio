@@ -154,12 +154,22 @@
   text-decoration: underline;
 }
 
-.run-fab {
+.run-fab-anchor {
   position: fixed;
   right: 24px;
   left: auto;
   bottom: max(84px, calc(env(safe-area-inset-bottom) + 80px));
   z-index: 66;
+  display: inline-flex;
+}
+
+.run-fab-menu {
+  top: auto;
+  bottom: calc(100% + 8px);
+  right: 0;
+}
+
+.run-fab {
   width: 42px;
   height: 42px;
   padding: 0;
@@ -200,10 +210,13 @@
     padding: 11px 12px;
   }
 
-  .run-fab {
+  .run-fab-anchor {
     right: 14px;
     left: auto;
     bottom: max(78px, calc(env(safe-area-inset-bottom) + 74px));
+  }
+
+  .run-fab {
     width: 40px;
     height: 40px;
   }
