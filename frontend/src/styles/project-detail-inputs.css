@@ -181,8 +181,23 @@
   display: grid;
   gap: 12px;
   grid-template-columns: repeat(2, minmax(160px, 1fr));
-  align-items: end;
+  align-items: start;
   min-width: 0;
+}
+
+.peptide-excluded-rail {
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  max-width: 520px;
+}
+
+.peptide-excluded-rail .peptide-mask-dot {
+  min-height: 36px;
+}
+
+@media (max-width: 860px) {
+  .peptide-excluded-rail {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
 }
 
 .peptide-settings-columns-3 {
