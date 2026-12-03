@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { InputComponent, ProteinTemplateUpload } from '../types/models';
-import { DOCKING_ENGINE_ID, dockingEngineAvailable, hasTemplatedReceptorChain } from './dockingEngine';
+import {
+  DOCKING_ENGINE_ID,
+  dockingEngineAvailable,
+  hasTemplatedReceptorChain,
+  replacementEngine
+} from './dockingEngine';
 import { PEPTIDE_DESIGNED_LIGAND_TOKEN } from './projectInputs';
 
 function protein(id: string, sequence = 'ACDEFGHIK'): InputComponent {
@@ -37,5 +42,22 @@ describe('dockingEngine', () => {
 
   it('exposes a stable engine id', () => {
     expect(DOCKING_ENGINE_ID).toBe('protenix2dock');
+  });
+
+  it('prefers Protenix as the replacement and never returns the docking engine', () => {
+    const lLinear = [{ value: 'boltz' }, { value: 'alphafold3' }, { value: 'protenix' }, { value: DOCKING_ENGINE_ID }];
+    expect(replacementEngine(lLinear)).toBe('protenix');
+    const dCyclic = [{ value: 'protenix' }, { value: DOCKING_ENGINE_ID }];
+    expect(replacementEngine(dCyclic)).toBe('protenix');
+  });
+
+  it('falls back to the first remaining engine when Protenix is not offered', () => {
+    expect(replacementEngine([{ value: 'alphafold3' }, { value: 'boltz' }])).toBe('alphafold3');
+    expect(replacementEngine([{ value: 'esmfold2' }, { value: 'boltz' }])).toBe('esmfold2');
+  });
+
+  it('returns null when the docking engine is the only option', () => {
+    expect(replacementEngine([{ value: DOCKING_ENGINE_ID }])).toBeNull();
+    expect(replacementEngine([])).toBeNull();
   });
 });

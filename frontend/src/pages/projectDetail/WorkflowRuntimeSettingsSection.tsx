@@ -15,7 +15,8 @@ import type { CustomCcdMoleculeInput, CustomResidueBackbone, PeptideResiduePoolS
 import { normalizePredictionBackend } from './projectDraftUtils';
 import {
   DOCKING_ENGINE_ID,
-  DOCKING_ENGINE_REQUIRES_TEMPLATE
+  DOCKING_ENGINE_REQUIRES_TEMPLATE,
+  replacementEngine
 } from '../../utils/dockingEngine';
 import { engineOptionsFor, peptideEngineOptionsFor, engineSupportsChirality, engineSupportsDesignMode, engineSupportsPeptideRole, type DesignMode } from '../../config/engineCapabilities';
 import { firstBackboneSlotError, generateCustomResidueCode, type BackboneSlotErrors } from '../../utils/constraintAtomOptions';
@@ -314,17 +315,17 @@ export function WorkflowRuntimeSettingsSection({
   useEffect(() => {
     const selected = isRfd4Strategy ? peptideScorerBackend : normalizedBackend;
     if (selected === DOCKING_ENGINE_ID && !isDockingEngineAvailable && canEditRuntimeIdentity) {
-      const replacement = peptideEngineOptionsFor({
+      const replacement = replacementEngine(peptideEngineOptionsFor({
         role: 'score',
         chirality: (peptideChirality as 'l' | 'd') || 'l',
         designMode: (peptideDesignMode as 'linear' | 'cyclic' | 'bicyclic') || 'linear',
-      }).find((option) => option.value !== DOCKING_ENGINE_ID);
+      }));
       if (replacement) {
         if (isRfd4Strategy) {
-          onPeptideScorerBackendChange?.(replacement.value);
+          onPeptideScorerBackendChange?.(replacement);
         } else {
-          setBackendMirror(replacement.value);
-          onBackendChange(replacement.value);
+          setBackendMirror(replacement);
+          onBackendChange(replacement);
         }
       }
     }

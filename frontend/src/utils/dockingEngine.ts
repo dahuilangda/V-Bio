@@ -37,3 +37,12 @@ export function dockingEngineAvailable(
 ): boolean {
   return hasTemplatedReceptorChain(components, proteinTemplates, binder);
 }
+
+export const NON_DOCKING_ENGINE_PREFERENCE = ['protenix', 'alphafold3', 'mol1', 'esmfold2'];
+
+export function replacementEngine(options: Array<{ value: string }>): string | null {
+  const available = new Set(options.filter((option) => option.value !== DOCKING_ENGINE_ID).map((o) => o.value));
+  if (available.size === 0) return null;
+  const preferred = NON_DOCKING_ENGINE_PREFERENCE.find((id) => available.has(id));
+  return preferred ?? [...available][0];
+}
