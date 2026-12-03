@@ -70,6 +70,17 @@
   align-items: end;
 }
 
+.runtime-seed-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+
+.runtime-seed-row > .field:last-child {
+  grid-column: 1 / -1;
+}
+
 .runtime-device-toggle {
   display: inline-flex;
   align-items: center;
@@ -80,7 +91,7 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: #fff;
-  justify-self: start;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -201,9 +212,14 @@
 
 @media (max-width: 860px) {
   .component-runtime-settings-row,
+  .runtime-seed-row,
   .peptide-settings-columns-3,
   .peptide-structure-seed-row {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .runtime-seed-row > .field:last-child {
+    grid-column: auto;
   }
 
   .peptide-structure-upload {
@@ -460,14 +476,17 @@
 
 .peptide-fixed-reference-input {
   margin-top: 6px;
-  /* 参考序列至多数十残基，通栏输入框只会留白 */
-  max-width: 560px;
+  max-width: none;
+}
+
+.peptide-fixed-reference-input::placeholder {
+  color: #8a9a92;
 }
 
 .peptide-mask-rail {
   margin-top: 6px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
   gap: 6px;
 }
 
@@ -482,6 +501,15 @@
   justify-items: center;
   gap: 1px;
   padding: 2px 0;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+
+.peptide-mask-dot:hover:not(:disabled) {
+  border-color: #8fb8a1;
+  background: #f3faf6;
 }
 
 .peptide-mask-dot > span {
@@ -508,14 +536,23 @@
 }
 
 .peptide-mask-dot.empty {
-  border-color: #d9e1dd;
-  background: #f6f8f7;
-  color: #9aa8a1;
+  border-color: #cfdad4;
+  border-style: dashed;
+  background: #fafbfa;
+  color: #6b7d74;
+}
+
+.peptide-mask-dot.empty > strong {
+  color: #8a9a92;
 }
 
 .peptide-mask-dot:disabled {
   cursor: default;
-  opacity: 0.62;
+  opacity: 1;
+}
+
+.peptide-mask-dot:disabled:not(.empty) {
+  opacity: 0.75;
 }
 
 /* ── Peptide-design pocket picker (docking-style 3D box / sequence rail) ── */

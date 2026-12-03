@@ -249,6 +249,11 @@
   line-height: 1.35;
 }
 
+.constraint-empty-hint {
+  margin: 0 0 10px;
+  line-height: 1.45;
+}
+
 .constraint-actions {
   display: flex;
   flex-wrap: wrap;

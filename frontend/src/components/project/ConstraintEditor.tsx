@@ -416,6 +416,12 @@ export function ConstraintEditor({
         })}
       </div>
 
+      {constraints.length === 0 && allowedTypes.length > 0 && (
+        <p className="muted small constraint-empty-hint">
+          No constraints yet. Add a {allowedTypes.join(', ')} constraint to guide the prediction.
+        </p>
+      )}
+
       <div className="constraint-actions">
         {allowedTypes.length === 0 && (
           <span className="muted small">The selected backend does not support prediction constraints.</span>

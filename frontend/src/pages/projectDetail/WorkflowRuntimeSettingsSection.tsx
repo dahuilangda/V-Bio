@@ -975,23 +975,36 @@ export function WorkflowRuntimeSettingsSection({
 
 
         {(isPredictionWorkflow || isPeptideDesignWorkflow) && (
-                      <Field
-            label="Seed (optional)"
-            hint="Reproducibility seed. Protenix defaults to 42; AlphaFold3 draws a random seed when unset."
-          >
-            <input
-            type="number"
-            min={0}
-            value={seed ?? ''}
-            onChange={(e) => {
-              const value = e.target.value;
-              const nextSeed = value === '' ? null : Math.max(0, Math.floor(Number(value) || 0));
-              onSeedChange(nextSeed);
-            }}
-            disabled={!canEditRuntimeIdentity}
-            placeholder="42 (Protenix default)"
-            />
+          <div className="runtime-seed-row">
+            <Field
+              label="Seed (optional)"
+              hint="Reproducibility seed. Protenix defaults to 42; AlphaFold3 draws a random seed when unset."
+            >
+              <input
+                type="number"
+                min={0}
+                value={seed ?? ''}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  const nextSeed = value === '' ? null : Math.max(0, Math.floor(Number(value) || 0));
+                  onSeedChange(nextSeed);
+                }}
+                disabled={!canEditRuntimeIdentity}
+                placeholder="42 (Protenix default)"
+              />
             </Field>
+            {normalizedBackend !== 'alphafold3' && normalizedBackend !== 'nesso' && (
+              <label className="switch-field runtime-device-toggle">
+                <input
+                  type="checkbox"
+                  checked={isLowVram}
+                  onChange={(e) => onLowVramChange(e.target.checked)}
+                  disabled={!canEditRuntimeIdentity}
+                />
+                <span>Low VRAM</span>
+              </label>
+            )}
+          </div>
         )}
 
         {isRfd4Strategy && (
@@ -1008,18 +1021,6 @@ export function WorkflowRuntimeSettingsSection({
               placeholder='{"motifs": [...]}'
             />
           </Field>
-        )}
-
-        {(isPredictionWorkflow || isPeptideDesignWorkflow) && normalizedBackend !== 'alphafold3' && normalizedBackend !== 'nesso' && (
-          <label className="switch-field runtime-device-toggle">
-            <input
-              type="checkbox"
-              checked={isLowVram}
-              onChange={(e) => onLowVramChange(e.target.checked)}
-              disabled={!canEditRuntimeIdentity}
-            />
-            <span>Low VRAM</span>
-          </label>
         )}
 
         {isPeptideDesignWorkflow && (
@@ -1563,6 +1564,29 @@ export function WorkflowRuntimeSettingsSection({
                   ) : null}
                 </label>
                 <div className="peptide-settings-columns">
+                <Field label="Excluded Amino Acids">
+                  <div className="peptide-mask-rail peptide-excluded-rail" role="group" aria-label="Excluded amino acids">
+                    {PEPTIDE_AA_LETTERS.map((letter) => {
+                      const excluded = peptideExcludedAAs.includes(letter);
+                      return (
+                        <button
+                          key={`peptide-excluded-${letter}`}
+                          type="button"
+                          className={`peptide-mask-dot${excluded ? ' excluded' : ''}`}
+                          onClick={() => toggleExcludedAa(letter)}
+                          disabled={!isEditable}
+                          aria-pressed={excluded}
+                          title={excluded ? `Free positions will never use ${letter}` : `Click to exclude ${letter} from free positions`}
+                        >
+                          <strong>{letter}</strong>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="muted small">
+                    Selected residues never appear at free positions; fixed mask positions keep their residues.
+                  </p>
+                </Field>
                 <Field label="Fixed Non-natural Residue Modifications">
                   <div className="peptide-fixed-mod-list">
                     {(peptideFixedModifications || []).map((mod, idx) => (
@@ -1619,29 +1643,6 @@ export function WorkflowRuntimeSettingsSection({
                       Fixed non-natural residues are applied to every candidate and excluded from mutation.
                     </p>
                   </div>
-                </Field>
-                <Field label="Excluded Amino Acids">
-                  <div className="peptide-mask-rail peptide-excluded-rail" role="group" aria-label="Excluded amino acids">
-                    {PEPTIDE_AA_LETTERS.map((letter) => {
-                      const excluded = peptideExcludedAAs.includes(letter);
-                      return (
-                        <button
-                          key={`peptide-excluded-${letter}`}
-                          type="button"
-                          className={`peptide-mask-dot${excluded ? ' excluded' : ''}`}
-                          onClick={() => toggleExcludedAa(letter)}
-                          disabled={!isEditable}
-                          aria-pressed={excluded}
-                          title={excluded ? `Free positions will never use ${letter}` : `Click to exclude ${letter} from free positions`}
-                        >
-                          <strong>{letter}</strong>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <p className="muted small">
-                    Selected residues never appear at free positions; fixed mask positions keep their residues.
-                  </p>
                 </Field>
                 </div>
                 </div>
