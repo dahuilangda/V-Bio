@@ -68,11 +68,13 @@ def _check_scaffold(request: PredictionRequest, templated: dict[str, tuple[str, 
         raise UserInputError(
             f"protenix2dock 需要恰好一条没有模板的蛋白链作为 binder，当前 {len(free)} 条"
             f"{'（' + '、'.join(free) + '）' if free else ''}。")
+    if not templated and len(chains) < 2:
+        raise UserInputError(
+            "protenix2dock 需要一条带结构模板的受体蛋白链和一条 binder 链，当前只有 "
+            f"{len(chains)} 条链且没有模板。请为受体链上传结构模板，或改用 Protenix / AlphaFold3。")
     if not templated and binder is None:
         raise UserInputError(
-            "protenix2dock 结构预测需要上传受体模板结构，或在任务属性 / pocket 约束中指定 binder 链。")
-    if not templated and len(chains) < 2:
-        raise UserInputError("protenix2dock 需要至少一条受体蛋白链和一条 binder 链。")
+            "protenix2dock 结构预测需要上传受体模板结构，或用 pocket 约束指定 binder 链。")
     if templated and pocket_binder is not None and pocket_binder != free[0]:
         raise UserInputError(
             f"pocket 约束的 binder 链 {pocket_binder} 带有模板，与作为 binder 生成的链 {free[0]} 不一致。")

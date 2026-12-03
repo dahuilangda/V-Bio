@@ -152,11 +152,19 @@ def test_submissions_breaking_the_scaffold_contract_are_rejected(error, message,
 
 def test_without_templates_the_binder_comes_from_the_pocket_constraint():
     engine = structure_backend("protenix2dock")
-    with pytest.raises(UserInputError, match="上传受体模板结构，或在任务属性 / pocket 约束中指定 binder 链"):
+    with pytest.raises(UserInputError, match="需要上传受体模板结构，或用 pocket 约束指定 binder 链"):
         engine.validate_templates(PredictionRequest.from_yaml(_DOCUMENT), [])
     with pytest.raises(UserInputError, match="binder 链 Z 不在输入的蛋白序列中"):
         engine.prepare(PredictionRequest.from_yaml(_DOCUMENT + _POCKET.replace("binder: C", "binder: Z")))
     assert engine.prepare(PredictionRequest.from_yaml(_DOCUMENT + _POCKET)).binder_chain() == "C"
+
+
+def test_a_single_untargeted_chain_is_told_to_add_a_templated_receptor():
+    single = _DOCUMENT.split(_PROTEIN.format(id="C", sequence=_BINDER))[0]
+    engine = structure_backend("protenix2dock")
+    for document in (single, single + "properties:\n  - binder: A\n    target: A\n", single + _POCKET.replace("binder: C", "binder: A")):
+        with pytest.raises(UserInputError, match="带结构模板的受体蛋白链.*只有 1 条链且没有模板.*或改用 Protenix / AlphaFold3"):
+            engine.validate_templates(PredictionRequest.from_yaml(document), [])
 
 
 def test_without_templates_properties_binder_runs_scaffold_route_with_cyclic_first_chain(tmp_path, monkeypatch):
@@ -370,7 +378,7 @@ def test_prediction_route_accepts_a_scaffold_submission_with_and_without_templat
     app, predict_task = _app()
     response = _post(app)
     assert response.status_code == 400
-    assert "上传受体模板结构，或在任务属性 / pocket 约束中指定 binder 链" in response.get_json()["error"]
+    assert "需要上传受体模板结构，或用 pocket 约束指定 binder 链" in response.get_json()["error"]
     predict_task.apply_async.assert_not_called()
 
     response = _post(app, upload=_upload("A", ["A"]))
