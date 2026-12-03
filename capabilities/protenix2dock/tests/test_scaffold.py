@@ -96,6 +96,36 @@ def test_staged_complex_keeps_polymer_residues_of_short_peptides_and_drops_the_r
     assert [chain.name for chain in kept[0]] == ["X", "Y"]
 
 
+def test_staged_complex_keeps_custom_ccd_residues_with_backbone_and_drops_ions(tmp_path):
+    structure = gemmi.Structure()
+    structure.add_model(gemmi.Model("1"))
+    pep = gemmi.Chain("A")
+    custom = gemmi.Residue()
+    custom.name, custom.het_flag, custom.seqid.num = "U1OQT", "H", 1
+    for name, x in _ATOMS:
+        atom = gemmi.Atom()
+        atom.name, atom.element = name, gemmi.Element(name[0])
+        atom.pos = gemmi.Position(x, 0.0, 0.0)
+        custom.add_atom(atom)
+    pep.add_residue(custom)
+    ion = gemmi.Residue()
+    ion.name, ion.het_flag, ion.seqid.num = "ZN", "H", 2
+    zn = gemmi.Atom()
+    zn.name, zn.element = "ZN", gemmi.Element("Zn")
+    ion.add_atom(zn)
+    pep.add_residue(ion)
+    structure[0].add_chain(pep)
+    structure[0].add_chain(_chain("B", 2, 40.0))
+    structure.setup_entities()
+    cif = tmp_path / "custom.cif"
+    structure.make_mmcif_document().write_file(str(cif))
+
+    staged = stage_prediction(cif, ["A", "B"], tmp_path / "scaffold.pdb")
+    kept = gemmi.read_structure(str(staged))
+    assert [len(chain) for chain in kept[0]] == [1, 2]
+    assert [atom.name for atom in kept[0][0][0]] == ["N", "CA", "C", "O"]
+
+
 def test_staged_complex_rejects_a_chain_count_mismatch(tmp_path):
     predictions = tmp_path / "predictions"
     _write_predictions(predictions, {0: [("A", 2, 0.0), ("B", 1, 40.0)]})

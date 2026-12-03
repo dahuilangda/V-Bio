@@ -46,6 +46,7 @@ class PredictionRequest:
     other_constraints: list[dict]
     source_yaml: str
     custom_ccd_molecules: list[dict] = field(default_factory=list)
+    properties: list[dict] = field(default_factory=list)
     molecule_residues: dict[str, list[int]] = field(default_factory=dict)
     templates: object | None = None
     alignments: object | None = None
@@ -69,11 +70,28 @@ class PredictionRequest:
     def sequence_lengths(self) -> dict[str, int]:
         return {chain: len(e.sequence) for chain, e in self.polymer_chains().items()}
 
-    def binder_chain(self) -> str | None:
+    def pocket_binder_chain(self) -> str | None:
         for constraint in self.other_constraints:
             if isinstance(constraint, dict) and isinstance(constraint.get("pocket"), dict):
                 return str(constraint["pocket"].get("binder") or "").strip() or None
         return None
+
+    def property_binder_chain(self) -> str | None:
+        for prop in self.properties:
+            if not isinstance(prop, dict):
+                continue
+            direct = str(prop.get("binder") or prop.get("ligand") or "").strip()
+            if direct:
+                return direct
+            affinity = prop.get("affinity")
+            if isinstance(affinity, dict):
+                nested = str(affinity.get("binder") or affinity.get("ligand") or "").strip()
+                if nested:
+                    return nested
+        return None
+
+    def binder_chain(self) -> str | None:
+        return self.pocket_binder_chain() or self.property_binder_chain()
 
     @classmethod
     def from_yaml(cls, yaml_text: str) -> "PredictionRequest":
@@ -106,11 +124,20 @@ class PredictionRequest:
             else:
                 other.append(constraint)
 
+        raw_properties = data.get("properties")
+        if isinstance(raw_properties, dict):
+            properties = [raw_properties]
+        elif isinstance(raw_properties, list):
+            properties = [entry for entry in raw_properties if isinstance(entry, dict)]
+        else:
+            properties = []
+
         _validate_entities(entities)
         return cls(entities=entities, bonds=bonds, other_constraints=other,
                    source_yaml=yaml_text,
                    custom_ccd_molecules=data.get("custom_ccd_molecules")
-                   if isinstance(data.get("custom_ccd_molecules"), list) else [])
+                   if isinstance(data.get("custom_ccd_molecules"), list) else [],
+                   properties=properties)
 
     def to_yaml(self) -> str:
         sequences = []
@@ -135,6 +162,8 @@ class PredictionRequest:
         data = {"sequences": sequences}
         if constraints:
             data["constraints"] = constraints
+        if self.properties:
+            data["properties"] = self.properties
         if self.custom_ccd_molecules:
             data["custom_ccd_molecules"] = self.custom_ccd_molecules
         return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)

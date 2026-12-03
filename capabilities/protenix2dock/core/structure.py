@@ -88,7 +88,13 @@ def is_polymer_residue(res: gemmi.Residue) -> bool:
     name = res.name.strip().upper()
     if name in _DROP_RESIDUES:
         return False
-    return name in THREE_TO_ONE or name in _TO_STANDARD or name in _CCD_MODIFICATIONS
+    if name in THREE_TO_ONE or name in _TO_STANDARD or name in _CCD_MODIFICATIONS:
+        return True
+    return (
+        res.find_atom("N", "*") is not None
+        and res.find_atom("CA", "*") is not None
+        and res.find_atom("C", "*") is not None
+    )
 
 
 def polymer_chain(chain: gemmi.Chain, chain_id: str | None = None) -> gemmi.Chain:
@@ -125,8 +131,8 @@ def parse_protein_chains(structure_path: Path, keep_chains: list[str] | None = N
                 letter, ccd = THREE_TO_ONE[name], None
             elif name in _TO_STANDARD:
                 letter, ccd = _TO_STANDARD[name], None
-            else:  # _CCD_MODIFICATIONS
-                letter, ccd = _CCD_MODIFICATIONS[name], name
+            else:
+                letter, ccd = _CCD_MODIFICATIONS.get(name, "X"), name
             atoms = {}
             for atom in res:
                 atom_name = atom.name.strip()

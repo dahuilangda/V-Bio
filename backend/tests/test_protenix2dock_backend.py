@@ -152,11 +152,53 @@ def test_submissions_breaking_the_scaffold_contract_are_rejected(error, message,
 
 def test_without_templates_the_binder_comes_from_the_pocket_constraint():
     engine = structure_backend("protenix2dock")
-    with pytest.raises(UserInputError, match="上传受体模板结构，或用 pocket 约束指定 binder 链"):
+    with pytest.raises(UserInputError, match="上传受体模板结构，或在任务属性 / pocket 约束中指定 binder 链"):
         engine.validate_templates(PredictionRequest.from_yaml(_DOCUMENT), [])
     with pytest.raises(UserInputError, match="binder 链 Z 不在输入的蛋白序列中"):
         engine.prepare(PredictionRequest.from_yaml(_DOCUMENT + _POCKET.replace("binder: C", "binder: Z")))
     assert engine.prepare(PredictionRequest.from_yaml(_DOCUMENT + _POCKET)).binder_chain() == "C"
+
+
+def test_without_templates_properties_binder_runs_scaffold_route_with_cyclic_first_chain(tmp_path, monkeypatch):
+    doc = (
+        "version: 1\n"
+        "sequences:\n"
+        "  - protein:\n"
+        "      id: A\n"
+        "      sequence: IWGIGCNP\n"
+        "      cyclic: true\n"
+        "      msa: empty\n"
+        "  - protein:\n"
+        "      id: B\n"
+        "      sequence: ACDEFGHIKLMN\n"
+        "      msa: empty\n"
+        "properties:\n"
+        "  - binder: A\n"
+        "    ligand: A\n"
+        "    target: B\n"
+        "    affinity: false\n"
+    )
+    engine = structure_backend("protenix2dock")
+    req = PredictionRequest.from_yaml(doc)
+    engine.validate_templates(req, [])
+    prepared = engine.prepare(req)
+    assert prepared.binder_chain() == "A"
+
+    command, archive = _execute(
+        tmp_path, monkeypatch, doc, [], chains={"A": "IWGIGCNP", "B": "ACDEFGHIKLMN"}
+    )
+    assert "--input" not in command
+    assert _option(command, "--entity_chains") == "A,B"
+    assert _option(command, "--peptide_chain") == "A"
+    assert _option(command, "--bond_pairs") == "A:1:N,A:8:C"
+    with zipfile.ZipFile(archive) as zipped:
+        assert "protenix2dock/scaffold.pdb" in zipped.namelist()
+
+
+def test_templates_still_win_when_properties_binder_differs():
+    doc = _DOCUMENT + "properties:\n  - binder: A\n    target: C\n"
+    engine = structure_backend("protenix2dock")
+    engine.validate_templates(PredictionRequest.from_yaml(doc), [_upload("A", ["A"])])
 
 
 def test_templates_leave_exactly_one_binder():
@@ -328,7 +370,7 @@ def test_prediction_route_accepts_a_scaffold_submission_with_and_without_templat
     app, predict_task = _app()
     response = _post(app)
     assert response.status_code == 400
-    assert "上传受体模板结构，或用 pocket 约束指定 binder 链" in response.get_json()["error"]
+    assert "上传受体模板结构，或在任务属性 / pocket 约束中指定 binder 链" in response.get_json()["error"]
     predict_task.apply_async.assert_not_called()
 
     response = _post(app, upload=_upload("A", ["A"]))
@@ -338,6 +380,10 @@ def test_prediction_route_accepts_a_scaffold_submission_with_and_without_templat
     response = _post(app, document=_DOCUMENT + _POCKET)
     assert response.status_code == 202
     assert predict_task.apply_async.call_count == 2
+
+    response = _post(app, document=_DOCUMENT + "properties:\n  - binder: C\n    target: A\n")
+    assert response.status_code == 202
+    assert predict_task.apply_async.call_count == 3
 
 
 def test_without_templates_the_engine_predicts_the_scaffold_and_the_archive_keeps_it(tmp_path, monkeypatch):
