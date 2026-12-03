@@ -507,21 +507,28 @@ h3 {
   font-weight: 700;
 }
 
-input:not([type='checkbox']):not([type='radio']):not([type='range']),
-textarea,
-select {
+:where(input:not([type='checkbox']):not([type='radio']):not([type='range']), textarea, select) {
   width: 100%;
   border: 1px solid var(--line);
   background: #fff;
   border-radius: var(--radius-md);
-  padding: 10px 12px;
   color: var(--text);
   font: inherit;
   font-size: var(--text-md);
+  box-sizing: border-box;
 }
 
-input[type='checkbox'],
-input[type='radio'] {
+:where(input:not([type='checkbox']):not([type='radio']):not([type='range']), select) {
+  height: 38px;
+  min-height: 38px;
+  padding: 0 12px;
+}
+
+:where(textarea) {
+  padding: 8px 12px;
+}
+
+:where(input[type='checkbox'], input[type='radio']) {
   width: auto;
   height: auto;
   margin: 0;
@@ -531,7 +538,7 @@ input[type='radio'] {
   accent-color: var(--primary);
 }
 
-input[type='range'] {
+:where(input[type='range']) {
   width: 100%;
   margin: 0;
   padding: 0;
@@ -1365,9 +1372,7 @@ select:focus {
 /* Mobile touch hardening: 16px inputs stop iOS Safari's focus zoom;
    checkboxes and tabs get larger (>=40px) tap areas. */
 @media (max-width: 860px), (pointer: coarse) {
-  input:not([type='checkbox']):not([type='radio']):not([type='range']),
-  select,
-  textarea {
+  :where(input:not([type='checkbox']):not([type='radio']):not([type='range']), select, textarea) {
     font-size: 16px;
   }
 }
@@ -1407,80 +1412,6 @@ select:focus {
     padding: 11px 12px;
     border-radius: var(--radius-md);
   }
-}
-
-
-/* Peptide Length (min–max): two number inputs side by side on one row */
-.peptide-length-range-inputs {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.peptide-length-range-inputs > * {
-  flex: 1;
-  min-width: 0;
-}
-.peptide-length-range-dash {
-  flex: 0 0 auto;
-  color: var(--text-secondary, #888);
-  text-align: center;
-}
-
-/* Initial peptide structure + Seed from reference: one row */
-.peptide-structure-seed-row {
-  display: flex;
-  align-items: flex-end;
-  gap: 14px;
-}
-.peptide-structure-seed-row > .field {
-  flex: 0 1 460px;
-  min-width: 0;
-}
-/* The toggle pill matches the file input's height, so flush bottom edges align
-   the two controls; neutralize the standalone-row compensations. */
-.peptide-structure-seed-row > .switch-field {
-  flex: 0 0 auto;
-  margin-bottom: 0;
-  padding-bottom: 0;
-}
-@media (max-width: 860px) {
-  .peptide-structure-seed-row {
-    flex-wrap: wrap;
-  }
-}
-
-
-/* Residues used for design: collapsible toggle head */
-button.peptide-residue-config-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid #e1ebe6;
-  border-radius: var(--radius-sm);
-  background: #f7fbf9;
-  cursor: pointer;
-  font: inherit;
-  color: #274336;
-  text-align: left;
-}
-button.peptide-residue-config-head:hover {
-  background: #eef6f2;
-}
-.peptide-residue-config-chevron {
-  font-size: 11px;
-  width: 14px;
-  text-align: center;
-  color: #697970;
-}
-button.peptide-residue-config-head > strong {
-  font-size: 12px;
-}
-button.peptide-residue-config-head .peptide-residue-selection-summary {
-  margin-left: auto;
-  font-size: 11px;
-  color: #697970;
 }
 
 .peptide-submit-confirm-table {

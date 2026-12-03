@@ -65,36 +65,55 @@
 
 .component-runtime-settings-row {
   display: grid;
-  gap: 10px;
-  grid-template-columns: minmax(260px, 1fr) minmax(220px, 1fr);
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: end;
+}
+
+.runtime-device-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: #fff;
+  justify-self: start;
+  cursor: pointer;
+}
+
+.runtime-device-toggle > span {
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 500;
 }
 
 .peptide-runtime-layout {
   display: grid;
-  gap: 10px;
+  gap: 12px;
   grid-column: 1 / -1;
 }
 
 .peptide-runtime-group {
   border: 1px solid #dbe8e1;
-  border-radius: var(--radius-md);
-  padding: 12px;
-  background: linear-gradient(180deg, #fbfdfb 0%, #f7fbf9 100%);
+  border-radius: var(--radius-lg);
+  padding: 14px;
+  background: #f7fbf8;
   display: grid;
-  gap: 10px;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+  gap: 12px;
 }
 
 .peptide-runtime-group-bicyclic {
   border-color: #bdd8c8;
-  background: linear-gradient(180deg, #f7fcfa 0%, #f0f8f4 100%);
+  background: #f2f9f5;
 }
 
 .peptide-runtime-group-head {
   font-size: var(--text-sm);
   font-weight: 700;
-  color: #2d4b3d;
+  color: #214033;
 }
 
 .peptide-runtime-group-headline {
@@ -122,20 +141,18 @@
 
 .peptide-runtime-grid {
   display: grid;
-  gap: 10px;
+  gap: 12px;
   grid-template-columns: repeat(2, minmax(220px, 1fr));
   align-items: start;
   min-width: 0;
 }
 
-/* General 组内的四个分节：Backbone / Length & residue pool / Sampling effort / Fixed positions。
- * 每节自带标题与内部列宽，避免字段在 2 列网格里随意漂移产生大片留白。 */
 .peptide-settings-block {
   grid-column: 1 / -1;
   display: grid;
-  gap: 8px;
-  padding: 10px 12px 12px;
-  border: 1px solid #e0ebe4;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid #e1ece6;
   border-radius: var(--radius-md);
   background: #fff;
   min-width: 0;
@@ -144,21 +161,54 @@
 .peptide-settings-block-head {
   font-size: var(--text-2xs);
   font-weight: 700;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: #5d7f6e;
+  color: #547566;
 }
 
 .peptide-settings-columns {
   display: grid;
-  gap: 10px;
+  gap: 12px;
   grid-template-columns: repeat(2, minmax(160px, 1fr));
-  align-items: start;
+  align-items: end;
   min-width: 0;
 }
 
 .peptide-settings-columns-3 {
-  grid-template-columns: repeat(3, minmax(130px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.peptide-structure-seed-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.peptide-structure-upload {
+  grid-column: span 2;
+  min-width: 0;
+}
+
+.peptide-structure-seed-row > .switch-field {
+  height: 38px;
+  min-height: 38px;
+  margin: 0;
+  padding: 0 12px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+@media (max-width: 860px) {
+  .component-runtime-settings-row,
+  .peptide-settings-columns-3,
+  .peptide-structure-seed-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .peptide-structure-upload {
+    grid-column: span 1;
+  }
 }
 
 .peptide-effort-row {
@@ -178,10 +228,23 @@
   white-space: nowrap;
 }
 
-/* 长度窗口是 2–3 位数字，输入框收敛到内容宽度 */
+.peptide-length-range-inputs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.peptide-length-range-dash {
+  color: var(--muted);
+  text-align: center;
+  font-size: var(--text-sm);
+}
+
 .peptide-length-range-inputs input {
-  flex: 0 1 96px;
+  width: 100%;
   min-width: 0;
+}
   max-width: 96px;
 }
 
@@ -1178,19 +1241,14 @@
   grid-column: 1 / -1;
   min-width: 0;
   display: grid;
-  gap: 12px;
-  padding: 12px;
-  border: 1px solid #d7e3dd;
-  border-radius: var(--radius-sm);
-  background: #fbfdfc;
+  gap: 10px;
 }
 
-.peptide-residue-config-head {
-  min-width: 0;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
+.peptide-residue-config.residue-pool-open {
+  padding: 10px;
+  border: 1px solid #dbe7e0;
+  border-radius: var(--radius-md);
+  background: #fbfdfc;
 }
 
 .peptide-residue-config-title {
@@ -1211,87 +1269,137 @@
   line-height: 1.35;
 }
 
-.peptide-residue-selection-summary {
-  flex: 0 0 auto;
-  max-width: 100%;
-  border: 1px solid #cbdcd4;
-  border-radius: 999px;
-  padding: 3px 9px;
-  color: #315947;
-  background: #f1f8f4;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1.35;
-  white-space: nowrap;
+.peptide-length-nonnatural-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: end;
 }
 
+.peptide-length-group,
 .peptide-residue-usage {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 12px;
-  border: 1px solid #e1ebe6;
-  border-radius: var(--radius-sm);
-  background: #f7fbf9;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
 }
 
+.peptide-length-label,
 .peptide-residue-usage-title {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   font-size: var(--text-sm);
-  color: var(--text);
-  white-space: nowrap;
-}
-
-/* Peptide Length 与 Non-natural 上限合并为同一行 */
-.peptide-length-nonnatural-row {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  flex-wrap: wrap;
-}
-
-.peptide-length-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.peptide-length-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: var(--text-sm);
+  font-weight: 500;
   color: var(--muted);
   white-space: nowrap;
 }
 
-.peptide-length-group .peptide-length-range-inputs input {
-  flex: 0 0 72px;
-  width: 72px;
-  max-width: 72px;
-}
-
-label.peptide-residue-usage-field {
-  display: inline-flex;
+.peptide-range-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  gap: 6px;
-  min-width: 0;
+  gap: 8px;
 }
 
-label.peptide-residue-usage-field > span {
-  font-size: 11px;
+.peptide-range-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: #fff;
+  min-width: 0;
+  box-sizing: border-box;
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+
+.peptide-range-box:focus-within {
+  border-color: #7ea38e;
+  box-shadow: 0 0 0 3px rgba(31, 90, 66, 0.1);
+}
+
+.peptide-range-box.is-disabled {
+  opacity: 0.6;
+  background: #f8faf9;
+}
+
+.peptide-range-prefix {
+  flex: 0 0 auto;
+  font-size: var(--text-xs);
+  color: var(--muted);
   white-space: nowrap;
 }
 
-label.peptide-residue-usage-field input {
-  height: 30px;
-  min-height: 30px;
-  width: 64px;
-  flex: 0 0 auto;
-  padding: 4px 8px;
+.peptide-range-box input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+
+.peptide-range-box input:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.peptide-residue-config-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid #dbe7e0;
+  border-radius: var(--radius-md);
+  background: #f7fbf9;
+  cursor: pointer;
+  font: inherit;
+  color: #214033;
+  text-align: left;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+
+.peptide-residue-config-head:hover {
+  background: #eef6f2;
+  border-color: #c7dcd0;
+}
+
+.peptide-residue-config-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #547566;
+}
+
+.peptide-residue-config-head > strong {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.peptide-residue-config-head .peptide-residue-selection-summary {
+  margin-left: auto;
+  padding: 2px 8px;
+  border: 1px solid #d5e4dc;
+  border-radius: 999px;
+  background: #fff;
+  font-size: var(--text-2xs);
+  color: #466657;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .peptide-length-nonnatural-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .peptide-residue-pool {
@@ -1723,13 +1831,13 @@ label.peptide-residue-usage-field input {
 
 @media (max-width: 720px) {
   .peptide-residue-config-head {
-    display: grid;
-    grid-template-columns: 1fr;
+    flex-wrap: wrap;
+    height: auto;
+    padding: 8px 12px;
   }
 
-  .peptide-residue-selection-summary {
-    width: fit-content;
-    white-space: normal;
+  .peptide-residue-config-head .peptide-residue-selection-summary {
+    margin-left: 0;
   }
 
   .peptide-length-nonnatural-row,
@@ -2566,20 +2674,8 @@ label.peptide-residue-usage-field input {
 .peptide-residue-config.expanded .peptide-residue-config-toggle {
   border-radius: 8px 8px 0 0;
 }
-/* Non-natural residue limit: compact inline row */
-.peptide-residue-usage {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 6px 8px;
-  border: 1px solid #dce8e2;
-  border-radius: 6px;
-  background: #fff;
-}
-.peptide-mask-dot.stretch {  min-height: 30px;
-}
-
 .peptide-mask-dot.stretch {
+  min-height: 30px;
   border-style: dashed;
   background: #f2f7fb;
   color: #5b7fa0;

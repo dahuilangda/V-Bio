@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { CustomResidueEditorModal } from './CustomResidueEditorModal';
 import { CommitNumberInput } from '../../components/common/CommitNumberInput';
 import { MemoLigand2DPreview } from '../../components/project/Ligand2DPreview';
@@ -1146,55 +1147,64 @@ export function WorkflowRuntimeSettingsSection({
                         <InfoTip text="Design length window. Set min = max for a fixed length; an open range lets each generation adapt candidate lengths within it." align="start" />
                         {lengthLocked ? ' (fixed)' : ''}
                       </span>
-                      <div className="peptide-length-range-inputs">
-                        <CommitNumberInput
-                          min={peptideDesignMode === 'bicyclic' ? 8 : 5}
-                          max={peptideLengthMax}
-                          value={peptideLengthMin}
-                          onCommit={(v) => onPeptideLengthRange(v, peptideLengthMax)}
-                          disabled={!isEditable}
-                        />
+                      <div className="peptide-range-pair">
+                        <label className={`peptide-range-box${!isEditable ? ' is-disabled' : ''}`}>
+                          <span className="peptide-range-prefix">Min</span>
+                          <CommitNumberInput
+                            min={peptideDesignMode === 'bicyclic' ? 8 : 5}
+                            max={peptideLengthMax}
+                            value={peptideLengthMin}
+                            onCommit={(v) => onPeptideLengthRange(v, peptideLengthMax)}
+                            disabled={!isEditable}
+                          />
+                        </label>
                         <span className="peptide-length-range-dash">–</span>
-                        <CommitNumberInput
-                          min={peptideLengthMin}
-                          max={80}
-                          value={peptideLengthMax}
-                          onCommit={(v) => onPeptideLengthRange(peptideLengthMin, v)}
-                          disabled={!isEditable}
-                        />
+                        <label className={`peptide-range-box${!isEditable ? ' is-disabled' : ''}`}>
+                          <span className="peptide-range-prefix">Max</span>
+                          <CommitNumberInput
+                            min={peptideLengthMin}
+                            max={80}
+                            value={peptideLengthMax}
+                            onCommit={(v) => onPeptideLengthRange(peptideLengthMin, v)}
+                            disabled={!isEditable}
+                          />
+                        </label>
                       </div>
                     </div>
                     <div className="peptide-residue-usage">
-                      <strong className="peptide-residue-usage-title">
+                      <span className="peptide-residue-usage-title">
                         Non-natural residue count
                         <InfoTip text="Caps how many selected non-natural residues each designed peptide may contain." align="start" />
-                      </strong>
-                      <label className="field peptide-residue-usage-field">
-                        <span>least</span>
-                        <CommitNumberInput
-                          min={0}
-                          max={effectiveDesignLength}
-                          value={peptideNonNaturalMin}
-                          onCommit={(value) => {
-                            const nextMin = clampNonNaturalLimit(value);
-                            onPeptideNonNaturalRangeChange(nextMin, Math.max(nextMin, peptideNonNaturalMax));
-                          }}
-                          disabled={residuePoolControlsDisabled || selectedNonNaturalCount === 0}
-                        />
-                      </label>
-                      <label className="field peptide-residue-usage-field">
-                        <span>most</span>
-                        <CommitNumberInput
-                          min={peptideNonNaturalMin}
-                          max={effectiveDesignLength}
-                          value={peptideNonNaturalMax}
-                          onCommit={(value) => {
-                            const nextMax = clampNonNaturalLimit(value);
-                            onPeptideNonNaturalRangeChange(Math.min(peptideNonNaturalMin, nextMax), nextMax);
-                          }}
-                          disabled={residuePoolControlsDisabled || selectedNonNaturalCount === 0}
-                        />
-                      </label>
+                      </span>
+                      <div className="peptide-range-pair">
+                        <label className={`peptide-range-box${residuePoolControlsDisabled || selectedNonNaturalCount === 0 ? ' is-disabled' : ''}`}>
+                          <span className="peptide-range-prefix">Min</span>
+                          <CommitNumberInput
+                            min={0}
+                            max={effectiveDesignLength}
+                            value={peptideNonNaturalMin}
+                            onCommit={(value) => {
+                              const nextMin = clampNonNaturalLimit(value);
+                              onPeptideNonNaturalRangeChange(nextMin, Math.max(nextMin, peptideNonNaturalMax));
+                            }}
+                            disabled={residuePoolControlsDisabled || selectedNonNaturalCount === 0}
+                          />
+                        </label>
+                        <span className="peptide-length-range-dash">–</span>
+                        <label className={`peptide-range-box${residuePoolControlsDisabled || selectedNonNaturalCount === 0 ? ' is-disabled' : ''}`}>
+                          <span className="peptide-range-prefix">Max</span>
+                          <CommitNumberInput
+                            min={peptideNonNaturalMin}
+                            max={effectiveDesignLength}
+                            value={peptideNonNaturalMax}
+                            onCommit={(value) => {
+                              const nextMax = clampNonNaturalLimit(value);
+                              onPeptideNonNaturalRangeChange(Math.min(peptideNonNaturalMin, nextMax), nextMax);
+                            }}
+                            disabled={residuePoolControlsDisabled || selectedNonNaturalCount === 0}
+                          />
+                        </label>
+                      </div>
                     </div>
                   </div>
                 <div className={`peptide-residue-config${residuePoolOpen ? " residue-pool-open" : ""}`}>
@@ -1204,8 +1214,8 @@ export function WorkflowRuntimeSettingsSection({
                     onClick={() => setResiduePoolOpen(!residuePoolOpen)}
                     aria-expanded={residuePoolOpen}
                   >
-                    <span className="peptide-residue-config-chevron">
-                      {residuePoolOpen ? "▾" : "▸"}
+                    <span className="peptide-residue-config-chevron" aria-hidden="true">
+                      {residuePoolOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                     </span>
                     <strong>Residues used for design</strong>
                     <span className="peptide-residue-selection-summary">
