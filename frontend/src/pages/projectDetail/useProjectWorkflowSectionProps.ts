@@ -143,6 +143,7 @@ interface UseProjectWorkflowSectionPropsInput {
     records: Record<string, VirtualScreeningPredictionRecord>
   ) => void;
   proteinTemplates: Record<string, ProteinTemplateUpload>;
+  isDockingEngineAvailable: boolean;
   customResidueLibrary: CustomCcdMoleculeInput[];
   onCustomResidueLibraryChange: (library: CustomCcdMoleculeInput[]) => void;
   onProteinTemplateChange: (componentId: string, upload: ProteinTemplateUpload | null) => void;
@@ -364,6 +365,7 @@ export function useProjectWorkflowSectionProps({
   virtualScreeningPredictionRecords,
   onVirtualScreeningPredictionRecordsChange,
   proteinTemplates,
+  isDockingEngineAvailable,
   customResidueLibrary,
   onCustomResidueLibraryChange,
   onProteinTemplateChange,
@@ -672,6 +674,7 @@ export function useProjectWorkflowSectionProps({
         isEditable: canEdit,
         isPredictionWorkflow,
         isPeptideDesignWorkflow,
+        isDockingEngineAvailable,
         isAffinityWorkflow,
         backend,
         seed: seed ?? null,

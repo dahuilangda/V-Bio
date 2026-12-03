@@ -13,6 +13,10 @@ import {
 } from '../../utils/rdkitClient';
 import type { CustomCcdMoleculeInput, CustomResidueBackbone, PeptideResiduePoolSelection } from '../../types/models';
 import { normalizePredictionBackend } from './projectDraftUtils';
+import {
+  DOCKING_ENGINE_ID,
+  DOCKING_ENGINE_REQUIRES_TEMPLATE
+} from '../../utils/dockingEngine';
 import { engineOptionsFor, peptideEngineOptionsFor, engineSupportsChirality, engineSupportsDesignMode, engineSupportsPeptideRole, type DesignMode } from '../../config/engineCapabilities';
 import { firstBackboneSlotError, generateCustomResidueCode, type BackboneSlotErrors } from '../../utils/constraintAtomOptions';
 import { useAuth } from '../../hooks/useAuth';
@@ -85,6 +89,7 @@ export interface WorkflowRuntimeSettingsSectionProps {
   isEditable: boolean;
   isPredictionWorkflow: boolean;
   isPeptideDesignWorkflow: boolean;
+  isDockingEngineAvailable: boolean;
   isAffinityWorkflow: boolean;
   backend: string;
   seed: number | null;
@@ -168,6 +173,7 @@ export function WorkflowRuntimeSettingsSection({
   isEditable,
   isPredictionWorkflow,
   isPeptideDesignWorkflow,
+  isDockingEngineAvailable = true,
   isAffinityWorkflow,
   backend,
   seed,
@@ -305,6 +311,27 @@ export function WorkflowRuntimeSettingsSection({
       onBackendChange('protenix2dock');
     }
   }, [isPeptideDesignWorkflow, peptideDesignMode, peptideChirality, normalizedBackend, canEditRuntimeIdentity, onBackendChange]);
+  useEffect(() => {
+    const selected = isRfd4Strategy ? peptideScorerBackend : normalizedBackend;
+    if (selected === DOCKING_ENGINE_ID && !isDockingEngineAvailable && canEditRuntimeIdentity) {
+      const replacement = peptideEngineOptionsFor({
+        role: 'score',
+        chirality: (peptideChirality as 'l' | 'd') || 'l',
+        designMode: (peptideDesignMode as 'linear' | 'cyclic' | 'bicyclic') || 'linear',
+      }).find((option) => option.value !== DOCKING_ENGINE_ID);
+      if (replacement) {
+        if (isRfd4Strategy) {
+          onPeptideScorerBackendChange?.(replacement.value);
+        } else {
+          setBackendMirror(replacement.value);
+          onBackendChange(replacement.value);
+        }
+      }
+    }
+  }, [
+    isDockingEngineAvailable, isRfd4Strategy, peptideScorerBackend, normalizedBackend, peptideChirality,
+    peptideDesignMode, canEditRuntimeIdentity, onBackendChange, onPeptideScorerBackendChange
+  ]);
   // rail reference length: range max when set, else the legacy binder length
   const cysReferenceLength = Math.max(8, peptideLengthMax || peptideBinderLength || 20);
   // preview length = the range the backend designs in: locked uses that exact
@@ -932,12 +959,23 @@ export function WorkflowRuntimeSettingsSection({
                 : engineOptionsFor({
                     workflow: 'prediction',
                   })
-              ).map((option: { value: string; label: string }) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
+              ).map((option: { value: string; label: string }) => {
+                const needsTemplate = option.value === DOCKING_ENGINE_ID && !isDockingEngineAvailable;
+                return (
+                  <option
+                    key={option.value}
+                    value={option.value}
+                    disabled={needsTemplate}
+                    title={needsTemplate ? DOCKING_ENGINE_REQUIRES_TEMPLATE : undefined}
+                  >
+                    {option.label}{needsTemplate ? ' — needs receptor template' : ''}
+                  </option>
+                );
+              })}
             </select>
+            {!isDockingEngineAvailable && (isRfd4Strategy ? peptideScorerBackend : displayedBackend) === DOCKING_ENGINE_ID && (
+              <span className="field-error">{DOCKING_ENGINE_REQUIRES_TEMPLATE}</span>
+            )}
           </Field>
 
         {isPeptideDesignWorkflow && peptideEngineOptionsFor({

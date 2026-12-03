@@ -16,6 +16,7 @@ import { updateProfile } from '../../api/authServerApi';
 import { readTaskInputOptions } from './projectTaskSnapshot';
 import { useReloadBlockers } from '../../utils/appUpdate';
 import { createInputComponent, saveProjectInputConfig } from '../../utils/projectInputs';
+import { dockingEngineAvailable } from '../../utils/dockingEngine';
 import type { LeadOptHaloCandidate } from '../../components/project/leadopt/hooks/useLeadOptHaloRun';
 import { normalizeTaskSummary } from '../../utils/taskMetadata';
 import { getWorkflowDefinition } from '../../utils/workflows';
@@ -1398,6 +1399,11 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       draft.inputConfig.options.virtualScreeningPredictions || {},
     onVirtualScreeningPredictionRecordsChange: handleVirtualScreeningPredictionsChange,
     proteinTemplates,
+    isDockingEngineAvailable: dockingEngineAvailable(
+      draft.inputConfig.components,
+      proteinTemplates,
+      draft.inputConfig.properties?.binder ?? draft.inputConfig.properties?.ligand
+    ),
     customResidueLibrary,
     onCustomResidueLibraryChange: setCustomResidueLibrary,
     onProteinTemplateChange: handlePredictionProteinTemplateChange,

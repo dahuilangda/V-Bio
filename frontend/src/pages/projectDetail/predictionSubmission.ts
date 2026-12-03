@@ -5,6 +5,7 @@ import { submitPrediction, terminateTask } from '../../api/backendApi';
 import { assignChainIdsForComponents } from '../../utils/chainAssignments';
 import { extractPrimaryProteinAndLigand, normalizeProjectInputConfig, PEPTIDE_DESIGNED_LIGAND_TOKEN } from '../../utils/projectInputs';
 import { buildQueuedPeptidePreviewFromOptions, PEPTIDE_TASK_PREVIEW_KEY } from '../../utils/peptideTaskPreview';
+import { DOCKING_ENGINE_ID, DOCKING_ENGINE_REQUIRES_TEMPLATE, dockingEngineAvailable } from '../../utils/dockingEngine';
 import type { CustomCcdMoleculeInput, InputComponent, PredictionConstraint, Project, ProjectInputConfig, ProjectTask, ProteinModification, ProteinTemplateUpload } from '../../types/models';
 import { mergeTaskInputOptionsIntoProperties } from './projectTaskSnapshot';
 import { selectedCustomResidueDefinitions } from './peptideCustomResidues';
@@ -454,6 +455,19 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
     if (backboneError) {
       setWorkspaceTab('components');
       setError(backboneError);
+      return;
+    }
+
+    if (
+      effectiveBackend === DOCKING_ENGINE_ID
+      && !dockingEngineAvailable(
+        draft.inputConfig.components,
+        proteinTemplates,
+        draft.inputConfig.properties?.binder ?? draft.inputConfig.properties?.ligand
+      )
+    ) {
+      setWorkspaceTab('components');
+      setError(DOCKING_ENGINE_REQUIRES_TEMPLATE);
       return;
     }
 
