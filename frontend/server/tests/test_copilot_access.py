@@ -53,7 +53,7 @@ class ScopedSkillTests(unittest.TestCase):
         skills = registry()
         self.assertEqual(skills.execute("tasks.status", {"task_id": "t-1"}, "u-a"), STATUS_RESULT)
         for caller in ("u-b", ""):
-            with self.subTest(caller=caller), self.assertRaisesRegex(PermissionError, "outside this account's reach"):
+            with self.subTest(caller=caller), self.assertRaisesRegex(PermissionError, "cannot reach the requested record"):
                 skills.execute("tasks.status", {"task_id": "t-1"}, caller)
         with self.assertRaises(PermissionError):
             skills.execute("tasks.status", {"task_id": "t-2"}, "u-a")

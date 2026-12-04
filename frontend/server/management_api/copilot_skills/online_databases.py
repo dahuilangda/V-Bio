@@ -167,7 +167,7 @@ class OnlineDatabaseSkills:
             raise ValueError(f"Unknown online skill: {normalized_name}")
         normalized_arguments = arguments if isinstance(arguments, dict) else {}
         if self._definitions[normalized_name].scoped and not self._in_reach(caller, normalized_name, normalized_arguments):
-            raise PermissionError(f"{normalized_name}: the requested record is outside this account's reach.")
+            raise PermissionError(f"{normalized_name} refused: this account cannot reach the requested record.")
         cache_key = json.dumps(
             {"skill": normalized_name, "arguments": normalized_arguments},
             ensure_ascii=False,
