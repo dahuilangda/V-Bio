@@ -268,7 +268,7 @@
       "constraints": {}
     },
     "nesso": {
-      "label": "Nesso",
+      "label": "Nesso-1",
       "status": "active",
       "workflows": [
         "virtual_screening"
