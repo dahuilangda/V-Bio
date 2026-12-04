@@ -23,7 +23,7 @@ class MigrationDirectoryTests(unittest.TestCase):
         applied = [path.name for path in _migration_files(DEFAULT_MIGRATIONS_DIR)]
         self.assertEqual([name for name in applied if "rollback" in name.lower()], [])
         rollbacks = sorted(path.name for path in (SCHEMA_DIR / "rollbacks").glob("*.sql"))
-        self.assertEqual(rollbacks, ["20261204_revoke_anon.sql"])
+        self.assertEqual(rollbacks, [])
 
     def test_every_migration_is_ordered_by_its_leading_date(self) -> None:
         for path in _migration_files(DEFAULT_MIGRATIONS_DIR):

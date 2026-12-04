@@ -296,7 +296,7 @@ class DataRowSecurityTests(unittest.TestCase):
         ):
             with self.subTest(request=f"{method} {path}"):
                 status, body = self.call(method, path, who=None, body={"name": "x"} if method == "POST" else None)
-                self.assertEqual((status, body.get("code")), (401, "42501"))
+                self.assertEqual((status, body.get("code")), (401, "PGRST302"), "anonymous access is disabled")
 
     def test_a_signed_in_role_without_a_user_sees_nothing(self) -> None:
         now = int(time.time())

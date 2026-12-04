@@ -44,14 +44,7 @@ bash frontend/run.sh dev
 
 `frontend/supabase-lite/init/init.sql` 是全新安装的完整结构。`init/migrations/` 下的迁移由 `run.sh start` 和 `run.sh restart` 按文件名顺序自动执行，并按内容校验和登记在 `vbio_schema_migrations`：已登记的文件不能再修改，结构变更一律新增文件。
 
-回滚脚本放在 `rollbacks/`，需要时手工执行：
-
-```bash
-docker exec -i frontend2_supabase_db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  -f - < frontend/supabase-lite/rollbacks/<file>.sql
-```
-
-PostgREST 只监听回环地址，浏览器经 `/vbio-api/data` 以登录身份访问数据。
+PostgREST 不设匿名角色，没有有效令牌的请求一律返回 401；它只监听回环地址，浏览器经 `/vbio-api/data` 以登录身份访问数据。
 
 ### 数据库口令
 
