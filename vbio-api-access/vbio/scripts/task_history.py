@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 import sqlite3
 
-TERMINAL_STATES = {"SUCCESS", "FAILURE", "REVOKED"}
+TERMINAL_STATES = {"SUCCESS", "FAILURE", "REVOKED", "DELETED"}
 
 
 def now():

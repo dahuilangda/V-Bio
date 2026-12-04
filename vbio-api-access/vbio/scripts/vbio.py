@@ -19,6 +19,9 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode, urlsplit
 import zipfile
 
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from task_history import TERMINAL_STATES, TaskHistory, now, redact, summarize_status
 
 PREDICTION_FILES = {"yaml_file", "template_files"}
@@ -41,6 +44,15 @@ PRIVATE_IPV4 = tuple(ipaddress.ip_network(block) for block in (
 ))
 CONNECTION_KEYS = ("VBIO_API_BASE", "VBIO_PROJECT_ID", "VBIO_API_TOKEN")
 JSON_MEMBER_LIMIT = 16 * 1024 * 1024
+ARCHIVE_LIMIT = 512 * 1024 * 1024
+STATUS_BATCH_SIZE = 200
+BLIND_DOCKING_BACKENDS = {"protenix", "protenix2dock", "p2d"}
+EXIT_ERROR, EXIT_TASK_FAILED, EXIT_WAIT_ENDED, EXIT_USAGE, EXIT_INTERRUPTED = 1, 3, 4, 64, 130
+CURL_CAUSES = {
+    5: "proxy resolution failed", 6: "host not found", 7: "connection refused",
+    28: "timed out", 35: "TLS handshake failed", 52: "empty reply", 56: "connection reset",
+    60: "certificate not trusted", 77: "connection timed out",
+}
 
 
 class GatewayError(ValueError):
@@ -51,8 +63,15 @@ class GatewayError(ValueError):
 
 class NetworkError(ValueError):
     def __init__(self, code):
-        super().__init__(f"Network request failed (curl {code}).")
+        cause = CURL_CAUSES.get(code, "request failed")
+        super().__init__(f"Network request failed ({cause}, curl {code}).")
         self.code = code
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_USAGE, f"{self.prog}: error: {message}\n")
 
 
 def number(fields, name):
@@ -68,11 +87,19 @@ def number(fields, name):
     return value
 
 
-def validate_dock(fields, files):
-    if "ligand_file" in files:
-        raise ValueError("Docking in dock mode takes the ligand as SMILES only; remove ligand_file.")
-    if not str(fields.get("ligand_smiles") or "").strip():
-        raise ValueError("Docking in dock mode requires ligand_smiles.")
+def validate_affinity(fields, files):
+    mode = fields["mode"]
+    backend = str(fields.get("backend") or "boltz").strip().lower()
+    smiles = bool(str(fields.get("ligand_smiles") or "").strip())
+    if mode == "dock":
+        if "ligand_file" in files:
+            raise ValueError("Docking in dock mode takes the ligand as SMILES only; remove ligand_file.")
+        if not smiles:
+            raise ValueError("Docking in dock mode requires ligand_smiles.")
+    elif not smiles and "ligand_file" not in files:
+        raise ValueError(f"Affinity mode {mode} requires ligand_smiles or a ligand_file.")
+    elif mode != "score" and "ligand_file" not in files:
+        raise ValueError(f"Affinity mode {mode} requires ligand_file.")
     center = [number(fields, name) for name in ("center_x", "center_y", "center_z")]
     box = [number(fields, name) for name in ("size_x", "size_y", "size_z")]
     if any(value is None for value in center) and not all(value is None for value in center):
@@ -81,11 +108,19 @@ def validate_dock(fields, files):
         raise ValueError("Provide size_x, size_y and size_z together.")
     if any(value is not None and value <= 0 for value in box):
         raise ValueError("size_x, size_y and size_z must be positive.")
-    methods = sum((center[0] is not None, bool(fields.get("pocket_residues")), "pocket_ligand" in files))
-    if methods != 1:
+    if mode != "dock":
+        return
+    definitions = sum((center[0] is not None, bool(fields.get("pocket_residues")), "pocket_ligand" in files))
+    has_box = any(value is not None for value in box)
+    if backend in BLIND_DOCKING_BACKENDS:
+        if definitions or has_box:
+            raise ValueError(
+                f"Docking with backend {backend} is blind and takes no pocket definition. Remove the pocket "
+                "fields, or use backend boltz for pocket-guided docking.")
+    elif definitions != 1:
         raise ValueError(
-            "Docking in dock mode requires exactly one pocket definition: center coordinates, pocket_residues "
-            "or a pocket_ligand file.")
+            "Docking with backend boltz requires exactly one pocket definition: center coordinates, "
+            "pocket_residues or a pocket_ligand file.")
 
 
 def curl_upload(path):
@@ -118,10 +153,7 @@ def load_submission(path, project_id):
         mode = fields.get("mode")
         if mode not in AFFINITY_MODES:
             raise ValueError("Set fields.mode to one of: " + ", ".join(AFFINITY_MODES) + ".")
-        if mode == "dock":
-            validate_dock(fields, files)
-        elif "ligand_file" not in files:
-            raise ValueError(f"Affinity mode {mode} requires ligand_file.")
+        validate_affinity(fields, files)
 
     fields = dict(fields)
     if project_id:
@@ -158,7 +190,6 @@ def request(url, token, output, form, timeout=300):
     curl = shutil.which("curl")
     if not curl:
         raise ValueError("curl must be available on PATH.")
-    # Put the token on stdin rather than in the command line or in a file.
     config = "header = " + json.dumps(f"X-API-Token: {token}")
     result = subprocess.run(
         [curl, "-q", "--config", "-", "--silent", "--show-error", "--globoff",
@@ -258,7 +289,7 @@ def task_url(base, project, task_id, kind):
     return f"{base}/{prefix}/{segment}{suffix}?{project_query(project)}"
 
 
-def validate_workspace_archive(path):
+def validate_workspace_archive(path, *, for_import=False):
     try:
         with zipfile.ZipFile(path) as archive:
             entry = archive.getinfo("workspace.json")
@@ -269,6 +300,12 @@ def validate_workspace_archive(path):
         raise ValueError("File is not a valid V-Bio workspace (.vbio) archive.") from exc
     if not isinstance(manifest, dict) or manifest.get("format") != "vbio.workspace" or manifest.get("version") != 1:
         raise ValueError("Unsupported V-Bio workspace format or version.")
+    if for_import:
+        if path.stat().st_size > ARCHIVE_LIMIT:
+            raise ValueError("The workspace archive exceeds the 512 MiB import limit.")
+        task = manifest.get("task")
+        if not isinstance(task, dict) or task.get("state") != "SUCCESS":
+            raise ValueError("Only workspaces of tasks that ended in SUCCESS can be imported.")
     return manifest
 
 
@@ -313,7 +350,7 @@ def upload_workspace(base, project, token, archive_path, timeout=300):
     source = archive_path.expanduser().resolve()
     if not source.is_file():
         raise ValueError(f"Workspace archive does not exist: {source}")
-    validate_workspace_archive(source)
+    validate_workspace_archive(source, for_import=True)
     form = [
         "--form-string", f"project_id={project}",
         "--form", f"file={curl_upload(source)}",
@@ -456,17 +493,52 @@ def render_stats(records):
     return "\n".join(lines)
 
 
+def read_statuses(base, project, token, task_ids, timeout=300):
+    payload = json.dumps({"task_ids": list(task_ids)})
+    response = read_json(f"{base}/status/batch?{project_query(project)}", token,
+                         ["--header", "Content-Type: application/json", "--data-binary", payload], timeout=timeout)
+    statuses = response.get("statuses") if isinstance(response, dict) else None
+    if not isinstance(statuses, list):
+        raise ValueError("The gateway returned no status list.")
+    return {str(entry.get("task_id")): entry for entry in statuses if isinstance(entry, dict)}
+
+
+def record_statuses(history, base, project, token, task_ids):
+    statuses = read_statuses(base, project, token, task_ids, timeout=120)
+    receipts = []
+    for task_id in task_ids:
+        if task_id not in statuses:
+            raise ValueError(f"The gateway returned no status for {task_id}.")
+        receipts.append(remember(history, (base, project, task_id), token,
+                                 status_checked_at=now(), **summarize_status(statuses[task_id], task_id, token)))
+    return receipts
+
+
+def refresh_group(history, base, project, token, task_ids):
+    try:
+        return len(record_statuses(history, base, project, token, task_ids)), []
+    except (GatewayError, NetworkError, ValueError):
+        checked, failures = 0, []
+        for task_id in task_ids:
+            try:
+                status_for(history, (base, project, task_id), token, timeout=60)
+                checked += 1
+            except (GatewayError, NetworkError, ValueError) as error:
+                failures.append(f"{task_id}: {error}")
+        return checked, failures
+
+
 def refresh_workspace(history, base, token):
     active = [r for r in history.records() if str(r.get("state") or "").upper() not in TERMINAL_STATES]
     current = [r for r in active if r.get("api_base") == base]
     checked, failures = 0, []
-    for record in current:
-        key = (base, str(record.get("project_id") or ""), str(record.get("task_id") or ""))
-        try:
-            status_for(history, key, token, timeout=60)
-            checked += 1
-        except (GatewayError, NetworkError, ValueError) as error:
-            failures.append(f"{key[2]}: {error}")
+    projects = sorted({str(record.get("project_id") or "") for record in current})
+    for project in projects:
+        ids = [str(record.get("task_id") or "") for record in current if str(record.get("project_id") or "") == project]
+        for start in range(0, len(ids), STATUS_BATCH_SIZE):
+            done, failed = refresh_group(history, base, project, token, ids[start:start + STATUS_BATCH_SIZE])
+            checked += done
+            failures.extend(failed)
     print(f"Refreshed {checked}/{len(current)} active task(s) recorded for the configured gateway.", file=sys.stderr)
     if failures:
         print("Not refreshed: " + "; ".join(failures), file=sys.stderr)
@@ -511,7 +583,7 @@ def wait_for_result(history, key, token, output, interval, wait_seconds, *, arch
                     emit(receipt, token)
                     last_update = update
                 if last_state in TERMINAL_STATES and last_state != "SUCCESS":
-                    return 1
+                    return EXIT_TASK_FAILED
             if last_state == "SUCCESS" and (remaining := deadline - time.monotonic()) > 0:
                 saved = receipt.get(path_field)
                 if output is None and saved and zipfile.is_zipfile(saved):
@@ -546,11 +618,29 @@ def wait_for_result(history, key, token, output, interval, wait_seconds, *, arch
     if last_error:
         outcome["last_read_error"] = last_error
     emit(outcome, token)
-    return 2
+    return EXIT_WAIT_ENDED
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+EPILOG = """\
+exit codes: 0 ok, 1 error, 3 the task ended in FAILURE or REVOKED, 4 the wait budget ended,
+            64 usage error, 130 interrupted
+examples:
+  vbio.py project
+  vbio.py submit draft.json --dry-run
+  vbio.py submit draft.json --approved-preview <preview_id>
+  vbio.py status <task_id> [<task_id> ...]
+  vbio.py wait <task_id> --format vbio
+  vbio.py cancel <task_id> --yes
+
+connection: VBIO_API_BASE, VBIO_PROJECT_ID and VBIO_API_TOKEN from the environment, or
+            --connection-stdin before the command with a JSON object holding the three
+output:      JSON, except the saved path printed by results and workspace and the text
+            report printed by stats
+"""
+
+
+def build_parser():
+    parser = Parser(description=__doc__, epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--connection-stdin", action="store_true",
                         help="Read connection settings as JSON from stdin instead of the environment.")
     commands = parser.add_subparsers(dest="operation", required=True)
@@ -564,7 +654,7 @@ def main():
     residues = commands.add_parser("residues", help="Resolve SMILES into residue definitions for one engine.")
     residues.add_argument("molecules", type=Path,
                           help="JSON list of objects with smiles and base_residue; ccd, kind, backbone and cTerminalAmidated are optional.")
-    residues.add_argument("--backend", required=True)
+    residues.add_argument("--backend", required=True, help="Engine id listed by capabilities, for example boltz or protenix.")
     commands.add_parser("tasks", help="List the task records saved in this working directory.")
     stats = commands.add_parser("stats", help="Summarize every task recorded in this working directory.")
     stats.add_argument("--refresh", action="store_true",
@@ -572,7 +662,7 @@ def main():
     import_cmd = commands.add_parser("import", help="Upload a .vbio workspace archive into the configured project.")
     import_cmd.add_argument("archive", type=Path)
     for name, help_text in (
-        ("status", "Read the current task state."),
+        ("status", "Read the current state of one or more tasks."),
         ("results", "Download a completed result archive (.zip or .vbio) to a new file."),
         ("workspace", "Download a completed task as a re-openable .vbio workspace archive."),
         ("metrics", "Read compact metrics from the task result view."),
@@ -580,7 +670,8 @@ def main():
         ("wait", "Follow one task and download its archive when ready."),
     ):
         command = commands.add_parser(name, help=help_text)
-        command.add_argument("task_id")
+        command.add_argument("task_id", nargs="+" if name == "status" else None,
+                             help="Task ID from the submission receipt. status accepts several.")
         if name in ("results", "workspace", "wait"):
             command.add_argument("output", type=Path, nargs="?",
                                  help="Defaults to vbio-results/vbio-<task_id>.<ext> in the working directory.")
@@ -589,9 +680,20 @@ def main():
                                  help="Archive format: raw engine zip or re-openable .vbio workspace. "
                                       "Defaults to the output extension, or zip when no output is given.")
         if name == "wait":
-            command.add_argument("--interval", type=int, default=15, help="Seconds between checks.")
-            command.add_argument("--timeout", type=int, default=900, help="Maximum seconds to wait.")
-    args = parser.parse_args()
+            command.add_argument("--interval", type=int, default=15, help="Seconds between checks (default 15).")
+            command.add_argument("--timeout", type=int, default=900, help="Maximum seconds to wait (default 900).")
+    for name, help_text in (
+        ("cancel", "Cancel a running task. Needs the token's Cancel permission."),
+        ("delete", "Delete a finished task and its results. Needs the token's Delete permission."),
+    ):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("task_id", help="Task ID from the submission receipt.")
+        command.add_argument("--yes", action="store_true", help="Confirm that the user asked for this action.")
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
     may_have_submitted = False
     try:
         history = TaskHistory(Path.cwd())
@@ -675,10 +777,25 @@ def main():
                      task_name=str(fields.get("task_name", "")))
             emit(response, token)
         else:
-            if not args.task_id.strip():
+            given = args.task_id if args.operation == "status" else [args.task_id]
+            if any(not str(task_id or "").strip() for task_id in given):
                 raise ValueError("Pass the task ID from the submission receipt.")
-            key = (base, project, args.task_id.strip())
-            if args.operation == "wait":
+            task_ids = list(dict.fromkeys(task_id.strip() for task_id in given))
+            key = (base, project, task_ids[0])
+            if args.operation in ("cancel", "delete"):
+                if not args.yes:
+                    raise ValueError(f"Pass --yes once the user has confirmed the {args.operation} of {key[2]}.")
+                query = urlencode({"project_id": project, "operation_mode": args.operation})
+                read_json(f"{base}/tasks/{quote(key[2], safe='')}?{query}", token, ["--request", "DELETE"])
+                if args.operation == "cancel":
+                    _, receipt = status_for(history, key, token, timeout=60)
+                else:
+                    receipt = remember(history, key, token, state="DELETED", deleted_at=now())
+                emit(receipt, token)
+            elif args.operation == "status":
+                for receipt in record_statuses(history, base, project, token, task_ids):
+                    emit(receipt, token)
+            elif args.operation == "wait":
                 if args.interval < 1 or args.timeout < 1:
                     raise ValueError("Wait interval and timeout must be positive seconds.")
                 return wait_for_result(
@@ -701,21 +818,17 @@ def main():
                 path = save_result(task_url(*key, kind), token, key[2], args.output, archive_format=archive)
                 remember(history, key, token, **{path_field: path, "downloaded_at": now()})
                 print(path)
-            else:
-                if args.operation == "status":
-                    response, _ = status_for(history, key, token)
-                else:
-                    response = read_json(task_url(*key, "screening"), token)
-                emit(response, token)
+            elif args.operation == "screening":
+                emit(read_json(task_url(*key, "screening"), token), token)
         return 0
     except KeyboardInterrupt:
         print("V-Bio: Stopped waiting locally. Check the task again using the same ID.", file=sys.stderr)
-        return 130
+        return EXIT_INTERRUPTED
     except (OSError, sqlite3.Error, ValueError) as error:
         print(f"V-Bio: {error}", file=sys.stderr)
         if may_have_submitted:
-            print("Check the project task list before retrying to avoid a duplicate submission.", file=sys.stderr)
-        return 1
+            print("Read the task again with status before retrying to avoid a duplicate submission.", file=sys.stderr)
+        return EXIT_ERROR
 
 
 if __name__ == "__main__":

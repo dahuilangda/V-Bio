@@ -25,6 +25,9 @@ class Gateway(BaseHTTPRequestHandler):
         content_type = self.headers["Content-Type"]
         if content_type.startswith("application/json"):
             self.server.json_bodies.append((self.path, body))
+            if self.path.startswith("/vbio-api/status/batch?"):
+                self.respond_batch(json.loads(body)["task_ids"])
+                return
             self.respond(*self.server.submit_response)
             return
         message = BytesParser(policy=policy.default).parsebytes(
@@ -36,6 +39,16 @@ class Gateway(BaseHTTPRequestHandler):
         ]
         self.server.requests.append((self.path, self.headers["X-API-Token"], parts))
         self.respond(*self.server.submit_response)
+
+    def do_DELETE(self):
+        self.server.deletes.append((self.path, self.headers["X-API-Token"]))
+        self.respond(*self.server.action_response)
+
+    def respond_batch(self, task_ids):
+        if any(task_id in getattr(self.server, "status_codes", {}) for task_id in task_ids):
+            self.respond(404, b'{"error":"Task not found"}')
+            return
+        self.respond(200, json.dumps({"statuses": [self.server.status_for(task_id) for task_id in task_ids]}).encode())
 
     def do_GET(self):
         self.server.requests.append((self.path, self.headers["X-API-Token"]))
@@ -50,10 +63,7 @@ class Gateway(BaseHTTPRequestHandler):
             if task_id in getattr(self.server, "status_codes", {}):
                 self.respond(self.server.status_codes[task_id], b'{"error":"Task not found"}')
                 return
-            queue = getattr(self.server, "status_queue", [])
-            state, info = queue.pop(0) if queue else ("SUCCESS", {})
-            info = {**getattr(self.server, "status_info", {}), **info}
-            self.respond(200, json.dumps({"task_id": task_id, "state": state, "info": info}).encode())
+            self.respond(200, json.dumps(self.server.status_for(task_id)).encode())
         elif "/screening?" in self.path:
             self.respond(200, b'{"rows":[]}')
         elif "/tasks/job-1/workspace?" in self.path or "/tasks/job-2/workspace?" in self.path:
@@ -86,6 +96,15 @@ class ClientTest(unittest.TestCase):
         self.gateway = gateway
         gateway.requests = []
         gateway.json_bodies = []
+        gateway.deletes = []
+        gateway.action_response = (200, b'{"revoked": true}')
+
+        def status_for(task_id):
+            queue = getattr(gateway, "status_queue", [])
+            state, info = queue.pop(0) if queue else ("SUCCESS", {})
+            return {"task_id": task_id, "state": state, "info": {**getattr(gateway, "status_info", {}), **info}}
+
+        gateway.status_for = status_for
         gateway.project_response = b'{"project_id":"project+A","workflow":"prediction","can_submit":true}'
         gateway.capabilities = {"engines": {"boltz": {"features": {"cyclic": True}, "cyclic_mode": "native"}}}
         gateway.submit_response = (202, b'{"task_id":"job-1"}')
@@ -95,7 +114,8 @@ class ClientTest(unittest.TestCase):
         gateway.archive = archive.getvalue()
         workspace = io.BytesIO()
         with zipfile.ZipFile(workspace, "w") as ws:
-            ws.writestr("workspace.json", json.dumps({"format": "vbio.workspace", "version": 1, "workflow": "prediction"}))
+            manifest = {"format": "vbio.workspace", "version": 1, "workflow": "prediction", "task": {"state": "SUCCESS"}}
+            ws.writestr("workspace.json", json.dumps(manifest))
             ws.writestr("results.zip", gateway.archive)
         gateway.workspace_archive = workspace.getvalue()
         thread = threading.Thread(target=gateway.serve_forever, daemon=True)
@@ -258,7 +278,7 @@ class ClientTest(unittest.TestCase):
 
     def test_task_reads_and_zip(self):
         self.assertEqual(json.loads(self.cli("status", "job-1").stdout)["state"], "SUCCESS")
-        self.assertEqual(self.gateway.requests[-1], ("/vbio-api/status/job-1?project_id=project%2BA", TOKEN))
+        self.assertEqual(self.gateway.json_bodies[-1], ("/vbio-api/status/batch?project_id=project%2BA", b'{"task_ids": ["job-1"]}'))
         self.assertEqual(json.loads(self.cli("screening", "job-1").stdout), {"rows": []})
         self.cli("results", "job-1", "out.zip")
         self.assertEqual((self.root / "out.zip").read_bytes(), self.gateway.archive)
@@ -338,10 +358,10 @@ class ClientTest(unittest.TestCase):
             ("PENDING", {}), ("FAILURE", {"exc_message": ["Invalid input", TOKEN]}),
         ]
         pending = [json.loads(line) for line in self.cli(
-            "wait", "job-1", "--interval", "3", "--timeout", "1", code=2
+            "wait", "job-1", "--interval", "3", "--timeout", "1", code=4
         ).stdout.splitlines()]
         self.assertEqual(pending[-1], {"task_id": "job-1", "state": "PENDING", "wait": "ended"})
-        failed = json.loads(self.cli("wait", "job-1", "--timeout", "5", code=1).stdout)
+        failed = json.loads(self.cli("wait", "job-1", "--timeout", "5", code=3).stdout)
         self.assertEqual(failed["state"], "FAILURE")
         self.assertEqual(failed["status_message"], "Invalid input [redacted]")
         self.assertTrue(all(path.startswith("/vbio-api/status/") for path, *_ in self.gateway.requests))
@@ -371,7 +391,7 @@ class ClientTest(unittest.TestCase):
         self.cli("submit", "job.json")
         report = self.cli("stats", "--refresh").stdout
         self.assertIn("SUCCESS", report)
-        self.assertTrue(any(path.startswith("/vbio-api/status/") for path, *_ in self.gateway.requests))
+        self.assertEqual(self.gateway.json_bodies[-1][0], "/vbio-api/status/batch?project_id=project%2BA")
         self.assertNotIn(TOKEN, report)
 
     def test_stats_on_empty_workspace_needs_no_credentials(self):
@@ -471,7 +491,7 @@ class ClientTest(unittest.TestCase):
         for mode in ("score", "pose", "refine", "interface", "dock"):
             self.assertIn(mode, error)
         self.manifest("affinity", {"mode": "pose"}, {"protein_file": "protein.pdb"})
-        self.assertIn("Affinity mode pose requires ligand_file",
+        self.assertIn("Affinity mode pose requires ligand_smiles or a ligand_file",
                       self.cli("submit", "job.json", "--dry-run", code=1).stderr)
         dock = {"mode": "dock", "ligand_smiles": "CCO", "center_x": "1", "center_y": "2", "center_z": "3",
                 "size_x": "22"}
@@ -491,6 +511,81 @@ class ClientTest(unittest.TestCase):
         parts = self.gateway.requests[-1][2]
         self.assertIn(("center_x", b"1"), parts)
         self.assertIn(("size_z", b"22"), parts)
+
+    def test_docking_rules_follow_the_engine(self):
+        blind = {"mode": "dock", "ligand_smiles": "CCO", "backend": "protenix"}
+        for fields, message in (
+            ({**blind, "center_x": "1", "center_y": "2", "center_z": "3"}, "blind and takes no pocket"),
+            ({**blind, "size_x": "22", "size_y": "22", "size_z": "22"}, "blind and takes no pocket"),
+            ({**blind, "backend": "boltz"}, "exactly one pocket"),
+            ({"mode": "pose", "ligand_smiles": "CCO"}, "requires ligand_file"),
+        ):
+            with self.subTest(message=message, fields=fields):
+                self.manifest("affinity", fields, {"protein_file": "protein.pdb"})
+                self.assertIn(message, self.cli("submit", "job.json", "--dry-run", code=1).stderr)
+        for fields in (blind, {"mode": "score", "ligand_smiles": "CCO"}):
+            with self.subTest(fields=fields):
+                self.manifest("affinity", fields, {"protein_file": "protein.pdb"})
+                self.cli("submit", "job.json", "--dry-run")
+        self.assertFalse(self.gateway.requests)
+
+    def test_cancel_and_delete_need_confirmation_and_the_matching_permission(self):
+        self.gateway.status_queue = [("REVOKED", {"message": "Cancelled by user"})]
+        self.assertIn("--yes", self.cli("cancel", "job-1", code=1).stderr)
+        self.assertFalse(self.gateway.deletes)
+        receipt = json.loads(self.cli("cancel", "job-1", "--yes").stdout)
+        self.assertEqual((receipt["state"], receipt["status_message"]), ("REVOKED", "Cancelled by user"))
+        self.assertEqual(self.gateway.deletes, [
+            ("/vbio-api/tasks/job-1?project_id=project%2BA&operation_mode=cancel", TOKEN),
+        ])
+        receipt = json.loads(self.cli("delete", "job-1", "--yes").stdout)
+        self.assertEqual((receipt["state"], "deleted_at" in receipt), ("DELETED", True))
+        self.assertEqual(self.gateway.deletes[-1][0], "/vbio-api/tasks/job-1?project_id=project%2BA&operation_mode=delete")
+        self.gateway.action_response = (403, b'{"error":"This token does not allow delete"}')
+        error = self.cli("delete", "job-1", "--yes", code=1).stderr
+        self.assertIn("HTTP 403. This token does not allow delete", error)
+        self.assertNotIn("duplicate submission", error)
+
+    def test_status_reads_several_tasks_in_one_request(self):
+        states = [json.loads(line) for line in self.cli("status", "job-1", "job-2", "job-1").stdout.splitlines()]
+        self.assertEqual([state["task_id"] for state in states], ["job-1", "job-2"])
+        self.assertEqual(self.gateway.json_bodies, [
+            ("/vbio-api/status/batch?project_id=project%2BA", b'{"task_ids": ["job-1", "job-2"]}'),
+        ])
+        self.gateway.status_codes = {"job-2": 404}
+        self.assertIn("HTTP 404", self.cli("status", "job-1", "job-2", code=1).stderr)
+
+    def test_usage_errors_have_their_own_exit_code(self):
+        for args in (("status",), ("wait", "job-1", "--interval", "x"), ("--connection-stdin",), ("results",)):
+            with self.subTest(args=args):
+                result = subprocess.run([sys.executable, str(CLIENT), *args], cwd=self.root, env=self.env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 64, result.stderr)
+        self.assertIn("exit codes", self.cli("--help").stdout)
+
+    def test_the_client_imports_its_helpers_under_an_isolated_interpreter(self):
+        for flag in ("-I", "-P"):
+            result = subprocess.run([sys.executable, flag, str(CLIENT), "--help"], capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_import_accepts_only_successful_workspaces(self):
+        def workspace(state):
+            buffer = io.BytesIO()
+            manifest = {"format": "vbio.workspace", "version": 1, "workflow": "prediction", "task": {"state": state}}
+            with zipfile.ZipFile(buffer, "w") as archive:
+                archive.writestr("workspace.json", json.dumps(manifest))
+            return buffer.getvalue()
+
+        (self.root / "failed.vbio").write_bytes(workspace("FAILURE"))
+        self.assertIn("ended in SUCCESS", self.cli("import", "failed.vbio", code=1).stderr)
+        self.assertFalse(self.gateway.requests)
+        (self.root / "ok.vbio").write_bytes(workspace("SUCCESS"))
+        validate = self.client_function("validate_workspace_archive")
+        validate.__globals__["ARCHIVE_LIMIT"] = 10
+        with self.assertRaisesRegex(ValueError, "512 MiB"):
+            validate(self.root / "ok.vbio", for_import=True)
+        self.gateway.submit_response = (201, b'{"task_id":"job-imported","state":"SUCCESS"}')
+        self.cli("import", "ok.vbio")
 
     def test_wait_reports_an_archive_saved_earlier(self):
         self.gateway.status_queue = [("SUCCESS", {})]
@@ -527,8 +622,8 @@ class ClientTest(unittest.TestCase):
         self.assertIn("invalid port", self.cli("status", "job-1", code=1).stderr)
         self.assertFalse(self.gateway.requests)
         self.env["VBIO_API_BASE"] = base
-        self.cli("status", " job-1 ")
-        self.assertEqual(self.gateway.requests[-1], ("/vbio-api/status/job-1?project_id=project%2BA", TOKEN))
+        self.cli("status", " job-1 ", "job-1")
+        self.assertEqual(self.gateway.json_bodies[-1], ("/vbio-api/status/batch?project_id=project%2BA", b'{"task_ids": ["job-1"]}'))
         self.assertIn("task ID", self.cli("status", "  ", code=1).stderr)
         self.manifest(fields={"custom_ccd_molecules": float("nan")})
         self.assertIn("custom_ccd_molecules must be a finite number",
