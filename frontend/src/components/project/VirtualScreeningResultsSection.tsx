@@ -14,6 +14,7 @@ import {
   Search,
   X
 } from 'lucide-react';
+import { backendLabel } from '../../config/engineCapabilities';
 import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -74,11 +75,9 @@ const RESULTS_WIDTH_MIN = 612;
 const VIEWER_WIDTH_DEFAULT = 780;
 const VIEWER_WIDTH_STEP = 24;
 const RESIZER_WIDTH = 10;
-const BACKEND_OPTIONS: Array<{ key: VirtualScreeningStructureBackend; label: string }> = [
-  { key: 'boltz', label: 'Boltz2' },
-  { key: 'protenix', label: 'Protenix' },
-  { key: 'alphafold3', label: 'AF3' }
-];
+const BACKEND_OPTIONS: Array<{ key: VirtualScreeningStructureBackend; label: string }> = (
+  ['boltz', 'protenix', 'alphafold3'] as VirtualScreeningStructureBackend[]
+).map((key) => ({ key, label: backendLabel(key) }));
 
 function readText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : value == null ? '' : String(value).trim();

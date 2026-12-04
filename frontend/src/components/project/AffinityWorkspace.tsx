@@ -22,11 +22,9 @@ export type { ResultsGridStyle } from './peptideDesignResults/parseHelpers';
 import type { ResultsGridStyle } from './peptideDesignResults/parseHelpers';
 import { ViewerColorModeSwitch } from './ViewerColorModeSwitch';
 import { AffinityEngineSelect, AffinitySeedInput } from './AffinityRunControls';
+import { backendLabel } from '../../config/engineCapabilities';
 
-const AFFINITY_ENGINES = [
-  { value: 'boltz', label: 'Boltz2Dock' },
-  { value: 'protenix', label: 'Protenix2Dock' }
-];
+const AFFINITY_ENGINES = ['boltz', 'protenix'].map((value) => ({ value, label: backendLabel(value) }));
 
 function normalizeChainToken(value: string | null | undefined): string {
   return String(value || '').trim().toUpperCase();
