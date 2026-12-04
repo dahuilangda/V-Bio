@@ -90,6 +90,35 @@ class RuntimeProxyMultipartTests(unittest.TestCase):
         msa_entries = [item for item in forwarded if item[0] == "msa_mode"]
         self.assertEqual(msa_entries, [("msa_mode", "mmseqs2")])
 
+    def test_predict_names_the_submitter_and_drops_one_sent_by_the_client(self) -> None:
+        app = Flask(__name__)
+        session = mock.Mock()
+        session.post.return_value = SimpleNamespace(status_code=202)
+        proxy = RuntimeProxy(
+            runtime_api_base_url="http://127.0.0.1:5000",
+            runtime_api_token="tok",
+            runtime_timeout_seconds=10,
+            session=session,
+            logger=mock.Mock(),
+            form_fields_internal=set(),
+            default_protenix_predict_seed=42,
+        )
+        with app.test_request_context(
+            "/vbio-api/predict",
+            method="POST",
+            data={
+                "backend": "protenix",
+                "submitted_by": "someone-else",
+                "yaml_file": (io.BytesIO(b"sequences:\n  - protein: {id: A, sequence: ACDE}\n"), "in.yaml"),
+            },
+            content_type="multipart/form-data",
+        ):
+            proxy.proxy_multipart(request, "/predict", submitted_by="u-1")
+            self.assertEqual([item for item in session.post.call_args.kwargs["data"] if item[0] == "submitted_by"], [("submitted_by", "u-1")])
+            session.post.reset_mock()
+            proxy.proxy_multipart(request, "/predict")
+            self.assertEqual([item for item in session.post.call_args.kwargs["data"] if item[0] == "submitted_by"], [])
+
 
 class GatewayErrorHandlingTests(unittest.TestCase):
     def _gateway(self, exc: Exception):

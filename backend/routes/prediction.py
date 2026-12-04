@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, Optional
 import yaml
 from flask import jsonify, request
 from rdkit import Chem
+from backend.core.config import SUBMITTED_BY_FIELD
 from backend.core.engine_capabilities import (
     active_engine_ids,
     engine_supports_feature,
@@ -284,10 +285,17 @@ def register_prediction_routes(
     def handle_predict():
         logger.info('Received prediction request.')
 
-        # Tenant identity = hashed API token (keeps secrets out of Redis keys)
+        # The gateway names the signed-in user of the requests it forwards. A direct caller is
+        # keyed by a hash of its token, which keeps the secret out of Redis keys.
         import hashlib as _hashlib
-        raw_token = request.headers.get("X-API-Token", "")
-        tenant_id = _hashlib.sha256(raw_token.encode()).hexdigest()[:16] if raw_token else "anonymous"
+        submitted_by = str(request.form.get(SUBMITTED_BY_FIELD) or "").strip()
+        if submitted_by:
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", submitted_by):
+                return jsonify({"error": f"Invalid {SUBMITTED_BY_FIELD}."}), 400
+            tenant_id = f"user-{submitted_by}"
+        else:
+            raw_token = request.headers.get("X-API-Token", "")
+            tenant_id = _hashlib.sha256(raw_token.encode()).hexdigest()[:16] if raw_token else "anonymous"
 
 
         if 'yaml_file' not in request.files:

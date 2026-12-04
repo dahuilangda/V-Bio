@@ -68,7 +68,7 @@ GUNICORN_WORKERS = 1
 # GPU 并发上限（<=0 用全部 GPU）；CPU worker 并发（0 = 全部核心）
 MAX_CONCURRENT_TASKS = -1
 CPU_MAX_CONCURRENT_TASKS = 0
-# 每 API 租户每日 /predict 配额（<=0 关闭）
+# 每个用户每日 /predict 提交上限：经网关的请求按登录用户计，直连运行时的调用方按令牌计（<=0 关闭）
 TENANT_MAX_DAILY = 50
 # 任务邮件合并窗口秒（0 = 逐任务即发）
 NOTIFY_DIGEST_WINDOW_SECONDS = 900

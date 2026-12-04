@@ -78,7 +78,7 @@ def forward_submit(gateway: Any, upstream_path: str, action: str) -> Tuple[Respo
         backend = gateway._task_backend_label(request.form.get("backend", ""))
         extra_snapshot_payload = _build_submit_snapshot(gateway, upstream_path)
 
-        upstream = gateway._proxy_multipart(upstream_path)
+        upstream = gateway._proxy_multipart(upstream_path, submitted_by=call.token.user_id)
         response, status_code = gateway._build_flask_response(upstream)
 
         task_id: Optional[str] = None

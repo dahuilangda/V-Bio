@@ -156,7 +156,8 @@ class FakeRuntime:
     def proxy_post_json(self, path: str, payload: dict | None = None) -> SimpleNamespace:
         return self._upstream("POST", path)
 
-    def proxy_multipart(self, request: Any, path: str) -> SimpleNamespace:
+    def proxy_multipart(self, request: Any, path: str, *, submitted_by: str | None = None) -> SimpleNamespace:
+        self.submitted_by = submitted_by
         return self._upstream("POST", path)
 
     def build_flask_response(self, upstream: SimpleNamespace) -> tuple[Any, int]:
@@ -424,6 +425,13 @@ class AccessRuleTests(GatewayHarness):
         self.gateway.task_store.list_project_task_ids = lambda project_id: self.fail("not scoped to a project")
         index = self.call("GET", "/vbio-api/tasks/runtime_index", session="s-erin").get_json()
         self.assertEqual(index["active_task_ids"], ["t2"])
+
+    def test_a_submit_names_the_authenticated_user_to_the_runtime(self) -> None:
+        response = self.call("POST", "/vbio-api/predict", session="s-alice", data={"project_id": "P1", "submitted_by": "u-zed"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.runtime.submitted_by, "u-alice")
+        self.call("POST", "/vbio-api/predict", token=PROJECT_TOKEN, data={"project_id": "P1"})
+        self.assertEqual(self.runtime.submitted_by, "u-zed", "an API token submits as its owner")
 
     def test_api_tokens_stay_bound_to_their_project(self) -> None:
         self.auth.authorize_project_read("P1", PROJECT_TOKEN)

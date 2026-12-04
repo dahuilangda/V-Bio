@@ -126,8 +126,8 @@ class GatewayHandlers:
             require_submit=require_submit,
         )
 
-    def _proxy_multipart(self, upstream_path: str) -> requests.Response:
-        return self.runtime_proxy.proxy_multipart(request, upstream_path)
+    def _proxy_multipart(self, upstream_path: str, *, submitted_by: Optional[str] = None) -> requests.Response:
+        return self.runtime_proxy.proxy_multipart(request, upstream_path, submitted_by=submitted_by)
 
     def _proxy_delete(self, upstream_path: str, passthrough_query: Dict[str, str]) -> requests.Response:
         return self.runtime_proxy.proxy_delete(upstream_path, passthrough_query)

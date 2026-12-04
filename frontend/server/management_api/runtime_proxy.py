@@ -4,12 +4,13 @@ import threading
 import time
 import uuid
 from collections import deque
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 import yaml
 from flask import Response
 
+from backend.core.config import SUBMITTED_BY_FIELD
 from backend.services.common_utils import (
     infer_use_msa_server_from_yaml_text as _backend_infer_use_msa_server,
 )
@@ -143,15 +144,19 @@ class RuntimeProxy:
         if not self.runtime_api_token:
             raise RuntimeError("VBIO_RUNTIME_API_TOKEN (or VBIO_API_TOKEN) is not configured")
 
-    def proxy_multipart(self, request_obj: Any, upstream_path: str) -> requests.Response:
+    def proxy_multipart(self, request_obj: Any, upstream_path: str, *, submitted_by: Optional[str] = None) -> requests.Response:
+        """Forwards the form and files of a submit. The submitter is the authenticated
+        caller and is set here, never taken from the form it sent."""
         data: List[Tuple[str, str]] = []
         for key in request_obj.form.keys():
-            if key in self.form_fields_internal:
+            if key in self.form_fields_internal or key == SUBMITTED_BY_FIELD:
                 continue
             if upstream_path == "/predict" and key == "msa_mode":
                 continue
             for value in request_obj.form.getlist(key):
                 data.append((key, value))
+        if submitted_by:
+            data.append((SUBMITTED_BY_FIELD, submitted_by))
         if upstream_path == "/predict":
             # the runtime re-dispatches derived jobs (rfd4 strategy verify
             # tasks) through the management api with project binding; without
