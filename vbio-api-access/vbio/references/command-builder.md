@@ -1,12 +1,12 @@
 # Mapping Command Builder to a job
 
-The Command Builder produces the same fields that the manifest carries. The manifest is one JSON object with `workflow`, `fields`, and `files`.
+The Command Builder produces the same fields that the manifest carries. The manifest is one JSON object with `workflow`, `fields`, and `files`. [Examples](examples.md) holds a minimal manifest for every workflow.
 
 - `workflow` is `prediction`, `virtual_screening` or `affinity`. The last is the Docking workflow; `affinity` is its API name.
 - `fields` holds text, numbers and booleans under the form field names. Encode a JSON-valued field as a JSON string. `backend` is required in every workflow.
 - `files` holds paths, relative to the manifest directory or absolute, without the Command Builder's leading `@`. Use a JSON array for repeated `template_files`.
 
-The client adds the project, the route and the Prediction form field `workflow`. It rejects a key the workflow does not accept before any network call.
+The client adds the project, the route and the Prediction form field `workflow`. It rejects a key outside the lists below before any network call. The platform accepts a few further form fields, such as `seed`, `notify_email`, `properties` and `template_meta`; a manifest that needs one of them is sent with the Command Builder's `curl` command instead.
 
 | Workflow | Route | Required | Optional |
 | --- | --- | --- | --- |
@@ -30,11 +30,11 @@ Virtual Screening takes one compound library: inline in the document, or `compou
 
 `mode` is one of `score`, `pose`, `refine`, `interface` or `dock`.
 
-- `dock` places a ligand. It needs `ligand_smiles` and exactly one pocket definition: `center_x`, `center_y` and `center_z` together, optionally with a positive `size_x`, `size_y` and `size_z` box; or `pocket_residues`; or `pocket_ligand`. It rejects `ligand_file`.
-- `score`, `pose`, `refine` and `interface` evaluate a structure that already contains the ligand. They need `ligand_file`.
+- `dock` places a ligand given as `ligand_smiles` and rejects `ligand_file`. With `backend` `boltz` it needs exactly one pocket definition: `center_x`, `center_y` and `center_z` together, optionally with a positive `size_x`, `size_y` and `size_z` box; or `pocket_residues`; or a `pocket_ligand` file. With `backend` `protenix` it is blind and takes no pocket field.
+- `score`, `pose`, `refine` and `interface` evaluate a structure that already contains the ligand. `score` takes the ligand as `ligand_smiles` or a `ligand_file`; the other three need `ligand_file`.
 
-Take chain selections, pocket inputs and scoring flags from the Command Builder output for the selected mode. Docking and pose evaluation are separate requests, even when one project offers both.
+The client checks these rules before any network call, with the same outcome as the platform. Take chain selections, pocket inputs and scoring flags from the Command Builder output for the selected mode. Docking and pose evaluation are separate requests, even when one project offers both.
 
 ## Engine selection
 
-Use the engine the user asked for, or the project's configured engine. Otherwise select one from `capabilities` whose workflows, features and constraints cover the workflow and every input in the job. Read the engine's entry for complexes, ligands, templates, modified residues and cyclic chains instead of inferring support from its name. When the information at hand cannot settle a choice, leave that setting pending in the draft and ask only if it blocks the next action.
+Use the engine the user asked for, or the project's configured engine. Otherwise select one from `capabilities` whose workflows, features and constraints cover the workflow and every input in the job. Read the engine's entry for complexes, ligands, templates, modified residues and cyclic chains instead of inferring support from its name. For Docking, use the `backend` the Command Builder shows for the selected mode, because engine `workflows` do not list `affinity`. When the information at hand cannot settle a choice, leave that setting pending in the draft and ask only if it blocks the next action.

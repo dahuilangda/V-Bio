@@ -1,0 +1,157 @@
+# Examples
+
+Minimal manifests for every workflow. Save one as `draft.json` next to its input files and run `submit draft.json --dry-run`. The client adds the project, the route and the Prediction field `workflow`.
+
+File paths are relative to the manifest directory. Fields are strings, numbers or booleans; a JSON-valued field such as `custom_ccd_molecules` is written as a JSON string.
+
+## Prediction
+
+`draft.json`
+
+```json
+{
+  "workflow": "prediction",
+  "fields": {"backend": "boltz"},
+  "files": {"yaml_file": "input.yaml"}
+}
+```
+
+`input.yaml`, a protein with a ligand
+
+```yaml
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG
+  - ligand:
+      id: L
+      smiles: "CC(=O)Oc1ccccc1C(=O)O"
+```
+
+A single chain runs without a ligand entry. The same document with `msa: empty` on a chain runs that chain as a single sequence:
+
+```yaml
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG
+      msa: empty
+```
+
+## Prediction with a cyclic chain and a custom residue
+
+The residue is derived first, so its code and backbone come from the platform:
+
+```bash
+echo '[{"smiles": "N[C@@H](Cc1ccccc1)C(=O)O", "base_residue": "F"}]' > residues.json
+python3 <skill>/scripts/vbio.py residues residues.json --backend boltz
+```
+
+`draft.json` carries the returned definition unchanged as a JSON string.
+
+```json
+{
+  "workflow": "prediction",
+  "fields": {
+    "backend": "boltz",
+    "custom_ccd_molecules": "[{\"ccd\": \"U6B44E61\", \"smiles\": \"N[C@@H](Cc1ccccc1)C(=O)O\", \"base_residue\": \"F\", \"kind\": \"residue\", \"backbone\": {\"n\": 0, \"ca\": 1, \"c\": 9, \"o\": 10, \"oxt\": 11}}]"
+  },
+  "files": {"yaml_file": "input.yaml"}
+}
+```
+
+`input.yaml`, a ten-residue ring closed head to tail with one modified residue
+
+```yaml
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: "GSGFSGSGSG"
+      cyclic: true
+      modifications:
+        - {position: 4, ccd: "U6B44E61"}
+```
+
+Whether the engine takes a ring, and how it closes it, is reported by `capabilities` as `features.cyclic` and `cyclic_mode`.
+
+## Virtual Screening
+
+The target is a Prediction document without a ligand. The library is either a `compounds_file` or an inline list, never both.
+
+`draft.json`
+
+```json
+{
+  "workflow": "virtual_screening",
+  "fields": {"backend": "<engine fixed by the Command Builder>"},
+  "files": {"yaml_file": "target.yaml", "compounds_file": "library.smi"}
+}
+```
+
+`target.yaml`
+
+```yaml
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG
+```
+
+`library.smi`, one `SMILES name` pair per line. A header row, a CSV or TSV file, and FASTA-style `>name` records are accepted too.
+
+```text
+CCO            ethanol
+CC(=O)Oc1ccccc1C(=O)O  aspirin
+```
+
+## Docking
+
+Docking appears as the `affinity` workflow.
+
+Pocket-guided docking with `boltz`, with a box around the pocket centre
+
+```json
+{
+  "workflow": "affinity",
+  "fields": {
+    "backend": "boltz",
+    "mode": "dock",
+    "ligand_smiles": "CC(=O)Oc1ccccc1C(=O)O",
+    "center_x": 10.2,
+    "center_y": 12.5,
+    "center_z": -3.1,
+    "size_x": 22,
+    "size_y": 22,
+    "size_z": 22
+  },
+  "files": {"protein_file": "protein.pdb"}
+}
+```
+
+`boltz` takes exactly one pocket definition: the three centre coordinates with an optional box, `pocket_residues`, or a `pocket_ligand` file.
+
+Blind docking with a Protenix engine, which searches the whole surface and takes no pocket field
+
+```json
+{
+  "workflow": "affinity",
+  "fields": {"backend": "protenix", "mode": "dock", "ligand_smiles": "CC(=O)Oc1ccccc1C(=O)O"},
+  "files": {"protein_file": "protein.pdb"}
+}
+```
+
+Scoring a pose that is already in the structure
+
+```json
+{
+  "workflow": "affinity",
+  "fields": {"backend": "boltz", "mode": "score"},
+  "files": {"protein_file": "complex.pdb", "ligand_file": "ligand.sdf"}
+}
+```
+
+`score` also takes the ligand as `ligand_smiles`. `pose`, `refine` and `interface` need a `ligand_file`.

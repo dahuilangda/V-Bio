@@ -23,7 +23,7 @@ A custom residue is a SMILES definition:
 
 | Field | Meaning |
 | --- | --- |
-| `ccd` | The code modifications refer to. Unique within the job; letters, digits, `-` and `_`. |
+| `ccd` | The code modifications refer to. Unique within the job; uppercase letters, digits, `-` and `_`, at most 12 characters. |
 | `smiles` | The complete residue with a free amino group and a terminal carboxyl group. |
 | `base_residue` | Required for a chain member: the one-letter code of the standard residue it replaces, normally the sequence letter at its position. |
 | `kind` | `residue` for a chain member, `ligand` for a free molecule. |

@@ -1,6 +1,6 @@
 # Task follow-up
 
-The client calls `GET /status/<task_id>` and `GET /results/<task_id>`. Virtual Screening also exposes `GET /results/<task_id>/screening`. Re-openable V-Bio workspaces use `GET /tasks/<task_id>/workspace` for export and `POST /workspaces/import` for upload. Every route includes `project_id` and the `X-API-Token` header. A failed submission can be ambiguous after a timeout or connection drop. Inspect the project task list for the original task before sending another POST.
+The client reads tasks through `GET /status/<task_id>`, `POST /status/batch` and the result routes listed in the [API reference](api.md). A failed submission can be ambiguous after a timeout or connection drop. Read the task again with `status <task_id>` before sending another POST. The client keeps every accepted task ID. Jobs outside its records are listed on the project's Tasks page in the web app, which an API token cannot read.
 
 ### Browser link
 
@@ -8,13 +8,21 @@ The frontend route is `<V-Bio web base>/projects/<project_id>/tasks`. Use the we
 
 ### Track and download each task
 
-Run the client from the user's current working directory. The client keeps a local record in `.vbio/tasks.sqlite3` scoped by gateway, project and task ID. It stores the submitted job name, last observed state and time, and any downloaded ZIP path. It does not store the project token. `tasks` lists these records offline, including whether a saved path still exists. Use the project Tasks page for jobs outside the local history. To refresh, use `status <task_id>` with the original connection. When asked about several jobs, refresh those jobs and report one row per task with the name or ID, status, time estimate if available, and result path. Clearly label older observations when no fresh check was possible.
+Run the client from the user's current working directory. The client keeps a local record in `.vbio/tasks.sqlite3` scoped by gateway, project and task ID. It stores the submitted job name, last observed state and time, and any downloaded ZIP path. It does not store the project token. `tasks` lists these records offline, including whether a saved path still exists. Use the project Tasks page for jobs outside the local history. To refresh, pass the task IDs to `status`; several IDs are read in one request. When asked about several jobs, refresh those jobs and report one row per task with the name or ID, status, time estimate if available, and result path. Clearly label older observations when no fresh check was possible.
 
 Use the server's top-level `state`. `PENDING` is waiting. `STARTED` and `PROGRESS` are running. `SUCCESS`, `FAILURE`, and `REVOKED` are terminal. Only `SUCCESS` triggers automatic download. Use `info.message`, `info.status` or `info.exc_message` for the stage or reason. Use `info.estimated_remaining_seconds` when available and report it as V-Bio's estimate. Without it, say when the task was submitted if recorded, and show any available stage or progress. Percent complete alone cannot predict time remaining.
 
-After showing the user the submission receipt, run `wait <task_id> [output.zip]` for each task the user wants followed. It checks every 15 seconds by default and saves the ZIP when available. It retries a missing archive after success and transient read errors within its wait budget. The default budget is 15 minutes per invocation. Continue waiting on the same task when requested and the session permits, or report the last state and how to resume. A wait ending, a network error, or an archive still publishing does not change the server's task state. Never resubmit in order to resume a read.
+After showing the user the submission receipt, run `wait <task_id> [output.zip]` for each task the user wants followed. It checks every 15 seconds by default and saves the ZIP when available. It retries a missing archive after success and transient read errors within its wait budget. The default budget is 15 minutes per invocation. `wait` exits with `3` when the task ends in `FAILURE` or `REVOKED` and with `4` when the budget runs out. Continue waiting on the same task when requested and the session permits, or report the last state and how to resume. A wait ending, a network error, or an archive still publishing does not change the server's task state. Never resubmit in order to resume a read.
 
 The default destination is `vbio-results/vbio-<task_id>.zip` in the current working directory. Use the user's destination if provided. Report success and download as separate facts. Give one saved file link per task, and preserve any existing file. For a remote session, offer a downloadable artifact link when the harness supports it. Keep drafts under `.vbio/drafts/` and leave original inputs intact. In a later session, use `tasks` to recover the IDs and paths, then obtain the original connection if a fresh read is needed.
+
+## Cancel or delete a task
+
+`cancel <task_id> --yes` stops a running task and needs the token's Cancel permission. `delete <task_id> --yes` removes a finished task together with its results and needs the Delete permission. Both act on the user's data: confirm the task ID and the action with the user before passing `--yes`. A cancelled task ends as `REVOKED` or `FAILURE`. A deleted task cannot be read again; the client marks its record `DELETED`.
+
+## Import a workspace
+
+`import <archive.vbio>` uploads a `.vbio` workspace into the configured project and needs Submit permission. The project's workflow must match the archive's `workflow`, the archived task must have ended in `SUCCESS`, and the archive may be at most 512 MiB. The client checks the last two before any network call. Report the new `task_id` and row `id`.
 
 ## Workspace statistics
 
@@ -27,7 +35,8 @@ Use it when the user asks for an overview, a success rate, a trend, or recurring
 - For a status check, use `status <task_id>` and report the current state.
 - For monitoring, use `wait <task_id>` (`--format vbio` for a re-openable `.vbio` workspace) when download is wanted. When the user wants only to wait, poll status and stop at a terminal state.
 - For downloads limited to completed jobs, check status and call `results <task_id> [output.zip]` for raw engine outputs, or `workspace <task_id> [output.vbio]` (equivalent to `results <task_id> --format vbio`) for a portable `.vbio` workspace.
-- To upload a `.vbio` workspace into the configured project, run `import <archive.vbio>`. Importing requires Submit permission and a project whose workflow matches the archive's `workflow` field; report the newly assigned `task_id` and row `id`.
+- To upload a `.vbio` workspace into the configured project, run `import <archive.vbio>` and report the newly assigned `task_id` and row `id`.
+- To stop or remove a task, run `cancel` or `delete` with `--yes` after the user confirms.
 - After a new submission, default to monitoring and downloading unless the user gives different instructions.
 
 Report a task ID and a known task-list link in the submission receipt. For a single status check, give the state and any available stage, estimate, or failure reason. If the archive is still publishing, report computation success and archive availability separately. For multiple tasks, use a table with one row per task. Offer the next action only when there is a decision or blocker.
