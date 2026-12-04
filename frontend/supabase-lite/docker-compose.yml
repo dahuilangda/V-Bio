@@ -8,7 +8,7 @@ services:
     environment:
       POSTGRES_DB: postgres
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in frontend/supabase-lite/.env}
       PGDATA: /var/lib/postgresql/data/pgdata
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U postgres -d postgres']
@@ -33,7 +33,7 @@ services:
       db:
         condition: service_healthy
     environment:
-      PGRST_DB_URI: postgres://authenticator:authenticator@db:5432/postgres
+      PGRST_DB_URI: postgresql://authenticator:${POSTGRES_AUTHENTICATOR_PASSWORD:?set POSTGRES_AUTHENTICATOR_PASSWORD in frontend/supabase-lite/.env}@db:5432/postgres
       PGRST_DB_SCHEMAS: public
       PGRST_DB_ANON_ROLE: anon
       PGRST_SERVER_HOST: 0.0.0.0
@@ -42,7 +42,7 @@ services:
       # The management API signs short-lived JWTs with this secret: service_role for its
       # own requests, authenticated with the caller's user id for a browser data request,
       # which row-level security keys on.
-      PGRST_JWT_SECRET: ${PGRST_JWT_SECRET:-}
+      PGRST_JWT_SECRET: ${PGRST_JWT_SECRET:?set PGRST_JWT_SECRET in frontend/supabase-lite/.env}
     ports:
       # Loopback only: the browser reaches the database through the management API.
       - '127.0.0.1:54321:3000'

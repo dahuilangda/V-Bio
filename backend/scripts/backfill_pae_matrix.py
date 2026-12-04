@@ -2,8 +2,9 @@
 import json, os, sys
 
 sys.path.insert(0, '/data/V-Bio')
-os.environ.setdefault('VBIO_MONITOR_DATABASE_URL', 'postgresql://postgres:postgres@host.docker.internal:54322/postgres')
 import psycopg2
+
+from backend.monitoring.database_url import monitor_database_url
 from psycopg2.extras import Json
 
 from backend.services.result_archive import ResultArchiveService
@@ -16,7 +17,7 @@ svc.logger = __import__('logging').getLogger('backfill')
 BATCH = int(sys.argv[1]) if len(sys.argv) > 1 else 500
 OFFSET = int(sys.argv[2]) if len(sys.argv) > 2 else 0
 
-conn = psycopg2.connect(os.environ['VBIO_MONITOR_DATABASE_URL'], application_name='vbio-pae-backfill')
+conn = psycopg2.connect(monitor_database_url(), application_name='vbio-pae-backfill')
 conn.autocommit = True
 cur = conn.cursor()
 cur.execute("SET ROLE service_role")

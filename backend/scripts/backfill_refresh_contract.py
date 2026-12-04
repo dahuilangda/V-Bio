@@ -2,12 +2,12 @@ import json, os, sys, threading, logging
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, '/data/V-Bio')
-DB_URL = os.environ.setdefault(
-    'VBIO_MONITOR_DATABASE_URL',
-    'postgresql://postgres:postgres@127.0.0.1:54322/postgres')
 import psycopg2
 
+from backend.monitoring.database_url import monitor_database_url
 from backend.services.result_archive import ResultArchiveService
+
+DB_URL = monitor_database_url()
 
 logging.basicConfig(level=logging.CRITICAL)
 svc = ResultArchiveService.__new__(ResultArchiveService)

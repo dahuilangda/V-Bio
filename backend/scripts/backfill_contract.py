@@ -8,8 +8,9 @@ ipSAE CLI pass runs separately.
 import json, os, sys, threading, time
 
 sys.path.insert(0, '/data/V-Bio')
-os.environ.setdefault('VBIO_MONITOR_DATABASE_URL', 'postgresql://postgres:postgres@host.docker.internal:54322/postgres')
 import psycopg2
+
+from backend.monitoring.database_url import monitor_database_url
 
 from backend.services.result_archive import ResultArchiveService
 
@@ -18,7 +19,7 @@ svc._compact_metrics_cache = {}
 svc._compact_metrics_lock = threading.Lock()
 svc.logger = __import__('logging').getLogger('backfill')
 
-conn = psycopg2.connect(os.environ['VBIO_MONITOR_DATABASE_URL'], application_name='vbio-contract-backfill')
+conn = psycopg2.connect(monitor_database_url(), application_name='vbio-contract-backfill')
 conn.autocommit = True
 cur = conn.cursor()
 cur.execute("SET ROLE service_role")

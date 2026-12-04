@@ -1,6 +1,5 @@
 """Restore protein modifications on task rows from the archived engine input."""
 import json
-import os
 import sys
 import threading
 import zipfile
@@ -8,12 +7,13 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, '/data/V-Bio')
 sys.path.insert(0, '/data/V-Bio/frontend/server')
-DB_URL = os.environ.setdefault(
-    'VBIO_MONITOR_DATABASE_URL',
-    'postgresql://postgres:postgres@127.0.0.1:54322/postgres')
 import psycopg2
 import yaml
+
+from backend.monitoring.database_url import monitor_database_url
 from management_api.task_snapshot import _parse_protein_modifications
+
+DB_URL = monitor_database_url()
 
 conn = psycopg2.connect(DB_URL, application_name='vbio-task-modifications')
 conn.autocommit = True

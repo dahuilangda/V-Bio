@@ -53,6 +53,19 @@ docker exec -i frontend2_supabase_db psql -U postgres -d postgres -v ON_ERROR_ST
 
 PostgREST 只监听回环地址，浏览器经 `/vbio-api/data` 以登录身份访问数据。
 
+### 数据库口令
+
+`frontend/supabase-lite/.env` 的 `POSTGRES_PASSWORD`、`POSTGRES_AUTHENTICATOR_PASSWORD` 在全新安装时由 `init/` 写入数据库；`PGRST_JWT_SECRET` 与 `frontend/.env` 一致。已有部署更换口令：
+
+```bash
+docker exec -i frontend2_supabase_db psql -U postgres -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+alter role postgres password '<POSTGRES_PASSWORD>';
+alter role authenticator password '<POSTGRES_AUTHENTICATOR_PASSWORD>';
+SQL
+```
+
+随后更新 `frontend/.env` 与 `deploy/docker/DOCKER_STACK_CENTRAL*.env` 里连接串的口令，执行 `bash frontend/run.sh restart` 与 `bash backend/run.sh start central`。
+
 ## 开发
 
 在 `frontend/` 下执行：
