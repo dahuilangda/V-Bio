@@ -1,4 +1,5 @@
-import { Download, KeyRound, Plus, ArrowLeft, X } from 'lucide-react';
+import { useRef } from 'react';
+import { ArrowLeft, Download, KeyRound, LoaderCircle, Plus, Upload, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { ExportProgressInfo } from './taskListTypes';
 
@@ -45,6 +46,8 @@ interface ProjectTasksHeaderProps {
   exportProgress?: ExportProgressInfo | null;
   filteredCount: number;
   onDownloadExcel: () => void;
+  onImportWorkspace?: (file: File) => void;
+  isImportingWorkspace?: boolean;
   onOpenApi: () => void;
   isApiAccessDisabled?: boolean;
   apiAccessDisabledReason?: string;
@@ -61,10 +64,13 @@ export function ProjectTasksHeader({
   exportProgress = null,
   filteredCount,
   onDownloadExcel,
+  onImportWorkspace,
+  isImportingWorkspace = false,
   onOpenApi,
   isApiAccessDisabled = false,
   apiAccessDisabledReason = ''
 }: ProjectTasksHeaderProps) {
+  const importInputRef = useRef<HTMLInputElement | null>(null);
   const exportPercent =
     exportProgress === null
       ? null
@@ -115,6 +121,38 @@ export function ProjectTasksHeader({
           <Link className="task-row-action-btn" to={backToCurrentTaskHref} title="Open current task" aria-label="Open current task">
             <ArrowLeft size={14} />
           </Link>
+          {onImportWorkspace ? (
+            <>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".vbio"
+                style={{ display: 'none' }}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (file) onImportWorkspace(file);
+                }}
+              />
+              <button
+                type="button"
+                className="task-row-action-btn"
+                onClick={() => importInputRef.current?.click()}
+                disabled={!isEditable || isImportingWorkspace}
+                title={
+                  !isEditable
+                    ? 'Shared projects are read-only'
+                    : isImportingWorkspace
+                      ? 'Importing workspace'
+                      : 'Import V-Bio workspace (.vbio)'
+                }
+                aria-label={isImportingWorkspace ? 'Importing workspace' : 'Import V-Bio workspace (.vbio)'}
+                aria-busy={isImportingWorkspace}
+              >
+                {isImportingWorkspace ? <LoaderCircle size={14} className="spin" /> : <Upload size={14} />}
+              </button>
+            </>
+          ) : null}
           <span className="task-export-anchor">
             <button
               type="button"

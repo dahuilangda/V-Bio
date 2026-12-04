@@ -74,6 +74,16 @@ describe('ProjectTasksHeader export progress UI', () => {
     expect(html).toMatch(/stroke-dashoffset[:=]"?0/);
   });
 
+  it('renders workspace import trigger when handler is provided', () => {
+    const html = renderHeader(headerProps({ onImportWorkspace: () => {} }));
+    expect(html).toContain('accept=".vbio"');
+    expect(html).toContain('aria-label="Import V-Bio workspace (.vbio)"');
+
+    const busy = renderHeader(headerProps({ onImportWorkspace: () => {}, isImportingWorkspace: true }));
+    expect(busy).toContain('aria-label="Importing workspace"');
+    expect(busy).toContain('aria-busy="true"');
+  });
+
   it('shows partial progress and download phase text', () => {
     const half = renderHeader(
       headerProps({ isExportingExcel: true, exportProgress: { phase: 'exporting', done: 420, total: 840 } })

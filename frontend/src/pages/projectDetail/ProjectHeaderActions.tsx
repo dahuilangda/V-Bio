@@ -1,11 +1,13 @@
+import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent, RefObject } from 'react';
-import { ArrowLeft, Download, LoaderCircle, RefreshCcw, Save, Square } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Download, LoaderCircle, RefreshCcw, Save, Square } from 'lucide-react';
 import { RunPlayIcon } from './RunPlayIcon';
 
 export interface ProjectHeaderActionsProps {
   taskHistoryPath: string;
   onOpenTaskHistory: (event: MouseEvent<HTMLElement>) => void;
   onDownloadResult: () => void;
+  onDownloadWorkspace: () => void;
   canDownloadResult: boolean;
   isDownloadingResult?: boolean;
   saveDraftAction: () => void;
@@ -38,6 +40,7 @@ export interface ProjectHeaderActionsProps {
 export function ProjectHeaderActions({
   onOpenTaskHistory,
   onDownloadResult,
+  onDownloadWorkspace,
   isDownloadingResult = false,
   canDownloadResult,
   saveDraftAction,
@@ -66,6 +69,35 @@ export function ProjectHeaderActions({
   stopTitle = '',
   stopAction
 }: ProjectHeaderActionsProps) {
+  const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
+  const downloadMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!downloadMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!downloadMenuRef.current?.contains(event.target as Node)) {
+        setDownloadMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setDownloadMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [downloadMenuOpen]);
+
+  useEffect(() => {
+    if (!canDownloadResult || isDownloadingResult) {
+      setDownloadMenuOpen(false);
+    }
+  }, [canDownloadResult, isDownloadingResult]);
+
   const runTitle =
     isRunSubmitting
       ? 'Submitting'
@@ -97,16 +129,58 @@ export function ProjectHeaderActions({
       >
         <ArrowLeft size={14} />
       </button>
-      <button type="button"
-        className="task-row-action-btn"
-        onClick={onDownloadResult}
-        disabled={!canDownloadResult || isDownloadingResult}
-        title={isDownloadingResult ? 'Downloading result' : 'Download result'}
-        aria-label={isDownloadingResult ? 'Downloading result' : 'Download result'}
-        aria-busy={isDownloadingResult}
-      >
-        {isDownloadingResult ? <LoaderCircle size={14} className="spin" /> : <Download size={14} />}
-      </button>
+      <div className="download-action" ref={downloadMenuRef}>
+        <button
+          type="button"
+          className="task-row-action-btn task-row-action-btn-menu"
+          onClick={() => setDownloadMenuOpen((open) => !open)}
+          disabled={!canDownloadResult || isDownloadingResult}
+          title={isDownloadingResult ? 'Downloading' : 'Download options'}
+          aria-label={isDownloadingResult ? 'Downloading' : 'Download options'}
+          aria-busy={isDownloadingResult}
+          aria-haspopup="menu"
+          aria-expanded={downloadMenuOpen}
+        >
+          {isDownloadingResult ? (
+            <LoaderCircle size={14} className="spin" />
+          ) : (
+            <>
+              <Download size={14} />
+              <ChevronDown size={12} className="download-action-chevron" />
+            </>
+          )}
+        </button>
+        {downloadMenuOpen && (
+          <div className="download-action-menu" role="menu" aria-label="Download formats">
+            <button
+              type="button"
+              role="menuitem"
+              className="download-action-item"
+              onClick={() => {
+                setDownloadMenuOpen(false);
+                onDownloadWorkspace();
+              }}
+              disabled={!canDownloadResult || isDownloadingResult}
+            >
+              <span className="download-action-item-title">V-Bio Workspace (.vbio)</span>
+              <span className="download-action-item-sub">Re-openable workspace &amp; inputs</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="download-action-item"
+              onClick={() => {
+                setDownloadMenuOpen(false);
+                onDownloadResult();
+              }}
+              disabled={!canDownloadResult || isDownloadingResult}
+            >
+              <span className="download-action-item-title">Result Archive (.zip)</span>
+              <span className="download-action-item-sub">Raw engine output files</span>
+            </button>
+          </div>
+        )}
+      </div>
       <button
         className="task-row-action-btn"
         type="button"

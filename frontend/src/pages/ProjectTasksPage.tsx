@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, RotateCcw } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { terminateTask as terminateBackendTask } from '../api/backendApi';
+import { importWorkspaceArchive, terminateTask as terminateBackendTask } from '../api/backendApi';
 import { cancelTasksExcelExport } from '../api/backendExportApi';
 import { countProjectTasks } from '../api/supabaseLite';
 import { readStoredCopilotOpen, writeStoredCopilotOpen } from '../components/copilot/copilotSessionState';
@@ -64,6 +64,7 @@ export function ProjectTasksPage() {
   });
 
   const [exportingExcel, setExportingExcel] = useState(false);
+  const [importingWorkspace, setImportingWorkspace] = useState(false);
   const [exportProgress, setExportProgress] = useState<ExportProgressInfo | null>(null);
   // The route isn't keyed by projectId, so a project switch reuses this
   // instance: compare the live project id against the click-time one so an
@@ -701,6 +702,26 @@ export function ProjectTasksPage() {
           isExportingExcel={exportingExcel}
           exportProgress={exportProgress}
           filteredCount={filteredRows.length}
+          onImportWorkspace={(file) => {
+            if (!projectId || importingWorkspace) return;
+            setError(null);
+            setImportingWorkspace(true);
+            importWorkspaceArchive(projectId, file)
+              .then((imported) => {
+                if (projectIdRef.current !== projectId) return;
+                navigate(
+                  `/projects/${encodeURIComponent(projectId)}?tab=results&task_row_id=${encodeURIComponent(imported.id)}`
+                );
+              })
+              .catch((err) => {
+                if (projectIdRef.current !== projectId) return;
+                setError(err instanceof Error ? err.message : 'Failed to import workspace.');
+              })
+              .finally(() => {
+                setImportingWorkspace(false);
+              });
+          }}
+          isImportingWorkspace={importingWorkspace}
           onDownloadExcel={() => {
             if (exportingExcel) {
               cancelExcelExport();

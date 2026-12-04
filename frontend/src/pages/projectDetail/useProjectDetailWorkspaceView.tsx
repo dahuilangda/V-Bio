@@ -9,7 +9,7 @@ import type {
   ProteinTemplateUpload,
   VirtualScreeningPredictionRecord
 } from '../../types/models';
-import { downloadResultFile, terminateTask as terminateBackendTask } from '../../api/backendApi';
+import { downloadResultFile, downloadWorkspaceFile, terminateTask as terminateBackendTask } from '../../api/backendApi';
 import { deleteProjectTask, getProjectTaskById } from '../../api/supabaseLite';
 import { isProjectTaskRow } from '../projectTasks/taskDataCore';
 import { updateProfile } from '../../api/authServerApi';
@@ -2159,14 +2159,28 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     const taskId = defaultDownloadTaskId;
     if (!taskId || downloadingResult) return;
     setDownloadingResult(true);
-    downloadResultFile(taskId)
+    downloadResultFile(taskId, project.id)
       .catch((err) => {
         setError(err instanceof Error ? err.message : 'Failed to download result archive.');
       })
       .finally(() => {
         setDownloadingResult(false);
       });
-  }, [defaultDownloadTaskId, downloadingResult]);
+  }, [defaultDownloadTaskId, downloadingResult, project.id]);
+
+  const handleDownloadWorkspace = useCallback(() => {
+    setError(null);
+    const taskId = defaultDownloadTaskId;
+    if (!taskId || downloadingResult) return;
+    setDownloadingResult(true);
+    downloadWorkspaceFile(taskId, project.id)
+      .catch((err) => {
+        setError(err instanceof Error ? err.message : 'Failed to export workspace.');
+      })
+      .finally(() => {
+        setDownloadingResult(false);
+      });
+  }, [defaultDownloadTaskId, downloadingResult, project.id]);
 
   return (
     <>
@@ -2185,6 +2199,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
         taskHistoryPath,
         onOpenTaskHistory: handleOpenTaskHistory,
         onDownloadResult: handleDownloadResult,
+        onDownloadWorkspace: handleDownloadWorkspace,
         canDownloadResult: Boolean(defaultDownloadTaskId),
         isDownloadingResult: downloadingResult,
         saveDraftAction: () => {

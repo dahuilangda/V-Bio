@@ -9,16 +9,19 @@ export { previewAffinityComplex, submitAffinityScoring } from './backendAffinity
 
 export {
   downloadResultBlob,
+  downloadWorkspaceBlob,
   fetchTaskProteinTemplates,
   getTaskRuntimeIndex,
   getTaskStatus,
   getTaskStatuses,
+  importWorkspaceArchive,
   terminateTask
 } from './backendTaskApi';
-export type { TaskRuntimeIndexResponse, TaskServerTemplatePayload } from './backendTaskApi';
+export type { ImportedWorkspaceTask, TaskRuntimeIndexResponse, TaskServerTemplatePayload } from './backendTaskApi';
 
 export {
   downloadResultFile,
+  downloadWorkspaceFile,
   ensureStructureConfidenceColoringData,
   stripStructureConfidenceColoringData,
   parseResultBundle

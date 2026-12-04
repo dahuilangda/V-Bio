@@ -410,3 +410,84 @@ export async function fetchTaskProteinTemplates(
   }
   return templates;
 }
+
+export interface ImportedWorkspaceTask {
+  id: string;
+  project_id: string;
+  task_id: string;
+  workflow: string;
+  name: string;
+  backend: string;
+  state: string;
+}
+
+const WORKSPACE_TRANSFER_TIMEOUT_MS = 180000;
+
+function extractDownloadFileName(headerValue: string | null, fallbackName: string): string {
+  if (!headerValue) return fallbackName;
+  const quoted = headerValue.match(/filename="([^"]+)"/i);
+  if (quoted && quoted[1].trim()) return quoted[1].trim();
+  const bare = headerValue.match(/filename=([^;\s]+)/i);
+  if (bare && bare[1].trim()) return bare[1].trim();
+  return fallbackName;
+}
+
+async function readGatewayError(res: Response, fallback: string): Promise<string> {
+  const text = await res.text();
+  try {
+    const parsed = JSON.parse(text) as { error?: unknown; message?: unknown };
+    const message = typeof parsed.error === 'string' ? parsed.error : typeof parsed.message === 'string' ? parsed.message : '';
+    if (message.trim()) return message.trim();
+  } catch {
+    void 0;
+  }
+  return text.trim() || `${fallback} (${res.status})`;
+}
+
+export async function downloadWorkspaceBlob(
+  taskId: string,
+  options?: { projectId?: string | null }
+): Promise<{ blob: Blob; fileName: string }> {
+  const encodedTaskId = encodeURIComponent(taskId);
+  const params = new URLSearchParams();
+  const projectId = String(options?.projectId || '').trim();
+  if (projectId) {
+    params.set('project_id', projectId);
+  }
+  const path = `/tasks/${encodedTaskId}/workspace`;
+  const url = apiUrl(params.size > 0 ? `${path}?${params.toString()}` : path);
+  const res = await fetchWithTimeout(
+    url,
+    {
+      cache: 'no-store',
+      headers: { ...API_HEADERS }
+    },
+    WORKSPACE_TRANSFER_TIMEOUT_MS
+  );
+  if (!res.ok) {
+    throw new Error(await readGatewayError(res, 'Failed to export workspace'));
+  }
+  const blob = await res.blob();
+  const fileName = extractDownloadFileName(res.headers.get('content-disposition'), `${taskId}.vbio`);
+  return { blob, fileName };
+}
+
+export async function importWorkspaceArchive(projectId: string, file: File): Promise<ImportedWorkspaceTask> {
+  const form = new FormData();
+  form.set('project_id', projectId);
+  form.set('file', file, file.name);
+  const url = apiUrl('/workspaces/import');
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: 'POST',
+      headers: { ...API_HEADERS },
+      body: form
+    },
+    WORKSPACE_TRANSFER_TIMEOUT_MS
+  );
+  if (!res.ok) {
+    throw new Error(await readGatewayError(res, 'Failed to import workspace'));
+  }
+  return (await res.json()) as ImportedWorkspaceTask;
+}
