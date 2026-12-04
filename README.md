@@ -51,7 +51,6 @@ bash frontend/run.sh restart
 
 ```env
 VITE_API_BASE_URL=http://<HOST_IP>:5000
-VITE_API_TOKEN=<VBIO_API_TOKEN>
 VITE_SUPER_ADMIN_USERNAMES=<admin-username>
 VITE_SUPER_ADMIN_EMAILS=<admin@example.com>
 VBIO_MONITOR_DATABASE_URL=<postgres-url>
@@ -89,7 +88,7 @@ python3 -m unittest discover -s vbio-api-access/tests
 python3 -m unittest discover -s pymol-skill/tests
 ```
 
-网关测试需要与服务相同的 PostgREST 环境变量。PyMOL 集成测试需要设置 `PYMOL_SKILL_TEST_PYTHON`，见 [pymol-skill/README_zh.md](pymol-skill/README_zh.md#开发)。
+网关测试需要与服务相同的 PostgREST 环境变量，并要求设置 `VBIO_RUNTIME_API_TOKEN`（任意非空值即可）。PyMOL 集成测试需要设置 `PYMOL_SKILL_TEST_PYTHON`，见 [pymol-skill/README_zh.md](pymol-skill/README_zh.md#开发)。
 
 ## AI 助手技能
 

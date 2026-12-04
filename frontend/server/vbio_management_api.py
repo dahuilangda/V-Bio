@@ -73,6 +73,10 @@ RUNTIME_API_BASE_URL = os.environ.get("VBIO_RUNTIME_API_BASE_URL", "http://127.0
 RUNTIME_API_TOKEN = (
     os.environ.get("VBIO_RUNTIME_API_TOKEN", "").strip() or os.environ.get("VBIO_API_TOKEN", "").strip()
 )
+if not RUNTIME_API_TOKEN:
+    raise RuntimeError(
+        "VBIO_RUNTIME_API_TOKEN is not configured; the gateway cannot authenticate to the runtime API"
+    )
 RUNTIME_TIMEOUT_SECONDS = float(os.environ.get("VBIO_RUNTIME_TIMEOUT_SECONDS", "180"))
 RUNTIME_HTTP_POOL_SIZE = int(os.environ.get("VBIO_RUNTIME_HTTP_POOL_SIZE", "64"))
 POSTGREST_HTTP_POOL_SIZE = int(os.environ.get("VBIO_POSTGREST_HTTP_POOL_SIZE", "32"))

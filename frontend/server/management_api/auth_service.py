@@ -1,30 +1,23 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
-import os
 import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from flask import request
+from flask import has_request_context, request
 
 from management_api.postgrest_client import PostgrestClient
 
 
-def _platform_token() -> str:
-    return str(os.environ.get("VBIO_RUNTIME_API_TOKEN", "") or "").strip()
-
-
-def _is_platform_token(token_plain: str) -> bool:
-    expected = _platform_token()
-    return bool(expected) and bool(token_plain) and hmac.compare_digest(token_plain, expected)
-
-
 class UnauthorizedError(PermissionError):
-    """The deployment's public frontend token arrived without a signed-in session."""
+    """No signed-in session came with the request, or the one that came may not be used."""
+
+
+def has_session() -> bool:
+    return has_request_context() and bool((request.headers.get("X-VBio-Session") or "").strip())
 
 
 @dataclass
@@ -39,19 +32,17 @@ class TokenContext:
     session_user_id: Optional[str] = None
 
     @property
-    def is_platform(self) -> bool:
-        """The deployment's public frontend token. It identifies the application and never a
-        person: a platform request is authorized as the session user it carries."""
-        return self.token_id == "platform"
+    def is_session(self) -> bool:
+        """A signed-in user rather than an API token: the request is authorized within the
+        projects and tasks that user can reach."""
+        return self.token_id == "session"
 
 
-# The deployment's public frontend token. It grants nothing on its own; the gateway authorizes
-# a platform request as the signed-in session presented with it. Per-project API tokens keep
-# their project-bound semantics.
-PLATFORM_TOKEN_CONTEXT = TokenContext(
-    token_id="platform",
-    user_id="platform",
-    name="platform runtime token",
+# A stand-in for a signed-in caller, for code that is tested without resolving a session.
+SESSION_TOKEN_CONTEXT = TokenContext(
+    token_id="session",
+    user_id="session",
+    name="signed-in session",
     project_id=None,
     allow_submit=True,
     allow_delete=True,
@@ -93,10 +84,10 @@ class AuthService:
     TOKEN_CACHE_TTL_SECONDS = 30.0
 
     def validate_token(self, token_plain: str) -> TokenContext:
-        if not token_plain:
-            raise PermissionError("Missing X-API-Token header")
-        if _is_platform_token(token_plain):
+        if has_session():
             return self._session_context()
+        if not token_plain:
+            raise UnauthorizedError("Missing X-API-Token header")
 
         token_hash = hashlib.sha256(token_plain.encode("utf-8")).hexdigest()
         now = time.monotonic()
@@ -179,15 +170,16 @@ class AuthService:
             return user_id
 
         key = hashlib.sha256(session_token.encode("utf-8")).hexdigest()
+        user_id = self._cached(self._session_cache, key, active_user_id)
         return TokenContext(
-            token_id="platform",
-            user_id="platform",
-            name="platform runtime token",
+            token_id="session",
+            user_id=user_id,
+            name="signed-in session",
             project_id=None,
             allow_submit=True,
             allow_delete=True,
             allow_cancel=True,
-            session_user_id=self._cached(self._session_cache, key, active_user_id),
+            session_user_id=user_id,
         )
 
     @staticmethod
@@ -236,7 +228,7 @@ class AuthService:
         return self._share_level(shares[0]) if shares else None
 
     def require_project_access(self, token: TokenContext, project_id: str, *, write: bool) -> None:
-        if not token.is_platform:
+        if not token.is_session:
             return
         user_id = str(token.session_user_id or "").strip()
         if not user_id:
@@ -304,7 +296,7 @@ class AuthService:
 
     def authorize_submit(self, project_id: str, token_plain: str) -> TokenContext:
         token = self.validate_token(token_plain)
-        if token.is_platform:
+        if token.is_session:
             self.require_project_access(token, project_id, write=True)
             return token
         if not token.allow_submit:
@@ -318,7 +310,7 @@ class AuthService:
 
     def authorize_task_action(self, project_id: str, token_plain: str, *, require_delete: bool) -> TokenContext:
         token = self.validate_token(token_plain)
-        if token.is_platform:
+        if token.is_session:
             return token
         if require_delete:
             if not token.allow_delete:
@@ -334,7 +326,7 @@ class AuthService:
 
     def authorize_project_read(self, project_id: str, token_plain: str) -> TokenContext:
         token = self.validate_token(token_plain)
-        if token.is_platform:
+        if token.is_session:
             return token
         if not token.project_id:
             raise PermissionError("This token is not bound to a project")
@@ -350,7 +342,7 @@ class AuthService:
         require_submit: bool,
     ) -> TokenContext:
         token = self.validate_token(token_plain)
-        if token.is_platform:
+        if token.is_session:
             if project_id:
                 self.require_project_access(token, project_id, write=require_submit)
             return token

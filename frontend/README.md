@@ -20,7 +20,6 @@ cp frontend/.env.example frontend/.env
 
 ```env
 VITE_API_BASE_URL=http://<HOST_IP>:5000
-VITE_API_TOKEN=<BOLTZ_API_TOKEN>
 VITE_SUPABASE_REST_URL=http://127.0.0.1:54321
 VITE_SUPER_ADMIN_USERNAMES=<admin-username>
 VITE_SUPER_ADMIN_EMAILS=<admin@example.com>

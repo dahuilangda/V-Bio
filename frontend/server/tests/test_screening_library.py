@@ -13,6 +13,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from management_api.auth_service import SESSION_TOKEN_CONTEXT
 from management_api.gateway_task import forward_task_read
 from management_api.task_snapshot import (
     TASK_INPUT_OPTIONS_KEY,
@@ -73,7 +74,8 @@ class ForwardTaskReadSuffixTests(unittest.TestCase):
 
         return SimpleNamespace(
             _read_project_id_from_query=lambda: "project-1",
-            _authorize_project_read=lambda *_a, **_k: SimpleNamespace(token="t", is_platform=False),
+            auth_service=SimpleNamespace(validate_token=lambda token: SESSION_TOKEN_CONTEXT),
+            _authorize_project_read=lambda *_a, **_k: SimpleNamespace(token="t", is_session=False),
             task_store=SimpleNamespace(find_project_task=lambda *_a: {"id": "row-1"}),
             _proxy_get=proxy_get,
             _build_flask_response=lambda upstream: ("body", 200),
@@ -120,7 +122,8 @@ class GatewayHandlerWrapperTests(unittest.TestCase):
 
         gateway = SimpleNamespace(
             _read_project_id_from_query=lambda: "project-1",
-            _authorize_project_read=lambda *_a, **_k: SimpleNamespace(token="t", is_platform=False),
+            auth_service=SimpleNamespace(validate_token=lambda token: SESSION_TOKEN_CONTEXT),
+            _authorize_project_read=lambda *_a, **_k: SimpleNamespace(token="t", is_session=False),
             task_store=SimpleNamespace(find_project_task=lambda *_a: {"id": "row-1"}),
             _proxy_get=proxy_get,
             _build_flask_response=lambda upstream: ("body", 200),

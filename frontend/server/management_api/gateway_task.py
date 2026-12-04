@@ -91,7 +91,7 @@ def cancel_or_delete_task(gateway: Any, task_id: str) -> Tuple[Response, int]:
     action = "delete_task" if require_delete else "cancel_task"
     call = GatewayCall(gateway, action, log="Cancel/Delete forward failed", task_id=task_id)
     try:
-        call.project_id = gateway._read_project_id_from_query()
+        call.project_id = call.project_id_from_query()
         call.authorize(gateway._authorize_task_action, call.project_id, api_token(), require_delete=require_delete)
         task_row = call.task(task_id, write=True)
 

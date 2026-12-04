@@ -29,7 +29,6 @@ RUNTIME_INJECTED = {
     "CELERY_WORKER_HOSTNAME",
     "HOSTNAME",
     "VBIO_API_URL",
-    "VITE_API_TOKEN",  # 见下：构建期由 [frontend] 的同名键注入
 }
 
 VENDORED_PATH_PARTS = ("Mol-1-source", ".venv")

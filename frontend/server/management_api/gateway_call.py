@@ -95,14 +95,20 @@ class GatewayCall:
         self.token = self.verified(check, *args, **kwargs)
         return self.token
 
+    def project_id_from_query(self) -> str:
+        """Reads project_id once the caller is authenticated, so a request without credentials
+        is refused before its query is inspected."""
+        self.authenticate()
+        return self.gateway._read_project_id_from_query()
+
     def authorize_task_read(self) -> None:
-        self.project_id = self.gateway._read_project_id_from_query()
+        self.project_id = self.project_id_from_query()
         self.authorize(self.gateway._authorize_project_read, self.project_id, api_token())
 
     def task(self, task_id: str, *, write: bool = False) -> dict[str, Any]:
         """The row of a task the caller may reach. An API token is scoped to its project; a
         signed-in session to the projects and tasks it has been given access to."""
-        if not self.token.is_platform:
+        if not self.token.is_session:
             row = self.verified(self.gateway.task_store.find_project_task, task_id, self.project_id)
             if row is None:
                 raise PermissionError(NOT_IN_PROJECT_MESSAGE)
@@ -114,7 +120,7 @@ class GatewayCall:
     def tasks(self, task_ids: List[str]) -> Dict[str, Dict[str, Any]]:
         """Rows of the given tasks keyed by task id. The whole batch is rejected when the
         caller cannot reach one of them."""
-        if not self.token.is_platform:
+        if not self.token.is_session:
             rows = self.verified(self.gateway.task_store.find_project_tasks, task_ids, self.project_id)
             if any(task_id not in rows for task_id in task_ids):
                 raise PermissionError("One or more tasks were not found in this project")
@@ -128,7 +134,7 @@ class GatewayCall:
     def require_task_access(self, row: Optional[dict[str, Any]], *, write: bool = False) -> None:
         if row is None:
             raise TaskNotFound()
-        if not self.token.is_platform:
+        if not self.token.is_session:
             return
         level = self.gateway.auth_service.task_access(self.token.session_user_id, row, write=write)
         if level is None:

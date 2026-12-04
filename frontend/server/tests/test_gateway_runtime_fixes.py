@@ -78,7 +78,10 @@ class GatewayErrorHandlingTests(unittest.TestCase):
     def _gateway(self, exc: Exception):
         gw = mock.Mock()
         gw._read_project_id_from_query.return_value = "p-1"
-        gw._authorize_project_read.return_value = TokenContext("platform", "platform", "p", None, True, True, True)
+        caller = TokenContext("tok-1", "user-1", "project token", "project-1", True, True, True)
+        gw._authorize_project_read.return_value = caller
+        gw.auth_service.validate_token.return_value = caller
+        gw.task_store.find_project_tasks.return_value = {"t1": {"id": "row-1", "project_id": "project-1", "task_id": "t1"}}
         gw._proxy_post_json.side_effect = exc
         gw._proxy_get.side_effect = exc
         return gw

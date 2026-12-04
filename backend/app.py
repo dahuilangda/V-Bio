@@ -1,5 +1,4 @@
 import os
-import hmac
 import logging
 import threading
 from functools import wraps
@@ -9,6 +8,7 @@ from flask import Flask, request, jsonify
 from gpu_manager import get_redis_client
 
 from backend.core import config
+from backend.core.auth import token_is_valid
 from backend.core.celery_app import celery_app
 from backend.worker.tasks import (
     predict_task,
@@ -137,7 +137,7 @@ def require_api_token(f):
     @wraps(f)
     def decorated_function(*args, **kwargs):
         token = request.headers.get('X-API-Token')
-        if not token or not hasattr(config, 'VBIO_API_TOKEN') or not hmac.compare_digest(token, config.VBIO_API_TOKEN):
+        if not token_is_valid(token, str(getattr(config, 'VBIO_API_TOKEN', '') or '')):
             logger.warning(f"Unauthorized API access attempt from {request.remote_addr} to {request.path}")
             return jsonify({'error': 'Unauthorized. Invalid or missing API token.'}), 403
         logger.debug(f"API token validated for {request.path} from {request.remote_addr}")

@@ -5,7 +5,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 import requests
 from flask import Response, request
 
-from management_api.auth_service import AuthService, TokenContext, _is_platform_token
+from management_api.auth_service import AuthService, TokenContext, has_session
 from management_api.gateway_quick_forward import forward_quick_get, forward_quick_json, forward_quick_multipart
 from management_api.gateway_quick_overlay import handle_lead_optimization_pocket_overlay
 from management_api.gateway_submit import forward_submit
@@ -91,9 +91,9 @@ class GatewayHandlers:
     def _read_project_id_from_query() -> str:
         project_id = (request.args.get("project_id") or "").strip()
         if not project_id:
-            # The platform (shared runtime) token is not project-bound; every other token
-            # MUST name the project it is bound to.
-            if _is_platform_token((request.headers.get("X-API-Token") or "").strip()):
+            # A signed-in session may leave project_id out: the task row names its project.
+            # An API token must name the project it is bound to.
+            if has_session():
                 return ""
             raise PermissionError("project_id query is required")
         return project_id

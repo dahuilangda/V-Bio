@@ -1,6 +1,6 @@
-"""The deployment's public frontend token authorizes nothing on its own. Every gateway route
-authorizes the signed-in session that travels with it, within the projects and tasks that
-user can reach. These tests drive the real AuthService and handlers over an in-memory model."""
+"""The frontend carries no shared token. Every gateway route authorizes the signed-in session
+that travels with it, within the projects and tasks that user can reach; an API token stays
+bound to its project. These tests drive the real AuthService and handlers over an in-memory model."""
 
 from __future__ import annotations
 
@@ -28,8 +28,8 @@ from management_api.auth_service import AuthService
 from management_api.gateway_handlers import GatewayHandlers
 from management_api.gateway_quick_forward import validate_tasks_excel_export
 
-PLATFORM_TOKEN = "public-frontend-token"
 PROJECT_TOKEN = "project-token"
+FORMER_FRONTEND_TOKEN = "the shared token the frontend bundle used to carry"
 
 
 def _matches(row: dict, query: dict) -> bool:
@@ -94,11 +94,10 @@ class Store:
         return {key: row[key] for key in ("id", "project_id", "task_id")} if row else None
 
     def find_project_task(self, task_id: str, project_id: str) -> dict | None:
-        row = self.get_project_task(task_id, project_id)
-        return {key: row[key] for key in ("id", "project_id", "task_id")} if row else None
+        return self.get_task_scope(task_id, project_id)
 
     def get_tasks_by_ids(self, task_ids: list[str]) -> dict:
-        return {task_id: row for task_id in task_ids if (row := self.get_project_task(task_id))}
+        return {task_id: row for task_id in task_ids if (row := self.get_task_scope(task_id))}
 
     def find_project_tasks(self, task_ids: list[str], project_id: str) -> dict:
         return {task_id: row for task_id in task_ids if (row := self.find_project_task(task_id, project_id))}
@@ -229,12 +228,10 @@ def _routes(app: Flask, gateway: GatewayHandlers) -> None:
 
 
 class _SignedInRequest:
-    """A request context carrying the public token and the given user's session."""
+    """A request context carrying the given user's session."""
 
     def __init__(self, user: str) -> None:
-        self._context = Flask(__name__).test_request_context(
-            headers={"X-API-Token": PLATFORM_TOKEN, "X-VBio-Session": f"s-{user}"}
-        )
+        self._context = Flask(__name__).test_request_context(headers={"X-VBio-Session": f"s-{user}"})
 
     def __enter__(self) -> None:
         self._context.__enter__()
@@ -245,9 +242,6 @@ class _SignedInRequest:
 
 class GatewayHarness(unittest.TestCase):
     def setUp(self) -> None:
-        env = mock.patch.dict(os.environ, {"VBIO_RUNTIME_API_TOKEN": PLATFORM_TOKEN})
-        env.start()
-        self.addCleanup(env.stop)
         self.db = FakePostgrest(_model())
         self.store = Store(self.db)
         self.runtime = FakeRuntime()
@@ -265,8 +259,8 @@ class GatewayHarness(unittest.TestCase):
             raise PermissionError("Invalid management session")
         return next((user for user in self.db.model["app_users"] if f"s-{user['username']}" == token), None)
 
-    def call(self, method: str, path: str, *, session: str | None = None, token: str = PLATFORM_TOKEN, **kwargs: Any):
-        headers = {"X-API-Token": token, **({"X-VBio-Session": session} if session else {})}
+    def call(self, method: str, path: str, *, session: str | None = None, token: str | None = None, **kwargs: Any):
+        headers = {**({"X-API-Token": token} if token else {}), **({"X-VBio-Session": session} if session else {})}
         return self.client.open(path, method=method, headers=headers, **kwargs)
 
     EVERY_ROUTE: list[tuple[str, str, dict]] = [
@@ -288,25 +282,32 @@ class GatewayHarness(unittest.TestCase):
     ]
 
 
-class PublicTokenAloneTests(GatewayHarness):
-    def test_every_route_rejects_the_public_token_without_a_session(self) -> None:
+class CredentialTests(GatewayHarness):
+    def assert_every_route_refuses(self, *, status: int, message: str, **credentials: Any) -> None:
         for method, path, kwargs in self.EVERY_ROUTE:
             with self.subTest(route=f"{method} {path}"):
                 self.runtime.calls.clear()
-                response = self.call(method, path, **kwargs)
-                self.assertEqual(response.status_code, 401, response.get_json())
-                self.assertEqual(response.get_json()["error"], "Sign in to continue")
+                response = self.call(method, path, **credentials, **kwargs)
+                self.assertEqual(response.status_code, status, response.get_json())
+                self.assertEqual(response.get_json()["error"], message)
                 self.assertEqual(self.runtime.calls, [])
         self.assertEqual(self.db.writes, [])
 
-    def test_credentials_are_checked_before_the_request_body(self) -> None:
-        bodyless = self.call("POST", "/vbio-api/predict")
-        self.assertEqual(bodyless.status_code, 401)
-        self.assertEqual(bodyless.get_json()["error"], "Sign in to continue")
-        self.runtime.calls.clear()
-        signed_in = self.call("POST", "/vbio-api/predict", session="s-alice")
-        self.assertEqual(signed_in.status_code, 403, "a signed-in caller without a project_id is told the form is incomplete")
-        self.assertEqual(signed_in.get_json()["error"], "project_id is required")
+    def test_every_route_rejects_a_request_without_credentials(self) -> None:
+        self.assert_every_route_refuses(status=401, message="Missing X-API-Token header")
+
+    def test_the_shared_token_the_frontend_used_to_carry_grants_nothing(self) -> None:
+        self.assert_every_route_refuses(status=403, message="Invalid API token", token=FORMER_FRONTEND_TOKEN)
+
+    def test_an_open_tab_still_sending_the_old_token_is_authorized_by_its_session(self) -> None:
+        owner = self.call("GET", "/vbio-api/results/t1", session="s-alice", token=FORMER_FRONTEND_TOKEN)
+        self.assertEqual(owner.status_code, 200)
+        stranger = self.call("GET", "/vbio-api/results/t1", session="s-dave", token=FORMER_FRONTEND_TOKEN)
+        self.assertEqual(stranger.status_code, 404)
+
+    def test_a_session_outranks_an_api_token_sent_alongside_it(self) -> None:
+        both = self.call("GET", "/vbio-api/results/t1?project_id=P1", session="s-dave", token=PROJECT_TOKEN)
+        self.assertEqual(both.status_code, 404, "the signed-in user has no access to the project the token covers")
 
     def test_invalid_and_retired_sessions_are_rejected(self) -> None:
         rejected = self.call("GET", "/vbio-api/results/t1", session="bad-token")
@@ -315,6 +316,15 @@ class PublicTokenAloneTests(GatewayHarness):
         retired = self.call("GET", "/vbio-api/results/t1", session="s-gone")
         self.assertEqual(retired.status_code, 401)
         self.assertEqual(retired.get_json()["error"], "This account is no longer active")
+        self.assertEqual(self.runtime.calls, [])
+
+    def test_credentials_are_checked_before_the_request_body(self) -> None:
+        bodyless = self.call("POST", "/vbio-api/predict")
+        self.assertEqual(bodyless.status_code, 401)
+        self.assertEqual(bodyless.get_json()["error"], "Missing X-API-Token header")
+        signed_in = self.call("POST", "/vbio-api/predict", session="s-alice")
+        self.assertEqual(signed_in.status_code, 403, "a signed-in caller without a project_id is told the form is incomplete")
+        self.assertEqual(signed_in.get_json()["error"], "project_id is required")
         self.assertEqual(self.runtime.calls, [])
 
     def test_the_session_is_resolved_once_and_reused(self) -> None:
@@ -343,10 +353,10 @@ class AccessRuleTests(GatewayHarness):
     def test_submitting_needs_edit_standing(self) -> None:
         for user in ("alice", "bob"):
             with self.subTest(user=user), _SignedInRequest(user):
-                self.auth.authorize_submit("P1", PLATFORM_TOKEN)
+                self.auth.authorize_submit("P1", "")
         for user in ("carol", "dave", "erin"):
             with self.subTest(user=user), _SignedInRequest(user), self.assertRaises(PermissionError):
-                self.auth.authorize_submit("P1", PLATFORM_TOKEN)
+                self.auth.authorize_submit("P1", "")
 
     def test_readable_tasks_cover_owned_shared_and_task_shared_work(self) -> None:
         self.assertEqual(self.auth.accessible_task_ids("u-alice"), {"t1", "t2"})

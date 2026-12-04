@@ -19,7 +19,7 @@ python3 configs/load_vbio_config.py --check      # 校验键名
 
 | 变量 | 用途 |
 | --- | --- |
-| `VBIO_API_TOKEN` | 后端 API 访问 token。前端的 `VITE_API_TOKEN` 必须与它一致。 |
+| `VBIO_API_TOKEN` | 运行时 API 令牌。中心 API 校验，管理网关与 worker 调用时出示。只放在服务端，不发给浏览器。 |
 | `REDIS_URL` | Redis 地址，例如 `redis://<HOST_IP>:6379/0`。 |
 | `CENTRAL_API_URL` | 中央 API 地址，例如 `http://<HOST_IP>:5000`。 |
 | `GPU_WORKER_CAPABILITIES` | GPU worker 服务列表，例如 `boltz2,alphafold3,protenix,nesso`。 |
@@ -52,7 +52,6 @@ python -m backend.monitoring.result_cleanup --run
 | 变量 | 用途 |
 | --- | --- |
 | `VITE_API_BASE_URL` | 后端 API 地址。 |
-| `VITE_API_TOKEN` | 与 `VBIO_API_TOKEN` 保持一致。 |
 | `VITE_SUPABASE_REST_URL` | PostgREST 地址，默认 `http://127.0.0.1:54321`。 |
 | `VITE_SUPER_ADMIN_USERNAMES` | 超级管理员用户名，逗号分隔。 |
 | `VITE_SUPER_ADMIN_EMAILS` | 超级管理员邮箱，逗号分隔。 |

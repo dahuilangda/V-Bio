@@ -17,7 +17,7 @@ if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
 
 from management_api import task_files, workspace_archive, workspace_service, workspace_workflows
-from management_api.auth_service import PLATFORM_TOKEN_CONTEXT
+from management_api.auth_service import SESSION_TOKEN_CONTEXT
 
 
 def _make_zip(path: Path, members: dict[str, bytes]) -> Path:
@@ -269,11 +269,15 @@ class WorkspaceRouteTests(unittest.TestCase):
         )
         return SimpleNamespace(
             task_store=task_store,
-            auth_service=SimpleNamespace(ensure_project_exists=lambda pid: None, task_access=lambda user_id, row, write=False: "owner"),
+            auth_service=SimpleNamespace(
+                ensure_project_exists=lambda pid: None,
+                validate_token=lambda token: SESSION_TOKEN_CONTEXT,
+                task_access=lambda user_id, row, write=False: "owner",
+            ),
             logger=mock.Mock(),
             _read_project_id_from_query=lambda: "proj-1",
-            _authorize_project_read=lambda pid, tok: PLATFORM_TOKEN_CONTEXT,
-            _authorize_submit=lambda pid, tok: PLATFORM_TOKEN_CONTEXT,
+            _authorize_project_read=lambda pid, tok: SESSION_TOKEN_CONTEXT,
+            _authorize_submit=lambda pid, tok: SESSION_TOKEN_CONTEXT,
             _record_usage=mock.Mock(),
             _forbidden=lambda msg, tok, action, started, pid: ({"error": msg}, 403),
         )

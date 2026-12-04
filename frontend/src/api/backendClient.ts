@@ -1,11 +1,8 @@
 import { apiUrl, ENV } from '../utils/env';
 
 function getAuthHeaders(): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (ENV.apiToken) headers['X-API-Token'] = ENV.apiToken;
   const sessionToken = readManagementSessionToken();
-  if (sessionToken) headers['X-VBio-Session'] = sessionToken;
-  return headers;
+  return sessionToken ? { 'X-VBio-Session': sessionToken } : {};
 }
 
 export const API_HEADERS: Record<string, string> = new Proxy(

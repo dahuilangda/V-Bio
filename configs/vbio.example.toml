@@ -11,7 +11,7 @@
 
 # ---------------------------------------------------------------- 核心
 [core]
-# 统一访问令牌：API 网关、worker、前端三方一致（必改）
+# 运行时 API 令牌：中心 API 校验，管理网关与 worker 调用时出示；只放在服务端（必改）
 VBIO_API_TOKEN = "change-me"
 # 代码目录（宿主机绝对路径，容器挂载用；必改）
 VBIO_HOST_ROOT = "/data/V-Bio"
@@ -272,7 +272,7 @@ VBIO_MGMT_PORT = 5055
 VBIO_MGMT_LOG_LEVEL = "INFO"
 VBIO_MGMT_WORKERS = 2
 VBIO_MGMT_THREADS = 8
-# 中央 API（运行时）地址与平台令牌；token 回退读 VBIO_API_TOKEN
+# 中央 API（运行时）地址与令牌；token 回退读 VBIO_API_TOKEN
 VBIO_RUNTIME_API_BASE_URL = "http://127.0.0.1:5000"
 VBIO_RUNTIME_API_TOKEN = ""
 VBIO_RUNTIME_TIMEOUT_SECONDS = 180
@@ -343,9 +343,8 @@ SMTP_SSL = true
 
 # ---------------------------------------------------------------- 前端构建
 [frontend]
-# Vite 构建期注入（改后需 npm run build）；服务端也读超级管理员两项
+# Vite 构建期注入（改后需 npm run build）；服务端也读超级管理员两项。前端不持有 API 令牌，靠登录会话访问网关
 VITE_API_BASE_URL = ""
-VITE_API_TOKEN = "change-me"
 VITE_VBIO_MANAGEMENT_API_BASE_URL = ""
 VITE_SUPABASE_REST_URL = "http://127.0.0.1:54321"
 VITE_JSME_SCRIPT_URL = "/vendor/jsme/jsme.nocache.js"

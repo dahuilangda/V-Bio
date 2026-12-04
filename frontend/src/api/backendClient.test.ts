@@ -52,6 +52,11 @@ describe('gateway headers', () => {
     expect(sessionHeader()).toBeUndefined();
   });
 
+  it('never carry a shared API token', () => {
+    signIn('session-token');
+    expect('X-API-Token' in { ...API_HEADERS }).toBe(false);
+  });
+
   it('carry no session from a corrupted session record', () => {
     localStorage.setItem('vbio_session', '{not json');
     expect(sessionHeader()).toBeUndefined();

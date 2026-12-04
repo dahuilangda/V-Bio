@@ -12,6 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from management_api.auth_service import SESSION_TOKEN_CONTEXT
 from management_api.gateway_capabilities import handle_capabilities, handle_ccd_resolve
 
 
@@ -29,7 +30,8 @@ def _gateway(seen: dict):
 
     return SimpleNamespace(
         _read_project_id_from_query=lambda: "project-1",
-        _authorize_project_read=lambda *_a, **_k: SimpleNamespace(token="t", is_platform=False),
+        auth_service=SimpleNamespace(validate_token=lambda token: SESSION_TOKEN_CONTEXT),
+        _authorize_project_read=lambda *_a, **_k: SimpleNamespace(token="t", is_session=False),
         _proxy_get=proxy_get,
         _proxy_post_json=proxy_post_json,
         _build_flask_response=lambda upstream: ("body", upstream.status_code),
