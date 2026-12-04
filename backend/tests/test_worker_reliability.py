@@ -7,6 +7,7 @@ from unittest import mock
 
 import pytest
 
+from backend.worker import task_support
 from backend.worker import tasks as worker_tasks
 
 
@@ -19,8 +20,8 @@ def test_stream_process_output_times_out_silent_subprocess():
     )
     try:
         started = time.monotonic()
-        with pytest.raises(worker_tasks.SubprocessHardTimeout):
-            worker_tasks._stream_process_output(
+        with pytest.raises(task_support.SubprocessHardTimeout):
+            task_support.stream_process_output(
                 proc,
                 on_line=lambda line: None,
                 timeout_seconds=0.3,
@@ -46,7 +47,7 @@ def test_task_progress_tracker_stops_immediately_and_writes_utc_timestamps():
         def xadd(self, *a, **k):
             return b"1-0"
 
-    tracker = worker_tasks.TaskProgressTracker("t-hb", FakeRedis())
+    tracker = task_support.TaskProgressTracker("t-hb", FakeRedis())
     tracker.start_heartbeat()
     time.sleep(0.05)
     started = time.monotonic()
@@ -60,8 +61,8 @@ def test_task_progress_tracker_stops_immediately_and_writes_utc_timestamps():
 
 def test_predict_task_early_exception_does_not_raise_unbound_local(monkeypatch):
     monkeypatch.setattr(worker_tasks, "get_redis_client", mock.Mock(side_effect=RuntimeError("redis down")))
-    monkeypatch.setattr(worker_tasks, "_terminate_task_containers_by_task_id", lambda *a, **k: None)
-    monkeypatch.setattr(worker_tasks, "_notify_task_terminal", lambda *a, **k: None)
+    monkeypatch.setattr(worker_tasks, "terminate_task_containers_by_task_id", lambda *a, **k: None)
+    monkeypatch.setattr(worker_tasks, "notify_task_terminal", lambda *a, **k: None)
     monkeypatch.setattr(worker_tasks.predict_task, "update_state", lambda *a, **k: None)
 
     with pytest.raises(RuntimeError, match="redis down"):

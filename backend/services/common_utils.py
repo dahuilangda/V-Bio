@@ -42,6 +42,23 @@ def error_payload(message: str, details=None) -> dict:
     return {'error': message}
 
 
+TASK_COMPLETED_STATUS = "Task completed successfully."
+TASK_COMPLETED_WITH_WARNINGS_STATUS = "Task completed with warnings."
+
+
+def completed_task_status(warnings=None) -> str:
+    return TASK_COMPLETED_WITH_WARNINGS_STATUS if warnings else TASK_COMPLETED_STATUS
+
+
+def json_object_body(req) -> Optional[dict]:
+    """JSON object body of a request: {} for an empty body, None when the body
+    is not a JSON object."""
+    if not req.get_data(as_text=True).strip():
+        return {}
+    parsed = req.get_json(silent=True)
+    return parsed if isinstance(parsed, dict) else None
+
+
 def coerce_bool(value: Any, default: bool = False) -> bool:
     """Type-rich bool parser for task/payload values (bool, int, float, str).
 

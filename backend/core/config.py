@@ -273,6 +273,8 @@ PROTENIX_DOCKER_IMAGE = os.environ.get(
 PROTENIX_MODEL_DIR = os.environ.get("PROTENIX_MODEL_DIR")
 # Affinity-head checkpoint (read-only mount; empty = head disabled).
 PROTENIX2DOCK_AFFINITY_CKPT = os.environ.get("PROTENIX2DOCK_AFFINITY_CKPT", "")
+# Root of the affinity-head training data; the only directory /api/affinity_train accepts paths from.
+AFFINITY_TRAINING_DATA_ROOT = os.environ.get("AFFINITY_TRAINING_DATA_ROOT", "/data/affinity_training")
 # Per-tenant daily /predict admission quota; <= 0 disables the gate.
 TENANT_MAX_DAILY = _parse_int_env("TENANT_MAX_DAILY", 50)
 

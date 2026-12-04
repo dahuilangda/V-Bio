@@ -1,8 +1,6 @@
 import redis
 import os
-import signal
 import sys
-import traceback
 import json
 import math
 import subprocess
@@ -12,20 +10,15 @@ import threading
 import time
 import zipfile
 import shlex
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
 from werkzeug.utils import secure_filename
 
-import requests
 from celery.exceptions import Ignore
 from backend.core import config
 from backend.core.celery_app import celery_app
-from backend.monitoring.event_transport import publish_task_heartbeat, publish_task_status
 from backend.services.common_utils import coerce_bool
-from backend.scheduling.capability_router import parse_capability_queue
-from backend.core.errors import DomainError, TransientError
 from backend.runtime import candidate_pool
 from backend.runtime.backends import resolve_ccd_before_gpu
 from backend.runtime.backends.support import resolve_backend_results_root
@@ -38,13 +31,28 @@ from backend.worker.docker_cmd import (
     task_labels,
     sanitize_docker_extra_args,
 )
-from gpu_manager import (
-    acquire_gpu,
-    release_gpu,
-    get_redis_client,
-    register_non_peptide_gpu_waiter,
-    unregister_non_peptide_gpu_waiter,
+from backend.worker.task_support import (
+    MAX_STATUS_DETAILS_CHARS,
+    MAX_STDIO_TAIL_CHARS,
+    SUBPROCESS_TIMEOUT,
+    TRANSIENT_ERRORS,
+    SubprocessHardTimeout,
+    TaskProgressTracker,
+    acquire_gpu_with_non_peptide_wait_registration,
+    build_failure_meta,
+    discard_task_workspace,
+    format_subprocess_failure,
+    kill_process_group,
+    notify_task_terminal,
+    quarantine_result_archive,
+    raise_if_task_cancelled,
+    stream_process_output,
+    task_schedule_info,
+    truncate_text,
+    terminate_task_containers_by_task_id,
+    upload_result_to_central_api,
 )
+from gpu_manager import release_gpu, get_redis_client
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 CAPABILITIES_DIR = BASE_DIR / "capabilities"
@@ -65,7 +73,6 @@ logger = logging.getLogger(__name__)
 
 # Subprocess timeout defaults; peptide workflows can disable hard timeouts to
 # survive queue contention.
-SUBPROCESS_TIMEOUT = int(getattr(config, "PREDICTION_SUBPROCESS_TIMEOUT_SECONDS", 10800) or 10800)
 PEPTIDE_CANDIDATE_SUBPROCESS_TIMEOUT = int(
     getattr(config, "PEPTIDE_CANDIDATE_SUBPROCESS_TIMEOUT_SECONDS", 0) or 0
 )
@@ -78,61 +85,7 @@ PEPTIDE_PARENT_TIMEOUT_PER_WAVE_SECONDS = int(
 PEPTIDE_PARENT_TIMEOUT_BUFFER_SECONDS = int(
     getattr(config, "PEPTIDE_PARENT_TIMEOUT_BUFFER_SECONDS", 30 * 60) or (30 * 60)
 )
-HEARTBEAT_INTERVAL = 60  # 心跳间隔（秒）
-TASK_STATUS_TTL_SECONDS = 24 * 3600
 PROGRESS_UPDATE_INTERVAL = 20
-MAX_STATUS_DETAILS_CHARS = 4_000
-MAX_EXCEPTION_MESSAGE_CHARS = 20_000
-MAX_TRACEBACK_CHARS = 40_000
-MAX_STDIO_TAIL_CHARS = 12_000
-TASK_CANCELLED_KEY_PREFIX = "task_cancelled:"
-
-
-def _task_cancelled_key(task_id: str) -> str:
-    return f"{TASK_CANCELLED_KEY_PREFIX}{str(task_id or '').strip()}"
-
-
-def _is_task_cancelled(redis_client: Any, task_id: str) -> bool:
-    normalized_task_id = str(task_id or "").strip()
-    if not normalized_task_id:
-        return False
-    try:
-        return bool(redis_client.exists(_task_cancelled_key(normalized_task_id)))
-    except Exception as exc:
-        logger.warning("Task %s: Failed to read cancellation marker: %s", normalized_task_id, exc)
-        return False
-
-
-def _raise_if_task_cancelled(self: Any, redis_client: Any, task_id: str) -> None:
-    if not _is_task_cancelled(redis_client, task_id):
-        return
-    logger.info("Task %s: Cancellation marker found before execution; acking without GPU work.", task_id)
-    raise Ignore()
-
-
-def _quarantine_result_archive(task_id: str, archive_path: str) -> str:
-    try:
-        quarantine_root = task_storage().results.quarantine_dir()
-        target = os.path.join(str(quarantine_root), f"{task_id}_{os.path.basename(archive_path)}")
-        shutil.move(archive_path, target)
-        logger.warning(
-            f"Task {task_id}: result archive quarantined at {target} after upload failure.")
-        return target
-    except Exception as exc:
-        logger.error(f"Task {task_id}: failed to quarantine result archive: {exc}")
-        return ""
-
-
-def _discard_task_workspace(task_id: str, temp_dir: str, archive_path: str, uploaded: bool) -> None:
-    if not temp_dir:
-        return
-    if not uploaded and archive_path and os.path.exists(archive_path):
-        _quarantine_result_archive(task_id, archive_path)
-    try:
-        task_storage().scratch.release(Path(temp_dir))
-        logger.info(f"Task {task_id}: Cleaned up temporary directory '{temp_dir}'.")
-    except OSError as cleanup_exc:
-        logger.warning(f"Task {task_id}: temp dir cleanup failed ({cleanup_exc}).")
 
 
 def _revoke_registered_peptide_subtasks(parent_task_id: str, *, terminate: bool = True) -> dict[str, list[str]]:
@@ -178,22 +131,6 @@ def _revoke_registered_peptide_subtasks(parent_task_id: str, *, terminate: bool 
         logger.warning("Failed to clear revoked-subtask registry key %s: %s", key, exc)
 
     return result
-
-
-def _task_schedule_info(self) -> tuple[str, str]:
-    """解析 celery 路由键为 (capability, priority)。
-
-    priority 的两层用途：选 broker 队列（dequeue 顺序）+ 传入 acquire_gpu
-    （GPU 等待阶段的插队让位：default 任务为高优等待者让出空卡）。
-    """
-    try:
-        routing_key = str(getattr(getattr(self, "request", None), "delivery_info", {}).get("routing_key") or "")
-        parsed = parse_capability_queue(routing_key)
-        if parsed:
-            return parsed[0], (parsed[1] or "default")
-    except Exception:
-        pass
-    return "", "default"
 
 
 GPU_RUNTIME_EWMA_KEY_PREFIX = "vbio:gpu_ewma:"
@@ -250,28 +187,6 @@ def _describe_gpu_wait(capability: str) -> str:
         return ""
 
 
-def _acquire_gpu_with_non_peptide_wait_registration(
-    task_id: str, timeout: int = 3600, priority: str = "default", cancel_check=None
-) -> int:
-    """Register non-peptide waiting intent before blocking on GPU allocation,
-    so peptide subtask workers yield instead of starving regular tasks."""
-    wait_registered = False
-    try:
-        register_non_peptide_gpu_waiter(task_id)
-        wait_registered = True
-    except Exception as exc:
-        logger.warning("Task %s: Failed to register non-peptide GPU waiter: %s", task_id, exc)
-
-    try:
-        return acquire_gpu(
-            task_id=task_id, timeout=timeout, priority=priority, cancel_check=cancel_check)
-    finally:
-        if wait_registered:
-            try:
-                unregister_non_peptide_gpu_waiter(task_id)
-            except Exception as exc:
-                logger.warning("Task %s: Failed to unregister non-peptide GPU waiter: %s", task_id, exc)
-
 BOLTZ2SCORE_DEFAULT_RECYCLING_STEPS = 20
 BOLTZ2SCORE_DEFAULT_SAMPLING_STEPS = 1
 BOLTZ2SCORE_DEFAULT_DIFFUSION_SAMPLES = 1
@@ -281,75 +196,6 @@ BOLTZ2SCORE_DEFAULT_SEED = 42
 BOLTZ2SCORE_REFINE_RECYCLING_STEPS = 3
 BOLTZ2SCORE_REFINE_SAMPLING_STEPS = 200
 BOLTZ2SCORE_REFINE_DIFFUSION_SAMPLES = 5
-
-
-def _truncate_text(value, limit: int, *, prefer_tail: bool = False) -> str:
-    """Return a bounded-length string representation for Redis/Celery metadata."""
-    text = "" if value is None else str(value).replace("\x00", "")
-    if limit <= 0 or len(text) <= limit:
-        return text
-
-    marker = f"\n...[truncated {len(text) - limit} chars]...\n"
-    if len(marker) >= limit:
-        return text[-limit:] if prefer_tail else text[:limit]
-
-    keep = limit - len(marker)
-    if prefer_tail:
-        return marker + text[-keep:]
-    return text[:keep] + marker
-
-
-def _format_subprocess_failure(task_label: str, task_id: str, returncode: int, stderr: str, stdout: str) -> str:
-    """Build bounded subprocess failure message to avoid oversized backend payloads."""
-    stderr_tail = _truncate_text(stderr, MAX_STDIO_TAIL_CHARS, prefer_tail=True)
-    stdout_tail = _truncate_text(stdout, MAX_STDIO_TAIL_CHARS, prefer_tail=True)
-    return (
-        f"Subprocess for {task_label} {task_id} failed with exit code {returncode}.\n"
-        f"Stderr (tail):\n{stderr_tail}\n"
-        f"Stdout (tail):\n{stdout_tail}"
-    )
-
-
-def _terminate_task_container(container_name: str) -> None:
-    if not container_name:
-        return
-    try:
-        subprocess.run(
-            ["docker", "rm", "-f", container_name],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-            timeout=30,
-        )
-    except Exception as exc:
-        logger.warning("Failed to remove task container %s: %s", container_name, exc)
-
-
-def _terminate_task_containers_by_task_id(task_id: str) -> None:
-    """Best-effort cleanup of runtime containers tied to a task (guards
-    against orphaned `docker run` containers when upper-level subprocesses
-    are killed)."""
-    task_token = str(task_id or "").strip()
-    if not task_token:
-        return
-    try:
-        query = subprocess.run(
-            ["docker", "ps", "-aq", "--filter", f"label=boltz.task_id={task_token}"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-            check=False, timeout=30,)
-        container_ids = [line.strip() for line in str(query.stdout or "").splitlines() if line.strip()]
-        for container_id in container_ids:
-            _terminate_task_container(container_id)
-        if container_ids:
-            logger.info(
-                "Task %s: Force-cleaned runtime containers by label: %s",
-                task_token,
-                ", ".join(container_ids),
-            )
-    except Exception as exc:
-        logger.debug("Task %s: Failed to cleanup runtime containers by label: %s", task_token, exc)
 
 
 def _build_gpu_docker_python_command(
@@ -431,109 +277,12 @@ def _should_skip_large_result_file(file_name: str) -> bool:
     )
 
 
-def _build_failure_meta(error: Exception) -> dict:
-    """Create bounded Celery FAILURE meta payload."""
-    return {
-        'exc_type': type(error).__name__,
-        'exc_message': _truncate_text(error, MAX_EXCEPTION_MESSAGE_CHARS),
-        'traceback': _truncate_text(traceback.format_exc(), MAX_TRACEBACK_CHARS),
-    }
-
-
 def _positive_int_or_default(value: Any, default: int) -> int:
     try:
         parsed = int(value)
     except (TypeError, ValueError):
         return default
     return parsed if parsed >= 1 else default
-
-
-class TaskProgressTracker:
-    """跟踪任务进度和状态的类"""
-
-    def __init__(self, task_id, redis_client):
-        self.task_id = task_id
-        self.redis_client = redis_client
-        self.heartbeat_key = f"task_heartbeat:{task_id}"
-        self.status_key = f"task_status:{task_id}"
-        self.process_key = f"task_process:{task_id}"
-        self._stop_event = threading.Event()
-        self._heartbeat_thread = None
-
-    def start_heartbeat(self):
-        self._stop_event.clear()
-        self._heartbeat_thread = threading.Thread(target=self._heartbeat_worker, daemon=True)
-        self._heartbeat_thread.start()
-        logger.info(f"Task {self.task_id}: Started heartbeat monitoring")
-
-    def stop_heartbeat(self, *, clear_status: bool = False):
-        self._stop_event.set()
-        if self._heartbeat_thread and self._heartbeat_thread.is_alive():
-            self._heartbeat_thread.join(timeout=5)
-        try:
-            self.redis_client.delete(self.heartbeat_key)
-            self.redis_client.delete(self.process_key)
-            if clear_status:
-                self.redis_client.delete(self.status_key)
-        except Exception as e:
-            logger.warning(f"Failed to cleanup Redis keys for task {self.task_id}: {e}")
-
-    def _heartbeat_worker(self):
-        consecutive_failures = 0
-        while not self._stop_event.is_set():
-            try:
-                current_time = datetime.now(timezone.utc).isoformat()
-                self.redis_client.setex(self.heartbeat_key, HEARTBEAT_INTERVAL * 2, current_time)
-                publish_task_heartbeat(self.redis_client, task_id=self.task_id)
-                consecutive_failures = 0
-                self._stop_event.wait(HEARTBEAT_INTERVAL)
-            except Exception as e:
-                consecutive_failures += 1
-                logger.error(
-                    f"Heartbeat error for task {self.task_id} (consecutive failures: {consecutive_failures}): {e}"
-                )
-                if self._stop_event.is_set() or consecutive_failures >= 30:
-                    break
-                self._stop_event.wait(min(HEARTBEAT_INTERVAL, 5 * consecutive_failures))
-
-    def update_status(self, status, details=None, payload: Optional[dict] = None):
-        try:
-            status_data = {
-                "status": status,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "details": _truncate_text(details, MAX_STATUS_DETAILS_CHARS)
-            }
-            if isinstance(payload, dict) and payload:
-                status_data["payload"] = payload
-            self.redis_client.setex(self.status_key, TASK_STATUS_TTL_SECONDS, json.dumps(status_data))
-
-            publish_task_status(
-                self.redis_client,
-                task_id=self.task_id,
-                status=status,
-                details_text=status_data["details"],
-                details=payload,
-            )
-            logger.info(f"Task {self.task_id}: Status updated to {status}")
-        except Exception as e:
-            logger.error(f"Failed to update status for task {self.task_id}: {e}")
-
-    def register_process(self, pid):
-        try:
-            pgid = None
-            try:
-                pgid = os.getpgid(pid)
-            except Exception:
-                pgid = None
-            process_data = {
-                "pid": pid,
-                "pgid": pgid,
-                "start_time": datetime.now(timezone.utc).isoformat()
-            }
-            self.redis_client.setex(self.process_key, 3600, json.dumps(process_data))
-            logger.info(f"Task {self.task_id}: Registered process {pid}")
-        except Exception as e:
-            logger.error(f"Failed to register process for task {self.task_id}: {e}")
 
 
 def _read_json_record(path: str) -> dict:
@@ -821,68 +570,6 @@ def _communicate_with_optional_timeout(process: subprocess.Popen, timeout_second
     return process.communicate(timeout=timeout_seconds)
 
 
-class SubprocessHardTimeout(TransientError):
-    """子进程超时：终态，不可重试（勿用 builtin TimeoutError，会被 autoretry 重跑 GPU 任务）。"""
-
-
-def _kill_process_group(process: subprocess.Popen, grace_seconds: int = 30) -> tuple[str, str]:
-    """SIGKILL 整个进程组并排空管道（孙进程继承 stdio，只杀直接子进程会挂住 communicate）。"""
-    try:
-        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        try:
-            process.kill()
-        except ProcessLookupError:
-            pass
-    try:
-        return process.communicate(timeout=grace_seconds)
-    except subprocess.TimeoutExpired:
-        # 管道仍被不可杀死的后代持有，放弃读取以免挂死。
-        return "", ""
-
-
-def _stream_process_output(
-    process: subprocess.Popen,
-    on_line,
-    *,
-    timeout_seconds: Optional[int] = None,
-    poll_interval: float = 5.0,
-    on_poll=None,
-) -> None:
-    import queue as _queue
-    import threading as _threading
-    import time as _time
-
-    assert process.stdout is not None
-    deadline = (_time.time() + timeout_seconds) if timeout_seconds else None
-    lines: "_queue.Queue" = _queue.Queue()
-
-    def _pump() -> None:
-        try:
-            for raw in process.stdout:
-                lines.put(raw)
-        finally:
-            lines.put(None)
-
-    reader = _threading.Thread(target=_pump, daemon=True)
-    reader.start()
-    while True:
-        try:
-            line = lines.get(timeout=poll_interval)
-        except _queue.Empty:
-            line = None
-            if on_poll is not None:
-                on_poll()
-        if deadline is not None and _time.time() > deadline:
-            raise SubprocessHardTimeout(
-                f"subprocess exceeded {timeout_seconds}s without completing.")
-        if line is None:
-            if not reader.is_alive():
-                break
-            continue
-        on_line(line.rstrip())
-
-
 def _persist_affinity_uploads(task_id: str, *, target: tuple[str, str], ligand: tuple[Optional[str], Optional[str]]) -> None:
     uploads_dir = resolve_backend_results_root("boltz2score", task_id, task_id) / "runtime" / "uploads"
     uploads_dir.mkdir(parents=True, exist_ok=True)
@@ -1013,68 +700,6 @@ def _extract_protein_chain_ids_from_structure(structure_path: str) -> list[str]:
         return []
 
 
-RESULT_UPLOAD_ATTEMPTS = 3
-RESULT_UPLOAD_BACKOFF_SECONDS = 5.0
-
-
-class ResultUploadError(DomainError):
-    """All upload attempts failed. The local archive is then the ONLY copy of a
-    finished GPU run's output — fail loudly, never silently."""
-
-
-def upload_result_to_central_api(task_id: str, local_file_path: str, filename: str) -> dict:
-    """
-    Uploads a local file to the centralized API server — the only delivery
-    path for a finished GPU run's results. Transient failures (5xx,
-    connection/read errors) retry with exponential backoff; 4xx responses are
-    permanent and fail immediately. A 2xx with a non-JSON body counts as
-    success.
-    """
-    upload_url = f"{config.CENTRAL_API_URL}/upload_result/{task_id}"
-    headers = {'X-API-Token': config.VBIO_API_TOKEN}
-    logger.info(f"Task {task_id}: Starting upload from '{local_file_path}' to '{upload_url}'.")
-
-    last_error: Optional[Exception] = None
-    for attempt in range(1, RESULT_UPLOAD_ATTEMPTS + 1):
-        try:
-            with open(local_file_path, 'rb') as f:
-                files = {'file': (filename, f)}
-                response = requests.post(
-                    upload_url,
-                    files=files,
-                    headers=headers,
-                    timeout=(10, 300)  # (connection timeout, read timeout)
-                )
-            response.raise_for_status()
-            try:
-                payload = response.json()
-            except ValueError:
-                payload = {'status_code': response.status_code, 'text': (response.text or '')[:200]}
-            logger.info(
-                f"Task {task_id}: Results uploaded successfully (attempt {attempt}). Server response: {payload}"
-            )
-            return payload
-        except requests.exceptions.HTTPError as exc:
-            status_code = exc.response.status_code if exc.response is not None else 0
-            if 400 <= status_code < 500 and status_code != 429:
-                # Client-side rejection (bad request/auth) — retrying cannot fix it.
-                raise ResultUploadError(
-                    f"Upload rejected with HTTP {status_code} for task {task_id}: {exc}"
-                ) from exc
-            last_error = exc
-        except requests.exceptions.RequestException as exc:
-            last_error = exc
-        if attempt < RESULT_UPLOAD_ATTEMPTS:
-            delay = RESULT_UPLOAD_BACKOFF_SECONDS * (2 ** (attempt - 1))
-            logger.warning(
-                f"Task {task_id}: Upload attempt {attempt}/{RESULT_UPLOAD_ATTEMPTS} failed "
-                f"({last_error}); retrying in {delay:.0f}s."
-            )
-            time.sleep(delay)
-    raise ResultUploadError(
-        f"All {RESULT_UPLOAD_ATTEMPTS} upload attempts failed for task {task_id}: {last_error}"
-    ) from last_error
-
 @celery_app.task(name="backend.worker.tasks.flush_notification_digest")
 def flush_notification_digest(to_email: str) -> None:
     """Send the batched summary for one recipient (scheduled with a countdown
@@ -1084,28 +709,6 @@ def flush_notification_digest(to_email: str) -> None:
         flush(to_email)
     except Exception:
         logger.error("digest flush failed for %s", to_email, exc_info=True)
-
-
-def _notify_task_terminal(args: dict, task_id: str, state: str, kind: str) -> None:
-    """Optional completion email (notify_email at submit).
-
-    Plain module function on purpose: celery decorators bind self.
-    """
-    email = str(args.get("notify_email") or "").strip()
-    if not email:
-        return
-    try:
-        from backend.services.mailer import send_task_notification
-        send_task_notification(
-            to_email=email,
-            task_id=task_id,
-            state=state,
-            task_kind=kind,
-            project_id=str(args.get("project_id") or "") or None,
-        )
-    except Exception:
-        logger.error("notification dispatch failed for task %s", task_id,
-                     exc_info=True)
 
 
 @celery_app.task(bind=True, acks_late=False)
@@ -1138,11 +741,11 @@ def predict_task(self, predict_args: dict):
     try:
         # 初始化进度跟踪器
         redis_client = get_redis_client()
-        _raise_if_task_cancelled(self, redis_client, task_id)
+        raise_if_task_cancelled(redis_client, task_id)
         tracker = TaskProgressTracker(task_id, redis_client)
         tracker.start_heartbeat()
         tracker.update_status("starting", "Initializing task")
-        _raise_if_task_cancelled(self, redis_client, task_id)
+        raise_if_task_cancelled(redis_client, task_id)
         normalized_workflow = _normalize_prediction_workflow(predict_args.get('workflow'))
         peptide_options = predict_args.get('peptide_design_options') or {}
         proposer_backend = str(
@@ -1174,14 +777,14 @@ def predict_task(self, predict_args: dict):
                 predict_args.get("backend"), predict_args.get("yaml_content"),
                 predict_args.get("custom_ccd_molecules"))
             logger.info(f"Task {task_id}: Attempting to acquire GPU.")
-            task_capability, task_priority = _task_schedule_info(self)
+            task_capability, task_priority = task_schedule_info(self)
             tracker.update_status("acquiring_gpu", "Waiting for GPU allocation" + _describe_gpu_wait(task_capability))
-            _raise_if_task_cancelled(self, redis_client, task_id)
-            gpu_id = _acquire_gpu_with_non_peptide_wait_registration(
+            raise_if_task_cancelled(redis_client, task_id)
+            gpu_id = acquire_gpu_with_non_peptide_wait_registration(
                 task_id=task_id, timeout=0, priority=task_priority,
-                cancel_check=lambda: _raise_if_task_cancelled(self, redis_client, task_id))
+                cancel_check=lambda: raise_if_task_cancelled(redis_client, task_id))
             gpu_acquired_at = time.time()
-            _raise_if_task_cancelled(self, redis_client, task_id)
+            raise_if_task_cancelled(redis_client, task_id)
             allocated_gpu_ids = [gpu_id]
             reported_gpu_id = gpu_id
             reported_gpu_ids = list(allocated_gpu_ids)
@@ -1212,7 +815,7 @@ def predict_task(self, predict_args: dict):
             # Host GPU index for nested docker runtimes so they don't fall back to GPU 0.
             proc_env["VBIO_ASSIGNED_GPU_ID"] = str(gpu_id)
         proc_env["VBIO_TASK_ID"] = task_id
-        _raise_if_task_cancelled(self, redis_client, task_id)
+        raise_if_task_cancelled(redis_client, task_id)
         
         command = [
             sys.executable,
@@ -1302,14 +905,14 @@ def predict_task(self, predict_args: dict):
         try:
             stdout, stderr = _communicate_with_optional_timeout(process, subprocess_timeout)
         except subprocess.TimeoutExpired as e:
-            stdout, stderr = _kill_process_group(process)
+            stdout, stderr = kill_process_group(process)
             revoked_summary = None
             if is_peptide_design:
                 revoked_summary = _revoke_registered_peptide_subtasks(task_id, terminate=True)
             error_message = (
                 f"Subprocess for task {task_id} timed out after {subprocess_timeout} seconds.\n"
-                f"Stderr (tail):\n{_truncate_text(stderr, MAX_STDIO_TAIL_CHARS, prefer_tail=True)}\n"
-                f"Stdout (tail):\n{_truncate_text(stdout, MAX_STDIO_TAIL_CHARS, prefer_tail=True)}"
+                f"Stderr (tail):\n{truncate_text(stderr, MAX_STDIO_TAIL_CHARS, prefer_tail=True)}\n"
+                f"Stdout (tail):\n{truncate_text(stdout, MAX_STDIO_TAIL_CHARS, prefer_tail=True)}"
             )
             if revoked_summary and (
                 revoked_summary.get("found")
@@ -1329,7 +932,7 @@ def predict_task(self, predict_args: dict):
                 progress_thread.join(timeout=5)
 
         if process.returncode != 0:
-            error_message = _format_subprocess_failure("task", task_id, process.returncode, stderr, stdout)
+            error_message = format_subprocess_failure("task", task_id, process.returncode, stderr, stdout)
             logger.error(error_message)
             tracker.update_status("failed", f"Process failed with exit code {process.returncode}")
             raise RuntimeError(error_message)
@@ -1381,7 +984,7 @@ def predict_task(self, predict_args: dict):
         self.update_state(state='SUCCESS', meta=final_meta)
         logger.info(f"Task {task_id}: Prediction completed and results uploaded successfully. Final status: SUCCESS.")
         tracker.update_status("completed", "Task completed successfully")
-        _notify_task_terminal(predict_args, task_id, "SUCCESS", "prediction")
+        notify_task_terminal(predict_args, task_id, "SUCCESS", "prediction")
         return final_meta
 
     except Ignore:
@@ -1389,7 +992,7 @@ def predict_task(self, predict_args: dict):
     except Exception as e:
         logger.error(f"Task {task_id} failed: {e}", exc_info=True)
         if output_archive_path and os.path.exists(output_archive_path):
-            _quarantine_result_archive(task_id, output_archive_path)
+            quarantine_result_archive(task_id, output_archive_path)
         # 父任务失败时撤销已排队候选，避免空跑 GPU 推理。
         if is_peptide_design:
             try:
@@ -1404,13 +1007,13 @@ def predict_task(self, predict_args: dict):
             except Exception as revoke_exc:
                 logger.warning(f"Task {task_id}: peptide subtask revocation failed: {revoke_exc}")
         if tracker:
-            tracker.update_status("failed", _truncate_text(e, MAX_STATUS_DETAILS_CHARS))
-        self.update_state(state='FAILURE', meta=_build_failure_meta(e))
-        _notify_task_terminal(predict_args, task_id, "FAILURE", "prediction")
+            tracker.update_status("failed", truncate_text(e, MAX_STATUS_DETAILS_CHARS))
+        self.update_state(state='FAILURE', meta=build_failure_meta(e))
+        notify_task_terminal(predict_args, task_id, "FAILURE", "prediction")
         raise e
 
     finally:
-        _terminate_task_containers_by_task_id(task_id)
+        terminate_task_containers_by_task_id(task_id)
 
         if allocated_gpu_ids:
             released = set()
@@ -1442,9 +1045,7 @@ def predict_task(self, predict_args: dict):
     # with jitter (prevents GPU-pool thundering herd). Application errors
     # fail fast; acks_late + reject_on_worker_lost handle worker-crash
     # requeue instead.
-    # redis.exceptions.ConnectionError 覆盖 redis 断连重试；内建 ConnectionError
-    # 与其无继承关系，不能只写内建名
-    autoretry_for=(ConnectionError, TimeoutError, redis.exceptions.ConnectionError),
+    autoretry_for=TRANSIENT_ERRORS,
     retry_backoff=30,
     retry_backoff_max=600,
     retry_jitter=True,
@@ -1577,16 +1178,16 @@ def peptide_candidate_worker_task(self, worker_payload: dict):
         try:
             stdout, stderr = _communicate_with_optional_timeout(process, PEPTIDE_CANDIDATE_SUBPROCESS_TIMEOUT)
         except subprocess.TimeoutExpired as exc:
-            stdout, stderr = _kill_process_group(process)
+            stdout, stderr = kill_process_group(process)
             raise SubprocessHardTimeout(
                 f"Peptide candidate task {task_id} timed out after {PEPTIDE_CANDIDATE_SUBPROCESS_TIMEOUT}s.\n"
-                f"Stderr (tail):\n{_truncate_text(stderr, MAX_STDIO_TAIL_CHARS, prefer_tail=True)}\n"
-                f"Stdout (tail):\n{_truncate_text(stdout, MAX_STDIO_TAIL_CHARS, prefer_tail=True)}"
+                f"Stderr (tail):\n{truncate_text(stderr, MAX_STDIO_TAIL_CHARS, prefer_tail=True)}\n"
+                f"Stdout (tail):\n{truncate_text(stdout, MAX_STDIO_TAIL_CHARS, prefer_tail=True)}"
             ) from exc
     finally:
         if process is not None:
             try:
-                _terminate_task_containers_by_task_id(task_id)
+                terminate_task_containers_by_task_id(task_id)
             except Exception:
                 pass
         if candidate_lock_held:
@@ -1596,7 +1197,7 @@ def peptide_candidate_worker_task(self, worker_payload: dict):
                 pass
 
     if process.returncode != 0:
-        raise RuntimeError(_format_subprocess_failure("peptide candidate task", task_id, process.returncode, stderr, stdout))
+        raise RuntimeError(format_subprocess_failure("peptide candidate task", task_id, process.returncode, stderr, stdout))
 
     if not os.path.exists(archive_path):
         raise FileNotFoundError(f"Peptide candidate task {task_id} completed without archive: {archive_path}")
@@ -1640,16 +1241,16 @@ def boltz2score_task(self, score_args: dict):
             raise RuntimeError("dock mode requires a non-empty ligand_smiles.")
 
         logger.info(f"Task {task_id}: Attempting to acquire GPU for Boltz2Score.")
-        _raise_if_task_cancelled(self, redis_client, task_id)
-        task_capability, task_priority = _task_schedule_info(self)
+        raise_if_task_cancelled(redis_client, task_id)
+        task_capability, task_priority = task_schedule_info(self)
         tracker.update_status("acquiring_gpu", "Waiting for GPU allocation" + _describe_gpu_wait(task_capability))
 
-        gpu_id = _acquire_gpu_with_non_peptide_wait_registration(
+        gpu_id = acquire_gpu_with_non_peptide_wait_registration(
             task_id=task_id, timeout=0, priority=task_priority,
-            cancel_check=lambda: _raise_if_task_cancelled(self, redis_client, task_id))
+            cancel_check=lambda: raise_if_task_cancelled(redis_client, task_id))
         gpu_acquired_at = time.time()
         reported_gpu_id = gpu_id
-        _raise_if_task_cancelled(self, redis_client, task_id)
+        raise_if_task_cancelled(redis_client, task_id)
         self.update_state(state='PROGRESS', meta={'status': f'Acquired GPU {gpu_id}. Starting Boltz2Score.'})
         logger.info(f"Task {task_id}: Acquired GPU {gpu_id}. Creating temporary directory.")
         tracker.update_status("gpu_acquired", f"Using GPU {gpu_id}")
@@ -1914,13 +1515,13 @@ def boltz2score_task(self, score_args: dict):
             runtime_label="boltz2score",
             python_entry=boltz2score_entry,
         )
-        _terminate_task_container(task_container_name)
+        remove_container(task_container_name)
         logger.info(
             "Task %s: Running Boltz2Score. Docker command: %s",
             task_id,
             " ".join(shlex.quote(part) for part in command),
         )
-        _raise_if_task_cancelled(self, redis_client, task_id)
+        raise_if_task_cancelled(redis_client, task_id)
 
         process = subprocess.Popen(
             command,
@@ -1936,19 +1537,19 @@ def boltz2score_task(self, score_args: dict):
         try:
             stdout, stderr = process.communicate(timeout=SUBPROCESS_TIMEOUT)
         except subprocess.TimeoutExpired as e:
-            stdout, stderr = _kill_process_group(process)
-            _terminate_task_container(task_container_name)
+            stdout, stderr = kill_process_group(process)
+            remove_container(task_container_name)
             error_message = (
                 f"Subprocess for Boltz2Score task {task_id} timed out after {SUBPROCESS_TIMEOUT} seconds.\n"
-                f"Stderr (tail):\n{_truncate_text(stderr, MAX_STDIO_TAIL_CHARS, prefer_tail=True)}\n"
-                f"Stdout (tail):\n{_truncate_text(stdout, MAX_STDIO_TAIL_CHARS, prefer_tail=True)}"
+                f"Stderr (tail):\n{truncate_text(stderr, MAX_STDIO_TAIL_CHARS, prefer_tail=True)}\n"
+                f"Stdout (tail):\n{truncate_text(stdout, MAX_STDIO_TAIL_CHARS, prefer_tail=True)}"
             )
             logger.error(error_message)
             tracker.update_status("timeout", f"Process timeout after {SUBPROCESS_TIMEOUT}s")
             raise TimeoutError(error_message) from e
 
         if process.returncode != 0:
-            error_message = _format_subprocess_failure("Boltz2Score task", task_id, process.returncode, stderr, stdout)
+            error_message = format_subprocess_failure("Boltz2Score task", task_id, process.returncode, stderr, stdout)
             logger.error(error_message)
             tracker.update_status("failed", f"Process failed with exit code {process.returncode}")
             raise RuntimeError(error_message)
@@ -2004,7 +1605,7 @@ def boltz2score_task(self, score_args: dict):
             'result_file': os.path.basename(output_archive_path)
         }
         self.update_state(state='SUCCESS', meta=final_meta)
-        _notify_task_terminal(score_args, task_id, "SUCCESS", "boltz2score job")
+        notify_task_terminal(score_args, task_id, "SUCCESS", "boltz2score job")
         tracker.update_status("completed", "Task completed successfully")
         logger.info(f"Task {task_id}: Boltz2Score completed and results uploaded successfully.")
         return final_meta
@@ -2017,15 +1618,15 @@ def boltz2score_task(self, score_args: dict):
     except Exception as e:
         logger.error(f"Task {task_id} failed: {e}", exc_info=True)
         if output_archive_path and os.path.exists(output_archive_path):
-            _quarantine_result_archive(task_id, output_archive_path)
+            quarantine_result_archive(task_id, output_archive_path)
         if tracker:
-            tracker.update_status("failed", _truncate_text(e, MAX_STATUS_DETAILS_CHARS))
-        self.update_state(state='FAILURE', meta=_build_failure_meta(e))
-        _notify_task_terminal(score_args, task_id, "FAILURE", "boltz2score job")
+            tracker.update_status("failed", truncate_text(e, MAX_STATUS_DETAILS_CHARS))
+        self.update_state(state='FAILURE', meta=build_failure_meta(e))
+        notify_task_terminal(score_args, task_id, "FAILURE", "boltz2score job")
         raise e
 
     finally:
-        _terminate_task_containers_by_task_id(task_id)
+        terminate_task_containers_by_task_id(task_id)
 
         if gpu_id != -1:
             release_gpu(gpu_id=gpu_id, task_id=task_id)

@@ -22,13 +22,13 @@ def _storage():
 
 def _run(monkeypatch, *, upload, loop):
     from backend.worker import lead_opt_halo_task as module
-    from backend.worker import tasks as worker_tasks
+    from backend.worker import task_support
 
     monkeypatch.setattr(module, "get_redis_client", lambda: None)
-    monkeypatch.setattr(worker_tasks.TaskProgressTracker, "start_heartbeat", lambda self: None)
-    monkeypatch.setattr(worker_tasks.TaskProgressTracker, "stop_heartbeat", lambda self: None)
-    monkeypatch.setattr(worker_tasks.TaskProgressTracker, "update_status", lambda self, *_, **__: None)
-    monkeypatch.setattr(worker_tasks, "upload_result_to_central_api", upload)
+    monkeypatch.setattr(task_support.TaskProgressTracker, "start_heartbeat", lambda self: None)
+    monkeypatch.setattr(task_support.TaskProgressTracker, "stop_heartbeat", lambda self: None)
+    monkeypatch.setattr(task_support.TaskProgressTracker, "update_status", lambda self, *_, **__: None)
+    monkeypatch.setattr(module, "upload_result_to_central_api", upload)
     monkeypatch.setattr("halo.vbio_runner.run_halo_optimization", loop)
     request = SimpleNamespace(id=_TASK_ID)
     task = module.lead_optimization_halo_task.run.__func__

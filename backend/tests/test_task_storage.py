@@ -142,7 +142,7 @@ def test_factory_returns_a_new_local_storage_per_call():
 
 def test_worker_helpers_route_through_storage():
     from backend.runtime.backends.support import resolve_backend_results_root, resolve_backend_work_root
-    from backend.worker import tasks
+    from backend.worker import task_support
 
     results = task_storage().results
     task_dir = results.task_dir("protenix", "job-1")
@@ -150,8 +150,8 @@ def test_worker_helpers_route_through_storage():
     archive = scratch / results.archive_name("job-1")
     archive.write_bytes(b"PK")
 
-    quarantined = tasks._quarantine_result_archive("job-1", str(archive))
-    tasks._discard_task_workspace("job-1", str(scratch), str(archive), uploaded=False)
+    quarantined = task_support.quarantine_result_archive("job-1", str(archive))
+    task_support.discard_task_workspace("job-1", str(scratch), str(archive), uploaded=False)
 
     assert Path(quarantined) == results.quarantine_dir() / "job-1_job-1_results.zip"
     assert Path(quarantined).read_bytes() == b"PK"
@@ -161,17 +161,17 @@ def test_worker_helpers_route_through_storage():
 
 
 def test_uploaded_workspace_is_discarded_without_quarantine():
-    from backend.worker import tasks
+    from backend.worker import task_support
 
     results = task_storage().results
     scratch = task_storage().scratch.task_dir("job-1")
     (scratch / results.archive_name("job-1")).write_bytes(b"PK")
 
-    tasks._discard_task_workspace("job-1", str(scratch), "", uploaded=True)
+    task_support.discard_task_workspace("job-1", str(scratch), "", uploaded=True)
 
     assert not scratch.exists()
     assert not results.path(results.QUARANTINE_DIR).exists()
-    tasks._discard_task_workspace("job-2", "", "", uploaded=False)
+    task_support.discard_task_workspace("job-2", "", "", uploaded=False)
 
 
 def test_shared_state_inside_results_is_reserved_from_cleanup():

@@ -7,26 +7,48 @@ checkpoint the next resumes from. Route: POST /api/affinity_train.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shlex
 import subprocess
 import zipfile
-from typing import Any
 
 from celery.exceptions import Ignore
 
 from backend.core import config
 from backend.core.celery_app import celery_app
+from backend.runtime.docker_exec import remove_container
 from backend.runtime.storage import task_storage
+from backend.services.common_utils import TASK_COMPLETED_STATUS
+from backend.worker.docker_cmd import (
+    build_task_docker_skeleton,
+    engine_extra_args,
+    image_and_python,
+    protenix_runtime_mounts,
+)
+from backend.worker.task_support import (
+    MAX_STATUS_DETAILS_CHARS,
+    SubprocessHardTimeout,
+    TaskProgressTracker,
+    acquire_gpu_with_non_peptide_wait_registration,
+    build_failure_meta,
+    discard_task_workspace,
+    kill_process_group,
+    raise_if_task_cancelled,
+    stream_process_output,
+    task_schedule_info,
+    terminate_task_containers_by_task_id,
+    truncate_text,
+    upload_result_to_central_api,
+)
 from gpu_manager import get_redis_client, release_gpu
-
-import logging
 
 logger = logging.getLogger(__name__)
 
 _TRAIN_SCRIPT = "/workspace/vbio/capabilities/protenix2dock/train_affinity.py"
-_TRAIN_DATA_ROOT = "/data/affinity_training"
+_TRAIN_DATA_ROOT = config.AFFINITY_TRAINING_DATA_ROOT
+_MSA_CACHE_DIR = "/data/msa_cache"
 
 # [progress] epoch=0/4 sample=10/1000 step=11 loss=1.2345
 _PROGRESS_RE = re.compile(
@@ -34,13 +56,15 @@ _PROGRESS_RE = re.compile(
 )
 
 
-@celery_app.task(bind=True, name="backend.worker.tasks.affinity_train_task")
+@celery_app.task(bind=True, name="backend.worker.tasks.affinity_train_task", acks_late=False)
 def affinity_train_task(self, train_args: dict):
-    from backend.worker import tasks as _tasks
-
+    """acks_late=False on purpose: a training shard can run for days under a
+    24h broker visibility timeout, and the redelivered copy would start a
+    second run whose container name evicts the first. At-most-once delivery
+    with --resume_ckpt is the only safe mode for this task."""
     task_id = self.request.id
     redis_client = get_redis_client()
-    tracker = _tasks.TaskProgressTracker(task_id, redis_client)
+    tracker = TaskProgressTracker(task_id, redis_client)
     tracker.start_heartbeat()
     gpu_id = -1
     task_temp_dir = None
@@ -49,10 +73,14 @@ def affinity_train_task(self, train_args: dict):
     keep_temp_dir = not bool(train_args.get("work_dir"))
 
     try:
+        hard_timeout = int(train_args["timeout_seconds"])
+        _capability, task_priority = task_schedule_info(self)
         tracker.update_status("waiting_gpu", "Waiting for GPU allocation")
-        gpu_id = _tasks._acquire_gpu_with_non_peptide_wait_registration(task_id=task_id, timeout=0)
+        gpu_id = acquire_gpu_with_non_peptide_wait_registration(
+            task_id=task_id, timeout=0, priority=task_priority,
+            cancel_check=lambda: raise_if_task_cancelled(redis_client, task_id))
         tracker.update_status("running", f"Acquired GPU {gpu_id}. Starting affinity training.")
-        _tasks._raise_if_task_cancelled(self, redis_client, task_id)
+        raise_if_task_cancelled(redis_client, task_id)
 
         task_temp_dir = os.path.join(_TRAIN_DATA_ROOT, f"train_task_{task_id}")
         os.makedirs(task_temp_dir, exist_ok=True)
@@ -68,46 +96,39 @@ def affinity_train_task(self, train_args: dict):
         entry: list[str] = [
             "--index_csv", index_csv,
             "--work_dir", work_dir,
-            "--epochs", str(int(train_args.get("epochs", 1))),
-            "--rel_weight", str(float(train_args.get("rel_weight", 2.0))),
-            "--msa_prob", str(float(train_args.get("msa_prob", 0.0))),
-            "--lr", str(float(train_args.get("lr", 1e-4))),
-            "--max_seq_len", str(int(train_args.get("max_seq_len", 1200))),
-            "--ckpt_every", str(int(train_args.get("ckpt_every", 0))),
-            "--num_blocks", str(int(train_args.get("num_blocks", 2))),
-            "--dropout", str(float(train_args.get("dropout", 0.1))),
+            "--epochs", str(int(train_args["epochs"])),
+            "--rel_weight", str(float(train_args["rel_weight"])),
+            "--msa_prob", str(float(train_args["msa_prob"])),
+            "--lr", str(float(train_args["lr"])),
+            "--ckpt_every", str(int(train_args["ckpt_every"])),
+            "--num_blocks", str(int(train_args["num_blocks"])),
+            "--dropout", str(float(train_args["dropout"])),
             "--val_csv", val_csv,
-            "--val_limit", str(int(train_args.get("val_limit", 200))),
+            "--msa_cache_dir", _MSA_CACHE_DIR,
         ]
+        for key in ("max_seq_len", "val_limit"):
+            if train_args.get(key) is not None:
+                entry.extend([f"--{key}", str(int(train_args[key]))])
         resume = train_args.get("resume_ckpt")
         if resume:
             entry.extend(["--resume_ckpt", str(resume)])
-        # Never emit two --index_csv flags; argparse would silently keep the last one.
-        if train_args.get("shard_csv"):
-            entry[entry.index("--index_csv") + 1] = str(train_args["shard_csv"])
-        if train_args.get("msa_server_url") is not None:
-            entry.extend(["--msa_server_url", str(train_args["msa_server_url"])])
-        # the runtime mount exposes the shared MSA cache at /data/msa_cache
-        entry.extend(["--msa_cache_dir", str(train_args.get("msa_cache_dir") or "/data/msa_cache")])
 
-        from backend.worker import docker_cmd
-
-        command, container_name = docker_cmd.build_task_docker_skeleton(
+        command, container_name = build_task_docker_skeleton(
             task_id=task_id, gpu_id=gpu_id, runtime_label="affinity-train",
         )
-        docker_cmd.protenix_runtime_mounts(command)
+        protenix_runtime_mounts(command)
         command.extend([
             "--volume", f"{_TRAIN_DATA_ROOT}:{_TRAIN_DATA_ROOT}",
             "--workdir", "/workspace/vbio/capabilities/protenix2dock",
-            *docker_cmd.engine_extra_args(str(getattr(config, "PROTENIX_DOCKER_EXTRA_ARGS", "") or "")),
+            *engine_extra_args(str(getattr(config, "PROTENIX_DOCKER_EXTRA_ARGS", "") or "")),
         ])
-        image, python_bin = docker_cmd.image_and_python()
+        image, python_bin = image_and_python()
         command.append(image)
         command.append(python_bin)
         command.append(_TRAIN_SCRIPT)
         command.extend(entry)
 
-        _tasks._terminate_task_container(container_name)
+        remove_container(container_name)
         logger.info("Task %s: affinity-train docker: %s", task_id,
                     " ".join(shlex.quote(p) for p in command))
         tracker.update_status("running", "Training in progress")
@@ -125,8 +146,6 @@ def affinity_train_task(self, train_args: dict):
         last_progress = ""
         tail_lines: list[str] = []
 
-        hard_timeout = int(train_args.get("timeout_seconds", 0)) or None
-
         def _handle_output(line: str) -> None:
             nonlocal last_progress
             tail_lines.append(line)
@@ -139,16 +158,16 @@ def affinity_train_task(self, train_args: dict):
                     f"loss {m.group(6)}"
                 )
                 tracker.update_status("running", f"Training: {last_progress}")
-            _tasks._raise_if_task_cancelled(self, redis_client, task_id)
+            raise_if_task_cancelled(redis_client, task_id)
 
         def _poll() -> None:
-            _tasks._raise_if_task_cancelled(self, redis_client, task_id)
+            raise_if_task_cancelled(redis_client, task_id)
 
         try:
-            _tasks._stream_process_output(process, _handle_output, timeout_seconds=hard_timeout, on_poll=_poll)
-        except _tasks.SubprocessHardTimeout:
-            _tasks._kill_process_group(process)
-            raise TimeoutError(f"affinity training exceeded {hard_timeout}s")
+            stream_process_output(process, _handle_output, timeout_seconds=hard_timeout, on_poll=_poll)
+        except SubprocessHardTimeout:
+            kill_process_group(process)
+            raise
         process.wait()
         rc = process.returncode
 
@@ -177,13 +196,13 @@ def affinity_train_task(self, train_args: dict):
         if gpu_id != -1:
             release_gpu(gpu_id=gpu_id, task_id=task_id)
             gpu_id = -1
-        upload_response = _tasks.upload_result_to_central_api(
+        upload_response = upload_result_to_central_api(
             task_id, output_archive_path, os.path.basename(output_archive_path)
         )
         uploaded = True
 
         final_meta = {
-            "status": "Complete",
+            "status": TASK_COMPLETED_STATUS,
             "upload_info": upload_response,
             "result_file": os.path.basename(output_archive_path),
             "last_progress": last_progress,
@@ -197,13 +216,13 @@ def affinity_train_task(self, train_args: dict):
         raise
     except Exception as e:  # noqa: BLE001
         logger.error(f"Task {task_id} failed: {e}", exc_info=True)
-        tracker.update_status("failed", _tasks._truncate_text(e, _tasks.MAX_STATUS_DETAILS_CHARS))
-        self.update_state(state="FAILURE", meta=_tasks._build_failure_meta(e))
+        tracker.update_status("failed", truncate_text(e, MAX_STATUS_DETAILS_CHARS))
+        self.update_state(state="FAILURE", meta=build_failure_meta(e))
         raise
     finally:
         tracker.stop_heartbeat()
-        _tasks._terminate_task_containers_by_task_id(task_id)
+        terminate_task_containers_by_task_id(task_id)
         if gpu_id != -1:
             release_gpu(gpu_id=gpu_id, task_id=task_id)
         if not keep_temp_dir:
-            _tasks._discard_task_workspace(task_id, task_temp_dir, output_archive_path, uploaded)
+            discard_task_workspace(task_id, task_temp_dir, output_archive_path, uploaded)

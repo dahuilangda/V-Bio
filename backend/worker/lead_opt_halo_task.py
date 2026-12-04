@@ -18,6 +18,11 @@ from backend.core import config
 from backend.core.celery_app import celery_app
 from backend.routes.lead_opt_helpers import reference_ligand_sdf
 from backend.runtime.storage import task_storage
+from backend.worker.task_support import (
+    TaskProgressTracker,
+    discard_task_workspace,
+    upload_result_to_central_api,
+)
 from gpu_manager import get_redis_client
 
 logger = logging.getLogger(__name__)
@@ -28,13 +33,14 @@ logger = logging.getLogger(__name__)
     name="backend.worker.tasks.lead_optimization_halo_task",
     soft_time_limit=172800,
     time_limit=176400,
+    # The 48h soft limit sits above the 24h broker visibility timeout: a
+    # late-ack redelivery would run the closed loop twice.
+    acks_late=False,
 )
 def lead_optimization_halo_task(self, optimization_args: dict):
-    from backend.worker import tasks as _tasks
-
     task_id = self.request.id
     redis_client = get_redis_client()
-    tracker = _tasks.TaskProgressTracker(task_id, redis_client)
+    tracker = TaskProgressTracker(task_id, redis_client)
     storage = task_storage()
     task_temp_dir = str(storage.scratch.task_dir(task_id, "halo_task"))
     run_dir = Path(task_temp_dir) / "run"
@@ -171,7 +177,7 @@ def lead_optimization_halo_task(self, optimization_args: dict):
                 if member.is_file() and member.suffix in {".csv", ".json", ".jsonl", ".png", ".sdf", ".yaml"} and "oracle_work" not in member.parts:
                     zf.write(member, member.relative_to(run_dir))
 
-        upload_response = _tasks.upload_result_to_central_api(
+        upload_response = upload_result_to_central_api(
             task_id, archive_path, Path(archive_path).name
         )
         uploaded = True
@@ -200,5 +206,5 @@ def lead_optimization_halo_task(self, optimization_args: dict):
         # tasks polling as "waiting in queue" forever.
         raise
     finally:
-        _tasks._discard_task_workspace(task_id, task_temp_dir, archive_path, uploaded)
+        discard_task_workspace(task_id, task_temp_dir, archive_path, uploaded)
         tracker.stop_heartbeat()
