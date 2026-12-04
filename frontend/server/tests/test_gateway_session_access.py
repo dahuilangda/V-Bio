@@ -188,11 +188,15 @@ def _model() -> dict[str, list[dict]]:
             {"project_id": "P1", "user_id": "u-carol", "access_level": "viewer"},
             {"project_id": "P3", "user_id": "u-dave", "access_level": "editor"},
         ],
-        "project_task_shares": [{"project_task_id": "row-t2", "user_id": "u-erin", "access_level": "viewer"}],
+        "project_task_shares": [
+            {"project_task_id": "row-t2", "user_id": "u-erin", "access_level": "viewer"},
+            {"project_task_id": "row-t9", "user_id": "u-erin", "access_level": "editor"},
+        ],
         "project_tasks": [
             {"id": "row-t1", "project_id": "P1", "task_id": "t1", "task_state": "SUCCESS", "backend": "protenix", "name": "one"},
             {"id": "row-t2", "project_id": "P1", "task_id": "t2", "task_state": "SUCCESS", "backend": "protenix", "name": "two"},
             {"id": "row-t3", "project_id": "P2", "task_id": "t3", "task_state": "SUCCESS", "backend": "protenix", "name": "three"},
+            {"id": "row-t9", "project_id": "P3", "task_id": "t9", "task_state": "SUCCESS", "backend": "protenix", "name": "nine"},
         ],
         "api_tokens": [{
             "id": "tok-1", "user_id": "u-zed", "name": "p1", "project_id": "P1", "allow_submit": True,
@@ -381,6 +385,12 @@ class AccessRuleTests(GatewayHarness):
         for user in ("carol", "dave", "erin"):
             with self.subTest(user=user), _SignedInRequest(user), self.assertRaises(PermissionError):
                 self.auth.authorize_submit("P1", "")
+
+    def test_a_share_on_the_task_grants_nothing_once_its_project_is_deleted(self) -> None:
+        task = self.store.get_project_task("t9")
+        self.assertIsNone(self.auth.task_access("u-erin", task), "a task share in a deleted project grants nothing")
+        self.assertIsNone(self.auth.task_access("u-erin", task, write=True))
+        self.assertEqual(self.call("GET", "/vbio-api/results/t9", session="s-erin").status_code, 404)
 
     def test_readable_tasks_cover_owned_shared_and_task_shared_work(self) -> None:
         self.assertEqual(self.auth.accessible_task_ids("u-alice"), {"t1", "t2"})

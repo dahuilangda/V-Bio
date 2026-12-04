@@ -5,7 +5,7 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from flask import has_request_context, request
 
@@ -186,37 +186,42 @@ class AuthService:
     def _share_level(row: Dict[str, Any]) -> str:
         return "editor" if str(row.get("access_level") or "").strip().lower() == "editor" else "viewer"
 
-    def _project_standing(self, user_id: str, project_id: str) -> Optional[str]:
+    def _project_standing(self, user_id: str, project_id: str) -> Tuple[bool, Optional[str]]:
+        """Whether the project is live, and the user's standing in it."""
         projects = self.postgrest.request(
             "GET", "projects",
             query={"select": "user_id", "id": f"eq.{project_id}", "deleted_at": "is.null", "limit": "1"},
         )
         if not projects:
-            return None
+            return False, None
         if str(projects[0].get("user_id") or "").strip() == user_id:
-            return "owner"
+            return True, "owner"
         shares = self.postgrest.request(
             "GET", "project_shares",
             query={"select": "access_level", "project_id": f"eq.{project_id}", "user_id": f"eq.{user_id}", "limit": "1"},
         )
-        return self._share_level(shares[0]) if shares else None
+        return True, self._share_level(shares[0]) if shares else None
+
+    def _project(self, user_id: str, project_id: str) -> Tuple[bool, Optional[str]]:
+        return self._cached(self._access_cache, ("project", user_id, project_id), lambda: self._project_standing(user_id, project_id))
 
     def project_access(self, user_id: str, project_id: str) -> Optional[str]:
         """The user's standing in a project: owner, editor or viewer; None without access."""
-        return self._cached(self._access_cache, ("project", user_id, project_id), lambda: self._project_standing(user_id, project_id))
+        _, level = self._project(user_id, project_id)
+        return level
 
     def task_access(self, user_id: str, task_row: Optional[Dict[str, Any]], *, write: bool = False) -> Optional[str]:
         """The user's standing on one task: through its project, or a share on the task itself.
         A project viewer's read access is settled by the project; only a change to the task
-        consults a share on the task."""
+        consults a share on the task, and a share grants nothing once its project is deleted."""
         if not task_row:
             return None
         project_id = str(task_row.get("project_id") or "").strip()
-        level = self.project_access(user_id, project_id) if project_id else None
+        live, level = self._project(user_id, project_id) if project_id else (False, None)
         if level in ("owner", "editor") or (level == "viewer" and not write):
             return level
         row_id = str(task_row.get("id") or "").strip()
-        if row_id:
+        if row_id and live:
             level = self._cached(self._access_cache, ("task", user_id, row_id), lambda: self._task_standing(user_id, row_id)) or level
         return level
 
@@ -239,36 +244,51 @@ class AuthService:
         if write and level == "viewer":
             raise PermissionError("You do not have permission to edit this project")
 
-    def accessible_task_ids(self, user_id: str) -> set:
-        """Ids of the tasks the user may read: every task of the projects they own or are
-        shared into, plus the tasks shared with them individually."""
+    def _live_project_ids(self, candidates: Set[str]) -> set:
+        live: set = set()
+        for chunk in _chunks(sorted(candidates)):
+            found = self.postgrest.request(
+                "GET", "projects",
+                query={"select": "id", "id": f"in.({','.join(chunk)})", "deleted_at": "is.null", "limit": "10000"},
+            ) or []
+            live.update(str(row.get("id")) for row in found if row.get("id"))
+        return live
 
-        def scopes() -> Tuple[List[str], List[str]]:
+    def accessible_task_ids(self, user_id: str) -> set:
+        """Ids of the tasks the user may read: every task of the live projects they own or are
+        shared into, plus the tasks shared with them individually in live projects."""
+
+        def scope() -> Tuple[List[str], List[str]]:
             owned = self.postgrest.request(
                 "GET", "projects",
                 query={"select": "id", "user_id": f"eq.{user_id}", "deleted_at": "is.null", "limit": "10000"},
-            )
+            ) or []
             shared = self.postgrest.request(
                 "GET", "project_shares", query={"select": "project_id", "user_id": f"eq.{user_id}", "limit": "10000"},
-            )
+            ) or []
+            candidates = {str(row.get("id")) for row in owned if row.get("id")}
+            candidates.update(str(row.get("project_id")) for row in shared if row.get("project_id"))
             tasks = self.postgrest.request(
                 "GET", "project_task_shares",
                 query={"select": "project_task_id", "user_id": f"eq.{user_id}", "limit": "10000"},
-            )
-            projects = {str(row.get("id")) for row in owned or [] if row.get("id")}
-            projects.update(str(row.get("project_id")) for row in shared or [] if row.get("project_id"))
-            rows = [str(row.get("project_task_id")) for row in tasks or [] if row.get("project_task_id")]
-            return sorted(projects), sorted(rows)
+            ) or []
+            return sorted(self._live_project_ids(candidates)), sorted({str(row.get("project_task_id")) for row in tasks if row.get("project_task_id")})
 
-        projects, rows = self._cached(self._access_cache, ("scopes", user_id), scopes)
-        ids: set = set()
-        for column, values in (("project_id", projects), ("id", rows)):
+        def task_rows(column: str, values: List[str]) -> List[Dict[str, Any]]:
+            rows: List[Dict[str, Any]] = []
             for chunk in _chunks(values):
-                found = self.postgrest.request(
+                rows.extend(self.postgrest.request(
                     "GET", "project_tasks",
-                    query={"select": "task_id", column: f"in.({','.join(chunk)})", "task_id": "neq.", "limit": "10000"},
-                )
-                ids.update(str(row.get("task_id")) for row in found or [] if row.get("task_id"))
+                    query={"select": "task_id,project_id", column: f"in.({','.join(chunk)})", "task_id": "neq.", "limit": "10000"},
+                ) or [])
+            return rows
+
+        projects, shared_rows = self._cached(self._access_cache, ("scope", user_id), scope)
+        reachable = set(projects)
+        shared_tasks = task_rows("id", shared_rows)
+        reachable.update(self._live_project_ids({str(row.get("project_id")) for row in shared_tasks if row.get("project_id")}))
+        ids = {str(row.get("task_id")) for row in task_rows("project_id", projects) + shared_tasks
+               if row.get("task_id") and str(row.get("project_id")) in reachable}
         return ids
 
     def ensure_project_exists(self, project_id: str) -> None:
