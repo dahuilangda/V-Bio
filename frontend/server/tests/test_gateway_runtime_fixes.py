@@ -14,7 +14,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from management_api.auth_service import TokenContext
+from management_api.auth_service import SESSION_TOKEN_CONTEXT, TokenContext
 from management_api.gateway_capabilities import handle_capabilities
 from management_api.gateway_task import forward_task_status_stubs
 from management_api.runtime_proxy import RuntimeProxy, RuntimeProxyBusyError
@@ -41,6 +41,23 @@ class UsageTrackerShutdownTests(unittest.TestCase):
             )
         self.assertEqual(tracker._queue_slots._value, UsageTracker._QUEUE_MAX_ENTRIES)
         self.assertEqual(postgrest.request.call_count, 2)
+
+    def test_signed_in_session_is_not_recorded(self) -> None:
+        app = Flask(__name__)
+        postgrest = mock.Mock()
+        tracker = UsageTracker(postgrest, mock.Mock())
+        with app.test_request_context("/vbio-api/status/t-1"):
+            tracker.record_usage(
+                SESSION_TOKEN_CONTEXT,
+                action="read_status",
+                status_code=200,
+                succeeded=True,
+                started_at=0.0,
+                project_id="p-1",
+                task_id="t-1",
+            )
+        self.assertEqual(postgrest.request.call_count, 0)
+        self.assertEqual(tracker._queue_slots._value, UsageTracker._QUEUE_MAX_ENTRIES)
 
 
 class RuntimeProxyMultipartTests(unittest.TestCase):
