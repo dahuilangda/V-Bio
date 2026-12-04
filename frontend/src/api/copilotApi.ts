@@ -442,7 +442,7 @@ function parseJsonSafe(value: string): unknown {
 /**
  * Stream a Copilot turn over SSE: ``onTrace`` fires for each planner trace step as it happens
  * (live reasoning/lookups), then the promise resolves with the validated terminal turn result.
- * Uses fetch + ReadableStream (not EventSource) because the request needs the X-API-Token header.
+ * Uses fetch + ReadableStream (not EventSource) because the request carries the session header.
  */
 export async function streamCopilotTurn(
   input: {
