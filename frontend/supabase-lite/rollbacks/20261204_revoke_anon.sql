@@ -1,5 +1,6 @@
--- 回滚 20261204_revoke_anon.sql：恢复匿名读写。仅在前端退回直连 PostgREST 的版本时使用，
+-- 回滚 20261204_revoke_anon.sql，手工执行。恢复匿名读写：仅在前端退回直连 PostgREST 的版本时使用，
 -- 恢复后任何能连到 PostgREST 的客户端都可以读写全部项目数据。
+-- 本目录不由 run.sh 自动执行，也不要把回滚脚本放回 init/migrations/。
 
 grant usage on schema public to anon;
 grant select (id, username, name, avatar_url, created_at, last_login_at) on public.app_users to anon;

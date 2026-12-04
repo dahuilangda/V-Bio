@@ -23,6 +23,7 @@ from management_api.postgrest_client import PostgrestClient, _sign_jwt_hs256
 
 BASE_URL = os.environ.get("VBIO_TEST_POSTGREST_URL", "").rstrip("/")
 SECRET_FILE = Path(os.environ.get("VBIO_TEST_JWT_SECRET_FILE", ""))
+MIGRATION_DATABASE_URL = os.environ.get("VBIO_TEST_MIGRATION_DATABASE_URL", "")
 
 
 class Stack:
@@ -58,6 +59,11 @@ class Stack:
 class DataRowSecurityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
+        # A stack installed from init.sql, then the migrations run.sh applies on every start.
+        if MIGRATION_DATABASE_URL:
+            from backend.monitoring.migration_runner import apply_migrations
+
+            apply_migrations(MIGRATION_DATABASE_URL)
         cls.stack = Stack(SECRET_FILE.read_text().strip())
         names = (
             "owner", "editor", "viewer", "outsider", "task_viewer", "task_editor", "other", "retired",
@@ -267,6 +273,12 @@ class DataRowSecurityTests(unittest.TestCase):
         status, rows = self.call("GET", "api_token_usage_daily?select=total_count", who="owner")
         self.assertEqual((status, rows), (200, [{"total_count": 1}]))
         self.assertEqual(self.call("GET", "api_token_usage_daily?select=total_count", who="outsider"), (200, []))
+
+    @unittest.skipUnless(MIGRATION_DATABASE_URL, "needs VBIO_TEST_MIGRATION_DATABASE_URL")
+    def test_a_second_start_applies_nothing(self) -> None:
+        from backend.monitoring.migration_runner import apply_migrations
+
+        self.assertEqual(apply_migrations(MIGRATION_DATABASE_URL), [])
 
     def test_every_gateway_relation_answers_a_signed_in_user(self) -> None:
         for relation in sorted(gateway_data.DATA_RELATIONS):

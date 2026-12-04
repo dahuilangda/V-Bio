@@ -42,14 +42,16 @@ bash frontend/run.sh dev
 
 ## 数据库升级
 
-`frontend/supabase-lite/init/init.sql` 是全新安装的完整结构。已有部署按文件名顺序执行 `init/migrations/` 下的迁移：
+`frontend/supabase-lite/init/init.sql` 是全新安装的完整结构。`init/migrations/` 下的迁移由 `run.sh start` 和 `run.sh restart` 按文件名顺序自动执行，并按内容校验和登记在 `vbio_schema_migrations`：已登记的文件不能再修改，结构变更一律新增文件。
+
+回滚脚本放在 `rollbacks/`，需要时手工执行：
 
 ```bash
 docker exec -i frontend2_supabase_db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  -f - < frontend/supabase-lite/init/migrations/<file>.sql
+  -f - < frontend/supabase-lite/rollbacks/<file>.sql
 ```
 
-2026-12 的行级安全分三步，顺序固定：`20261204_authenticated_row_security.sql`，部署网关与前端，`20261204_revoke_anon.sql`。PostgREST 只监听回环地址，浏览器经 `/vbio-api/data` 以登录身份访问数据。
+PostgREST 只监听回环地址，浏览器经 `/vbio-api/data` 以登录身份访问数据。
 
 ## 开发
 
