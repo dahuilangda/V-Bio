@@ -1,10 +1,8 @@
-"""Project-scoped runtime index forward (F1 hardening).
+"""Runtime index forward.
 
-`/tasks/runtime_index` on the runtime backend is GLOBAL (every worker's tasks across all
-projects). The SPA only ever consumes the intersection with its own project's rows, so the
-gateway serves a project-filtered view behind the caller's project-bound token — a project
-token must not learn other tenants' task ids.
-
+`/tasks/runtime_index` on the runtime backend covers every worker's tasks across all
+projects. The gateway only lets through the ids the caller may reach: an API token's
+project, or the projects and shared tasks of the signed-in session.
 """
 from __future__ import annotations
 
@@ -34,15 +32,14 @@ def handle_tasks_runtime_index(gateway: Any) -> Tuple[Response, int]:
             return call.reject("Runtime returned an invalid runtime index.", 502)
 
         if call.project_id:
-            # Only ids this project owns may cross the gateway (upstream field names:
-            # active_task_ids / reserved_task_ids / scheduled_task_ids).
             known_ids = set(gateway.task_store.list_project_task_ids(call.project_id))
-            payload = {
-                field: [tid for tid in _id_list(payload.get(field)) if tid in known_ids]
-                for field in ("active_task_ids", "reserved_task_ids", "scheduled_task_ids")
-            }
-        # else: the trusted platform caller (shared runtime token, not project-bound) gets
-        # the full index — the same view it had before the runtime moved behind the gateway.
+        else:
+            known_ids = gateway.auth_service.accessible_task_ids(call.token.session_user_id)
+        # Upstream field names: active_task_ids / reserved_task_ids / scheduled_task_ids.
+        payload = {
+            field: [tid for tid in _id_list(payload.get(field)) if tid in known_ids]
+            for field in ("active_task_ids", "reserved_task_ids", "scheduled_task_ids")
+        }
         return call.complete(jsonify(payload), 200, succeeded=True)
     except Exception as exc:
         return call.fail(exc)

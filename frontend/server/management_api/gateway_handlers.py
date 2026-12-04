@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 import requests
 from flask import Response, request
@@ -150,8 +150,11 @@ class GatewayHandlers:
         action: str,
         *,
         require_submit: bool = False,
+        validate_payload: Optional[Callable[..., None]] = None,
     ) -> Tuple[Response, int]:
-        return forward_quick_json(self, upstream_path, action, require_submit=require_submit)
+        return forward_quick_json(
+            self, upstream_path, action, require_submit=require_submit, validate_payload=validate_payload
+        )
 
     def forward_quick_multipart(
         self,

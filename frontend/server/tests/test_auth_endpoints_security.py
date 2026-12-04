@@ -15,6 +15,7 @@ from flask import Flask
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from management_api import auth_endpoints, ccd_download, task_files
+from tests.gateway_stub import gateway
 
 
 class FakePostgrest:
@@ -206,9 +207,10 @@ class CcdDownloadSecurityTests(unittest.TestCase):
         self.app = Flask(__name__)
 
     def test_rejects_path_traversal_and_header_injection(self) -> None:
-        with self.app.app_context():
-            for bad_id in ("../etc", "..", "a/b", 'abc"\r\nX-Injected: 1', ""):
-                _resp, status = ccd_download.build_task_ccd_response(bad_id)
+        stub = gateway(task_store=None)
+        for bad_id in ("../etc", "..", "a/b", 'abc"\r\nX-Injected: 1', ""):
+            with self.app.test_request_context("/vbio-api/tasks/x/ccd"):
+                _resp, status = ccd_download.build_task_ccd_response(stub, bad_id)
                 self.assertEqual(status, 400, msg=f"expected 400 for {bad_id!r}")
 
     def test_blocks_symlink_escape_outside_results_root(self) -> None:

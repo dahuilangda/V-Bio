@@ -7,7 +7,9 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from flask import request
 
 from management_api.postgrest_client import PostgrestClient
 
@@ -21,6 +23,10 @@ def _is_platform_token(token_plain: str) -> bool:
     return bool(expected) and bool(token_plain) and hmac.compare_digest(token_plain, expected)
 
 
+class UnauthorizedError(PermissionError):
+    """The deployment's public frontend token arrived without a signed-in session."""
+
+
 @dataclass
 class TokenContext:
     token_id: str
@@ -30,18 +36,18 @@ class TokenContext:
     allow_submit: bool
     allow_delete: bool
     allow_cancel: bool
+    session_user_id: Optional[str] = None
 
     @property
     def is_platform(self) -> bool:
-        """The deployment's shared runtime token: trusted cross-project (the exact trust
-        level the runtime backend itself granted before it moved behind the gateway)."""
+        """The deployment's public frontend token. It identifies the application and never a
+        person: a platform request is authorized as the session user it carries."""
         return self.token_id == "platform"
 
 
-# The deployment's shared runtime token (also baked into the SPA bundle). When presented to
-# the GATEWAY it identifies the trusted platform caller — the same trust level the runtime
-# backend itself granted before it was pulled behind the gateway. Per-project API tokens
-# keep their stricter project-bound semantics when presented instead.
+# The deployment's public frontend token. It grants nothing on its own; the gateway authorizes
+# a platform request as the signed-in session presented with it. Per-project API tokens keep
+# their project-bound semantics.
 PLATFORM_TOKEN_CONTEXT = TokenContext(
     token_id="platform",
     user_id="platform",
@@ -71,9 +77,17 @@ def _parse_iso(value: Optional[str]) -> Optional[datetime]:
 
 
 class AuthService:
-    def __init__(self, postgrest: PostgrestClient) -> None:
+    def __init__(
+        self,
+        postgrest: PostgrestClient,
+        *,
+        session_resolver: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,
+    ) -> None:
         self.postgrest = postgrest
+        self._session_resolver = session_resolver
         self._token_cache: dict = {}
+        self._session_cache: dict = {}
+        self._access_cache: dict = {}
         self._cache_lock = threading.Lock()
 
     TOKEN_CACHE_TTL_SECONDS = 30.0
@@ -82,7 +96,7 @@ class AuthService:
         if not token_plain:
             raise PermissionError("Missing X-API-Token header")
         if _is_platform_token(token_plain):
-            return PLATFORM_TOKEN_CONTEXT
+            return self._session_context()
 
         token_hash = hashlib.sha256(token_plain.encode("utf-8")).hexdigest()
         now = time.monotonic()
@@ -133,6 +147,138 @@ class AuthService:
                     self._token_cache.pop(stale, None)
         return context
 
+    def _cached(self, cache: dict, key: Any, compute: Callable[[], Any]) -> Any:
+        now = time.monotonic()
+        with self._cache_lock:
+            cached = cache.get(key)
+            if cached is not None and now < cached[1]:
+                return cached[0]
+        value = compute()
+        with self._cache_lock:
+            cache[key] = (value, now + self.TOKEN_CACHE_TTL_SECONDS)
+            if len(cache) > 8192:
+                for stale in list(cache)[:4096]:
+                    cache.pop(stale, None)
+        return value
+
+    def _session_context(self) -> TokenContext:
+        session_token = (request.headers.get("X-VBio-Session") or "").strip()
+        if not session_token:
+            raise UnauthorizedError("Sign in to continue")
+        if self._session_resolver is None:
+            raise RuntimeError("Session resolution is not configured")
+
+        def active_user_id() -> str:
+            try:
+                user = self._session_resolver(session_token) or {}
+            except PermissionError as exc:
+                raise UnauthorizedError(str(exc)) from exc
+            user_id = str(user.get("id") or "").strip()
+            if not user_id or user.get("deleted_at"):
+                raise UnauthorizedError("This account is no longer active")
+            return user_id
+
+        key = hashlib.sha256(session_token.encode("utf-8")).hexdigest()
+        return TokenContext(
+            token_id="platform",
+            user_id="platform",
+            name="platform runtime token",
+            project_id=None,
+            allow_submit=True,
+            allow_delete=True,
+            allow_cancel=True,
+            session_user_id=self._cached(self._session_cache, key, active_user_id),
+        )
+
+    @staticmethod
+    def _share_level(row: Dict[str, Any]) -> str:
+        return "editor" if str(row.get("access_level") or "").strip().lower() == "editor" else "viewer"
+
+    def _project_standing(self, user_id: str, project_id: str) -> Optional[str]:
+        projects = self.postgrest.request(
+            "GET", "projects",
+            query={"select": "user_id", "id": f"eq.{project_id}", "deleted_at": "is.null", "limit": "1"},
+        )
+        if not projects:
+            return None
+        if str(projects[0].get("user_id") or "").strip() == user_id:
+            return "owner"
+        shares = self.postgrest.request(
+            "GET", "project_shares",
+            query={"select": "access_level", "project_id": f"eq.{project_id}", "user_id": f"eq.{user_id}", "limit": "1"},
+        )
+        return self._share_level(shares[0]) if shares else None
+
+    def project_access(self, user_id: str, project_id: str) -> Optional[str]:
+        """The user's standing in a project: owner, editor or viewer; None without access."""
+        return self._cached(self._access_cache, ("project", user_id, project_id), lambda: self._project_standing(user_id, project_id))
+
+    def task_access(self, user_id: str, task_row: Optional[Dict[str, Any]], *, write: bool = False) -> Optional[str]:
+        """The user's standing on one task: through its project, or a share on the task itself.
+        A project viewer's read access is settled by the project; only a change to the task
+        consults a share on the task."""
+        if not task_row:
+            return None
+        project_id = str(task_row.get("project_id") or "").strip()
+        level = self.project_access(user_id, project_id) if project_id else None
+        if level in ("owner", "editor") or (level == "viewer" and not write):
+            return level
+        row_id = str(task_row.get("id") or "").strip()
+        if row_id:
+            level = self._cached(self._access_cache, ("task", user_id, row_id), lambda: self._task_standing(user_id, row_id)) or level
+        return level
+
+    def _task_standing(self, user_id: str, task_row_id: str) -> Optional[str]:
+        shares = self.postgrest.request(
+            "GET", "project_task_shares",
+            query={"select": "access_level", "project_task_id": f"eq.{task_row_id}", "user_id": f"eq.{user_id}", "limit": "1"},
+        )
+        return self._share_level(shares[0]) if shares else None
+
+    def require_project_access(self, token: TokenContext, project_id: str, *, write: bool) -> None:
+        if not token.is_platform:
+            return
+        user_id = str(token.session_user_id or "").strip()
+        if not user_id:
+            raise UnauthorizedError("Sign in to continue")
+        level = self.project_access(user_id, project_id)
+        if level is None:
+            raise PermissionError("You do not have permission to access this project")
+        if write and level == "viewer":
+            raise PermissionError("You do not have permission to edit this project")
+
+    def accessible_task_ids(self, user_id: str) -> set:
+        """Ids of the tasks the user may read: every task of the projects they own or are
+        shared into, plus the tasks shared with them individually."""
+
+        def scopes() -> Tuple[List[str], List[str]]:
+            owned = self.postgrest.request(
+                "GET", "projects",
+                query={"select": "id", "user_id": f"eq.{user_id}", "deleted_at": "is.null", "limit": "10000"},
+            )
+            shared = self.postgrest.request(
+                "GET", "project_shares", query={"select": "project_id", "user_id": f"eq.{user_id}", "limit": "10000"},
+            )
+            tasks = self.postgrest.request(
+                "GET", "project_task_shares",
+                query={"select": "project_task_id", "user_id": f"eq.{user_id}", "limit": "10000"},
+            )
+            projects = {str(row.get("id")) for row in owned or [] if row.get("id")}
+            projects.update(str(row.get("project_id")) for row in shared or [] if row.get("project_id"))
+            rows = [str(row.get("project_task_id")) for row in tasks or [] if row.get("project_task_id")]
+            return sorted(projects), sorted(rows)
+
+        projects, rows = self._cached(self._access_cache, ("scopes", user_id), scopes)
+        ids: set = set()
+        for column, values in (("project_id", projects), ("id", rows)):
+            for chunk in _chunks(values):
+                found = self.postgrest.request(
+                    "GET", "project_tasks",
+                    query={"select": "task_id", column: f"in.({','.join(chunk)})", "task_id": "neq.", "limit": "10000"},
+                )
+                ids.update(str(row.get("task_id")) for row in found or [] if row.get("task_id"))
+        return ids
+
     def ensure_project_exists(self, project_id: str) -> None:
         rows = self.postgrest.request(
             "GET",
@@ -159,6 +305,7 @@ class AuthService:
     def authorize_submit(self, project_id: str, token_plain: str) -> TokenContext:
         token = self.validate_token(token_plain)
         if token.is_platform:
+            self.require_project_access(token, project_id, write=True)
             return token
         if not token.allow_submit:
             raise PermissionError("This token does not allow submit")
@@ -204,6 +351,8 @@ class AuthService:
     ) -> TokenContext:
         token = self.validate_token(token_plain)
         if token.is_platform:
+            if project_id:
+                self.require_project_access(token, project_id, write=require_submit)
             return token
         if require_submit and not token.allow_submit:
             raise PermissionError("This token does not allow submit")
@@ -214,3 +363,7 @@ class AuthService:
         if project_id:
             self.ensure_project_exists(project_id)
         return token
+
+
+def _chunks(values: Sequence[str], size: int = 100) -> List[List[str]]:
+    return [list(values[index:index + size]) for index in range(0, len(values), size)]

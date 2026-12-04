@@ -11,10 +11,11 @@ that file is zipped as-is. Nothing is re-derived here.
 import io
 import zipfile
 from pathlib import Path
-from typing import Tuple
+from typing import Any, Tuple
 
-from flask import Response, jsonify, make_response
+from flask import Response, make_response
 
+from management_api.gateway_call import GatewayCall, InvalidInput
 from management_api.task_files import results_root, safe_task_id, task_dir
 
 CCD_MEMBER = "task_ccd.cif"
@@ -34,17 +35,23 @@ def _recorded_ccd(root: Path, task_id: str) -> Path | None:
     return None
 
 
-def build_task_ccd_response(task_id: str) -> Tuple[Response, int]:
-    tid = safe_task_id(task_id)
-    if not tid:
-        return jsonify({"error": "Invalid task_id."}), 400
-    recorded = _recorded_ccd(results_root(), tid)
-    if recorded is None:
-        return jsonify({"error": NOT_RECORDED_MESSAGE}), 404
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.write(recorded, CCD_MEMBER)
-    response = make_response(buffer.getvalue())
-    response.headers["Content-Type"] = "application/zip"
-    response.headers["Content-Disposition"] = f'attachment; filename="ccd_{tid}.zip"'
-    return response, 200
+def build_task_ccd_response(gateway: Any, task_id: str) -> Tuple[Response, int]:
+    call = GatewayCall(gateway, "download_task_ccd", log="CCD download failed", task_id=task_id)
+    try:
+        tid = safe_task_id(task_id)
+        if not tid:
+            raise InvalidInput("Invalid task_id.")
+        call.authorize_task_read()
+        call.task(task_id)
+        recorded = _recorded_ccd(results_root(), tid)
+        if recorded is None:
+            return call.reject(NOT_RECORDED_MESSAGE, 404)
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.write(recorded, CCD_MEMBER)
+        response = make_response(buffer.getvalue())
+        response.headers["Content-Type"] = "application/zip"
+        response.headers["Content-Disposition"] = f'attachment; filename="ccd_{tid}.zip"'
+        return response, 200
+    except Exception as exc:
+        return call.fail(exc)

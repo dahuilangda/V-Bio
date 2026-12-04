@@ -125,7 +125,8 @@ def export_task_workspace(gateway: Any, task_id: str) -> Tuple[Response, int]:
             raise InvalidInput("Invalid task_id.")
         call.task_id = tid
         call.authorize_task_read()
-        task_row = call.task_row(task_id, gateway.task_store.get_project_task)
+        call.task(task_id)
+        task_row = call.verified(gateway.task_store.get_project_task, task_id, call.project_id or None)
         state = str(task_row.get("task_state") or "").strip().upper()
         if state not in TERMINAL_STATES:
             return call.reject(NOT_FINISHED_MESSAGE, 409)
@@ -197,8 +198,6 @@ def import_task_workspace(gateway: Any) -> Tuple[Response, int]:
         if not call.project_id:
             raise InvalidInput("project_id is required")
         call.authorize(gateway._authorize_submit, call.project_id, api_token())
-        if call.token.is_platform:
-            call.verified(gateway.auth_service.ensure_project_exists, call.project_id)
 
         project = call.verified(gateway.task_store.get_project, call.project_id)
         if not project:

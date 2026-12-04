@@ -1,7 +1,11 @@
 import { apiUrl, ENV } from '../utils/env';
 
 function getAuthHeaders(): Record<string, string> {
-  return ENV.apiToken ? { 'X-API-Token': ENV.apiToken } : {};
+  const headers: Record<string, string> = {};
+  if (ENV.apiToken) headers['X-API-Token'] = ENV.apiToken;
+  const sessionToken = readManagementSessionToken();
+  if (sessionToken) headers['X-VBio-Session'] = sessionToken;
+  return headers;
 }
 
 export const API_HEADERS: Record<string, string> = new Proxy(
@@ -22,26 +26,22 @@ export const API_HEADERS: Record<string, string> = new Proxy(
 
 export const BACKEND_TIMEOUT_MS = 20000;
 
-// 以原始字符串为键缓存解析结果：每请求的 localStorage 读取保留（成本低），
-// JSON.parse 只在会话真正变化时执行一次。
 let sessionRawCache: string | null = null;
 let sessionTokenCache: string | null = null;
 
-function managementSessionHeader(): string | null {
+function readManagementSessionToken(): string | null {
   try {
     const raw = localStorage.getItem('vbio_session');
-    if (raw === null) return null;
     if (raw === sessionRawCache) return sessionTokenCache;
-    const parsed = JSON.parse(raw) as { managementToken?: string };
     sessionRawCache = raw;
-    sessionTokenCache = parsed.managementToken || null;
+    sessionTokenCache = raw ? (JSON.parse(raw) as { managementToken?: string }).managementToken || null : null;
     return sessionTokenCache;
   } catch {
     return null;
   }
 }
 
-export { managementSessionHeader };
+export { readManagementSessionToken as managementSessionHeader };
 
 export async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = BACKEND_TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController();
@@ -76,12 +76,6 @@ export async function fetchWithTimeout(url: string, init: RequestInit = {}, time
 export async function requestBackend(path: string, init: RequestInit, timeoutMs = BACKEND_TIMEOUT_MS): Promise<Response> {
   const url = apiUrl(path);
   const headers = { ...(init.headers as Record<string, string> | undefined) };
-  // Gateway admin passthrough routes authenticate with the management session, not the
-  // shared runtime token.
-  if (url.startsWith('/vbio-api/admin/') || url.startsWith('/vbio-api/api/admin/')) {
-    const sessionHeader = managementSessionHeader();
-    if (sessionHeader) headers['X-VBio-Session'] = sessionHeader;
-  }
   try {
     return await fetchWithTimeout(url, { ...init, headers }, timeoutMs);
   } catch (error) {

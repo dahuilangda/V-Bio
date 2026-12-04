@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Tuple
+from typing import Any, Dict, Tuple
 from urllib.parse import quote
 
 from flask import Response, jsonify, request
@@ -8,10 +8,6 @@ from management_api.gateway_call import GatewayCall, InvalidInput, api_token
 from management_api.rfd4_consistency import maybe_enrich_view
 from management_api.task_files import safe_task_id
 from management_api.task_store import terminal_outcomes
-
-
-def _task_not_in_project() -> PermissionError:
-    return PermissionError("Task not found in this project")
 
 
 def forward_task_read(
@@ -25,8 +21,7 @@ def forward_task_read(
     call = GatewayCall(gateway, action, log="Task read forward failed", task_id=task_id)
     try:
         call.authorize_task_read()
-        if not call.token.is_platform:
-            call.task_row(task_id, gateway.task_store.find_project_task, missing=_task_not_in_project)
+        call.task(task_id)
 
         passthrough_query = {key: value for key, value in request.args.items() if key != "project_id"}
         upstream = gateway._proxy_get(f"{upstream_prefix}/{quote(task_id, safe='')}{upstream_suffix}", passthrough_query)
@@ -68,11 +63,7 @@ def _forward_task_status(
             raise InvalidInput("Invalid task_id.")
         if not task_ids:
             return call.complete(jsonify({result_key: []}), 200, succeeded=True)
-
-        if not call.token.is_platform:
-            found_by_task_id = call.verified(gateway.task_store.find_project_tasks, task_ids, call.project_id)
-            if any(task_id not in found_by_task_id for task_id in task_ids):
-                raise PermissionError("One or more tasks were not found in this project")
+        rows = call.tasks(task_ids)
 
         upstream = gateway._proxy_post_json(upstream_path, {"task_ids": task_ids})
         response, status_code = gateway._build_flask_response(upstream)
@@ -81,9 +72,13 @@ def _forward_task_status(
             # 服务端对账: 运行时已终态而行未推进的(页面没开着/经 API 直提),
             # 在任意一次状态轮询时自愈。仅处理明确终态, 失败不影响读取。
             try:
-                terminal = terminal_outcomes((upstream.json() or {}).get("statuses", []))
-                if terminal:
-                    gateway.task_store.reconcile_terminal_rows(call.project_id, terminal)
+                by_project: Dict[str, Dict[str, Dict[str, str]]] = {}
+                for task_id, outcome in terminal_outcomes((upstream.json() or {}).get("statuses", [])).items():
+                    project_id = str((rows.get(task_id) or {}).get("project_id") or call.project_id)
+                    if project_id:
+                        by_project.setdefault(project_id, {})[task_id] = outcome
+                for project_id, terminal in by_project.items():
+                    gateway.task_store.reconcile_terminal_rows(project_id, terminal)
             except Exception:
                 gateway.logger.debug("task state reconcile failed", exc_info=True)
         return call.complete(response, status_code, succeeded=succeeded)
@@ -98,13 +93,7 @@ def cancel_or_delete_task(gateway: Any, task_id: str) -> Tuple[Response, int]:
     try:
         call.project_id = gateway._read_project_id_from_query()
         call.authorize(gateway._authorize_task_action, call.project_id, api_token(), require_delete=require_delete)
-
-        # Project tokens always carry a non-empty project_id; the platform token without one
-        # mirrors forward_task_read and skips the project-scoped lookup (the runtime task row
-        # is the authority).
-        task_row = None
-        if call.project_id:
-            task_row = call.task_row(task_id, gateway.task_store.find_project_task, missing=_task_not_in_project)
+        task_row = call.task(task_id, write=True)
 
         passthrough_query = {
             key: value for key, value in request.args.items() if key not in {"project_id", "operation_mode"}
@@ -113,7 +102,7 @@ def cancel_or_delete_task(gateway: Any, task_id: str) -> Tuple[Response, int]:
         response, status_code = gateway._build_flask_response(upstream)
 
         succeeded = 200 <= status_code < 300
-        if succeeded and task_row is not None:
+        if succeeded:
             # The upstream action already happened — a transient store failure here must not
             # report 500 (the client would retry a cancel that succeeded) or leave the row
             # stuck at its old state silently; log it and still return the upstream outcome.

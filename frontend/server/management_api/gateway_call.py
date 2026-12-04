@@ -4,11 +4,12 @@ recording on every outcome, and the status-code contract for each failure."""
 from __future__ import annotations
 
 import time
-from typing import Any, Callable, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import requests
 from flask import Response, jsonify, request
 
+from management_api.auth_service import UnauthorizedError
 from management_api.runtime_proxy import RuntimeProxyBusyError
 
 TIMEOUT_MESSAGE = "Upstream runtime request timed out"
@@ -26,6 +27,9 @@ class InvalidInput(ValueError):
 
 class AuthorizationUnavailable(RuntimeError):
     pass
+
+
+NOT_IN_PROJECT_MESSAGE = "Task not found in this project"
 
 
 def api_token() -> str:
@@ -89,19 +93,46 @@ class GatewayCall:
         self.project_id = self.gateway._read_project_id_from_query()
         self.authorize(self.gateway._authorize_project_read, self.project_id, api_token())
 
-    def task_row(
-        self,
-        task_id: str,
-        lookup: Callable[..., Optional[dict[str, Any]]],
-        *,
-        missing: Callable[[], Exception] = TaskNotFound,
-    ) -> Optional[dict[str, Any]]:
-        row = self.verified(lookup, task_id, self.project_id or None)
-        if row is None:
-            raise missing()
+    def task(self, task_id: str, *, write: bool = False) -> dict[str, Any]:
+        """The row of a task the caller may reach. An API token is scoped to its project; a
+        signed-in session to the projects and tasks it has been given access to."""
+        if not self.token.is_platform:
+            row = self.verified(self.gateway.task_store.find_project_task, task_id, self.project_id)
+            if row is None:
+                raise PermissionError(NOT_IN_PROJECT_MESSAGE)
+            return row
+        row = self.verified(self.gateway.task_store.get_task_scope, task_id, self.project_id or None)
+        self.require_task_access(row, write=write)
         return row
 
+    def tasks(self, task_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+        """Rows of the given tasks keyed by task id. The whole batch is rejected when the
+        caller cannot reach one of them."""
+        if not self.token.is_platform:
+            rows = self.verified(self.gateway.task_store.find_project_tasks, task_ids, self.project_id)
+            if any(task_id not in rows for task_id in task_ids):
+                raise PermissionError("One or more tasks were not found in this project")
+            return rows
+        rows = self.verified(self.gateway.task_store.get_tasks_by_ids, task_ids)
+        access = self.gateway.auth_service.task_access
+        if any(access(self.token.session_user_id, rows.get(task_id)) is None for task_id in task_ids):
+            raise TaskNotFound()
+        return rows
+
+    def require_task_access(self, row: Optional[dict[str, Any]], *, write: bool = False) -> None:
+        if row is None:
+            raise TaskNotFound()
+        if not self.token.is_platform:
+            return
+        level = self.gateway.auth_service.task_access(self.token.session_user_id, row, write=write)
+        if level is None:
+            raise TaskNotFound()
+        if write and level == "viewer":
+            raise PermissionError("You do not have permission to edit this task")
+
     def fail(self, exc: Exception) -> Tuple[Response, int]:
+        if isinstance(exc, UnauthorizedError):
+            return self.reject(str(exc), 401)
         if isinstance(exc, PermissionError):
             return self.gateway._forbidden(str(exc), self.token, self.action, self.started, self.project_id)
         if isinstance(exc, TaskNotFound):

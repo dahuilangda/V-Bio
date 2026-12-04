@@ -72,6 +72,16 @@ def _user_can_manage_project_tokens(postgrest: Any, user: Dict[str, Any], projec
     return bool(shares)
 
 
+def resolve_session_user(token: str) -> Optional[Dict[str, Any]]:
+    """The active user behind a management session, or None when it may not be used."""
+    server = _server_helpers()
+    claims = server._verify_management_session(token, allow_refresh=True, require_super_admin=False)
+    user = server._find_user_by_id(str(claims.get("sub") or ""))
+    if not user or user.get("deleted_at") or server._session_stale_for_user(claims, user):
+        return None
+    return user
+
+
 def _session_user(postgrest) -> Optional[Dict[str, Any]]:
     """Resolve the caller's app_user row from the X-VBio-Session header (or None)."""
     token = (request.headers.get("X-VBio-Session") or "").strip()

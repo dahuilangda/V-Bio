@@ -26,7 +26,9 @@ from backend.monitoring.monitor_store import MonitorStore
 from management_api.copilot_goal_store import CopilotGoalStore
 from management_api.copilot_skills.workflows import normalize_workflow_key
 from management_api.auth_service import AuthService
+from management_api.auth_endpoints import resolve_session_user
 from management_api.gateway_handlers import GatewayHandlers
+from management_api.gateway_quick_forward import validate_tasks_excel_export
 from management_api.http_session import create_pooled_session
 from management_api.lead_opt_overlay import LeadOptOverlayService
 from management_api.lead_opt_routes import register_lead_opt_routes
@@ -202,7 +204,7 @@ postgrest_client = PostgrestClient(
     timeout_seconds=VBIO_POSTGREST_TIMEOUT_SECONDS,
     session=postgrest_http,
 )
-auth_service = AuthService(postgrest_client)
+auth_service = AuthService(postgrest_client, session_resolver=resolve_session_user)
 auth_service.require_token_table_access()
 copilot_goal_store = CopilotGoalStore(postgrest_client)
 usage_tracker = UsageTracker(postgrest_client, logger)
@@ -1258,6 +1260,7 @@ def get_api_access_project() -> Tuple[Response, int]:
         token = gateway._authorize_project_read(
             project_id, (request.headers.get("X-API-Token") or "").strip()
         )
+        gateway.auth_service.require_project_access(token, project_id, write=False)
         rows = gateway.auth_service.postgrest.request(
             "GET", "projects", query={
                 "select": "id,task_type,backend",
@@ -1341,49 +1344,12 @@ def get_results_screening(task_id: str) -> Tuple[Response, int]:
 
 @app.get("/vbio-api/tasks/<task_id>/ccd")
 def get_task_ccd(task_id: str) -> Tuple[Response, int]:
-    try:
-        project_id = gateway._read_project_id_from_query()
-        token_plain = (request.headers.get("X-API-Token") or "").strip()
-        gateway._authorize_project_read(project_id, token_plain)
-        if project_id:
-            task_row = gateway.task_store.find_project_task(task_id, project_id)
-            if not task_row:
-                return jsonify({"error": "Task not found"}), 404
-    except PermissionError as exc:
-        return jsonify({"error": str(exc)}), 403
-    except Exception:
-        logger.exception("CCD download auth failed for task %s", task_id)
-        return jsonify({"error": "Authorization failed"}), 403
-    return build_task_ccd_response(task_id)
+    return build_task_ccd_response(gateway, task_id)
 
 
 @app.get("/vbio-api/tasks/<task_id>/templates")
 def get_task_templates(task_id: str) -> Tuple[Response, int]:
-    task_row = None
-    try:
-        project_id = gateway._read_project_id_from_query()
-        token_plain = (request.headers.get("X-API-Token") or "").strip()
-        gateway._authorize_project_read(project_id, token_plain)
-        if project_id:
-            task_row = gateway.task_store.find_project_task(task_id, project_id)
-            if not task_row:
-                return jsonify({"error": "Task not found"}), 404
-    except PermissionError as exc:
-        return jsonify({"error": str(exc)}), 403
-    except Exception:
-        logger.exception("Template download auth failed for task %s", task_id)
-        return jsonify({"error": "Authorization failed"}), 403
-    return build_task_templates_response(task_id, task_row=task_row)
-
-
-@app.get("/vbio-api/tasks/<task_id>/workspace")
-def get_task_workspace(task_id: str) -> Tuple[Response, int]:
-    return export_task_workspace(gateway, task_id)
-
-
-@app.post("/vbio-api/workspaces/import")
-def post_import_workspace() -> Tuple[Response, int]:
-    return import_task_workspace(gateway)
+    return build_task_templates_response(gateway, task_id)
 
 
 register_lead_opt_routes(
@@ -1428,7 +1394,12 @@ def affinity_preview() -> Tuple[Response, int]:
 
 @app.post("/vbio-api/api/export/tasks_excel")
 def export_tasks_excel() -> Tuple[Response, int]:
-    return gateway.forward_quick_json("/api/export/tasks_excel", "export_tasks_excel", require_submit=True)
+    return gateway.forward_quick_json(
+        "/api/export/tasks_excel",
+        "export_tasks_excel",
+        require_submit=True,
+        validate_payload=validate_tasks_excel_export,
+    )
 
 
 @app.get("/vbio-api/api/export/tasks_excel/<export_id>/status")

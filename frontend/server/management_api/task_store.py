@@ -251,6 +251,40 @@ class ProjectTaskStore:
             if str(row.get("task_id") or "").strip()
         ]
 
+    def get_task_scope(self, task_id: str, project_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """id, project_id and task_id of a task, within the given project when one is named."""
+        normalized_task_id = str(task_id or "").strip()
+        query: Dict[str, str] = {
+            "select": "id,project_id,task_id",
+            "task_id": f"eq.{normalized_task_id}",
+            "order": "created_at.desc",
+            "limit": "1",
+        }
+        if str(project_id or "").strip():
+            query["project_id"] = f"eq.{project_id}"
+        rows = self.postgrest.request("GET", "project_tasks", query=query)
+        return rows[0] if rows else None
+
+    def get_tasks_by_ids(self, task_ids: List[str]) -> Dict[str, Dict[str, Any]]:
+        """Rows by task id across every project: id, project_id, task_id, task_state."""
+        rows: Dict[str, Dict[str, Any]] = {}
+        task_ids = list(dict.fromkeys(str(task_id or "").strip() for task_id in task_ids if str(task_id or "").strip()))
+        for index in range(0, len(task_ids), 100):
+            found = self.postgrest.request(
+                "GET",
+                "project_tasks",
+                query={
+                    "select": "id,project_id,task_id,task_state",
+                    "task_id": f"in.({','.join(task_ids[index:index + 100])})",
+                    "order": "created_at.desc",
+                },
+            )
+            for row in found or []:
+                task_id = str((row or {}).get("task_id") or "").strip()
+                if task_id and task_id not in rows:
+                    rows[task_id] = row
+        return rows
+
     def find_project_tasks(self, task_ids: List[str], project_id: str) -> Dict[str, Dict[str, Any]]:
         normalized_project_id = str(project_id or "").strip()
         normalized_task_ids = list(dict.fromkeys(str(task_id or "").strip() for task_id in task_ids if str(task_id or "").strip()))

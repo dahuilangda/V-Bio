@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 import requests
 from flask import Response, request
@@ -41,12 +41,25 @@ def _finish_quick(gateway: Any, call: GatewayCall, upstream: requests.Response, 
     return call.complete(response, status_code, succeeded=status_code < success_below)
 
 
+def validate_tasks_excel_export(gateway: Any, call: GatewayCall, payload: Dict[str, Any]) -> None:
+    """The export lists the task rows the client sends and reads their result archives,
+    so every row must name a task the caller may reach."""
+    task_ids = [
+        task_id for task_id in
+        (str((row or {}).get("task_id") or "").strip() for row in payload.get("tasks") or [] if isinstance(row, dict))
+        if task_id
+    ]
+    if task_ids:
+        call.tasks(task_ids)
+
+
 def forward_quick_json(
     gateway: Any,
     upstream_path: str,
     action: str,
     *,
     require_submit: bool = False,
+    validate_payload: Optional[Callable[[Any, GatewayCall, Dict[str, Any]], None]] = None,
 ) -> Tuple[Response, int]:
     call = GatewayCall(gateway, action, log="Quick JSON forward failed")
     try:
@@ -56,6 +69,8 @@ def forward_quick_json(
         project_id = str(payload.get("project_id") or request.args.get("project_id") or "").strip() or None
         call.project_id = project_id
         authorize_quick(gateway, call, project_id, require_submit=require_submit)
+        if validate_payload is not None:
+            validate_payload(gateway, call, payload)
 
         upstream_payload = dict(payload)
         upstream_payload.pop("project_id", None)

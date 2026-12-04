@@ -4,8 +4,11 @@ import re
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+from typing import Any
+
 from flask import Response, jsonify
 
+from management_api.gateway_call import GatewayCall, InvalidInput
 from management_api.task_files import WORKSPACES_DIR, results_root, safe_task_id, task_dir
 
 TEMPLATE_BACKENDS = ("protenix", "protenix2dock", "alphafold3", "boltz2", "boltz", "mol1", "esmfold2", "rfd4", "nesso", "esm3")
@@ -112,9 +115,14 @@ def load_task_templates(task_id: str, task_row: Optional[Dict[str, Any]] = None)
     return templates
 
 
-def build_task_templates_response(
-    task_id: str, task_row: Optional[Dict[str, Any]] = None
-) -> Tuple[Response, int]:
-    if not safe_task_id(task_id):
-        return jsonify({"error": "Invalid task_id."}), 400
-    return jsonify({"templates": load_task_templates(task_id, task_row=task_row)}), 200
+def build_task_templates_response(gateway: Any, task_id: str) -> Tuple[Response, int]:
+    call = GatewayCall(gateway, "download_task_templates", log="Template download failed", task_id=task_id)
+    try:
+        if not safe_task_id(task_id):
+            raise InvalidInput("Invalid task_id.")
+        call.authorize_task_read()
+        call.task(task_id)
+        task_row = call.verified(gateway.task_store.get_project_task, task_id, call.project_id or None)
+        return call.complete(jsonify({"templates": load_task_templates(task_id, task_row=task_row)}), 200, succeeded=True)
+    except Exception as exc:
+        return call.fail(exc)

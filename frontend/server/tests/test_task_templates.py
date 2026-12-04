@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from flask import Flask, request
@@ -16,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from management_api import task_files, task_templates
 from management_api.task_snapshot import build_prediction_task_snapshot_from_yaml
+from tests.gateway_stub import gateway
 
 
 class TaskTemplatesTests(unittest.TestCase):
@@ -23,8 +25,8 @@ class TaskTemplatesTests(unittest.TestCase):
         self.app = Flask(__name__)
 
     def test_rejects_invalid_task_id(self) -> None:
-        with self.app.app_context():
-            _resp, status = task_templates.build_task_templates_response("../etc")
+        with self.app.test_request_context("/vbio-api/tasks/x/templates"):
+            _resp, status = task_templates.build_task_templates_response(gateway(task_store=None), "../etc")
             self.assertEqual(status, 400)
 
     def test_loads_raw_template_preferring_original_format_and_skipping_derived(self) -> None:
@@ -50,8 +52,13 @@ class TaskTemplatesTests(unittest.TestCase):
                     }
                 ]
             }
-            with mock.patch.object(task_files, "RESULTS_ROOT", tmp), self.app.app_context():
-                resp, status = task_templates.build_task_templates_response("task-123", task_row=task_row)
+            task_store = SimpleNamespace(
+                get_project_task=lambda task_id, project_id=None: task_row,
+                get_task_scope=lambda task_id, project_id=None: {"id": "row-1", "project_id": "proj-1", "task_id": task_id},
+            )
+            stub = gateway(task_store=task_store)
+            with mock.patch.object(task_files, "RESULTS_ROOT", tmp), self.app.test_request_context("/vbio-api/tasks/task-123/templates"):
+                resp, status = task_templates.build_task_templates_response(stub, "task-123")
 
             self.assertEqual(status, 200)
             payload = resp.get_json()["templates"]

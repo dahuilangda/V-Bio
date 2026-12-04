@@ -263,12 +263,13 @@ class WorkspaceRouteTests(unittest.TestCase):
 
         task_store = SimpleNamespace(
             get_project_task=get_project_task,
+            get_task_scope=lambda task_id, project_id=None: get_project_task(task_id, project_id) and {"id": "row-orig", "project_id": "proj-1", "task_id": task_id},
             get_project=lambda pid: projects.get(pid),
             insert_imported_task=insert_imported_task,
         )
         return SimpleNamespace(
             task_store=task_store,
-            auth_service=SimpleNamespace(ensure_project_exists=lambda pid: None),
+            auth_service=SimpleNamespace(ensure_project_exists=lambda pid: None, task_access=lambda user_id, row, write=False: "owner"),
             logger=mock.Mock(),
             _read_project_id_from_query=lambda: "proj-1",
             _authorize_project_read=lambda pid, tok: PLATFORM_TOKEN_CONTEXT,
