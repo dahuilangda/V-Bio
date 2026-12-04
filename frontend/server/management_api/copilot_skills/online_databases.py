@@ -54,6 +54,7 @@ class OnlineSkillDefinition:
     # non-English query text by default (the harness audits it before execution). A skill whose
     # purpose is handling non-English input — terminology conversion — declares this True.
     accepts_non_english_input: bool = False
+    scoped: bool = False
 
 
 def _required_string(arguments: Dict[str, Any], key: str, *, label: str) -> str:
@@ -111,8 +112,10 @@ class OnlineDatabaseSkills:
         contact_email: str = "",
         ncbi_email: str = "",
         ncbi_api_key: str = "",
+        access_check: Optional[Callable[[str, str, Dict[str, Any]], bool]] = None,
     ) -> None:
         self._session = session
+        self._access_check = access_check
         self._timeout_seconds = max(1.0, min(30.0, float(timeout_seconds)))
         self._cache_ttl_seconds = max(1.0, min(3600.0, float(cache_ttl_seconds)))
         self._cache: Dict[str, tuple[float, Dict[str, Any]]] = {}
@@ -157,12 +160,14 @@ class OnlineDatabaseSkills:
         self._definitions[normalized_name] = definition
         self._handlers[normalized_name] = handler
 
-    def execute(self, name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+    def execute(self, name: str, arguments: Dict[str, Any], caller: str = "") -> Dict[str, Any]:
         normalized_name = str(name or "").strip()
         handler = self._handlers.get(normalized_name)
         if handler is None:
             raise ValueError(f"Unknown online skill: {normalized_name}")
         normalized_arguments = arguments if isinstance(arguments, dict) else {}
+        if self._definitions[normalized_name].scoped and not self._in_reach(caller, normalized_name, normalized_arguments):
+            raise PermissionError(f"{normalized_name}: the requested record is outside this account's reach.")
         cache_key = json.dumps(
             {"skill": normalized_name, "arguments": normalized_arguments},
             ensure_ascii=False,
@@ -183,6 +188,9 @@ class OnlineDatabaseSkills:
                 self._cache.pop(oldest_key, None)
             self._cache[cache_key] = (time.monotonic() + self._cache_ttl_seconds, copy.deepcopy(result))
         return result
+
+    def _in_reach(self, caller: str, name: str, arguments: Dict[str, Any]) -> bool:
+        return bool(caller) and self._access_check is not None and bool(self._access_check(caller, name, arguments))
 
     def _register_builtin_skills(self) -> None:
         identifier_schema = {

@@ -2032,6 +2032,7 @@ class CopilotSkillHarness:
         *,
         abort: Any = None,
         deadline: float | None = None,
+        caller: str = "",
     ) -> Dict[str, Dict[str, Any]]:
         # abort/deadline bound an abandoned round: a disconnected client stops the wave before
         # its next submission, and a deadline past ends it — instead of running every queued
@@ -2143,7 +2144,7 @@ class CopilotSkillHarness:
                     )
                 )
 
-            observations.update(self.execute(calls))
+            observations.update(self.execute(calls, caller=caller))
             completed_ids.update(operation.operation_id for operation in ready)
             ready_ids = {operation.operation_id for operation in ready}
             pending = [operation for operation in pending if operation.operation_id not in ready_ids]
@@ -2250,14 +2251,14 @@ class CopilotSkillHarness:
             return value.isoformat()
         return str(value)[:400]
 
-    def execute(self, calls: List[PreparedSkillCall]) -> Dict[str, Dict[str, Any]]:
+    def execute(self, calls: List[PreparedSkillCall], *, caller: str = "") -> Dict[str, Dict[str, Any]]:
         grouped: Dict[str, Dict[str, Any]] = {}
         if not calls:
             return grouped
         worker_count = min(self.max_workers, len(calls))
         with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="copilot-skill") as executor:
             future_map = {
-                executor.submit(self.skills.execute, call.skill, call.arguments): call
+                executor.submit(self.skills.execute, call.skill, call.arguments, caller): call
                 for call in calls
             }
             completed: List[Tuple[PreparedSkillCall, Dict[str, Any] | None, str]] = []

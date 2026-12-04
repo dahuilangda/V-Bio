@@ -207,6 +207,20 @@ SKILLS_CONTRACT_SKILL = "skills.contract"
 # static catalog into current platform reality (which capabilities have online
 # workers right now) before it plans any submission.
 WORKER_STATUS_SKILL = "platform.worker_status"
+CAPABILITY_LOAD_FIELDS = (
+    "online",
+    "active_tasks_count",
+    "reserved_tasks_count",
+    "cpu_slots_total",
+    "gpu_slots_total",
+    "max_running_tasks_upper_bound",
+)
+
+
+def _capability_load(entry: Any) -> Dict[str, Any]:
+    if not isinstance(entry, dict):
+        return {}
+    return {field: entry[field] for field in CAPABILITY_LOAD_FIELDS if field in entry}
 
 # Cap on how many prior-turn records are carried forward as copilot_memory — enough for continuity
 # on a follow-up, small enough to stay well under the context budget.
@@ -838,6 +852,7 @@ class CopilotAssistant:
         enable_thinking: bool = False,
         goal_store: Any = None,
         read_disclosure: str = "full",
+        task_access: Optional[Callable[[str, str], bool]] = None,
     ) -> None:
         # Two-tier disclosure mode ("full" | "summary"); see render_protocol_prompt. Kept as
         # constructor state so every round of a turn renders the SAME tier (KV-cache stable).
@@ -853,6 +868,7 @@ class CopilotAssistant:
         self.timeout_seconds = float(timeout_seconds)
         self.session = session
         self.logger = logger
+        self._task_access = task_access
         self.max_planner_rounds = max(1, min(20, int(max_planner_rounds)))
         self.max_malformed_retries = max(0, min(6, int(max_malformed_retries)))
         # Let the model reason before emitting structured output. Improves grounding/multi-step for models that
@@ -860,7 +876,7 @@ class CopilotAssistant:
         self.enable_thinking = bool(enable_thinking)
         # Per-call outbound proxy (from runtime settings). None means direct connection.
         self._proxies: Optional[Dict[str, str]] = None
-        skills = OnlineDatabaseSkills(session=session, timeout_seconds=min(self.timeout_seconds, 30.0))
+        skills = OnlineDatabaseSkills(session=session, timeout_seconds=min(self.timeout_seconds, 30.0), access_check=self._skill_access)
         skills.register(
             OnlineSkillDefinition(
                 name=CAPABILITY_CATALOG_SKILL,
@@ -907,6 +923,7 @@ class CopilotAssistant:
                     "page. Prefer the taskRowId the context exposes; otherwise use the task id "
                     "from copilot_memory."
                 ),
+                scoped=True,
                 input_schema={
                     "type": "object",
                     "properties": {
@@ -952,6 +969,10 @@ class CopilotAssistant:
         self.skill_harness = CopilotSkillHarness(skills=skills)
         self.goal_store = goal_store
 
+    def _skill_access(self, caller: str, skill: str, arguments: Dict[str, Any]) -> bool:
+        task_id = str(arguments.get("task_id") or "").strip()
+        return bool(caller) and self._task_access is not None and bool(self._task_access(caller, task_id))
+
     def _worker_status_handler(self, arguments: Dict[str, Any]) -> Dict[str, Any]:
         """Live worker/queue snapshot from the runtime backend's monitor store.
 
@@ -987,8 +1008,11 @@ class CopilotAssistant:
         payload = response.json()
         capabilities = payload.get("capabilities")
         if not isinstance(capabilities, dict):
-            return {"ok": True, "capabilities": {}, "raw": payload if isinstance(payload, dict) else {}}
-        return {"ok": True, "capabilities": capabilities}
+            return {"ok": True, "capabilities": {}}
+        return {
+            "ok": True,
+            "capabilities": {name: _capability_load(entry) for name, entry in capabilities.items()},
+        }
 
     def _task_status_handler(self, arguments: Dict[str, Any]) -> Dict[str, Any]:
         """Live task status from the runtime backend by task id."""
@@ -2433,7 +2457,7 @@ class CopilotAssistant:
                 # the loop's own stop conditions, not tool errors.
                 try:
                     round_observations = self.skill_harness.execute_operations(
-                        read_operations, abort=abort, deadline=turn_deadline
+                        read_operations, abort=abort, deadline=turn_deadline, caller=user_id
                     )
                 except RuntimeError as exc:
                     # Wave-level abort/deadline used to re-raise here, which surfaced a raw

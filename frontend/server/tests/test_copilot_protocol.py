@@ -39,7 +39,7 @@ class RecordingSkills:
         ]
         self.calls: List[tuple[str, Dict[str, Any]]] = []
 
-    def execute(self, name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+    def execute(self, name: str, arguments: Dict[str, Any], caller: str = "") -> Dict[str, Any]:
         self.calls.append((name, dict(arguments)))
         return {"source": "registry", "ok": True}
 

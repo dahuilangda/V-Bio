@@ -137,14 +137,16 @@ class SteeringTests(unittest.TestCase):
     def test_steer_endpoint_routes(self):
         from management_api.copilot_stream import register_steering as _register_steering, _unregister_steering, submit_steering
 
-        _register_steering("t-3")
+        from management_api.copilot_stream import registry_key_for
+
+        key = registry_key_for("u-1", "t-3")
+        _register_steering(key)
         # Unknown key → 409 (honest, actionable); known key → 200 queued.
-        # This test targets the steering-routing contract, not auth — the copilot
-        # session gate is off for the same reason.
+        # This test targets the steering-routing contract, not auth.
         with patch("vbio_management_api.copilot_assistant") as _ca, patch(
             "vbio_management_api._copilot_is_configured", return_value=True
         ), patch("vbio_management_api._copilot_request_too_large", return_value=False), patch(
-            "vbio_management_api._COPILOT_REQUIRE_SESSION", False
+            "vbio_management_api._require_copilot_session", return_value=(None, "u-1")
         ):
             client = app.test_client()
             r1 = client.post("/vbio-api/copilot/steer", json={"turn_key": "nope", "text": "hi"})
@@ -154,7 +156,7 @@ class SteeringTests(unittest.TestCase):
             self.assertTrue(r2.get_json()["queued"])
             r3 = client.post("/vbio-api/copilot/steer", json={"turn_key": "t-3"})
             self.assertEqual(r3.status_code, 400)
-        _unregister_steering("t-3")
+        _unregister_steering(key)
 
 
 class SteeringLoopIntegrationTests(unittest.TestCase):

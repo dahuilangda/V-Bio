@@ -65,7 +65,7 @@ class _NumericSkills:
         self.definitions.append(definition)
         self._handlers[definition.name] = handler
 
-    def execute(self, name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+    def execute(self, name: str, arguments: Dict[str, Any], caller: str = "") -> Dict[str, Any]:
         handler = self._handlers.get(name)
         if handler is None:
             raise ValueError(f"Unknown skill: {name}")

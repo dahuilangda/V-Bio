@@ -254,8 +254,14 @@ lead_opt_overlay_service = LeadOptOverlayService(
     cache_ttl_seconds=LEAD_OPT_OVERLAY_CACHE_TTL_SECONDS,
     task_timeout_seconds=LEAD_OPT_OVERLAY_TIMEOUT_SECONDS,
 )
+def _task_reachable(user_id: str, task_id: str) -> bool:
+    row = task_store.get_task_scope(task_id)
+    return row is not None and auth_service.task_access(user_id, row) is not None
+
+
 copilot_assistant = CopilotAssistant(
     goal_store=copilot_goal_store,
+    task_access=_task_reachable,
     chat_api_url=COPILOT_API_URL,
     chat_api_key=COPILOT_API_KEY,
     chat_model=COPILOT_MODEL,
@@ -532,16 +538,8 @@ def copilot_config() -> Tuple[Response, int]:
     }), 200
 
 
-# Copilot 端点需登录会话（可设 VBIO_COPILOT_REQUIRE_SESSION=0 退回旧行为）。
-_COPILOT_REQUIRE_SESSION = os.environ.get(
-    "VBIO_COPILOT_REQUIRE_SESSION", "1"
-).strip().lower() not in {"0", "false", "off", "no"}
-
-
 def _require_copilot_session() -> Tuple[Tuple[Response, int] | None, str]:
     """要求登录会话；返回 (错误响应或 None, 已认证 user_id)。"""
-    if not _COPILOT_REQUIRE_SESSION:
-        return None, ""
     token = str(request.headers.get("X-VBio-Session") or "").strip()
     if not token:
         return (jsonify({"error": "Copilot requires a signed-in session."}), 401), ""
@@ -1120,7 +1118,7 @@ def copilot_turn() -> Tuple[Response, int]:
         result = copilot_assistant.plan_turn(
             context_type=str(payload.get("context_type") or "").strip(),
             context_payload=payload.get("context_payload") if isinstance(payload.get("context_payload"), dict) else {},
-            user_id=auth_user_id or str(payload.get("user_id") or "").strip(),
+            user_id=auth_user_id,
             username=str(payload.get("username") or "").strip(),
             content=str(payload.get("content") or "").strip(),
         )
@@ -1146,9 +1144,7 @@ def copilot_stream() -> Response:
     payload = request.get_json(silent=True) or {}
     context_type = str(payload.get("context_type") or "").strip()
     context_payload = payload.get("context_payload") if isinstance(payload.get("context_payload"), dict) else {}
-    # Registry namespacing keys on the AUTHENTICATED id: a client-declared user_id must
-    # not be able to register/steer/stop another user's turn.
-    user_id = auth_user_id or str(payload.get("user_id") or "").strip()
+    user_id = auth_user_id
     username = str(payload.get("username") or "").strip()
     content = str(payload.get("content") or "").strip()
 
@@ -1192,7 +1188,7 @@ def copilot_steer() -> Tuple[Response, int]:
         return jsonify({"error": "Copilot is not configured."}), 404
     payload = request.get_json(silent=True) or {}
     turn_key = str(payload.get("turn_key") or "").strip()
-    user_id = auth_user_id or str(payload.get("user_id") or "").strip()
+    user_id = auth_user_id
     text = str(payload.get("text") or "").strip()
     if not turn_key or not text:
         return jsonify({"error": "turn_key and text are required."}), 400
@@ -1222,7 +1218,7 @@ def copilot_stop() -> Tuple[Response, int]:
         return jsonify({"error": "Copilot is not configured."}), 404
     payload = request.get_json(silent=True) or {}
     turn_key = str(payload.get("turn_key") or "").strip()
-    user_id = auth_user_id or str(payload.get("user_id") or "").strip()
+    user_id = auth_user_id
     if not turn_key:
         return jsonify({"error": "turn_key is required."}), 400
     from management_api.copilot_stream import request_abort
@@ -1237,7 +1233,7 @@ def copilot_stop() -> Tuple[Response, int]:
 @app.post("/vbio-api/copilot/complete")
 def copilot_complete() -> Tuple[Response, int]:
     # Best-effort: never blocks the composer; failures return an empty suggestion.
-    forbidden, _auth_user_id = _require_copilot_session()
+    forbidden, auth_user_id = _require_copilot_session()
     if forbidden:
         return forbidden
     _check_settings_reload()
@@ -1252,7 +1248,7 @@ def copilot_complete() -> Tuple[Response, int]:
             context_type=str(payload.get("context_type") or "").strip(),
             content=str(payload.get("content") or "").strip(),
             context_payload=payload.get("context_payload"),
-            user_id=str(payload.get("user_id") or "").strip(),
+            user_id=auth_user_id,
             username=str(payload.get("username") or "").strip(),
         )
         # ``suggestion`` = top-ranked suffix (legacy consumers); ``completions`` = ranked top-10.
