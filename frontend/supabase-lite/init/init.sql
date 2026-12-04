@@ -793,7 +793,6 @@ END
 $$;
 
 create index if not exists idx_api_token_usage_token_id_created_at on public.api_token_usage (token_id, created_at desc);
-create index if not exists idx_api_token_usage_created_at on public.api_token_usage (created_at desc);
 
 create index if not exists idx_projects_user_id on public.projects (user_id);
 create index if not exists idx_projects_updated_at on public.projects (updated_at desc);
