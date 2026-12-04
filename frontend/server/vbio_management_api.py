@@ -37,6 +37,7 @@ from management_api.jwt_auth import JwtTokenError, JwtUserService, decode_login_
 from management_api.task_store import ProjectTaskStore
 from management_api.ccd_download import build_task_ccd_response
 from management_api.task_templates import build_task_templates_response
+from management_api.workspace_service import export_task_workspace, import_task_workspace
 from management_api.copilot import CopilotAssistant
 from management_api.copilot_complete import CopilotCompleter, completion_config_from_env
 from management_api.copilot_settings import (
@@ -1373,6 +1374,16 @@ def get_task_templates(task_id: str) -> Tuple[Response, int]:
         logger.exception("Template download auth failed for task %s", task_id)
         return jsonify({"error": "Authorization failed"}), 403
     return build_task_templates_response(task_id, task_row=task_row)
+
+
+@app.get("/vbio-api/tasks/<task_id>/workspace")
+def get_task_workspace(task_id: str) -> Tuple[Response, int]:
+    return export_task_workspace(gateway, task_id)
+
+
+@app.post("/vbio-api/workspaces/import")
+def post_import_workspace() -> Tuple[Response, int]:
+    return import_task_workspace(gateway)
 
 
 register_lead_opt_routes(

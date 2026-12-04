@@ -8,7 +8,7 @@ from flask import Response, jsonify
 
 from management_api.ccd_download import RESULTS_ROOT, _validated_task_id
 
-TEMPLATE_BACKENDS = ("protenix", "protenix2dock", "alphafold3", "boltz2", "boltz", "mol1", "esmfold2")
+TEMPLATE_BACKENDS = ("protenix", "protenix2dock", "alphafold3", "boltz2", "boltz", "mol1", "esmfold2", "rfd4", "nesso", "esm3")
 _TEMPLATE_FILE_RE = re.compile(r"^(?:(?P<idx>\d+)_)?template_(?P<comp>[A-Za-z0-9_-]+)\.(?P<ext>pdb|cif|mmcif)$", re.IGNORECASE)
 _DERIVED_STEM_RE = re.compile(r"(?:_chain[A-Za-z0-9]+|_author)$", re.IGNORECASE)
 _MAX_TEMPLATE_BYTES = 32 * 1024 * 1024

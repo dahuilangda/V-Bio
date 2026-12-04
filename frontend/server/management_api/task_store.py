@@ -181,6 +181,54 @@ class ProjectTaskStore:
                 "task_id": normalized_task_id,
             }
 
+    def get_project_task(self, task_id: str, project_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        normalized_task_id = str(task_id or "").strip()
+        if not normalized_task_id:
+            return None
+        query: Dict[str, str] = {
+            "select": (
+                "id,project_id,task_id,name,summary,task_state,status_text,error_text,"
+                "backend,seed,protein_sequence,ligand_smiles,components,constraints,"
+                "properties,confidence,affinity,structure_name,submitted_at,completed_at,"
+                "duration_seconds"
+            ),
+            "task_id": f"eq.{normalized_task_id}",
+            "order": "created_at.desc",
+            "limit": "1",
+        }
+        normalized_project_id = str(project_id or "").strip()
+        if normalized_project_id:
+            query["project_id"] = f"eq.{normalized_project_id}"
+        rows = self.postgrest.request("GET", "project_tasks", query=query)
+        return rows[0] if rows else None
+
+    def get_project(self, project_id: str) -> Optional[Dict[str, Any]]:
+        normalized_project_id = str(project_id or "").strip()
+        if not normalized_project_id:
+            return None
+        rows = self.postgrest.request(
+            "GET",
+            "projects",
+            query={
+                "select": "id,name,task_type,backend,user_id",
+                "id": f"eq.{normalized_project_id}",
+                "deleted_at": "is.null",
+                "limit": "1",
+            },
+        )
+        return rows[0] if rows else None
+
+    def insert_imported_task(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        rows = self.postgrest.request(
+            "POST",
+            "project_tasks",
+            payload=payload,
+            headers={"Prefer": "return=representation"},
+        )
+        if not isinstance(rows, list) or not rows:
+            raise RuntimeError("Failed to create imported task row.")
+        return rows[0]
+
     def list_project_task_ids(self, project_id: str) -> List[str]:
         """Every runtime task id recorded for the project (used to filter global runtime
         indexes down to the caller's own project at the gateway)."""
