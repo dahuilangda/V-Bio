@@ -85,6 +85,12 @@ class GatewayCall:
         except Exception as exc:
             raise AuthorizationUnavailable() from exc
 
+    def authenticate(self) -> Any:
+        """Validates the credentials alone, so a caller is refused before its input is read."""
+        if self.token is None:
+            self.token = self.verified(self.gateway.auth_service.validate_token, api_token())
+        return self.token
+
     def authorize(self, check: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         self.token = self.verified(check, *args, **kwargs)
         return self.token

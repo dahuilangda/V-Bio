@@ -299,6 +299,15 @@ class PublicTokenAloneTests(GatewayHarness):
                 self.assertEqual(self.runtime.calls, [])
         self.assertEqual(self.db.writes, [])
 
+    def test_credentials_are_checked_before_the_request_body(self) -> None:
+        bodyless = self.call("POST", "/vbio-api/predict")
+        self.assertEqual(bodyless.status_code, 401)
+        self.assertEqual(bodyless.get_json()["error"], "Sign in to continue")
+        self.runtime.calls.clear()
+        signed_in = self.call("POST", "/vbio-api/predict", session="s-alice")
+        self.assertEqual(signed_in.status_code, 403, "a signed-in caller without a project_id is told the form is incomplete")
+        self.assertEqual(signed_in.get_json()["error"], "project_id is required")
+
     def test_invalid_and_retired_sessions_are_rejected(self) -> None:
         rejected = self.call("GET", "/vbio-api/results/t1", session="bad-token")
         self.assertEqual(rejected.status_code, 401)

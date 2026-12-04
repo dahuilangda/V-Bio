@@ -72,6 +72,7 @@ def _persist_submit_snapshot_async(
 def forward_submit(gateway: Any, upstream_path: str, action: str) -> Tuple[Response, int]:
     call = GatewayCall(gateway, action, log="Submit forward failed")
     try:
+        call.authenticate()
         call.project_id = gateway._read_project_id_from_form()
         call.authorize(gateway._authorize_submit, call.project_id, api_token())
         backend = gateway._task_backend_label(request.form.get("backend", ""))

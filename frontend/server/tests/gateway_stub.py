@@ -14,6 +14,7 @@ from management_api.auth_service import PLATFORM_TOKEN_CONTEXT
 def gateway(task_store: Any, task_access=None, *, project_id: str = "") -> SimpleNamespace:
     auth_service = SimpleNamespace(
         ensure_project_exists=lambda project_id_: None,
+        validate_token=lambda token: PLATFORM_TOKEN_CONTEXT,
         task_access=task_access or (lambda user_id, row, write=False: "owner"),
     )
     return SimpleNamespace(
