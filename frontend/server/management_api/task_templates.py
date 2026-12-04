@@ -18,6 +18,12 @@ def _find_templates_dir(task_id: str) -> Optional[str]:
     tid = _validated_task_id(task_id)
     if not tid:
         return None
+    workspaces_base = os.path.realpath(os.path.join(RESULTS_ROOT, "workspaces"))
+    workspace_task = os.path.realpath(os.path.join(workspaces_base, tid))
+    if workspace_task.startswith(workspaces_base + os.sep):
+        workspace_tpl_dir = os.path.join(workspace_task, "templates")
+        if os.path.isdir(workspace_tpl_dir):
+            return workspace_tpl_dir
     for backend in TEMPLATE_BACKENDS:
         base = os.path.realpath(os.path.join(RESULTS_ROOT, backend))
         task_dir = os.path.realpath(os.path.join(base, tid))

@@ -150,9 +150,12 @@ def export_task_workspace(gateway: Any, task_id: str) -> Tuple[Response, int]:
         tid = safe_task_id(task_id)
         if not tid:
             return jsonify({"error": "Invalid task_id."}), 400
-        project_id = gateway._read_project_id_from_query()
-        token_plain = (request.headers.get("X-API-Token") or "").strip()
-        token = gateway._authorize_project_read(project_id, token_plain)
+        try:
+            project_id = gateway._read_project_id_from_query()
+            token_plain = (request.headers.get("X-API-Token") or "").strip()
+            token = gateway._authorize_project_read(project_id, token_plain)
+        except PermissionError as exc:
+            return gateway._forbidden(str(exc), token, "export_workspace", started, project_id)
 
         task_row = gateway.task_store.get_project_task(tid, project_id or None)
         if not task_row:
@@ -203,8 +206,6 @@ def export_task_workspace(gateway: Any, task_id: str) -> Tuple[Response, int]:
             task_id=tid,
         )
         return response, 200
-    except PermissionError as exc:
-        return gateway._forbidden(str(exc), token, "export_workspace", started, project_id)
     except ArchiveError as exc:
         gateway._record_usage(
             token,
@@ -241,13 +242,16 @@ def import_task_workspace(gateway: Any) -> Tuple[Response, int]:
     created_dirs: list[Path] = []
 
     try:
-        project_id = (request.form.get("project_id") or request.args.get("project_id") or "").strip()
-        if not project_id:
-            raise PermissionError("project_id is required")
-        token_plain = (request.headers.get("X-API-Token") or "").strip()
-        token = gateway._authorize_submit(project_id, token_plain)
-        if token.is_platform:
-            gateway.auth_service.ensure_project_exists(project_id)
+        try:
+            project_id = (request.form.get("project_id") or request.args.get("project_id") or "").strip()
+            if not project_id:
+                raise PermissionError("project_id is required")
+            token_plain = (request.headers.get("X-API-Token") or "").strip()
+            token = gateway._authorize_submit(project_id, token_plain)
+            if token.is_platform:
+                gateway.auth_service.ensure_project_exists(project_id)
+        except PermissionError as exc:
+            return gateway._forbidden(str(exc), token, "import_workspace", started, project_id)
 
         project = gateway.task_store.get_project(project_id)
         if not project:
@@ -344,8 +348,6 @@ def import_task_workspace(gateway: Any) -> Tuple[Response, int]:
             ),
             201,
         )
-    except PermissionError as exc:
-        return gateway._forbidden(str(exc), token, "import_workspace", started, project_id)
     except OverflowError as exc:
         return jsonify({"error": str(exc)}), 413
     except ArchiveError as exc:

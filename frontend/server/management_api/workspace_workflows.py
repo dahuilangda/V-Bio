@@ -19,6 +19,7 @@ from management_api.workspace_archive import (
 
 TEMPLATE_BACKENDS = ("protenix", "protenix2dock", "alphafold3", "boltz2", "boltz", "mol1", "esmfold2", "rfd4", "nesso", "esm3")
 AFFINITY_BACKEND = "boltz2score"
+WORKSPACES_DIR = "workspaces"
 
 _TEMPLATE_FILE_RE = re.compile(r"^(?:(?P<idx>\d+)_)?template_(?P<comp>[A-Za-z0-9_-]+)\.(?P<ext>pdb|cif|mmcif)$", re.IGNORECASE)
 _DERIVED_STEM_RE = re.compile(r"(?:_chain[A-Za-z0-9]+|_author)$", re.IGNORECASE)
@@ -160,6 +161,14 @@ class WorkflowHandler(ABC):
         raise NotImplementedError
 
 
+def _workspace_task_dir(results_root: Path, task_id: str) -> Path:
+    base = (results_root / WORKSPACES_DIR).resolve()
+    target = (base / task_id).resolve()
+    if not target.is_relative_to(base):
+        raise ArchiveError("Invalid destination path for workspace evidence.")
+    return target
+
+
 class _TemplateWorkflowHandler(WorkflowHandler):
     archive_kinds: tuple[ArchiveKind, ...] = ("results",)
 
@@ -172,11 +181,16 @@ class _TemplateWorkflowHandler(WorkflowHandler):
         backends.extend(b for b in TEMPLATE_BACKENDS if b not in backends)
         meta = _template_metadata(inputs["components"])
 
+        candidate_dirs: list[Path] = []
+        ws_dir = _task_subdir(results_root, WORKSPACES_DIR, task_id)
+        if ws_dir is not None:
+            candidate_dirs.append(ws_dir / "templates")
         for backend in backends:
             task_dir = _task_subdir(results_root, backend, task_id)
-            if task_dir is None:
-                continue
-            template_dir = task_dir / "runtime" / "templates"
+            if task_dir is not None:
+                candidate_dirs.append(task_dir / "runtime" / "templates")
+
+        for template_dir in candidate_dirs:
             if not template_dir.is_dir():
                 continue
             for path in _original_templates(template_dir, meta).values():
@@ -200,14 +214,8 @@ class _TemplateWorkflowHandler(WorkflowHandler):
         created_paths: list[Path] = []
         templates = [item for item in workspace.evidence if item.role == "template"]
         if templates:
-            backend = str(workspace.task.backend or "").strip().lower()
-            if backend not in TEMPLATE_BACKENDS:
-                raise ArchiveError(f"Unsupported template backend: {backend}")
-            task_dir = (results_root / backend / new_task_id).resolve()
-            base = (results_root / backend).resolve()
-            if not task_dir.is_relative_to(base):
-                raise ArchiveError("Invalid destination path for templates.")
-            template_dir = task_dir / "runtime" / "templates"
+            task_dir = _workspace_task_dir(results_root, new_task_id)
+            template_dir = task_dir / "templates"
             for item in templates:
                 _copy_readable(evidence_dir / item.name, template_dir / item.name)
             created_paths.append(task_dir)
@@ -241,15 +249,23 @@ class AffinityWorkflowHandler(WorkflowHandler):
         used: set[str] = set()
         captured_lower: dict[str, str] = {}
 
+        candidate_dirs: list[Path] = []
+        ws_dir = _task_subdir(results_root, WORKSPACES_DIR, task_id)
+        if ws_dir is not None:
+            candidate_dirs.append(ws_dir / "uploads")
         task_dir = _task_subdir(results_root, AFFINITY_BACKEND, task_id)
-        uploads_dir = task_dir / "runtime" / "uploads" if task_dir else None
-        if uploads_dir and uploads_dir.is_dir():
+        if task_dir is not None:
+            candidate_dirs.append(task_dir / "runtime" / "uploads")
+        for uploads_dir in candidate_dirs:
+            if not uploads_dir.is_dir():
+                continue
             for path in sorted(uploads_dir.iterdir()):
                 if not path.is_file() or not valid_member_name(path.name):
                     continue
                 name = _unique_name(path.name, used)
                 captured_lower[name.lower()] = name
                 evidence.append(EvidenceSource(role="affinity_upload", name=name, path=path))
+            break
 
         for comp in inputs["components"]:
             if not isinstance(comp, dict):
@@ -289,11 +305,8 @@ class AffinityWorkflowHandler(WorkflowHandler):
         by_lower: dict[str, Path] = {}
 
         if uploads:
-            task_dir = (results_root / AFFINITY_BACKEND / new_task_id).resolve()
-            base = (results_root / AFFINITY_BACKEND).resolve()
-            if not task_dir.is_relative_to(base):
-                raise ArchiveError("Invalid destination path for affinity uploads.")
-            uploads_dir = task_dir / "runtime" / "uploads"
+            task_dir = _workspace_task_dir(results_root, new_task_id)
+            uploads_dir = task_dir / "uploads"
             for item in uploads:
                 src = evidence_dir / item.name
                 _copy_readable(src, uploads_dir / item.name)

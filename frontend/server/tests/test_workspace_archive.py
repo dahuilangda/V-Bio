@@ -144,10 +144,13 @@ class WorkspaceWorkflowTests(unittest.TestCase):
                 ],
             )
             restored = handler.restore(ws, "t-new", ev_dir, root)
-            restored_file = root / "protenix" / "t-new" / "runtime" / "templates" / "template_comp_1.pdb"
+            restored_file = root / "workspaces" / "t-new" / "templates" / "template_comp_1.pdb"
             self.assertTrue(restored_file.is_file())
             self.assertEqual(restored_file.read_text(encoding="utf-8"), "HEADER ORIG\n")
-            self.assertEqual(restored.created_paths, [(root / "protenix" / "t-new").resolve()])
+            self.assertEqual(restored.created_paths, [(root / "workspaces" / "t-new").resolve()])
+
+            recaptured = handler.capture(row, "t-new", root, root / "stage2")
+            self.assertEqual([e.name for e in recaptured.evidence], ["template_comp_1.pdb"])
 
     def test_affinity_handler_captures_disk_and_inline_uploads_and_restores_bytes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -198,8 +201,8 @@ class WorkspaceWorkflowTests(unittest.TestCase):
             restored = handler.restore(ws, "aff-2", ev_dir, root)
             self.assertEqual(restored.components[0]["affinityUpload"]["content"], "ATOM TARGET\n")
             self.assertEqual(restored.components[1]["affinityUpload"]["content"], "SDF LIGAND\n")
-            self.assertTrue((root / "boltz2score" / "aff-2" / "runtime" / "uploads" / "target.pdb").is_file())
-            self.assertTrue((root / "boltz2score" / "aff-2" / "runtime" / "uploads" / "lig.sdf").is_file())
+            self.assertTrue((root / "workspaces" / "aff-2" / "uploads" / "target.pdb").is_file())
+            self.assertTrue((root / "workspaces" / "aff-2" / "uploads" / "lig.sdf").is_file())
 
     def test_lead_opt_handler_moves_uploads_to_evidence_and_back(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -348,12 +351,13 @@ class WorkspaceRouteTests(unittest.TestCase):
 
                 new_tid = body["task_id"]
                 self.assertTrue((root / f"{new_tid}_results.zip").is_file())
-                self.assertTrue((root / "protenix" / new_tid / "runtime" / "templates" / "template_comp_1.pdb").is_file())
+                self.assertTrue((root / "workspaces" / new_tid / "templates" / "template_comp_1.pdb").is_file())
                 self.assertEqual(inserted[0]["confidence"], {"plddt": 91.2})
                 self.assertEqual(inserted[0]["protein_sequence"], "MKT")
 
                 gw_fail = self._build_gateway(projects, tasks, [], fail_insert=True)
-                before_files = set(root.iterdir())
+                before_root = set(root.iterdir())
+                before_ws = set((root / "workspaces").iterdir())
                 with self.app.test_request_context(
                     "/vbio-api/workspaces/import",
                     method="POST",
@@ -362,7 +366,8 @@ class WorkspaceRouteTests(unittest.TestCase):
                 ):
                     _resp, status = workspace_service.import_task_workspace(gw_fail)
                     self.assertEqual(status, 500)
-                self.assertEqual(set(root.iterdir()), before_files)
+                self.assertEqual(set(root.iterdir()), before_root)
+                self.assertEqual(set((root / "workspaces").iterdir()), before_ws)
 
 
 if __name__ == "__main__":
