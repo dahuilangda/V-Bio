@@ -282,7 +282,9 @@ class GatewayHarness(unittest.TestCase):
             **({"X-VBio-Session": session} if session else {}),
             **kwargs.pop("headers", {}),
         }
-        return self.client.open(path, method=method, headers=headers, **kwargs)
+        response = self.client.open(path, method=method, headers=headers, **kwargs)
+        self.addCleanup(response.close)
+        return response
 
     EVERY_ROUTE: list[tuple[str, str, dict]] = [
         ("GET", "/vbio-api/results/t1", {}),
