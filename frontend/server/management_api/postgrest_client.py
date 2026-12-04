@@ -4,7 +4,6 @@ import base64
 import hashlib
 import hmac
 import json
-import os
 import time
 from typing import Any, Dict, Optional
 
@@ -24,39 +23,33 @@ def _sign_jwt_hs256(secret: str, claims: Dict[str, Any]) -> str:
 
 
 class PostgrestClient:
-    """PostgREST client.
+    """PostgREST client. Every request carries a short-lived signed JWT: `service_role`
+    for the management API itself, `authenticated` with the caller's user id when a
+    signed-in user's data request is forwarded, which is what row-level security keys on."""
 
-    When PGRST_JWT_SECRET is configured (server-only secret, shared with the PostgREST
-    container), every request runs as `service_role` via a short-lived signed JWT —
-    distinguishable from anonymous browser traffic, which is what lets the sensitive
-    tables (app_users, api_tokens) drop anonymous access entirely.
-    """
+    JWT_LIFETIME_SECONDS = 60
 
     def __init__(
         self,
         *,
         base_url: str,
-        apikey: str,
+        jwt_secret: str,
         timeout_seconds: float,
         session: requests.Session,
     ) -> None:
         self.base_url = base_url.rstrip("/")
-        self.apikey = apikey.strip()
-        self._jwt_secret = str(os.environ.get("PGRST_JWT_SECRET") or "").strip()
+        self._jwt_secret = jwt_secret.strip()
+        if not self._jwt_secret:
+            raise RuntimeError("PGRST_JWT_SECRET is required: the management API signs its database requests with it")
         self.timeout_seconds = float(timeout_seconds)
         self.session = session
 
-    def headers(self, extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
-        headers: Dict[str, str] = {"Content-Type": "application/json"}
-        if self._jwt_secret:
-            now = int(time.time())
-            headers["Authorization"] = f"Bearer {_sign_jwt_hs256(self._jwt_secret, {'role': 'service_role', 'iat': now, 'exp': now + 300})}"
-        elif self.apikey:
-            headers["apikey"] = self.apikey
-            headers["Authorization"] = f"Bearer {self.apikey}"
-        if extra:
-            headers.update(extra)
-        return headers
+    def headers(self, extra: Optional[Dict[str, str]] = None, *, user_id: Optional[str] = None) -> Dict[str, str]:
+        identity = {"role": "authenticated", "user_id": user_id} if user_id else {"role": "service_role"}
+        now = int(time.time())
+        claims = {"iat": now, "exp": now + self.JWT_LIFETIME_SECONDS, **identity}
+        signed = _sign_jwt_hs256(self._jwt_secret, claims)
+        return {"Content-Type": "application/json", "Authorization": f"Bearer {signed}", **(extra or {})}
 
     def request(
         self,
@@ -86,3 +79,24 @@ class PostgrestClient:
             return None
         return response.json()
 
+    def forward(
+        self,
+        method: str,
+        relation: str,
+        *,
+        user_id: str,
+        timeout_seconds: float,
+        query: str = "",
+        headers: Optional[Dict[str, str]] = None,
+        body: Optional[bytes] = None,
+    ) -> requests.Response:
+        """Sends one data request of a signed-in user through as it came in. The query
+        string is passed on unchanged: it is PostgREST syntax already."""
+        url = f"{self.base_url}/{relation}" + (f"?{query}" if query else "")
+        return self.session.request(
+            method,
+            url,
+            data=body,
+            headers=self.headers(headers, user_id=user_id),
+            timeout=timeout_seconds,
+        )

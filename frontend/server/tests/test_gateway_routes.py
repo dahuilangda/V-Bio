@@ -18,6 +18,7 @@ if str(SERVER_DIR) not in sys.path:
 
 GATEWAY_ROUTES = (
         "DELETE /vbio-api/admin/jwt-clients/<client_id>",
+        "DELETE /vbio-api/data/<relation>",
         "DELETE /vbio-api/tasks/<task_id>",
         "DELETE /vbio-api/tokens/<token_id>",
         "GET /vbio-api/admin/cluster-overview",
@@ -33,6 +34,7 @@ GATEWAY_ROUTES = (
         "GET /vbio-api/capabilities",
         "GET /vbio-api/copilot/config",
         "GET /vbio-api/copilot/settings",
+        "GET /vbio-api/data/<relation>",
         "GET /vbio-api/healthz",
         "GET /vbio-api/project",
         "GET /vbio-api/results/<task_id>",
@@ -48,6 +50,7 @@ GATEWAY_ROUTES = (
         "PATCH /vbio-api/admin/jwt-clients/<client_id>",
         "PATCH /vbio-api/admin/users/<user_id>",
         "PATCH /vbio-api/auth/profile",
+        "PATCH /vbio-api/data/<relation>",
         "PATCH /vbio-api/tokens/<token_id>",
         "POST /vbio-api/admin/jwt-clients",
         "POST /vbio-api/admin/jwt-clients/<client_id>/rotate",
@@ -78,6 +81,7 @@ GATEWAY_ROUTES = (
         "POST /vbio-api/copilot/stop",
         "POST /vbio-api/copilot/stream",
         "POST /vbio-api/copilot/turn",
+        "POST /vbio-api/data/<relation>",
         "POST /vbio-api/predict",
         "POST /vbio-api/status/batch",
         "POST /vbio-api/status/stubs",

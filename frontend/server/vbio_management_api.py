@@ -66,8 +66,13 @@ logging.basicConfig(
 logger = logging.getLogger("vbio-management-api")
 
 VBIO_POSTGREST_URL = os.environ.get("VBIO_POSTGREST_URL", "http://127.0.0.1:54321").rstrip("/")
-VBIO_POSTGREST_APIKEY = os.environ.get("VBIO_POSTGREST_APIKEY", "").strip()
+PGRST_JWT_SECRET = os.environ.get("PGRST_JWT_SECRET", "").strip()
+if not PGRST_JWT_SECRET:
+    raise RuntimeError(
+        "PGRST_JWT_SECRET is not configured; the gateway cannot authenticate to PostgREST"
+    )
 VBIO_POSTGREST_TIMEOUT_SECONDS = float(os.environ.get("VBIO_POSTGREST_TIMEOUT_SECONDS", "8"))
+VBIO_DATA_TIMEOUT_SECONDS = float(os.environ.get("VBIO_DATA_TIMEOUT_SECONDS", "14"))
 
 RUNTIME_API_BASE_URL = os.environ.get("VBIO_RUNTIME_API_BASE_URL", "http://127.0.0.1:5000").rstrip("/")
 RUNTIME_API_TOKEN = (
@@ -204,7 +209,7 @@ postgrest_http.trust_env = False
 
 postgrest_client = PostgrestClient(
     base_url=VBIO_POSTGREST_URL,
-    apikey=VBIO_POSTGREST_APIKEY,
+    jwt_secret=PGRST_JWT_SECRET,
     timeout_seconds=VBIO_POSTGREST_TIMEOUT_SECONDS,
     session=postgrest_http,
 )
@@ -1397,6 +1402,15 @@ def capabilities() -> Tuple[Response, int]:
 @app.post("/vbio-api/ccd/resolve")
 def ccd_resolve() -> Tuple[Response, int]:
     return handle_ccd_resolve(gateway)
+
+
+from management_api.gateway_data import handle_data_request  # noqa: E402
+
+
+@app.route("/vbio-api/data/<relation>", methods=["GET", "POST", "PATCH", "DELETE"])
+def gateway_data(relation: str) -> Tuple[Response, int]:
+    """Project data of the signed-in user, scoped by row-level security in the database."""
+    return handle_data_request(gateway, relation, timeout_seconds=VBIO_DATA_TIMEOUT_SECONDS)
 
 
 @app.post("/vbio-api/api/affinity/preview")

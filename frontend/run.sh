@@ -261,6 +261,7 @@ start_management_api() {
       --bind "${VBIO_MGMT_HOST}:${VBIO_MGMT_PORT}" \
       --timeout "${VBIO_MGMT_TIMEOUT}" \
       --keep-alive 75 \
+      --limit-request-line 32768 \
       "vbio_management_api:app"
   wait_for_management_api
   rm -f "${MGMT_PID_FILE}"

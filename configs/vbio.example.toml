@@ -241,10 +241,11 @@ BOLTZ_CACHE = ""
 
 # ---------------------------------------------------------------- 数据库与监控
 [database]
-# PostgREST（用户/项目/任务行）
+# PostgREST（用户/项目/任务行）。网关以 PGRST_JWT_SECRET 签名访问，浏览器数据请求经网关转发。
 VBIO_POSTGREST_URL = "http://127.0.0.1:54321"
-VBIO_POSTGREST_APIKEY = ""
 VBIO_POSTGREST_TIMEOUT_SECONDS = 8
+# 浏览器数据请求（/vbio-api/data）转发到 PostgREST 的超时，需小于前端的 15 秒
+VBIO_DATA_TIMEOUT_SECONDS = 14
 VBIO_POSTGREST_HTTP_POOL_SIZE = ""
 PGRST_JWT_SECRET = ""
 # 监控库（任务事件流、worker 心跳、对账清扫器）

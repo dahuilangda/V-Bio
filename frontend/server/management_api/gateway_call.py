@@ -17,7 +17,11 @@ INTERNAL_ERROR_MESSAGE = "Internal server error"
 ACCESS_UNAVAILABLE_MESSAGE = "Unable to verify access"
 
 
-class TaskNotFound(Exception):
+class NotFound(LookupError):
+    """The addressed resource does not exist."""
+
+
+class TaskNotFound(NotFound):
     pass
 
 
@@ -149,6 +153,8 @@ class GatewayCall:
             return self.gateway._forbidden(str(exc), self.token, self.action, self.started, self.project_id)
         if isinstance(exc, TaskNotFound):
             return self.reject("Task not found", 404)
+        if isinstance(exc, NotFound):
+            return self.reject(str(exc), 404)
         if isinstance(exc, InvalidInput):
             return self.reject(str(exc), 400)
         if isinstance(exc, AuthorizationUnavailable):

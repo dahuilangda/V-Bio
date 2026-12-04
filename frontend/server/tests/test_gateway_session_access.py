@@ -22,7 +22,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from management_api import auth_endpoints, ccd_download, gateway_runtime_index, task_files, task_templates
+from management_api import auth_endpoints, ccd_download, gateway_data, gateway_runtime_index, task_files, task_templates
 from management_api import workspace_service
 from management_api.auth_service import AuthService
 from management_api.gateway_handlers import GatewayHandlers
@@ -59,6 +59,18 @@ class FakePostgrest:
         self.model = model
         self.reads: list[tuple[str, dict]] = []
         self.writes: list[tuple[str, dict]] = []
+        self.forwarded: list[dict[str, Any]] = []
+        self.forward_response = SimpleNamespace(
+            status_code=200,
+            ok=True,
+            content=b'[{"id": "P1"}]',
+            headers={"Content-Type": "application/json; charset=utf-8", "Content-Range": "0-0/1", "Content-Encoding": "gzip"},
+            text='[{"id": "P1"}]',
+        )
+
+    def forward(self, method, relation, **kwargs):
+        self.forwarded.append({"method": method, "relation": relation, **kwargs})
+        return self.forward_response
 
     def request(self, method, table, query=None, payload=None, headers=None, expect_json=True, **_):
         query = dict(query or {})
@@ -225,6 +237,11 @@ def _routes(app: Flask, gateway: GatewayHandlers) -> None:
         methods=["POST"],
     )
     route("/vbio-api/predict", lambda: gateway.forward_submit("/predict", "submit_prediction"), methods=["POST"])
+    route(
+        "/vbio-api/data/<relation>",
+        lambda relation: gateway_data.handle_data_request(gateway, relation, timeout_seconds=5),
+        methods=["GET", "POST", "PATCH", "DELETE"],
+    )
 
 
 class _SignedInRequest:
@@ -260,7 +277,11 @@ class GatewayHarness(unittest.TestCase):
         return next((user for user in self.db.model["app_users"] if f"s-{user['username']}" == token), None)
 
     def call(self, method: str, path: str, *, session: str | None = None, token: str | None = None, **kwargs: Any):
-        headers = {**({"X-API-Token": token} if token else {}), **({"X-VBio-Session": session} if session else {})}
+        headers = {
+            **({"X-API-Token": token} if token else {}),
+            **({"X-VBio-Session": session} if session else {}),
+            **kwargs.pop("headers", {}),
+        }
         return self.client.open(path, method=method, headers=headers, **kwargs)
 
     EVERY_ROUTE: list[tuple[str, str, dict]] = [
@@ -276,6 +297,7 @@ class GatewayHarness(unittest.TestCase):
         ("POST", "/vbio-api/status/stubs", {"json": {"task_ids": ["t1"]}}),
         ("POST", "/vbio-api/status/batch", {"json": {"task_ids": ["t1"]}}),
         ("GET", "/vbio-api/tasks/runtime_index", {}),
+        ("GET", "/vbio-api/data/projects", {}),
         ("POST", "/vbio-api/api/export/tasks_excel", {"json": {"tasks": [{"task_id": "t1"}]}}),
         ("POST", "/vbio-api/predict", {"data": {"project_id": "P1"}}),
         ("POST", "/vbio-api/workspaces/import", {"data": {"project_id": "P1"}}),
