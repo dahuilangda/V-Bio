@@ -48,6 +48,7 @@ services:
       # GPU 租约：与 celery worker 共享的 redis GPU 池（gpu_manager 协议）。
       MSA_GPU_REDIS_HOST: ${MSA_GPU_REDIS_HOST:-localhost}
       MSA_GPU_REDIS_PORT: ${MSA_GPU_REDIS_PORT:-6379}
+      MSA_GPU_REDIS_PASSWORD: ${MSA_GPU_REDIS_PASSWORD:-}
       MSA_GPU_WAIT_SECONDS: ${MSA_GPU_WAIT_SECONDS:-600}
       # 单条 GPU search 的硬超时：卡死的 CUDA search 被击杀后租约正常归还，
       # 防止一次死锁泄漏一张卡直至池被抽干（2026-09-04 MSA 全站停摆的根因）。

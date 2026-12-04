@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """design batch health monitor: run any time to see all 18 design tasks."""
 import json
+import os
 import subprocess
 import sys
 
@@ -54,8 +55,11 @@ for name, state, tid in rows:
     print(f"{name:38} {state:10} {gen:6} {done:8} {best:8} {metric}")
 
 print()
-out = subprocess.run(["docker", "exec", "vbio-redis", "redis-cli", "llen", "cap.protenix.default"],
-                     capture_output=True, text=True)
+password = os.environ.get("REDIS_PASSWORD", "").strip()
+if not password:
+    sys.exit("REDIS_PASSWORD is required (deploy/docker/DOCKER_STACK_REDIS.env)")
+out = subprocess.run(["docker", "exec", "-e", "REDISCLI_AUTH", "vbio-redis", "redis-cli", "llen", "cap.protenix.default"],
+                     env={**os.environ, "REDISCLI_AUTH": password}, capture_output=True, text=True)
 print(f"protenix queue backlog: {out.stdout.strip()}")
 out = subprocess.run(["sh", "-c", "nvidia-smi --query-gpu=index,utilization.gpu,memory.used --format=csv,noheader"],
                      capture_output=True, text=True)

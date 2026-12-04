@@ -15,8 +15,8 @@
 VBIO_API_TOKEN = "change-me"
 # 代码目录（宿主机绝对路径，容器挂载用；必改）
 VBIO_HOST_ROOT = "/data/V-Bio"
-# Redis 地址（Celery broker / GPU 池 / 事件流）
-REDIS_URL = "redis://localhost:6379/0"
+# Redis 地址（Celery broker / GPU 池 / 事件流）。口令为 DOCKER_STACK_REDIS.env 的 REDIS_PASSWORD
+REDIS_URL = "redis://:<REDIS_PASSWORD>@localhost:6379/0"
 # 中央 API 地址（worker 回传结果/状态）
 CENTRAL_API_URL = "http://localhost:5000"
 # 前端基址（邮件深链、RFD4 策略网关地址推导）

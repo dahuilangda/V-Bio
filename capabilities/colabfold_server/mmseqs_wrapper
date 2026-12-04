@@ -145,6 +145,7 @@ fi
 
 MSA_GPU_REDIS_HOST="${MSA_GPU_REDIS_HOST:-172.17.3.200}"
 MSA_GPU_REDIS_PORT="${MSA_GPU_REDIS_PORT:-6379}"
+MSA_GPU_REDIS_PASSWORD="${MSA_GPU_REDIS_PASSWORD:-}"
 MSA_GPU_WAIT_SECONDS="${MSA_GPU_WAIT_SECONDS:-600}"
 POOL_KEY="${MSA_GPU_POOL_KEY:-boltz_gpu_pool:available}"
 IN_USE_KEY="${MSA_GPU_IN_USE_KEY:-boltz_gpu_pool:in_use}"
@@ -163,8 +164,17 @@ redis_cmd() {
   for arg in "$@"; do
     req+="$"${#arg}"\r\n$arg\r\n"
   done
+  # 每条命令一条新连接:Redis 要求口令时,先在同一条连接上认证。
+  if [[ -n "$MSA_GPU_REDIS_PASSWORD" ]]; then
+    req="*2\r\n\$4\r\nAUTH\r\n\$${#MSA_GPU_REDIS_PASSWORD}\r\n$MSA_GPU_REDIS_PASSWORD\r\n$req"
+  fi
   exec 3<>"/dev/tcp/$MSA_GPU_REDIS_HOST/$MSA_GPU_REDIS_PORT" || return 1
   printf '%b' "$req" >&3
+  if [[ -n "$MSA_GPU_REDIS_PASSWORD" ]] && ! _redis_read_reply >/dev/null; then
+    exec 3>&- 3<&-
+    echo "[msa-gpu] Redis rejected MSA_GPU_REDIS_PASSWORD at $MSA_GPU_REDIS_HOST:$MSA_GPU_REDIS_PORT" >&2
+    return 1
+  fi
   REPLY=$(_redis_read_reply)
   local rc=$?
   exec 3>&- 3<&-
