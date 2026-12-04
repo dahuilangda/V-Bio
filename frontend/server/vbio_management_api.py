@@ -1352,6 +1352,16 @@ def get_task_templates(task_id: str) -> Tuple[Response, int]:
     return build_task_templates_response(gateway, task_id)
 
 
+@app.get("/vbio-api/tasks/<task_id>/workspace")
+def get_task_workspace(task_id: str) -> Tuple[Response, int]:
+    return export_task_workspace(gateway, task_id)
+
+
+@app.post("/vbio-api/workspaces/import")
+def post_import_workspace() -> Tuple[Response, int]:
+    return import_task_workspace(gateway)
+
+
 register_lead_opt_routes(
     app,
     forward_task_read=gateway.forward_task_read,

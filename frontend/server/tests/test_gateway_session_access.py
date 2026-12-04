@@ -201,6 +201,15 @@ def _routes(app: Flask, gateway: GatewayHandlers) -> None:
         "/vbio-api/results/<task_id>/view",
         lambda task_id: gateway.forward_task_read(task_id, "/results", "read_results_view", upstream_suffix="/view"),
     )
+    route(
+        "/vbio-api/results/<task_id>/screening",
+        lambda task_id: gateway.forward_task_read(task_id, "/results", "read_screening", upstream_suffix="/screening"),
+    )
+    route("/vbio-api/status/<task_id>", lambda task_id: gateway.forward_task_read(task_id, "/status", "read_status"))
+    route(
+        "/vbio-api/api/lead_optimization/halo_status/<task_id>",
+        lambda task_id: gateway.forward_task_read(task_id, "/api/lead_optimization/halo_status", "read_halo_status"),
+    )
     route("/vbio-api/tasks/<task_id>/templates", lambda task_id: task_templates.build_task_templates_response(gateway, task_id))
     route("/vbio-api/tasks/<task_id>/ccd", lambda task_id: ccd_download.build_task_ccd_response(gateway, task_id))
     route("/vbio-api/tasks/<task_id>/workspace", lambda task_id: workspace_service.export_task_workspace(gateway, task_id))
@@ -262,6 +271,10 @@ class GatewayHarness(unittest.TestCase):
 
     EVERY_ROUTE: list[tuple[str, str, dict]] = [
         ("GET", "/vbio-api/results/t1", {}),
+        ("GET", "/vbio-api/results/t1/view", {}),
+        ("GET", "/vbio-api/results/t1/screening", {}),
+        ("GET", "/vbio-api/status/t1", {}),
+        ("GET", "/vbio-api/api/lead_optimization/halo_status/t1", {}),
         ("GET", "/vbio-api/tasks/t1/templates", {}),
         ("GET", "/vbio-api/tasks/t1/ccd", {}),
         ("GET", "/vbio-api/tasks/t1/workspace", {}),
@@ -382,9 +395,16 @@ class RouteAccessTests(GatewayHarness):
                 self.assertEqual(response.get_json()["error"], "Task not found")
                 self.assertEqual(self.runtime.calls, [])
 
-    def test_a_task_share_reaches_that_task_only(self) -> None:
+    def test_every_task_scoped_route_is_closed_to_users_without_access(self) -> None:
+        for path in ("/vbio-api/results/t1", "/vbio-api/results/t1/view", "/vbio-api/results/t1/screening",
+                     "/vbio-api/status/t1", "/vbio-api/api/lead_optimization/halo_status/t1",
+                     "/vbio-api/tasks/t1/templates", "/vbio-api/tasks/t1/ccd", "/vbio-api/tasks/t1/workspace"):
+            with self.subTest(path=path):
+                self.runtime.calls.clear()
+                self.assertEqual(self.call("GET", path, session="s-dave").status_code, 404)
+                self.assertEqual(self.call("GET", path, session="s-erin").status_code, 404)
+                self.assertEqual(self.runtime.calls, [])
         self.assertEqual(self.call("GET", "/vbio-api/results/t2", session="s-erin").status_code, 200)
-        self.assertEqual(self.call("GET", "/vbio-api/results/t1", session="s-erin").status_code, 404)
 
     def test_a_viewer_reads_but_cannot_stop_or_delete(self) -> None:
         self.assertEqual(self.call("GET", "/vbio-api/results/t1", session="s-carol").status_code, 200)
