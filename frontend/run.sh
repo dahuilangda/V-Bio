@@ -409,7 +409,8 @@ case "${1:-start}" in
     stop_all
     ;;
   restart)
-    stop_all
+    # The frontend is switched by start_frontend_prod once the new bundle is built.
+    stop_unit "management-api" "${MGMT_UNIT}" "${MGMT_PID_FILE}"
     start_prod
     ;;
   status)
