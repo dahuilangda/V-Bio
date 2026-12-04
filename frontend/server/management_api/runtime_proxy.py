@@ -10,7 +10,7 @@ import requests
 import yaml
 from flask import Response
 
-from backend.core.config import SUBMITTED_BY_FIELD
+from backend.core.auth import SUBMITTER_HEADER
 from backend.services.common_utils import (
     infer_use_msa_server_from_yaml_text as _backend_infer_use_msa_server,
 )
@@ -144,19 +144,24 @@ class RuntimeProxy:
         if not self.runtime_api_token:
             raise RuntimeError("VBIO_RUNTIME_API_TOKEN (or VBIO_API_TOKEN) is not configured")
 
-    def proxy_multipart(self, request_obj: Any, upstream_path: str, *, submitted_by: Optional[str] = None) -> requests.Response:
-        """Forwards the form and files of a submit. The submitter is the authenticated
-        caller and is set here, never taken from the form it sent."""
+    def _headers(self, submitter: Optional[str]) -> Dict[str, str]:
+        """Credentials for the runtime. A request forwarded for a signed-in user names that user;
+        the header is set here and never taken from what the client sent."""
+        headers = {"X-API-Token": self.runtime_api_token, "Accept": "application/json"}
+        if submitter:
+            headers[SUBMITTER_HEADER] = submitter
+        return headers
+
+    def proxy_multipart(self, request_obj: Any, upstream_path: str, *, submitter: Optional[str] = None) -> requests.Response:
+        """Forwards the form and files of a submit."""
         data: List[Tuple[str, str]] = []
         for key in request_obj.form.keys():
-            if key in self.form_fields_internal or key == SUBMITTED_BY_FIELD:
+            if key in self.form_fields_internal:
                 continue
             if upstream_path == "/predict" and key == "msa_mode":
                 continue
             for value in request_obj.form.getlist(key):
                 data.append((key, value))
-        if submitted_by:
-            data.append((SUBMITTED_BY_FIELD, submitted_by))
         if upstream_path == "/predict":
             # the runtime re-dispatches derived jobs (rfd4 strategy verify
             # tasks) through the management api with project binding; without
@@ -207,7 +212,7 @@ class RuntimeProxy:
         try:
             response = self.session.post(
                 f"{self.runtime_api_base_url}{upstream_path}",
-                headers={"X-API-Token": self.runtime_api_token, "Accept": "application/json"},
+                headers=self._headers(submitter),
                 data=data,
                 files=files,
                 timeout=self.runtime_timeout_seconds,
@@ -229,7 +234,7 @@ class RuntimeProxy:
             response = self.session.delete(
                 f"{self.runtime_api_base_url}{upstream_path}",
                 params=passthrough_query,
-                headers={"X-API-Token": self.runtime_api_token, "Accept": "application/json"},
+                headers=self._headers(None),
                 timeout=self.runtime_timeout_seconds,
             )
             status_code = int(response.status_code or 0)
@@ -240,14 +245,14 @@ class RuntimeProxy:
         finally:
             self._exit_request(request_id, status_code=status_code, error=error_text)
 
-    def proxy_get(self, upstream_path: str, passthrough_query: Dict[str, str]) -> requests.Response:
+    def proxy_get(self, upstream_path: str, passthrough_query: Dict[str, str], *, submitter: Optional[str] = None) -> requests.Response:
         self._ensure_token()
         request_id = self._enter_request("GET", upstream_path)
         status_code = 0
         error_text = ""
         # Conditional-request headers pass through so cacheable downloads
         # (result view archives) can answer 304 instead of a full re-download.
-        headers = {"X-API-Token": self.runtime_api_token, "Accept": "application/json"}
+        headers = self._headers(submitter)
         try:
             from flask import request as flask_request
             for header in ("If-None-Match", "If-Modified-Since"):
@@ -271,7 +276,7 @@ class RuntimeProxy:
         finally:
             self._exit_request(request_id, status_code=status_code, error=error_text)
 
-    def proxy_post_json(self, upstream_path: str, payload: Dict[str, Any]) -> requests.Response:
+    def proxy_post_json(self, upstream_path: str, payload: Dict[str, Any], *, submitter: Optional[str] = None) -> requests.Response:
         self._ensure_token()
         request_id = self._enter_request("POST", upstream_path)
         status_code = 0
@@ -279,11 +284,7 @@ class RuntimeProxy:
         try:
             response = self.session.post(
                 f"{self.runtime_api_base_url}{upstream_path}",
-                headers={
-                    "X-API-Token": self.runtime_api_token,
-                    "Accept": "application/json",
-                    "Content-Type": "application/json",
-                },
+                headers={**self._headers(submitter), "Content-Type": "application/json"},
                 json=payload,
                 timeout=self.runtime_timeout_seconds,
             )

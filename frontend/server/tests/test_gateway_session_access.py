@@ -147,17 +147,19 @@ class FakeRuntime:
         self.calls.append((method, path))
         return SimpleNamespace(status_code=200, json=lambda: self.body, headers={}, text=json.dumps(self.body))
 
-    def proxy_get(self, path: str, query: dict | None = None) -> SimpleNamespace:
+    def proxy_get(self, path: str, query: dict | None = None, *, submitter: str | None = None) -> SimpleNamespace:
+        self.submitter = submitter
         return self._upstream("GET", path)
 
     def proxy_delete(self, path: str, query: dict | None = None) -> SimpleNamespace:
         return self._upstream("DELETE", path)
 
-    def proxy_post_json(self, path: str, payload: dict | None = None) -> SimpleNamespace:
+    def proxy_post_json(self, path: str, payload: dict | None = None, *, submitter: str | None = None) -> SimpleNamespace:
+        self.submitter = submitter
         return self._upstream("POST", path)
 
-    def proxy_multipart(self, request: Any, path: str, *, submitted_by: str | None = None) -> SimpleNamespace:
-        self.submitted_by = submitted_by
+    def proxy_multipart(self, request: Any, path: str, *, submitter: str | None = None) -> SimpleNamespace:
+        self.submitter = submitter
         return self._upstream("POST", path)
 
     def build_flask_response(self, upstream: SimpleNamespace) -> tuple[Any, int]:
@@ -240,6 +242,19 @@ def _routes(app: Flask, gateway: GatewayHandlers) -> None:
             "/api/export/tasks_excel", "export_tasks_excel", require_submit=True, validate_payload=validate_tasks_excel_export
         ),
         methods=["POST"],
+    )
+    route(
+        "/vbio-api/api/export/tasks_excel/<export_id>/status",
+        lambda export_id: gateway.forward_quick_get(f"/api/export/tasks_excel/{export_id}/status", "export_tasks_excel_status"),
+    )
+    route(
+        "/vbio-api/api/export/tasks_excel/<export_id>/cancel",
+        lambda export_id: gateway.forward_quick_json(f"/api/export/tasks_excel/{export_id}/cancel", "export_tasks_excel_cancel", require_submit=True),
+        methods=["POST"],
+    )
+    route(
+        "/vbio-api/api/export/tasks_excel/<export_id>/download",
+        lambda export_id: gateway.forward_quick_get(f"/api/export/tasks_excel/{export_id}/download", "export_tasks_excel_download"),
     )
     route("/vbio-api/predict", lambda: gateway.forward_submit("/predict", "submit_prediction"), methods=["POST"])
     route(
@@ -426,12 +441,20 @@ class AccessRuleTests(GatewayHarness):
         index = self.call("GET", "/vbio-api/tasks/runtime_index", session="s-erin").get_json()
         self.assertEqual(index["active_task_ids"], ["t2"])
 
-    def test_a_submit_names_the_authenticated_user_to_the_runtime(self) -> None:
-        response = self.call("POST", "/vbio-api/predict", session="s-alice", data={"project_id": "P1", "submitted_by": "u-zed"})
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.runtime.submitted_by, "u-alice")
-        self.call("POST", "/vbio-api/predict", token=PROJECT_TOKEN, data={"project_id": "P1"})
-        self.assertEqual(self.runtime.submitted_by, "u-zed", "an API token submits as its owner")
+    def test_every_forwarded_request_names_the_authenticated_user(self) -> None:
+        requests = [
+            ("POST", "/vbio-api/predict", {"data": {"project_id": "P1"}}),
+            ("POST", "/vbio-api/api/export/tasks_excel", {"json": {"tasks": [{"task_id": "t1"}]}}),
+            ("GET", "/vbio-api/api/export/tasks_excel/" + "a" * 32 + "/status", {}),
+            ("POST", "/vbio-api/api/export/tasks_excel/" + "a" * 32 + "/cancel", {}),
+            ("GET", "/vbio-api/api/export/tasks_excel/" + "a" * 32 + "/download", {}),
+        ]
+        for method, path, kwargs in requests:
+            with self.subTest(route=f"{method} {path.rsplit('/', 1)[0]}"):
+                self.call(method, path, session="s-alice", **kwargs)
+                self.assertEqual(self.runtime.submitter, "u-alice")
+                self.call(method, path, token=PROJECT_TOKEN, **kwargs)
+                self.assertEqual(self.runtime.submitter, "u-zed", "an API token acts as its owner")
 
     def test_api_tokens_stay_bound_to_their_project(self) -> None:
         self.auth.authorize_project_read("P1", PROJECT_TOKEN)

@@ -126,17 +126,17 @@ class GatewayHandlers:
             require_submit=require_submit,
         )
 
-    def _proxy_multipart(self, upstream_path: str, *, submitted_by: Optional[str] = None) -> requests.Response:
-        return self.runtime_proxy.proxy_multipart(request, upstream_path, submitted_by=submitted_by)
+    def _proxy_multipart(self, upstream_path: str, *, submitter: Optional[str] = None) -> requests.Response:
+        return self.runtime_proxy.proxy_multipart(request, upstream_path, submitter=submitter)
 
     def _proxy_delete(self, upstream_path: str, passthrough_query: Dict[str, str]) -> requests.Response:
         return self.runtime_proxy.proxy_delete(upstream_path, passthrough_query)
 
-    def _proxy_get(self, upstream_path: str, passthrough_query: Dict[str, str]) -> requests.Response:
-        return self.runtime_proxy.proxy_get(upstream_path, passthrough_query)
+    def _proxy_get(self, upstream_path: str, passthrough_query: Dict[str, str], *, submitter: Optional[str] = None) -> requests.Response:
+        return self.runtime_proxy.proxy_get(upstream_path, passthrough_query, submitter=submitter)
 
-    def _proxy_post_json(self, upstream_path: str, payload: Dict[str, Any]) -> requests.Response:
-        return self.runtime_proxy.proxy_post_json(upstream_path, payload)
+    def _proxy_post_json(self, upstream_path: str, payload: Dict[str, Any], *, submitter: Optional[str] = None) -> requests.Response:
+        return self.runtime_proxy.proxy_post_json(upstream_path, payload, submitter=submitter)
 
     def _build_flask_response(self, upstream: requests.Response) -> Tuple[Response, int]:
         return self.runtime_proxy.build_flask_response(upstream)

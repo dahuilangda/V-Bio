@@ -90,10 +90,11 @@ class RuntimeProxyMultipartTests(unittest.TestCase):
         msa_entries = [item for item in forwarded if item[0] == "msa_mode"]
         self.assertEqual(msa_entries, [("msa_mode", "mmseqs2")])
 
-    def test_predict_names_the_submitter_and_drops_one_sent_by_the_client(self) -> None:
+    def test_the_submitter_travels_in_a_header_the_client_cannot_set(self) -> None:
         app = Flask(__name__)
         session = mock.Mock()
         session.post.return_value = SimpleNamespace(status_code=202)
+        session.get.return_value = SimpleNamespace(status_code=200)
         proxy = RuntimeProxy(
             runtime_api_base_url="http://127.0.0.1:5000",
             runtime_api_token="tok",
@@ -108,16 +109,19 @@ class RuntimeProxyMultipartTests(unittest.TestCase):
             method="POST",
             data={
                 "backend": "protenix",
-                "submitted_by": "someone-else",
                 "yaml_file": (io.BytesIO(b"sequences:\n  - protein: {id: A, sequence: ACDE}\n"), "in.yaml"),
             },
             content_type="multipart/form-data",
+            headers={"X-VBio-Submitter": "someone-else"},
         ):
-            proxy.proxy_multipart(request, "/predict", submitted_by="u-1")
-            self.assertEqual([item for item in session.post.call_args.kwargs["data"] if item[0] == "submitted_by"], [("submitted_by", "u-1")])
+            proxy.proxy_multipart(request, "/predict", submitter="u-1")
+            proxy.proxy_post_json("/predict", {}, submitter="u-1")
+            proxy.proxy_get("/status/t-1", {}, submitter="u-1")
+            sent = [call.kwargs["headers"] for call in session.post.call_args_list] + [session.get.call_args.kwargs["headers"]]
+            self.assertEqual([headers.get("X-VBio-Submitter") for headers in sent], ["u-1"] * 3)
             session.post.reset_mock()
             proxy.proxy_multipart(request, "/predict")
-            self.assertEqual([item for item in session.post.call_args.kwargs["data"] if item[0] == "submitted_by"], [])
+            self.assertNotIn("X-VBio-Submitter", session.post.call_args.kwargs["headers"], "a client's own header is not passed on")
 
 
 class GatewayErrorHandlingTests(unittest.TestCase):

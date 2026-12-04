@@ -275,8 +275,6 @@ PROTENIX_MODEL_DIR = os.environ.get("PROTENIX_MODEL_DIR")
 PROTENIX2DOCK_AFFINITY_CKPT = os.environ.get("PROTENIX2DOCK_AFFINITY_CKPT", "")
 # Root of the affinity-head training data; the only directory /api/affinity_train accepts paths from.
 AFFINITY_TRAINING_DATA_ROOT = os.environ.get("AFFINITY_TRAINING_DATA_ROOT", "/data/affinity_training")
-# Form field through which the management gateway names the signed-in user of a forwarded submit.
-SUBMITTED_BY_FIELD = "submitted_by"
 # Daily /predict submissions per user; <= 0 disables the gate. Requests the gateway forwards count
 # against the signed-in user, direct callers against a hash of their token.
 TENANT_MAX_DAILY = _parse_int_env("TENANT_MAX_DAILY", 50)

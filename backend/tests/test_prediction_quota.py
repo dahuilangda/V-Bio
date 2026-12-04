@@ -48,10 +48,13 @@ def _app(max_daily: int) -> Flask:
     return app
 
 
-def _post(app: Flask, token: str = "runtime-token", **fields):
+def _post(app: Flask, token: str = "runtime-token", submitter: str = "", **fields):
     data = {"backend": "protenix", "workflow": "prediction", "yaml_file": (io.BytesIO(_YAML.encode()), "input.yaml")}
     data.update(fields)
-    return app.test_client().post("/predict", data=data, content_type="multipart/form-data", headers={"X-API-Token": token})
+    headers = {"X-API-Token": token}
+    if submitter:
+        headers["X-VBio-Submitter"] = submitter
+    return app.test_client().post("/predict", data=data, content_type="multipart/form-data", headers=headers)
 
 
 class DailyQuotaTests(unittest.TestCase):
@@ -64,14 +67,14 @@ class DailyQuotaTests(unittest.TestCase):
 
     def test_each_signed_in_user_has_their_own_quota(self) -> None:
         for _ in range(2):
-            self.assertEqual(_post(self.app, submitted_by="user-a").status_code, 202)
-        fourth = _post(self.app, submitted_by="user-a")
+            self.assertEqual(_post(self.app, submitter="user-a").status_code, 202)
+        fourth = _post(self.app, submitter="user-a")
         self.assertEqual(fourth.status_code, 429)
         self.assertIn("Daily quota exhausted (2/2)", fourth.get_json()["error"])
-        self.assertEqual(_post(self.app, submitted_by="user-b").status_code, 202, "another user's quota is untouched")
+        self.assertEqual(_post(self.app, submitter="user-b").status_code, 202, "another user's quota is untouched")
 
     def test_the_quota_is_stored_under_the_user_not_the_shared_credential(self) -> None:
-        _post(self.app, submitted_by="user-a")
+        _post(self.app, submitter="user-a")
         self.assertEqual([key.rsplit(":", 1)[0] for key in self.redis.values], ["vbio:quota:daily:user-user-a"])
         self.assertEqual(list(self.redis.expiries.values()), [86400])
 
@@ -83,14 +86,14 @@ class DailyQuotaTests(unittest.TestCase):
         self.assertNotIn("token-one", "".join(self.redis.values), "the secret never becomes a Redis key")
 
     def test_a_malformed_submitter_is_refused_before_dispatch(self) -> None:
-        response = _post(self.app, submitted_by="user a:with spaces")
-        self.assertEqual((response.status_code, response.get_json()), (400, {"error": "Invalid submitted_by."}))
+        response = _post(self.app, submitter="user a:with spaces")
+        self.assertEqual((response.status_code, response.get_json()), (400, {"error": "Invalid X-VBio-Submitter header."}))
         self.assertEqual(self.redis.values, {})
 
     def test_a_disabled_quota_never_touches_redis(self) -> None:
         app = _app(max_daily=0)
         for _ in range(3):
-            self.assertEqual(_post(app, submitted_by="user-a").status_code, 202)
+            self.assertEqual(_post(app, submitter="user-a").status_code, 202)
         self.assertEqual(self.redis.values, {})
 
 

@@ -1,4 +1,11 @@
 import hmac
+import re
+from typing import Optional
+
+
+# Header through which the management gateway names the signed-in user behind a request it forwards.
+SUBMITTER_HEADER = "X-VBio-Submitter"
+_SUBMITTER_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 def token_is_valid(presented, expected):
@@ -6,3 +13,13 @@ def token_is_valid(presented, expected):
     if not expected or presented is None:
         return False
     return hmac.compare_digest(presented.encode("utf-8"), expected.encode("utf-8"))
+
+
+def read_submitter(headers) -> Optional[str]:
+    """The signed-in user the gateway names, or None for a caller that reached the runtime directly."""
+    value = (headers.get(SUBMITTER_HEADER) or "").strip()
+    if not value:
+        return None
+    if not _SUBMITTER_ID.fullmatch(value):
+        raise ValueError(f"Invalid {SUBMITTER_HEADER} header.")
+    return value

@@ -75,7 +75,7 @@ def forward_quick_json(
         upstream_payload = dict(payload)
         upstream_payload.pop("project_id", None)
 
-        return _finish_quick(gateway, call, gateway._proxy_post_json(upstream_path, upstream_payload), success_below=300)
+        return _finish_quick(gateway, call, gateway._proxy_post_json(upstream_path, upstream_payload, submitter=call.token.user_id), success_below=300)
     except Exception as exc:
         return call.fail(exc)
 
@@ -93,7 +93,7 @@ def forward_quick_multipart(
         call.project_id = project_id
         authorize_quick(gateway, call, project_id, require_submit=require_submit)
 
-        return _finish_quick(gateway, call, gateway._proxy_multipart(upstream_path), success_below=300)
+        return _finish_quick(gateway, call, gateway._proxy_multipart(upstream_path, submitter=call.token.user_id), success_below=300)
     except Exception as exc:
         return call.fail(exc)
 
@@ -106,6 +106,6 @@ def forward_quick_get(gateway: Any, upstream_path: str, action: str) -> Tuple[Re
         authorize_quick(gateway, call, project_id, require_submit=False)
 
         passthrough_query = {key: value for key, value in request.args.items() if key != "project_id"}
-        return _finish_quick(gateway, call, gateway._proxy_get(upstream_path, passthrough_query), success_below=400)
+        return _finish_quick(gateway, call, gateway._proxy_get(upstream_path, passthrough_query, submitter=call.token.user_id), success_below=400)
     except Exception as exc:
         return call.fail(exc)
