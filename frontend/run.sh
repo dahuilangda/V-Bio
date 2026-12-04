@@ -362,18 +362,25 @@ status_all() {
   fi
 }
 
-start_prod() {
+start_dependencies() {
   start_supabase
   run_postgres_migrations
+}
+
+start_services() {
   start_management_api
   start_frontend_prod
+}
+
+start_prod() {
+  start_dependencies
+  start_services
   echo "frontend: http://127.0.0.1:${VBIO_FRONTEND_PORT}"
   echo "V-Bio management API: http://127.0.0.1:${VBIO_MGMT_PORT}/vbio-api"
 }
 
 start_dev() {
-  start_supabase
-  run_postgres_migrations
+  start_dependencies
   start_management_api
   start_frontend_dev
   echo "frontend (dev): http://127.0.0.1:${VBIO_FRONTEND_PORT}"
@@ -409,9 +416,11 @@ case "${1:-start}" in
     stop_all
     ;;
   restart)
-    # The frontend is switched by start_frontend_prod once the new bundle is built.
+    # Nothing running is stopped before the dependencies and the migrations have succeeded.
+    # The frontend is then switched by start_frontend_prod once the new bundle is built.
+    start_dependencies
     stop_unit "management-api" "${MGMT_UNIT}" "${MGMT_PID_FILE}"
-    start_prod
+    start_services
     ;;
   status)
     status_all
