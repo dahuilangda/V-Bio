@@ -27,6 +27,7 @@ from management_api.copilot_goal_store import CopilotGoalStore
 from management_api.copilot_skills.workflows import normalize_workflow_key
 from management_api.auth_service import AuthService
 from management_api.auth_endpoints import resolve_session_user
+from management_api.gateway_call import GatewayCall, api_token
 from management_api.gateway_handlers import GatewayHandlers
 from management_api.gateway_quick_forward import validate_tasks_excel_export
 from management_api.http_session import create_pooled_session
@@ -1260,31 +1261,29 @@ def copilot_complete() -> Tuple[Response, int]:
 
 @app.get("/vbio-api/project")
 def get_api_access_project() -> Tuple[Response, int]:
+    call = GatewayCall(gateway, "read_project", log="Project read failed")
     try:
-        project_id = gateway._read_project_id_from_query()
-        token = gateway._authorize_project_read(
-            project_id, (request.headers.get("X-API-Token") or "").strip()
-        )
+        project_id = call.project_id_from_query()
+        call.project_id = project_id
+        token = call.authorize(gateway._authorize_project_read, project_id, api_token())
         gateway.auth_service.require_project_access(token, project_id, write=False)
-        rows = gateway.auth_service.postgrest.request(
-            "GET", "projects", query={
-                "select": "id,task_type,backend",
-                "id": f"eq.{project_id}",
-                "deleted_at": "is.null",
-                "limit": "1",
-            },
-        )
-    except PermissionError as exc:
-        return jsonify({"error": str(exc)}), 403
+        rows = call.verified(gateway.auth_service.postgrest.request, "GET", "projects", query={
+            "select": "id,task_type,backend",
+            "id": f"eq.{project_id}",
+            "deleted_at": "is.null",
+            "limit": "1",
+        })
+    except Exception as exc:
+        return call.fail(exc)
     if not rows:
-        return jsonify({"error": "Project not found"}), 404
+        return call.reject("Project not found", 404)
     project = rows[0]
-    return jsonify({
+    return call.complete(jsonify({
         "project_id": project["id"],
         "workflow": normalize_workflow_key(project.get("task_type"), default=""),
         "backend": project.get("backend"),
         "can_submit": token.allow_submit,
-    }), 200
+    }), 200, succeeded=True)
 
 
 @app.post("/vbio-api/predict")

@@ -194,6 +194,7 @@ def import_task_workspace(gateway: Any) -> Tuple[Response, int]:
     if not _transfer_slots.acquire(blocking=False):
         return call.reject(BUSY_MESSAGE, 503, headers={"Retry-After": "5"})
     try:
+        call.authenticate()
         call.project_id = (request.form.get("project_id") or request.args.get("project_id") or "").strip()
         if not call.project_id:
             raise InvalidInput("project_id is required")

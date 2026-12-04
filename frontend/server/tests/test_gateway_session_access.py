@@ -5,6 +5,7 @@ bound to its project. These tests drive the real AuthService and handlers over a
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import sys
@@ -440,6 +441,16 @@ class AccessRuleTests(GatewayHarness):
         self.gateway.task_store.list_project_task_ids = lambda project_id: self.fail("not scoped to a project")
         index = self.call("GET", "/vbio-api/tasks/runtime_index", session="s-erin").get_json()
         self.assertEqual(index["active_task_ids"], ["t2"])
+
+    def test_an_invalid_workspace_archive_is_a_client_error(self) -> None:
+        response = self.call(
+            "POST", "/vbio-api/workspaces/import", session="s-alice",
+            data={"project_id": "P1", "file": (io.BytesIO(b"not a zip"), "x.vbio")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 400, response.get_json())
+        self.assertIn("error", response.get_json())
+        self.gateway.logger.exception.assert_not_called()
 
     def test_every_forwarded_request_names_the_authenticated_user(self) -> None:
         requests = [

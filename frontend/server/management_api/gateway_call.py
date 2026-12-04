@@ -157,6 +157,9 @@ class GatewayCall:
             return self.reject(str(exc), 404)
         if isinstance(exc, InvalidInput):
             return self.reject(str(exc), 400)
+        status = getattr(exc, "status_code", None)
+        if isinstance(status, int):
+            return self.reject(str(exc), status)
         if isinstance(exc, AuthorizationUnavailable):
             self.gateway.logger.exception(self.log, exc_info=exc)
             return self.reject(ACCESS_UNAVAILABLE_MESSAGE, 503)
