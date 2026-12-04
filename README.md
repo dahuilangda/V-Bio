@@ -60,12 +60,7 @@ VBIO_SESSION_SECRET=<server-session-secret>
 
 超级管理员由 `VITE_SUPER_ADMIN_USERNAMES` 和 `VITE_SUPER_ADMIN_EMAILS` 指定，只有超级管理员能打开用户管理和 Integrations 页面。
 
-管理员账号通过前端脚本创建：
-
-```bash
-cd frontend
-npm run create-admin -- --username admin --password '<password>' --name 'System Admin' --email admin@example.com
-```
+超级管理员账号在登录页注册，注册后即为管理员；其余账号由超级管理员在用户管理页面创建与重置密码。
 
 环境变量的完整说明见 [docs/configuration/env.md](docs/configuration/env.md)。
 

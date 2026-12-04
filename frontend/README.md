@@ -85,20 +85,7 @@ Management API: http://127.0.0.1:5055/vbio-api
 
 ## 管理员
 
-创建或升级管理员，在 `frontend/` 下执行：
-
-```bash
-npm run create-admin -- --username admin --password 'YourPassword' --name 'System Admin' --email admin@example.com
-```
-
-用户 CLI：
-
-```bash
-npm run users -- list
-npm run users -- delete --username alice
-npm run users -- set-password --username admin --password 'NewPassword123'
-npm run users -- set-admin --username alice --value true
-```
+超级管理员账号在登录页注册，注册后即为管理员。其余账号由超级管理员在用户管理页面创建，在那里重置密码会同时作废该账号已登录的会话。
 
 超级管理员由 `VITE_SUPER_ADMIN_USERNAMES` 和 `VITE_SUPER_ADMIN_EMAILS` 指定。只有超级管理员能打开用户管理和 Integrations 页面。
 
