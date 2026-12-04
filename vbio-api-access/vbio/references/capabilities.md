@@ -6,11 +6,11 @@ Use this reference for capability questions, workflow selection, or requests out
 | --- | --- | --- |
 | Structure Prediction | Prepare and submit a supported molecular input for structure prediction, including non-standard residues and cyclic chains. | The selected engine must support the input types, assembly, and requested features. |
 | Virtual Screening | Submit a compound library against a configured target and retrieve screening results. | A screening project, target configuration, and one library source are required. |
-| Docking, called Affinity in API Access | Dock a ligand into a defined pocket or evaluate an existing input pose using a supported mode. | Docking needs a protein structure, ligand SMILES, and one pocket definition. Existing-pose modes use the supplied protein and ligand files. |
+| Docking | Dock a ligand into a defined pocket or evaluate an existing input pose using a supported mode. | Docking needs a protein structure, ligand SMILES, and one pocket definition. Existing-pose modes use the supplied protein and ligand files. |
 | Peptide Designer | Direct the user to the V-Bio web workflow and explain its separate design and scoring roles when relevant. | The skill does not submit peptide design jobs; design submissions belong to the web app. |
 | Lead Optimization | Direct the user to the relevant V-Bio web workflow if enabled in their deployment. | The skill does not submit optimization jobs. |
 
-For supported projects, the client can submit, read task state, retrieve screening data, and download available result archives. Its task list contains records from the current workspace, and `stats` summarizes those records in a terminal report. Use the V-Bio project Tasks page for the full project history. Project creation, token administration, task cancellation or deletion, and other platform services are outside this client's operation set.
+For supported projects, the client can submit, read task state, retrieve screening data, and download available result archives. Its task list contains records from the current working directory, and `stats` summarizes those records in a terminal report. Use the V-Bio project Tasks page for the full project history. Project creation, token administration, task cancellation or deletion, and other platform services are outside this client's operation set.
 
 ## Determine availability
 
@@ -23,7 +23,7 @@ For supported projects, the client can submit, read task state, retrieve screeni
 
 - For a broad capability question, summarize the workflows with the minimum input needed to start. Include web-only workflows when relevant. Avoid a catalog of engines, fields, and routes.
 - For a task in progress, surface features that affect its requested outcome. Sequence alignment, templates, pocket choice, and chemical representation belong in the draft only when they matter to the decision.
-- When an option is unavailable or unverified, explain the specific limitation and the next useful action. A different workflow, a supported input, or verification in the Builder may help. Preserve the user's intended scientific task.
+- When an option is unavailable or unverified, explain the specific limitation and the next useful action. Another workflow, a supported input, or a check in the Command Builder may resolve it. Preserve the scientific task the user asked for.
 - Describe results as computational predictions, rankings, or scores. Use the reported metric and mode. Avoid inferring experimental binding, activity, or validation from a task's completion.
 
 Use [peptide compatibility](peptide-compatibility.md) for topology, stereochemistry, and noncanonical residue settings, and the [engine input contract](engine-inputs.md) for the fields that express them.

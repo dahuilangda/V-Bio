@@ -40,15 +40,19 @@ class Gateway(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.requests.append((self.path, self.headers["X-API-Token"]))
         if "/project?" in self.path:
-            self.respond(200, b'{"project_id":"project+A","workflow":"prediction","can_submit":true}')
+            self.respond(200, self.server.project_response)
         elif "/capabilities?" in self.path:
             self.respond(200, json.dumps(self.server.capabilities).encode())
         elif "/view?" in self.path:
             self.respond(200, self.server.archive)
         elif "/status/" in self.path:
             task_id = self.path.split("/status/")[1].split("?")[0]
+            if task_id in getattr(self.server, "status_codes", {}):
+                self.respond(self.server.status_codes[task_id], b'{"error":"Task not found"}')
+                return
             queue = getattr(self.server, "status_queue", [])
             state, info = queue.pop(0) if queue else ("SUCCESS", {})
+            info = {**getattr(self.server, "status_info", {}), **info}
             self.respond(200, json.dumps({"task_id": task_id, "state": state, "info": info}).encode())
         elif "/screening?" in self.path:
             self.respond(200, b'{"rows":[]}')
@@ -82,6 +86,7 @@ class ClientTest(unittest.TestCase):
         self.gateway = gateway
         gateway.requests = []
         gateway.json_bodies = []
+        gateway.project_response = b'{"project_id":"project+A","workflow":"prediction","can_submit":true}'
         gateway.capabilities = {"engines": {"boltz": {"features": {"cyclic": True}, "cyclic_mode": "native"}}}
         gateway.submit_response = (202, b'{"task_id":"job-1"}')
         archive = io.BytesIO()
@@ -112,6 +117,10 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(result.returncode, code, result.stderr)
         self.assertNotIn(TOKEN, result.stdout + result.stderr)
         return result
+
+    def client_function(self, name):
+        with patch.object(sys, "path", [str(CLIENT.parent), *sys.path]):
+            return runpy.run_path(str(CLIENT))[name]
 
     def manifest(self, workflow="prediction", fields=None, files=None):
         if files is None:
@@ -274,8 +283,7 @@ class ClientTest(unittest.TestCase):
         self.assertTrue((self.root / "vbio-results" / "vbio-job-1.zip").is_file())
 
     def test_internal_gateway_http(self):
-        with patch.object(sys, "path", [str(CLIENT.parent), *sys.path]):
-            validate = runpy.run_path(str(CLIENT))["validate_api_base"]
+        validate = self.client_function("validate_api_base")
         validate("http://172.17.3.200:5173/vbio-api")
         with self.assertRaisesRegex(ValueError, "Use HTTPS"):
             validate("http://example.org/vbio-api")
@@ -351,10 +359,10 @@ class ClientTest(unittest.TestCase):
         before = len(self.gateway.requests)
         report = self.cli("stats").stdout
         self.assertEqual(len(self.gateway.requests), before)
-        self.assertIn("V-Bio workspace statistics", report)
+        self.assertIn("V-Bio task statistics", report)
         self.assertIn("SUCCESS", report)
-        self.assertIn("prediction", report)
-        self.assertIn("boltz", report)
+        self.assertIn("workflow  prediction", report)
+        self.assertIn("engine    boltz", report)
         self.assertIn("median", report)
         self.assertIn("VBIO_API_TOKEN", self.cli("stats", "--refresh", code=1).stderr)
 
@@ -414,6 +422,158 @@ class ClientTest(unittest.TestCase):
         ]
         self.assertTrue(events[-1]["workspace_path"].endswith("vbio-job-1.vbio"))
         self.assertTrue(Path(events[-1]["workspace_path"]).is_file())
+
+    def test_stats_durations_cover_successful_tasks_only(self):
+        render_stats = self.client_function("render_stats")
+        base = {"api_base": "https://gateway/vbio-api", "project_id": "project+A", "workflow": "prediction",
+                "backend": "boltz", "submitted_at": "2026-11-27T00:00:00+00:00"}
+        records = [
+            {**base, "task_id": "fast", "state": "SUCCESS", "completed_at": "2026-11-27T00:10:00+00:00"},
+            {**base, "task_id": "slow", "state": "SUCCESS", "completed_at": "2026-11-27T00:30:00+00:00"},
+            {**base, "task_id": "failed", "state": "FAILURE", "completed_at": "2026-11-27T10:00:00+00:00"},
+        ]
+        self.assertIn("duration  2 succeeded: median 20m, p90 30m, range 10m–30m", render_stats(records))
+
+    def test_stats_accepts_completion_times_without_an_offset(self):
+        render_stats = self.client_function("render_stats")
+        record = {"api_base": "https://gateway/vbio-api", "project_id": "project+A", "task_id": "job-1",
+                  "state": "SUCCESS", "submitted_at": "2026-11-27T00:00:00+00:00",
+                  "completed_at": "2026-11-27T00:05:00"}
+        self.assertIn("duration  1 succeeded: median 5m", render_stats([record]))
+
+    def test_stats_refresh_only_contacts_the_configured_gateway(self):
+        other = HTTPServer(("127.0.0.1", 0), Gateway)
+        self.addCleanup(other.server_close)
+        other.requests = []
+        thread = threading.Thread(target=other.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(other.shutdown)
+        history = self.client_function("TaskHistory")(self.root)
+        for task_id, base in (("job-9", f"http://127.0.0.1:{other.server_port}/vbio-api"),
+                              ("job-missing", self.env["VBIO_API_BASE"])):
+            history.save(base, "project+A", task_id, state="PENDING", workflow="prediction",
+                         backend="boltz", task_name=task_id)
+        self.gateway.status_codes = {"job-missing": 404}
+        self.manifest()
+        self.cli("submit", "job.json")
+        report = self.cli("stats", "--refresh")
+        self.assertFalse(other.requests)
+        self.assertIn("Refreshed 1/2 active task(s)", report.stderr)
+        self.assertIn("Not refreshed: job-missing: Gateway returned HTTP 404. Task not found", report.stderr)
+        self.assertIn("1 active task(s) recorded for other gateways", report.stderr)
+        states = {row["task_id"]: row["state"] for row in json.loads(self.cli("tasks").stdout)}
+        self.assertEqual(states, {"job-1": "SUCCESS", "job-9": "PENDING", "job-missing": "PENDING"})
+
+    def test_affinity_validation_names_the_mode_and_the_cause(self):
+        self.manifest("affinity", {}, {"protein_file": "protein.pdb", "ligand_file": "ligand.sdf"})
+        error = self.cli("submit", "job.json", "--dry-run", code=1).stderr
+        for mode in ("score", "pose", "refine", "interface", "dock"):
+            self.assertIn(mode, error)
+        self.manifest("affinity", {"mode": "pose"}, {"protein_file": "protein.pdb"})
+        self.assertIn("Affinity mode pose requires ligand_file",
+                      self.cli("submit", "job.json", "--dry-run", code=1).stderr)
+        dock = {"mode": "dock", "ligand_smiles": "CCO", "center_x": "1", "center_y": "2", "center_z": "3",
+                "size_x": "22"}
+        box = {**dock, "size_y": "22", "size_z": "22"}
+        for fields, files, message in (
+            (dock, {"protein_file": "protein.pdb"}, "size_x, size_y and size_z together"),
+            ({**dock, "size_y": "22", "size_z": "0"}, {"protein_file": "protein.pdb"}, "must be positive"),
+            (box, {"protein_file": "protein.pdb", "ligand_file": "ligand.sdf"}, "remove ligand_file"),
+            ({**box, "center_y": "wide"}, {"protein_file": "protein.pdb"}, "center_y to a finite number"),
+            ({**box, "pocket_residues": "A:100"}, {"protein_file": "protein.pdb"}, "exactly one pocket"),
+        ):
+            with self.subTest(message=message):
+                self.manifest("affinity", fields, files)
+                self.assertIn(message, self.cli("submit", "job.json", "--dry-run", code=1).stderr)
+        self.manifest("affinity", box, {"protein_file": "protein.pdb"})
+        self.cli("submit", "job.json")
+        parts = self.gateway.requests[-1][2]
+        self.assertIn(("center_x", b"1"), parts)
+        self.assertIn(("size_z", b"22"), parts)
+
+    def test_wait_reports_an_archive_saved_earlier(self):
+        self.gateway.status_queue = [("SUCCESS", {})]
+        saved = self.cli("results", "job-1").stdout.strip()
+        events = [json.loads(line) for line in self.cli("wait", "job-1", "--timeout", "5").stdout.splitlines()]
+        self.assertEqual(events[-1]["result_path"], saved)
+        self.assertEqual(sum(path.startswith("/vbio-api/results/job-1?") for path, *_ in self.gateway.requests), 1)
+
+    def test_output_extension_selects_the_archive_format(self):
+        self.cli("results", "job-1", "out.vbio")
+        self.cli("results", "job-1", "out.zip")
+        self.cli("wait", "job-1", "panel.vbio", "--timeout", "5")
+        self.assertEqual((self.root / "out.vbio").read_bytes(), self.gateway.workspace_archive)
+        self.assertEqual((self.root / "out.zip").read_bytes(), self.gateway.archive)
+        self.assertEqual((self.root / "panel.vbio").read_bytes(), self.gateway.workspace_archive)
+        records = json.loads(self.cli("tasks").stdout)[0]
+        self.assertEqual(Path(records["result_path"]).name, "out.zip")
+        self.assertEqual(Path(records["workspace_path"]).name, "panel.vbio")
+        for args, message in (
+            (("results", "job-1", "mixed.zip", "--format", "vbio"), "A vbio archive needs an output name"),
+            (("results", "job-1", "mixed.vbio", "--format", "zip"), "A zip archive needs an output name"),
+            (("results", "job-1", "mixed.bin"), "Name the output with a .zip or .vbio extension"),
+            (("workspace", "job-1", "mixed.zip"), "A vbio archive needs an output name"),
+        ):
+            with self.subTest(args=args):
+                before = len(self.gateway.requests)
+                self.assertIn(message, self.cli(*args, code=1).stderr)
+                self.assertEqual(len(self.gateway.requests), before)
+        self.assertFalse(list(self.root.glob("mixed.*")))
+
+    def test_invalid_inputs_fail_locally_with_a_named_cause(self):
+        base = self.env["VBIO_API_BASE"]
+        self.env["VBIO_API_BASE"] = "http://127.0.0.1:abc/vbio-api"
+        self.assertIn("invalid port", self.cli("status", "job-1", code=1).stderr)
+        self.assertFalse(self.gateway.requests)
+        self.env["VBIO_API_BASE"] = base
+        self.cli("status", " job-1 ")
+        self.assertEqual(self.gateway.requests[-1], ("/vbio-api/status/job-1?project_id=project%2BA", TOKEN))
+        self.assertIn("task ID", self.cli("status", "  ", code=1).stderr)
+        self.manifest(fields={"custom_ccd_molecules": float("nan")})
+        self.assertIn("custom_ccd_molecules must be a finite number",
+                      self.cli("submit", "job.json", "--dry-run", code=1).stderr)
+
+    def test_manifest_paths_expand_the_home_directory(self):
+        (self.root / "home").mkdir()
+        (self.root / "home" / "input.yaml").write_text("input", encoding="utf-8")
+        (self.root / "job.json").write_text(json.dumps({
+            "workflow": "prediction", "fields": {"backend": "boltz"}, "files": {"yaml_file": "~/input.yaml"},
+        }), encoding="utf-8")
+        self.env["HOME"] = str(self.root / "home")
+        preview = json.loads(self.cli("submit", "job.json", "--dry-run").stdout)
+        self.assertEqual(preview["files"]["yaml_file"], [str((self.root / "home" / "input.yaml").resolve())])
+
+    def test_oversized_workspace_manifest_is_rejected(self):
+        padded = io.BytesIO()
+        with zipfile.ZipFile(padded, "w") as archive:
+            archive.writestr("workspace.json", b'{"format":"vbio.workspace","version":1,"pad":"'
+                             + b" " * (17 * 1024 * 1024) + b'"}')
+        (self.root / "padded.vbio").write_bytes(padded.getvalue())
+        self.assertIn("exceeds the supported size", self.cli("import", "padded.vbio", code=1).stderr)
+        self.assertFalse(self.gateway.requests)
+
+    def test_gateway_output_never_echoes_the_token(self):
+        self.gateway.project_response = json.dumps({"project_id": "project+A", "echo": TOKEN}).encode()
+        self.gateway.capabilities = {"echo": TOKEN, "engines": {}}
+        self.gateway.status_info = {"message": f"accepted {TOKEN}"}
+        self.gateway.submit_response = (202, json.dumps({"task_id": "job-1", "echo": TOKEN}).encode())
+        self.manifest(fields={"task_name": f"plan {TOKEN}"})
+        (self.root / "residues.json").write_text(json.dumps([{"smiles": "NCC(=O)O", "base_residue": "G"}]))
+        self.cli("submit", "job.json", "--dry-run")
+        self.cli("submit", "job.json")
+        self.cli("project")
+        self.cli("capabilities")
+        self.cli("residues", "residues.json", "--backend", "boltz")
+        self.cli("status", "job-1")
+        self.cli("workspace", "job-1")
+        self.gateway.submit_response = (201, json.dumps({
+            "task_id": "job-imported", "name": f"imported {TOKEN}", "echo": TOKEN,
+        }).encode())
+        self.cli("import", "vbio-results/vbio-job-1.vbio")
+        report = self.cli("tasks").stdout + self.cli("stats").stdout
+        self.assertIn("plan [redacted]", report)
+        self.assertIn("imported [redacted]", report)
 
 
 if __name__ == "__main__":

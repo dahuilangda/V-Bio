@@ -1,6 +1,6 @@
 # Engine inputs
 
-The contract every structure engine accepts through API Access. The Command Builder produces the same fields and the manifest maps them one to one. The platform validates the whole input when the job is submitted: anything the engine cannot use is rejected with HTTP 400, a `backend` field and the reason, and no task is created.
+The input every structure engine accepts through API Access. The Command Builder produces the same fields, and the manifest maps them one to one. The platform validates the whole input when the job is submitted. Anything the engine cannot use is rejected with HTTP 400, and the response names the `backend` and the reason. No task is created.
 
 ## Document
 
@@ -10,7 +10,7 @@ A Prediction input is a YAML document with `version: 1` and a `sequences` list. 
 - A protein, DNA or RNA entity carries a `sequence`. Protein sequences use the one-letter codes of the twenty standard residues; every other residue is expressed as a modification, never as a non-standard letter.
 - A ligand carries either `smiles` or `ccd`, never both. An ion carries its element symbol as `ccd`.
 - Any other entity key, an empty list or an item that holds more than one entity is rejected when the document is parsed.
-- Optional top-level keys are `constraints` and `properties`. Form fields carry what the document cannot: `custom_ccd_molecules`, `template_files` with `template_meta`.
+- Optional top-level keys are `constraints`, `properties` and `templates`. Form fields carry what the document cannot: `custom_ccd_molecules` and `template_files`.
 
 ## Non-standard residues
 
@@ -37,7 +37,7 @@ Rules that hold for every engine:
 
 - A chain member needs a peptide-linkable nitrogen and a terminal carboxyl group. Stereochemistry is what the SMILES states.
 - A component used in several chains is defined once.
-- V-Bio shows a custom residue as a custom residue with its SMILES, so the user can review or redraw it in the web editor after an API submission.
+- V-Bio keeps each custom residue with its SMILES, so the user can review or redraw it in the web editor after an API submission.
 
 ## Chain topology
 
@@ -66,17 +66,18 @@ A template is an uploaded structure whose coordinates guide the engine for the c
 | Field | Meaning |
 | --- | --- |
 | `template_files` | The structure files, one upload each, in PDB or mmCIF. |
-| `template_meta` | JSON list with one entry per file: `file_name`, `format` (`pdb` or `cif`), `template_chain_id` (the chain used; the first protein chain when omitted) and `target_chain_ids` (the document chains it applies to). |
+
+Each template is described by one entry in the document's `templates` list: `pdb` or `cif` naming the uploaded file, `chain_id` listing the document chains it applies to, and `template_id` naming the chain in the file. `template_id` defaults to the first protein chain.
 
 - `capabilities` reports whether an engine takes templates as `features.template`, and how the platform delivers one as `template_mode`: `document` writes it into the engine input, `payload` hands the engine the mmCIF with its residue mapping, `none` rejects it at submission. A supplied template is never filtered by the engine.
-- An engine may narrow its abilities for one workflow: read `features_by_workflow` and `constraints_by_workflow` for the workflow you submit, not the top-level `features` and `constraints`.
+- An engine may narrow its abilities for one workflow. `capabilities` returns the base declaration as top-level `features` and `constraints`, and any narrower declaration as `features_by_workflow[workflow]` and `constraints_by_workflow[workflow]`. When an entry exists for the workflow you submit, it replaces the base one.
 - One template entry carries one protein chain. A structure with several chains needs one entry per chain used.
 - Every target chain must be a protein chain of the document. A target without a sequence receives the template sequence; otherwise the template is aligned to the target.
 - A file that cannot be read, carries no protein chain or names an unknown chain is rejected. Nothing is dropped without an error.
 
 ## Scaffold prediction
 
-In the `prediction` workflow `protenix2dock` generates one binder chain against the other protein chains and holds the receptors at a structure it trusts. With `template_files` every templated protein chain is held at the uploaded coordinates and the one chain without a template is generated from noise around it. This keeps a receptor in the uploaded conformation instead of relaxing it towards the model's prior.
+In the `prediction` workflow `protenix2dock` generates one binder chain against the other protein chains and fixes the receptors at the supplied structure. With `template_files` every templated protein chain is held at the uploaded coordinates, and the one chain without a template is generated from noise around it. The receptor keeps its uploaded conformation instead of relaxing towards the model's prior.
 
 - With templates: exactly one protein chain has no template; it is the binder. One template entry carries one receptor chain, receptor templates come from one file with a distinct `template_chain_id` per chain, and a receptor sequence must match its template chain residue by residue. A modified receptor residue keeps the template coordinates of the atoms it shares and takes the rest from the component's reference geometry.
 - Without templates: a stock `protenix` prediction of the whole complex runs first, its best sample becomes the receptor structure, and `protenix2dock` then regenerates the binder against it. The binder is the chain named by the `pocket` constraint, so a submission without templates needs one. Every sample of that first prediction is kept under `protenix2dock/scaffold/` in the archive.
@@ -86,9 +87,9 @@ In the `prediction` workflow `protenix2dock` generates one binder chain against 
 
 ## Sequence alignment
 
-Every protein chain declares its own policy with `msa`. No engine performs its own database search.
+Each protein chain may declare an alignment policy with `msa`. No engine performs its own database search.
 
-- A chain without `msa` is aligned by the platform's MSA server. Such a job needs a configured server; `msa_mode` selects the search (`uniref`, `env`, `auto`).
+- A chain without `msa` is aligned by the platform's MSA server. Such a job needs a configured server. `msa_mode` selects the search: `uniref`, `env` or `auto`. `msa_mode=none` turns the MSA server off, so every chain without a precomputed `msa` path runs as a single sequence.
 - `msa: empty` runs the chain as a single sequence. It is the only way to request one, and short peptides are usually run this way.
 - An `msa` path names a precomputed A3M file on the server and is used as is; a file that does not exist is rejected.
 - Every chain keeps its own policy: an alignment is fetched only for chains without one. The policy is the same for every engine; `msa_mode` in `capabilities` only tells whether an engine reads the alignment from its input document or receives the file (`document`, `payload`).

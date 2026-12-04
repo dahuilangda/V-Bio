@@ -2,50 +2,95 @@
 
 [简体中文](README_zh.md)
 
-Prepare, review, submit, and track V-Bio jobs from a workspace on your own machine or server.
+A client and a `SKILL.md` that let an AI assistant prepare, submit, and track V-Bio jobs through the API Access gateway, and move tasks between V-Bio deployments as `.vbio` workspace archives.
 
-| Workflow | Skill capabilities |
-| --- | --- |
-| Prediction | Prepare supported biomolecular inputs, including non-standard residues and cyclic chains, submit structure prediction, and download results. |
-| Virtual Screening | Submit a compound library against the configured target and retrieve screening results. |
-| Docking / Affinity | Submit a protein and ligand inputs for the project's supported scoring mode and download results. |
+## Overview
 
-The deployed Command Builder determines available methods and supported inputs; `capabilities` returns the feature and constraint matrix of every engine. Peptide Designer and Lead Optimization are web workflows outside this client’s submission scope. The platform validates the whole input at submission and rejects what the engine cannot use before a task exists. [Capabilities and boundaries](vbio/references/capabilities.md) · [Input mapping](vbio/references/command-builder.md) · [Peptide compatibility](vbio/references/peptide-compatibility.md) · [Engine input contract](vbio/references/engine-inputs.md)
+The client is a single Python script. It validates a job manifest locally, sends it to the gateway, and keeps a record of every task in the working directory. The `SKILL.md` tells an assistant when and how to call the client.
 
-## Install and connect
+| Workflow | Submit | Follow | Download |
+| --- | --- | --- | --- |
+| Prediction | yes | yes | `.zip` or `.vbio` |
+| Virtual Screening | yes | yes | `.zip` or `.vbio`, ranking as JSON |
+| Docking | yes | yes | `.zip` or `.vbio` |
+| Peptide Design, Lead Optimization | web app only | yes | `.zip` or `.vbio` |
 
-Copy the full [`vbio/`](vbio/) directory into the assistant's skill directory on the machine running it. For workspace installs, use `.agents/skills/vbio/` in Codex or `.claude/skills/vbio/` in Claude Code. Select `vbio` from the client's skill list. The bundled client requires Python 3.8 or later and curl. Authenticated operations require network access to the V-Bio API Access gateway.
+Any workflow can also be imported into a project from a `.vbio` archive.
 
-In V-Bio, open **API → Command Builder → Environment** to obtain the gateway URL and project ID. Configure `VBIO_API_BASE`, `VBIO_PROJECT_ID`, and `VBIO_API_TOKEN` on the machine running the assistant. Start the assistant from that environment. The token must be scoped to the intended project and have Submit permission for new jobs. [Connection setup](vbio/references/connection.md)
+## Requirements
 
-## Work with a draft
+- Python 3.8 or later on the machine that runs the assistant. The client uses only the standard library.
+- curl on `PATH`.
+- Network access to the gateway.
+- A project token with Submit permission. Create it in V-Bio under **API → Token Registry**.
 
-Provide the research input and desired workflow. The assistant prepares a local draft, summarizes the choices, and explains what you can change or what is needed to submit. Local previews can run offline. Submitted jobs return a task ID. Use the same workspace to recover task records and download paths across sessions. [Draft interaction](vbio/references/conversation.md) · [Task follow-up](vbio/references/task-follow-up.md)
+## Install
 
-## Non-standard residues and cyclic chains
+Copy [`vbio/`](vbio/) into the assistant's skill directory.
 
-A non-standard residue is a SMILES definition. `residues` turns the SMILES into the definition the selected engine needs: it assigns the code, detects the backbone and validates the chemistry. A chain is closed head to tail with `cyclic: true`; each engine applies the topology its own way, which `capabilities` reports. Custom residues and cyclic topology submitted through the API appear in V-Bio the same way as inputs composed in the web editor.
+| Assistant | Project scope | User scope |
+| --- | --- | --- |
+| Codex | `.agents/skills/vbio/` | `~/.agents/skills/vbio/` |
+| Claude Code | `.claude/skills/vbio/` | `~/.claude/skills/vbio/` |
 
-## Client commands
+Then select `vbio` from the assistant's skill list.
+
+## Setup
+
+Open **API → Command Builder → Environment** in V-Bio for the gateway URL and project ID.
+
+```sh
+export VBIO_API_BASE='https://<host>/vbio-api'
+export VBIO_PROJECT_ID='<project uuid>'
+read -rsp 'V-Bio token: ' VBIO_API_TOKEN
+export VBIO_API_TOKEN
+```
+
+Start the assistant from the same shell so it inherits the variables. A token is bound to one project. For a second project, use a second environment or pass the connection as JSON on stdin with `--connection-stdin`. Details are in [connection setup](vbio/references/connection.md).
+
+## Usage
+
+Run the client from the working directory that should hold the task records.
+
+```sh
+python3 <skill>/scripts/vbio.py project
+python3 <skill>/scripts/vbio.py submit job.json --dry-run
+python3 <skill>/scripts/vbio.py submit job.json --approved-preview <preview_id>
+python3 <skill>/scripts/vbio.py wait <task_id> --format vbio
+python3 <skill>/scripts/vbio.py import task.vbio
+```
 
 | Command | Purpose |
 | --- | --- |
-| `project` | Verify the project, its workflow and the Submit permission of the token. |
-| `capabilities` | Read the features, constraints and cyclic mechanism of every engine. |
-| `residues` | Resolve SMILES into residue definitions for one engine. |
-| `submit` | Preview or submit a manifest. |
-| `tasks`, `status`, `wait` | Recover local records, read one task, follow it until it finishes. |
-| `results`, `workspace`, `import` | Download raw engine ZIP (`--format zip`), export a re-openable `.vbio` workspace (`workspace` / `--format vbio`), or upload `.vbio` into the project. |
-| `metrics`, `screening` | Read compact metrics from the result view, or read Virtual Screening results. |
-| `stats` | Summarize every task recorded in the workspace. |
+| `project` | Check the project, its workflow, and the token's Submit permission. |
+| `capabilities` | List the features and constraints of every engine. |
+| `residues` | Convert SMILES into residue definitions for one engine. |
+| `submit` | Validate a manifest offline with `--dry-run`, or send it. |
+| `tasks` | List task records kept in this working directory. Works offline. |
+| `status` | Read one task's state from the gateway. |
+| `wait` | Poll one task until it finishes and download its archive. |
+| `results` | Download the result archive. `--format zip` for engine output, `--format vbio` for a workspace. |
+| `workspace` | Download the task as a `.vbio` workspace. Same as `results --format vbio`. |
+| `import` | Upload a `.vbio` workspace into the configured project. |
+| `metrics` | Read the summary metrics of a finished prediction. |
+| `screening` | Read the compound ranking of a Virtual Screening task. |
+| `stats` | Summarize the tasks recorded in this working directory. |
 
-## Review workspace statistics
+Exit codes: `0` success, `1` error, `2` the wait budget ran out before the task finished, `130` interrupted.
 
-The bundled client summarizes every task recorded in the current workspace as a terminal report: state counts, workflow and method success rates, durations of successful jobs, submission activity, and recurring failure reasons. Run `stats` from the workspace; add `--refresh` to re-read non-terminal tasks first. [Task follow-up](vbio/references/task-follow-up.md)
+## How it works
 
-## Validate the client
+**Manifest.** A JSON object with `workflow`, `fields`, and `files`. The client checks it against the allowed keys for the workflow before any network call. See [input mapping](vbio/references/command-builder.md).
 
-Run the local mock-gateway suite from the repository root.
+**Approval.** `submit --dry-run` prints a `preview_id` derived from the manifest, the files' checksums, and the connection. `--approved-preview <id>` sends the request only when that ID still matches, so a changed input cannot reuse an earlier approval.
+
+**Task records.** `.vbio/tasks.sqlite3` in the working directory stores the task ID, name, last observed state, and downloaded paths, keyed by gateway, project, and task ID. It never stores the token.
+
+**Archives.** A `.zip` is the raw engine output. A `.vbio` archive also carries the inputs, settings, and result metrics, and `import` recreates it as a new task in a project of the same workflow.
+
+## Development
+
+Run the test suite from the repository root. It starts a local mock gateway and needs no network.
 
 ```sh
 python3 -m unittest discover -s vbio-api-access/tests

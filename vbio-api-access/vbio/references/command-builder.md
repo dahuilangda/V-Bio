@@ -1,23 +1,40 @@
 # Mapping Command Builder to a job
 
-The Skill generates the submission files. The client accepts one internal JSON manifest with `workflow`, `fields`, and `files`. Paths under `files` are relative to the manifest directory or absolute. Form names correspond to the Builder's `-F` entries. Put text, numbers, and booleans in `fields`. Put file paths in `files` without the Builder's leading `@`. For repeated `template_files`, use a JSON array. Encode JSON-valued form fields as JSON strings. The client supplies the authenticated project, route, and Prediction/Virtual Screening form workflow.
+The Command Builder produces the same fields that the manifest carries. The manifest is one JSON object with `workflow`, `fields`, and `files`.
 
-| Project workflow | Builder submission route | Inputs |
-| --- | --- | --- |
-| Prediction | `POST /predict` | `yaml_file`, optional `template_files` and `custom_ccd_molecules` |
-| Virtual Screening | `POST /predict` | Builder-exported `yaml_file` and optional `compounds_file` when the Builder is set to file library mode |
-| Affinity | `POST /api/boltz2score` | `protein_file` and the fields and uploads selected for the Builder mode |
+- `workflow` is `prediction`, `virtual_screening` or `affinity`. The last is the Docking workflow; `affinity` is its API name.
+- `fields` holds text, numbers and booleans under the form field names. Encode a JSON-valued field as a JSON string. `backend` is required in every workflow.
+- `files` holds paths, relative to the manifest directory or absolute, without the Command Builder's leading `@`. Use a JSON array for repeated `template_files`.
 
-Use the backend and priority the Builder shows. The alignment policy belongs to the document: `msa: empty` on a chain runs it single-sequence and goes with `msa_mode=none`; a chain without `msa` is aligned by the MSA server with the search chosen by `msa_mode`. A backend without MSA support sends `use_msa_server=false`. For Virtual Screening, use one library source, either inline in Builder YAML or via `compounds_file`.
+The client adds the project, the route and the Prediction form field `workflow`. It rejects a key the workflow does not accept before any network call.
 
-The current Builder fixes the Virtual Screening method to its screening backend. Use the deployed Builder's value and target configuration. Prediction methods are selected separately.
+| Workflow | Route | Required | Optional |
+| --- | --- | --- | --- |
+| Prediction | `POST /predict` | `yaml_file` | `template_files`, `custom_ccd_molecules`, `low_vram` |
+| Virtual Screening | `POST /predict` | `yaml_file` | `template_files`, `compounds_file` |
+| Docking | `POST /api/boltz2score` | `protein_file` | `ligand_file`, `pocket_ligand`, and the mode fields below |
 
-For Affinity, carry over `mode`, `compute_ipsae`, `use_msa_server` and `msa_mode` as shown in Submit. Use the Builder output as the source of any mode-specific values, chain selections, pocket inputs and scoring flags. Dock mode uses a ligand SMILES with exactly one pocket definition: center coordinates, residue list, or reference ligand file. Existing-pose modes use a ligand file. Docking and pose evaluation are distinct requests even when the same project exposes both. Keep the user-selected project workflow fixed throughout the request.
+Besides `backend`, every workflow accepts `priority`, `task_name`, `task_summary`, `use_msa_server` and `msa_mode` in `fields`.
 
-## Method selection
+## Prediction and Virtual Screening
 
-Use the requested method or verified project settings when they fit the task. Otherwise select an engine from `capabilities`: its workflows, features and constraints must cover the workflow and every input the job carries. For complexes, ligands, templates, modified or cyclic chains, read the engine's entry instead of assuming support from its name. For Virtual Screening and Affinity, use the project's screening or scoring configuration. Set sequence alignment and priority for the selected method and task. If a decision cannot be made from available information, show it as pending and ask only if it affects the next action.
+Write the document by the [engine input contract](engine-inputs.md). Derive every custom residue with `residues` for the selected engine, and keep the returned definitions unchanged.
 
-## Prediction input
+The Command Builder fixes the Virtual Screening engine to the project's screening configuration. Use its value. For Prediction, select the engine as described below.
 
-Write the document by the [engine input contract](engine-inputs.md). Derive every custom residue with `residues` for the selected backend before it enters the draft and keep the returned definitions unchanged. Preserve the biological features the user requested; when the available information cannot establish support or a faithful representation, leave the affected setting pending.
+Alignment is part of the document: `msa: empty` on a chain runs it single-sequence, and a chain without `msa` is aligned by the MSA server with the search that `msa_mode` selects. An engine without MSA support sends `use_msa_server=false`.
+
+Virtual Screening takes one compound library: inline in the document, or `compounds_file` when the Command Builder is in file library mode.
+
+## Docking
+
+`mode` is one of `score`, `pose`, `refine`, `interface` or `dock`.
+
+- `dock` places a ligand. It needs `ligand_smiles` and exactly one pocket definition: `center_x`, `center_y` and `center_z` together, optionally with a positive `size_x`, `size_y` and `size_z` box; or `pocket_residues`; or `pocket_ligand`. It rejects `ligand_file`.
+- `score`, `pose`, `refine` and `interface` evaluate a structure that already contains the ligand. They need `ligand_file`.
+
+Take chain selections, pocket inputs and scoring flags from the Command Builder output for the selected mode. Docking and pose evaluation are separate requests, even when one project offers both.
+
+## Engine selection
+
+Use the engine the user asked for, or the project's configured engine. Otherwise select one from `capabilities` whose workflows, features and constraints cover the workflow and every input in the job. Read the engine's entry for complexes, ligands, templates, modified residues and cyclic chains instead of inferring support from its name. When the information at hand cannot settle a choice, leave that setting pending in the draft and ask only if it blocks the next action.

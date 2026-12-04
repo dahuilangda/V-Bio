@@ -2,7 +2,7 @@
 
 Reply in the user's language. Use the information already given. Accept original sequences or files and generate submission artifacts internally. A project link supplies context. Verify the intended project and workflow before submission.
 
-Keep drafts in the workspace under `.vbio/drafts/` with stable labels. Reuse the selected draft across turns. An edit updates only the requested parts. A comparison or copy keeps the original draft. Recover from the manifest and last shown preview when possible. Clarify which draft the user means only when the choice is ambiguous.
+Keep drafts in the working directory under `.vbio/drafts/` with stable labels. Reuse the selected draft across turns. An edit updates only the requested parts. A comparison or copy keeps the original draft. Recover from the manifest and last shown preview when possible. Clarify which draft the user means only when the choice is ambiguous.
 
 ## Show the draft
 

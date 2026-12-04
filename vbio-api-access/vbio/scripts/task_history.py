@@ -1,4 +1,4 @@
-"""Store V-Bio task receipts in the current client workspace."""
+"""Store V-Bio task receipts in the client's working directory."""
 
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
@@ -12,6 +12,10 @@ TERMINAL_STATES = {"SUCCESS", "FAILURE", "REVOKED"}
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def redact(text, token):
+    return str(text).replace(token, "[redacted]") if token else str(text)
 
 
 def summarize_status(payload, task_id, token):
@@ -29,7 +33,7 @@ def summarize_status(payload, task_id, token):
         if isinstance(message, list):
             message = " ".join(str(item) for item in message)
         if isinstance(message, str) and message.strip():
-            result["status_message"] = " ".join(message.replace(token, "[redacted]").split())[:400]
+            result["status_message"] = " ".join(redact(message, token).split())[:400]
             break
     progress = info.get("progress_percent")
     if type(progress) in (float, int) and 0 <= progress <= 100:
@@ -52,8 +56,7 @@ class TaskHistory:
 
     @contextmanager
     def database(self):
-        if not self.path.parent.is_dir():
-            self.path.parent.mkdir(parents=True)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS tasks (
@@ -81,7 +84,7 @@ class TaskHistory:
                        (*key, json.dumps(receipt, ensure_ascii=False), receipt["updated_at"]))
         return receipt
 
-    def list(self):
+    def records(self):
         if not self.path.is_file():
             return []
         with self.database() as db:
