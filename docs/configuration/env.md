@@ -52,11 +52,11 @@ python -m backend.monitoring.result_cleanup --run
 | 变量 | 用途 |
 | --- | --- |
 | `VITE_API_BASE_URL` | 后端 API 地址。 |
-| `VITE_SUPABASE_REST_URL` | PostgREST 地址，默认 `http://127.0.0.1:54321`。 |
 | `VITE_SUPER_ADMIN_USERNAMES` | 超级管理员用户名，逗号分隔。 |
 | `VITE_SUPER_ADMIN_EMAILS` | 超级管理员邮箱，逗号分隔。 |
 | `VBIO_JWT_CLIENTS_FILE` | 外部系统接入配置文件，默认 `frontend/.run/jwt_clients.json`。 |
 | `VBIO_SESSION_SECRET` | management API 会话签名密钥，只放服务端。 |
+| `PGRST_JWT_SECRET` | 网关访问 PostgREST 的签名密钥，与 `frontend/supabase-lite/.env` 一致，只放服务端。浏览器经网关的 `/vbio-api/data` 以登录身份读写项目数据。 |
 
 当前超级管理员：
 

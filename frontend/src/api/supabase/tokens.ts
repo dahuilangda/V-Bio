@@ -1,5 +1,5 @@
 import { ApiTokenUsage, ApiTokenUsageDaily } from '../../types/models';
-import { buildSupabaseUrlCandidates, fetchWithTimeout, request } from './rest';
+import { dataUrl, fetchData, request } from './rest';
 
 
 
@@ -39,42 +39,14 @@ export async function listApiTokenUsagePage(
     query.created_at = `gte.${options.sinceIso.trim()}`;
   }
 
-  const candidates = buildSupabaseUrlCandidates('/api_token_usage', query);
-  let lastError: Error | null = null;
-  for (let i = 0; i < candidates.length; i += 1) {
-    const url = candidates[i];
-    let res: Response;
-    try {
-      res = await fetchWithTimeout(url, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-          Prefer: 'count=exact'
-        }
-      });
-    } catch (error) {
-      lastError = error instanceof Error ? error : new Error('Unknown network error');
-      continue;
-    }
-
-    if ((res.status === 404 || res.status === 405) && i < candidates.length - 1) {
-      lastError = new Error(`Supabase candidate returned ${res.status}: ${url}`);
-      continue;
-    }
-
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`PostgREST ${res.status}: ${text}`);
-    }
-
-    const apiText = await res.text();
-    const rows = apiText.trim() ? (JSON.parse(apiText) as ApiTokenUsage[]) : [];
-    const total = parseTotalFromContentRange(res.headers.get('content-range'));
-    return { rows, total };
+  const res = await fetchData(dataUrl('/api_token_usage', query), { headers: { Prefer: 'count=exact' } });
+  if (!res.ok) {
+    throw new Error(`Token usage request failed (${res.status}).`);
   }
-
-  const detail = lastError ? ` Last error: ${lastError.message}` : '';
-  throw new Error(`Supabase-lite request failed. Tried: ${candidates.join(', ')}.${detail}`);
+  const apiText = await res.text();
+  const rows = apiText.trim() ? (JSON.parse(apiText) as ApiTokenUsage[]) : [];
+  const total = parseTotalFromContentRange(res.headers.get('content-range'));
+  return { rows, total };
 }
 
 export async function listApiTokenUsageDaily(tokenId: string, sinceIso?: string): Promise<ApiTokenUsageDaily[]> {

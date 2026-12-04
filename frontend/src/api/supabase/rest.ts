@@ -1,23 +1,59 @@
+import { API_HEADERS, fetchWithTimeout, managementApiUrl } from '../backendClient';
 import type { AppUser } from '../../types/models';
-import { ENV } from '../../utils/env';
-import { fetchWithTimeout as sharedFetchWithTimeout } from '../backendClient';
 
-const configuredBaseUrl = ENV.supabaseRestUrl.replace(/\/$/, '');
-const SUPABASE_TIMEOUT_MS = 15000;
+const DATA_TIMEOUT_MS = 15000;
 
-async function fetchWithTimeout(url: string, init: RequestInit = {}, timeoutMs = SUPABASE_TIMEOUT_MS): Promise<Response> {
+// 项目数据经网关访问：登录会话标识用户，数据库的行级安全限定可见的行。
+function dataUrl(path: string, query?: Record<string, string | undefined>): string {
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  const queryString = buildQueryString(query);
+  return managementApiUrl(`/vbio-api/data${normalizedPath}${queryString ? `?${queryString}` : ''}`);
+}
+
+async function fetchData(url: string, init: RequestInit = {}, timeoutMs = DATA_TIMEOUT_MS): Promise<Response> {
   try {
-    return await sharedFetchWithTimeout(url, init, timeoutMs);
+    return await fetchWithTimeout(
+      url,
+      {
+        ...init,
+        headers: {
+          'Content-Type': 'application/json',
+          ...((init.headers as Record<string, string> | undefined) || {}),
+          ...API_HEADERS
+        }
+      },
+      timeoutMs
+    );
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Backend request timeout')) {
-      throw new Error(
-        `Supabase-lite request timeout after ${timeoutMs}ms for ${url}. Check that PostgREST is reachable (frontend/supabase-lite, default port 54321).`
-      );
+      throw new Error(`Data request timed out after ${timeoutMs}ms for ${url}.`);
     }
     throw error;
   }
 }
 
+async function request<T>(
+  path: string,
+  options?: RequestInit,
+  query?: Record<string, string | undefined>
+): Promise<T> {
+  const res = await fetchData(dataUrl(path, query), options);
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Data request failed (${res.status}): ${text}`);
+  }
+  if (res.status === 204) {
+    return [] as T;
+  }
+  // A write asked not to return its rows answers with an empty body.
+  const text = await res.text();
+  if (!text || !text.trim()) {
+    return [] as T;
+  }
+  return JSON.parse(text) as T;
+}
+
+// A representation write must return the row; empty means nothing matched or the row is out of reach.
 function asObjectRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
@@ -68,68 +104,6 @@ function buildInFilter(values: string[]): string | undefined {
   return `in.(${normalized.join(',')})`;
 }
 
-function buildSupabaseUrlCandidates(path: string, query?: Record<string, string | undefined>): string[] {
-  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
-  const queryString = buildQueryString(query);
-  const suffix = `${normalizedPath}${queryString ? `?${queryString}` : ''}`;
-  return [`${configuredBaseUrl}${suffix}`].filter(Boolean);
-}
-
-async function request<T>(
-  path: string,
-  options?: RequestInit,
-  query?: Record<string, string | undefined>
-): Promise<T> {
-  const candidates = buildSupabaseUrlCandidates(path, query);
-  let lastError: Error | null = null;
-
-  for (let i = 0; i < candidates.length; i += 1) {
-    const url = candidates[i];
-    let res: Response;
-    try {
-      res = await fetchWithTimeout(url, {
-        ...options,
-        headers: {
-          'Content-Type': 'application/json',
-          ...(options?.headers || {})
-        }
-      });
-    } catch (error) {
-      lastError = error instanceof Error ? error : new Error('Unknown network error');
-      continue;
-    }
-
-    if ((res.status === 404 || res.status === 405) && i < candidates.length - 1) {
-      lastError = new Error(`Supabase candidate returned ${res.status}: ${url}`);
-      continue;
-    }
-
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`PostgREST ${res.status}: ${text}`);
-    }
-
-    if (res.status === 204) {
-      return [] as T;
-    }
-
-    // Some PostgREST writes return 200/201 with an empty body; guard the JSON parse.
-    const text = await res.text();
-    if (!text || !text.trim()) {
-      return [] as T;
-    }
-    try {
-      return JSON.parse(text) as T;
-    } catch {
-      return [] as T;
-    }
-  }
-
-  const detail = lastError ? ` Last error: ${lastError.message}` : '';
-  throw new Error(`Supabase-lite request failed. Tried: ${candidates.join(', ')}.${detail}`);
-}
-
-// A representation write must return the row; empty means nothing matched or RLS blocked the read.
 function _requireSingleRow<T>(rows: T[]): T {
   if (!Array.isArray(rows) || rows.length === 0) {
     throw new Error('Write returned no rows — the target may not exist or RLS blocked the read.');
@@ -169,4 +143,4 @@ async function listProjectTaskMetaByIds(taskIds: string[]): Promise<Array<{
   });
 }
 
-export { fetchWithTimeout, buildInFilter, buildQueryString, buildSupabaseUrlCandidates, request, asObjectRecord, compactObjectRecord, parseBooleanToken, _requireSingleRow, listUsersByIds, listProjectTaskMetaByIds };
+export { dataUrl, fetchData, buildInFilter, buildQueryString, request, asObjectRecord, compactObjectRecord, parseBooleanToken, _requireSingleRow, listUsersByIds, listProjectTaskMetaByIds };

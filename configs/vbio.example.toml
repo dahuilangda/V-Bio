@@ -347,7 +347,6 @@ SMTP_SSL = true
 # Vite 构建期注入（改后需 npm run build）；服务端也读超级管理员两项。前端不持有 API 令牌，靠登录会话访问网关
 VITE_API_BASE_URL = ""
 VITE_VBIO_MANAGEMENT_API_BASE_URL = ""
-VITE_SUPABASE_REST_URL = "http://127.0.0.1:54321"
 VITE_JSME_SCRIPT_URL = "/vendor/jsme/jsme.nocache.js"
 VITE_MOLSTAR_SCRIPT_URL = "/vendor/molstar/molstar.js"
 VITE_MOLSTAR_CSS_URL = "/vendor/molstar/molstar.css"

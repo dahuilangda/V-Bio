@@ -1,7 +1,7 @@
 import { applyTaskAccess, buildEditableTaskIdSet } from './shared';
 import { EffectiveAccessLevel, ProjectAccessScope, ProjectTask } from '../../types/models';
 import { PEPTIDE_TASK_PREVIEW_KEY } from '../../utils/peptideTaskPreview';
-import { asObjectRecord, buildInFilter, buildSupabaseUrlCandidates, compactObjectRecord, fetchWithTimeout, parseBooleanToken, request } from './rest';
+import { asObjectRecord, buildInFilter, compactObjectRecord, dataUrl, fetchData, parseBooleanToken, request } from './rest';
 
 
 
@@ -22,32 +22,23 @@ export async function countProjectTasks(
   options?: ProjectTaskAccessOptions
 ): Promise<number> {
   const taskIdFilter = buildInFilter(options?.taskRowIds || []);
-  const candidates = buildSupabaseUrlCandidates('/project_tasks', {
-    select: 'id',
-    project_id: `eq.${projectId}`,
-    ...(taskIdFilter ? { id: taskIdFilter } : {}),
-    limit: '1'
-  });
-  let lastFailure: Error | null = null;
-  for (const url of candidates) {
-    try {
-      const res = await fetchWithTimeout(url, {
-        method: 'GET',
-        headers: { 'Prefer': 'count=exact' }
-      });
-      if (!res.ok) {
-        lastFailure = new Error(`Task count request failed (${res.status}).`);
-        continue;
-      }
-      const range = res.headers.get('Content-Range') || '';
-      const total = Number.parseInt(range.split('/')[1] || '', 10);
-      if (Number.isFinite(total)) return total;
-      lastFailure = new Error('Task count response did not include a usable Content-Range header.');
-    } catch (error) {
-      lastFailure = error instanceof Error ? error : new Error('Unknown network error');
-    }
+  const res = await fetchData(
+    dataUrl('/project_tasks', {
+      select: 'id',
+      project_id: `eq.${projectId}`,
+      ...(taskIdFilter ? { id: taskIdFilter } : {}),
+      limit: '1'
+    }),
+    { headers: { Prefer: 'count=exact' } }
+  );
+  if (!res.ok) {
+    throw new Error(`Task count request failed (${res.status}).`);
   }
-  throw lastFailure || new Error('Task count request failed.');
+  const total = Number.parseInt((res.headers.get('Content-Range') || '').split('/')[1] || '', 10);
+  if (!Number.isFinite(total)) {
+    throw new Error('Task count response did not include a usable Content-Range header.');
+  }
+  return total;
 }
 
 export async function listProjectTasksCompact(

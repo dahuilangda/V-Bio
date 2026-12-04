@@ -20,7 +20,6 @@ cp frontend/.env.example frontend/.env
 
 ```env
 VITE_API_BASE_URL=http://<HOST_IP>:5000
-VITE_SUPABASE_REST_URL=http://127.0.0.1:54321
 VITE_SUPER_ADMIN_USERNAMES=<admin-username>
 VITE_SUPER_ADMIN_EMAILS=<admin@example.com>
 VBIO_JWT_CLIENTS_FILE=frontend/.run/jwt_clients.json
@@ -67,7 +66,6 @@ npm run build
 ```text
 Web: http://127.0.0.1:5173
 Management API: http://127.0.0.1:5055/vbio-api
-PostgREST: http://127.0.0.1:54321
 ```
 
 ## 管理员
