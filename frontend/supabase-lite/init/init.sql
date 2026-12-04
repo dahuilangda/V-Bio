@@ -20,6 +20,8 @@ $$;
 GRANT anon TO authenticator;
 GRANT authenticated TO authenticator;
 GRANT service_role TO authenticator;
+-- 服务角色读写全部行，不受行级安全约束。
+ALTER ROLE service_role BYPASSRLS;
 
 create table if not exists public.app_users (
   id uuid primary key default gen_random_uuid(),
@@ -906,6 +908,8 @@ select
   updated_at,
   affinity
 from public.project_tasks;
+-- 视图默认以所有者身份读取底层表，会绕过行级安全；改为以调用者身份执行。
+alter view public.project_tasks_list set (security_invoker = true);
 
 drop view if exists public.project_task_counts;
 create or replace view public.project_task_counts as
@@ -1027,6 +1031,7 @@ select
   )::bigint as other_count
 from normalized
 group by project_id;
+alter view public.project_task_counts set (security_invoker = true);
 
 drop view if exists public.project_lead_opt_child_tasks;
 create or replace view public.project_lead_opt_child_tasks as
@@ -1051,6 +1056,7 @@ select
 from lead_opt_sources as source
 cross join lateral jsonb_each(source.prediction_by_smiles) as entry(key, value)
 where coalesce(entry.value->>'taskId', entry.value->>'task_id', '') <> '';
+alter view public.project_lead_opt_child_tasks set (security_invoker = true);
 
 create or replace function public.set_updated_at()
 returns trigger as $$
@@ -1124,21 +1130,6 @@ alter table public.project_copilot_states enable row level security;
 alter table public.api_tokens enable row level security;
 alter table public.api_token_usage enable row level security;
 
-drop policy if exists app_users_anon_select on public.app_users;
-drop policy if exists app_users_anon_insert on public.app_users;
-drop policy if exists app_users_anon_update on public.app_users;
-drop policy if exists app_users_anon_delete on public.app_users;
-
--- F2: anon gets a DISPLAY-only read (column grant below restricts to identity columns);
--- every write and every sensitive column is service-role only (the management API).
--- The policy itself hides deactivated users: anon has no SELECT grant on deleted_at, so
--- the invariant cannot live in a client-side WHERE (permission denied on the column).
-create policy app_users_anon_display
-on public.app_users
-for select
-to anon
-using (deleted_at is null);
-
 create policy app_users_service_all
 on public.app_users
 for all
@@ -1146,222 +1137,14 @@ to service_role
 using (true)
 with check (true);
 
-drop policy if exists projects_anon_select on public.projects;
-drop policy if exists projects_anon_insert on public.projects;
-drop policy if exists projects_anon_update on public.projects;
-drop policy if exists projects_anon_delete on public.projects;
-drop policy if exists project_tasks_anon_select on public.project_tasks;
-drop policy if exists project_tasks_anon_insert on public.project_tasks;
-drop policy if exists project_tasks_anon_update on public.project_tasks;
-drop policy if exists project_tasks_anon_delete on public.project_tasks;
-drop policy if exists project_shares_anon_select on public.project_shares;
-drop policy if exists project_shares_anon_insert on public.project_shares;
-drop policy if exists project_shares_anon_update on public.project_shares;
-drop policy if exists project_shares_anon_delete on public.project_shares;
-drop policy if exists project_task_shares_anon_select on public.project_task_shares;
-drop policy if exists project_task_shares_anon_insert on public.project_task_shares;
-drop policy if exists project_task_shares_anon_update on public.project_task_shares;
-drop policy if exists project_task_shares_anon_delete on public.project_task_shares;
-drop policy if exists project_copilot_messages_anon_select on public.project_copilot_messages;
-drop policy if exists project_copilot_messages_anon_insert on public.project_copilot_messages;
-drop policy if exists project_copilot_messages_anon_update on public.project_copilot_messages;
-drop policy if exists project_copilot_messages_anon_delete on public.project_copilot_messages;
-drop policy if exists project_copilot_states_anon_select on public.project_copilot_states;
-drop policy if exists project_copilot_states_anon_insert on public.project_copilot_states;
-drop policy if exists project_copilot_states_anon_update on public.project_copilot_states;
-drop policy if exists project_copilot_states_anon_delete on public.project_copilot_states;
-drop policy if exists api_tokens_anon_select on public.api_tokens;
-drop policy if exists api_tokens_anon_insert on public.api_tokens;
-drop policy if exists api_tokens_anon_update on public.api_tokens;
-drop policy if exists api_tokens_anon_delete on public.api_tokens;
-drop policy if exists api_token_usage_anon_select on public.api_token_usage;
-drop policy if exists api_token_usage_anon_insert on public.api_token_usage;
-drop policy if exists api_token_usage_anon_update on public.api_token_usage;
-drop policy if exists api_token_usage_anon_delete on public.api_token_usage;
-
-create policy projects_anon_select
-on public.projects
-for select
-to anon
-using (true);
-
-create policy projects_anon_insert
-on public.projects
-for insert
-to anon
-with check (true);
-
-create policy projects_anon_update
-on public.projects
-for update
-to anon
-using (true)
-with check (true);
-
-create policy projects_anon_delete
-on public.projects
-for delete
-to anon
-using (true);
-
-create policy project_tasks_anon_select
-on public.project_tasks
-for select
-to anon
-using (true);
-
-create policy project_tasks_anon_insert
-on public.project_tasks
-for insert
-to anon
-with check (true);
-
-create policy project_tasks_anon_update
-on public.project_tasks
-for update
-to anon
-using (true)
-with check (true);
-
-create policy project_tasks_anon_delete
-on public.project_tasks
-for delete
-to anon
-using (true);
-
-create policy project_shares_anon_select
-on public.project_shares
-for select
-to anon
-using (true);
-
-create policy project_shares_anon_insert
-on public.project_shares
-for insert
-to anon
-with check (true);
-
-create policy project_shares_anon_update
-on public.project_shares
-for update
-to anon
-using (true)
-with check (true);
-
-create policy project_shares_anon_delete
-on public.project_shares
-for delete
-to anon
-using (true);
-
-create policy project_task_shares_anon_select
-on public.project_task_shares
-for select
-to anon
-using (true);
-
-create policy project_task_shares_anon_insert
-on public.project_task_shares
-for insert
-to anon
-with check (true);
-
-create policy project_task_shares_anon_update
-on public.project_task_shares
-for update
-to anon
-using (true)
-with check (true);
-
-create policy project_task_shares_anon_delete
-on public.project_task_shares
-for delete
-to anon
-using (true);
-
-create policy project_copilot_messages_anon_select
-on public.project_copilot_messages
-for select
-to anon
-using (true);
-
-create policy project_copilot_messages_anon_insert
-on public.project_copilot_messages
-for insert
-to anon
-with check (true);
-
-create policy project_copilot_messages_anon_update
-on public.project_copilot_messages
-for update
-to anon
-using (true)
-with check (true);
-
-create policy project_copilot_messages_anon_delete
-on public.project_copilot_messages
-for delete
-to anon
-using (true);
-
-create policy project_copilot_states_anon_select
-on public.project_copilot_states
-for select
-to anon
-using (true);
-
-create policy project_copilot_states_anon_insert
-on public.project_copilot_states
-for insert
-to anon
-with check (true);
-
-create policy project_copilot_states_anon_update
-on public.project_copilot_states
-for update
-to anon
-using (true)
-with check (true);
-
-create policy project_copilot_states_anon_delete
-on public.project_copilot_states
-for delete
-to anon
-using (true);
-
 -- F2: api_tokens is service-role only (the management API mints/lists/revokes tokens);
--- anonymous browsers never touch token rows.
+-- the browser never touches token rows.
 create policy api_tokens_service_all
 on public.api_tokens
 for all
 to service_role
 using (true)
 with check (true);
-
-create policy api_token_usage_anon_select
-on public.api_token_usage
-for select
-to anon
-using (true);
-
-create policy api_token_usage_anon_insert
-on public.api_token_usage
-for insert
-to anon
-with check (true);
-
-create policy api_token_usage_anon_update
-on public.api_token_usage
-for update
-to anon
-using (true)
-with check (true);
-
-create policy api_token_usage_anon_delete
-on public.api_token_usage
-for delete
-to anon
-using (true);
 
 drop view if exists public.api_token_usage_daily;
 create or replace view public.api_token_usage_daily as
@@ -1373,19 +1156,312 @@ select
   count(*) filter (where not succeeded)::bigint as error_count
 from public.api_token_usage
 group by token_id, date_trunc('day', created_at)::date;
+alter view public.api_token_usage_daily set (security_invoker = true);
 
-grant usage on schema public to anon, authenticated, service_role;
-grant select, insert, update, delete on public.app_users to authenticated, service_role;
-grant select (id, username, name, avatar_url, created_at, last_login_at) on public.app_users to anon;
-grant select, insert, update, delete on public.projects to anon, authenticated, service_role;
-grant select, insert, update, delete on public.project_tasks to anon, authenticated, service_role;
-grant select, insert, update, delete on public.project_shares to anon, authenticated, service_role;
-grant select, insert, update, delete on public.project_task_shares to anon, authenticated, service_role;
-grant select, insert, update, delete on public.project_copilot_messages to anon, authenticated, service_role;
-grant select, insert, update, delete on public.project_copilot_states to anon, authenticated, service_role;
-grant select, insert, update, delete on public.api_tokens to authenticated, service_role;
-grant select, insert, update, delete on public.api_token_usage to anon, authenticated, service_role;
-grant select on public.project_tasks_list to anon, authenticated, service_role;
-grant select on public.project_task_counts to anon, authenticated, service_role;
-grant select on public.project_lead_opt_child_tasks to anon, authenticated, service_role;
-grant select on public.api_token_usage_daily to anon, authenticated, service_role;
+-- ── 登录用户的行级安全 ────────────────────────────────────────────────────────────────────
+-- 浏览器经网关访问项目数据：网关校验会话后签发带 user_id 的短令牌，请求以 authenticated
+-- 角色到达 PostgREST，由下面的策略限定每个用户可见与可写的行。匿名角色不持有数据权限。
+
+create or replace function public.vbio_user_id() returns uuid
+language sql stable as $$
+  select (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'user_id')::uuid
+$$;
+
+create or replace function public.vbio_owned_project_ids() returns setof uuid
+language sql security definer set search_path = public, pg_temp stable as $$
+  select p.id
+  from public.projects p
+  where p.deleted_at is null and p.user_id = vbio_user_id()
+$$;
+
+create or replace function public.vbio_shared_project_ids() returns setof uuid
+language sql security definer set search_path = public, pg_temp stable as $$
+  select vbio_owned_project_ids()
+  union
+  select s.project_id
+  from public.project_shares s
+  join public.projects p on p.id = s.project_id and p.deleted_at is null
+  where s.user_id = vbio_user_id()
+$$;
+
+create or replace function public.vbio_writable_project_ids() returns setof uuid
+language sql security definer set search_path = public, pg_temp stable as $$
+  select vbio_owned_project_ids()
+  union
+  select s.project_id
+  from public.project_shares s
+  join public.projects p on p.id = s.project_id and p.deleted_at is null
+  where s.user_id = vbio_user_id() and s.access_level = 'editor'
+$$;
+
+-- 单个任务的分享让接收者读到所在项目，页头依赖这一行，但不放开项目下的其他任务。
+create or replace function public.vbio_readable_project_ids() returns setof uuid
+language sql security definer set search_path = public, pg_temp stable as $$
+  select vbio_shared_project_ids()
+  union
+  select t.project_id
+  from public.project_task_shares ts
+  join public.project_tasks t on t.id = ts.project_task_id
+  join public.projects p on p.id = t.project_id and p.deleted_at is null
+  where ts.user_id = vbio_user_id()
+$$;
+
+create or replace function public.vbio_shared_task_ids() returns setof uuid
+language sql security definer set search_path = public, pg_temp stable as $$
+  select ts.project_task_id
+  from public.project_task_shares ts
+  join public.project_tasks t on t.id = ts.project_task_id
+  join public.projects p on p.id = t.project_id and p.deleted_at is null
+  where ts.user_id = vbio_user_id()
+$$;
+
+create or replace function public.vbio_writable_task_ids() returns setof uuid
+language sql security definer set search_path = public, pg_temp stable as $$
+  select t.id
+  from public.project_tasks t
+  where t.project_id in (select vbio_writable_project_ids())
+  union
+  select ts.project_task_id
+  from public.project_task_shares ts
+  join public.project_tasks t on t.id = ts.project_task_id
+  join public.projects p on p.id = t.project_id and p.deleted_at is null
+  where ts.user_id = vbio_user_id() and ts.access_level = 'editor'
+$$;
+
+create or replace function public.vbio_owned_task_ids() returns setof uuid
+language sql security definer set search_path = public, pg_temp stable as $$
+  select t.id
+  from public.project_tasks t
+  where t.project_id in (select vbio_owned_project_ids())
+$$;
+
+create or replace function public.vbio_owned_token_ids() returns setof uuid
+language sql security definer set search_path = public, pg_temp stable as $$
+  select tk.id
+  from public.api_tokens tk
+  where tk.user_id = vbio_user_id()
+$$;
+
+-- ── 归属列 ──────────────────────────────────────────────────────────────────────────────
+-- 所有者与所属项目由创建时的策略决定，浏览器之后不能改写。
+create or replace function public.reject_browser_change() returns trigger
+language plpgsql as $$
+begin
+  raise exception '%', tg_argv[0];
+end
+$$;
+
+create trigger trg_projects_keep_owner
+before update of user_id on public.projects
+for each row
+when (new.user_id is distinct from old.user_id and current_user = 'authenticated')
+execute function public.reject_browser_change('project owner cannot be changed');
+
+create trigger trg_project_tasks_keep_project
+before update of project_id on public.project_tasks
+for each row
+when (new.project_id is distinct from old.project_id and current_user = 'authenticated')
+execute function public.reject_browser_change('task cannot move to another project');
+
+-- ── app_users ───────────────────────────────────────────────────────────────────────────
+-- 登录用户只读展示列；已停用的账号不出现在分享对象的选择列表里。
+create policy app_users_authenticated_display
+on public.app_users
+for select
+to authenticated
+using (deleted_at is null);
+
+-- ── projects ────────────────────────────────────────────────────────────────────────────
+-- 读取策略会对写入后返回的行再检查一遍，而集合在语句开始时已经算好，新行不在其中；
+-- 所以先按行判断所有者（软删除的项目不再可见），再落到可读项目。
+create policy projects_authenticated_select
+on public.projects
+for select
+to authenticated
+using ((user_id = vbio_user_id() and deleted_at is null) or id in (select vbio_readable_project_ids()));
+
+create policy projects_authenticated_insert
+on public.projects
+for insert
+to authenticated
+with check (user_id = vbio_user_id());
+
+create policy projects_authenticated_update
+on public.projects
+for update
+to authenticated
+using (id in (select vbio_writable_project_ids()))
+with check (id in (select vbio_writable_project_ids()));
+
+-- ── project_tasks ───────────────────────────────────────────────────────────────────────
+-- 任务级分享只覆盖被分享的那一行：编辑者可改可删该行，但不能在项目里新建任务。
+create policy project_tasks_authenticated_select
+on public.project_tasks
+for select
+to authenticated
+using (project_id in (select vbio_shared_project_ids()) or id in (select vbio_shared_task_ids()));
+
+create policy project_tasks_authenticated_insert
+on public.project_tasks
+for insert
+to authenticated
+with check (project_id in (select vbio_writable_project_ids()));
+
+create policy project_tasks_authenticated_update
+on public.project_tasks
+for update
+to authenticated
+using (id in (select vbio_writable_task_ids()))
+with check (id in (select vbio_writable_task_ids()));
+
+create policy project_tasks_authenticated_delete
+on public.project_tasks
+for delete
+to authenticated
+using (id in (select vbio_writable_task_ids()));
+
+-- ── project_shares / project_task_shares ────────────────────────────────────────────────
+-- 所有者管理自己项目上的分享，其他用户只读到发给自己的记录。
+create policy project_shares_authenticated_select
+on public.project_shares
+for select
+to authenticated
+using (user_id = vbio_user_id() or project_id in (select vbio_owned_project_ids()));
+
+create policy project_shares_authenticated_insert
+on public.project_shares
+for insert
+to authenticated
+with check (project_id in (select vbio_owned_project_ids()));
+
+create policy project_shares_authenticated_update
+on public.project_shares
+for update
+to authenticated
+using (project_id in (select vbio_owned_project_ids()))
+with check (project_id in (select vbio_owned_project_ids()));
+
+create policy project_shares_authenticated_delete
+on public.project_shares
+for delete
+to authenticated
+using (project_id in (select vbio_owned_project_ids()));
+
+create policy project_task_shares_authenticated_select
+on public.project_task_shares
+for select
+to authenticated
+using (user_id = vbio_user_id() or project_id in (select vbio_owned_project_ids()));
+
+create policy project_task_shares_authenticated_insert
+on public.project_task_shares
+for insert
+to authenticated
+with check (
+  project_id in (select vbio_owned_project_ids())
+  and project_task_id in (select vbio_owned_task_ids())
+);
+
+create policy project_task_shares_authenticated_update
+on public.project_task_shares
+for update
+to authenticated
+using (
+  project_id in (select vbio_owned_project_ids())
+  and project_task_id in (select vbio_owned_task_ids())
+)
+with check (
+  project_id in (select vbio_owned_project_ids())
+  and project_task_id in (select vbio_owned_task_ids())
+);
+
+create policy project_task_shares_authenticated_delete
+on public.project_task_shares
+for delete
+to authenticated
+using (
+  project_id in (select vbio_owned_project_ids())
+  and project_task_id in (select vbio_owned_task_ids())
+);
+
+-- ── project_copilot_messages / project_copilot_states ───────────────────────────────────
+-- 对话按用户隔离。助手消息的 user_id 为空，以 metadata.owner_user_id 归属；
+-- 插入时归属必须是本人，否则可以往别人的对话里写消息。
+create policy project_copilot_messages_authenticated_select
+on public.project_copilot_messages
+for select
+to authenticated
+using (user_id = vbio_user_id() or metadata ->> 'owner_user_id' = vbio_user_id()::text);
+
+create policy project_copilot_messages_authenticated_insert
+on public.project_copilot_messages
+for insert
+to authenticated
+with check (
+  (user_id = vbio_user_id() or user_id is null)
+  and coalesce(metadata ->> 'owner_user_id', vbio_user_id()::text) = vbio_user_id()::text
+);
+
+create policy project_copilot_messages_authenticated_delete
+on public.project_copilot_messages
+for delete
+to authenticated
+using (user_id = vbio_user_id() or (user_id is null and metadata ->> 'owner_user_id' = vbio_user_id()::text));
+
+create policy project_copilot_states_authenticated_select
+on public.project_copilot_states
+for select
+to authenticated
+using (user_id = vbio_user_id());
+
+create policy project_copilot_states_authenticated_insert
+on public.project_copilot_states
+for insert
+to authenticated
+with check (user_id = vbio_user_id());
+
+create policy project_copilot_states_authenticated_update
+on public.project_copilot_states
+for update
+to authenticated
+using (user_id = vbio_user_id())
+with check (user_id = vbio_user_id());
+
+create policy project_copilot_states_authenticated_delete
+on public.project_copilot_states
+for delete
+to authenticated
+using (user_id = vbio_user_id());
+
+-- ── api_token_usage ─────────────────────────────────────────────────────────────────────
+-- 用量记录按令牌归属；api_token_usage_daily 经 security_invoker 沿用这一条。
+create policy api_token_usage_authenticated_select
+on public.api_token_usage
+for select
+to authenticated
+using (token_id in (select vbio_owned_token_ids()));
+
+-- ── 授权 ────────────────────────────────────────────────────────────────────────────────
+-- 服务角色读写全部行；登录用户只拿到界面用到的命令；匿名角色无。
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete on public.app_users to service_role;
+grant select, insert, update, delete on public.projects to service_role;
+grant select, insert, update, delete on public.project_tasks to service_role;
+grant select, insert, update, delete on public.project_shares to service_role;
+grant select, insert, update, delete on public.project_task_shares to service_role;
+grant select, insert, update, delete on public.project_copilot_messages to service_role;
+grant select, insert, update, delete on public.project_copilot_states to service_role;
+grant select, insert, update, delete on public.api_tokens to service_role;
+grant select, insert, update, delete on public.api_token_usage to service_role;
+grant select on public.project_tasks_list to authenticated, service_role;
+grant select on public.project_task_counts to authenticated, service_role;
+grant select on public.project_lead_opt_child_tasks to authenticated, service_role;
+grant select on public.api_token_usage_daily to authenticated, service_role;
+grant select (id, username, name, avatar_url, created_at, last_login_at) on public.app_users to authenticated;
+grant select, insert, update on public.projects to authenticated;
+grant select, insert, update, delete on public.project_tasks to authenticated;
+grant select, insert, update, delete on public.project_shares to authenticated;
+grant select, insert, update, delete on public.project_task_shares to authenticated;
+grant select, insert, delete on public.project_copilot_messages to authenticated;
+grant select, insert, update, delete on public.project_copilot_states to authenticated;
+grant select on public.api_token_usage to authenticated;

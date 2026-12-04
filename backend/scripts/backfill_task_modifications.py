@@ -18,7 +18,7 @@ from management_api.task_snapshot import _parse_protein_modifications
 conn = psycopg2.connect(DB_URL, application_name='vbio-task-modifications')
 conn.autocommit = True
 with conn.cursor() as cur:
-    cur.execute("SET ROLE anon")
+    cur.execute("SET ROLE service_role")
     cur.execute(
         "SELECT task_id, components FROM project_tasks "
         "WHERE task_state = 'SUCCESS' AND jsonb_typeof(components) = 'array'")
@@ -71,7 +71,7 @@ def restore(row):
         return 'same'
     try:
         with db().cursor() as cur:
-            cur.execute("SET ROLE anon")
+            cur.execute("SET ROLE service_role")
             cur.execute("UPDATE project_tasks SET components = %s::jsonb WHERE task_id = %s",
                         (json.dumps(components, ensure_ascii=False), task_id))
     except Exception as exc:

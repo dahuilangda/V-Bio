@@ -21,7 +21,7 @@ svc.logger = __import__('logging').getLogger('backfill')
 conn = psycopg2.connect(os.environ['VBIO_MONITOR_DATABASE_URL'], application_name='vbio-contract-backfill')
 conn.autocommit = True
 cur = conn.cursor()
-cur.execute("SET ROLE anon")
+cur.execute("SET ROLE service_role")
 cur.execute(
     "SELECT task_id FROM project_tasks "
     "WHERE backend IN ('boltz', 'alphafold3', 'protenix', 'mol1', 'esmfold2') "
@@ -47,7 +47,7 @@ for tid in rows:
             continue
         payload = json.dumps(compact, ensure_ascii=False)
         with conn.cursor() as cur:
-            cur.execute("SET ROLE anon")
+            cur.execute("SET ROLE service_role")
             cur.execute(
                 "UPDATE project_tasks SET confidence = COALESCE(confidence, '{}'::jsonb) "
                 "|| %s::jsonb WHERE task_id = %s",

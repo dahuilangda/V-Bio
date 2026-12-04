@@ -24,7 +24,7 @@ BACKENDS = ('boltz', 'alphafold3', 'protenix', 'mol1', 'esmfold2')
 
 conn = psycopg2.connect(DB_URL, application_name='vbio-residue-plddt-plan')
 cur = conn.cursor()
-cur.execute("SET ROLE anon")
+cur.execute("SET ROLE service_role")
 cur.execute(
     "SELECT task_id, confidence FROM project_tasks "
     "WHERE backend = ANY(%s) AND task_state = 'SUCCESS' ORDER BY created_at", (list(BACKENDS),))
@@ -66,7 +66,7 @@ def refresh(row):
         if not misaligned(stored, computed):
             return 'same'
         with db().cursor() as cur:
-            cur.execute("SET ROLE anon")
+            cur.execute("SET ROLE service_role")
             cur.execute(
                 "UPDATE project_tasks SET confidence = COALESCE(confidence, '{}'::jsonb) || %s::jsonb "
                 "WHERE task_id = %s",
@@ -84,7 +84,7 @@ with ThreadPoolExecutor(max_workers=16) as pool:
 print(counts, flush=True)
 
 with db().cursor() as cur:
-    cur.execute("SET ROLE anon")
+    cur.execute("SET ROLE service_role")
     cur.execute(
         "UPDATE projects p SET confidence = (COALESCE(p.confidence, '{}'::jsonb) - %s::text[]) || COALESCE(("
         "SELECT jsonb_object_agg(key, value) FROM jsonb_each(t.confidence) WHERE key = ANY(%s::text[])), '{}'::jsonb) "

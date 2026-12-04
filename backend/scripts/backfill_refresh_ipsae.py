@@ -42,7 +42,7 @@ def db():
 conn = psycopg2.connect(DB_URL, application_name='vbio-ipsae-refresh-plan')
 cur = conn.cursor()
 only = sys.argv[1:]
-cur.execute("SET ROLE anon")
+cur.execute("SET ROLE service_role")
 cur.execute(
     "SELECT task_id, confidence, properties, constraints FROM project_tasks "
     "WHERE backend IN ('boltz', 'alphafold3', 'protenix', 'mol1', 'esmfold2') "
@@ -85,7 +85,7 @@ def refresh(row):
             return 'same'
         conn = db()
         with conn.cursor() as cur:
-            cur.execute("SET ROLE anon")
+            cur.execute("SET ROLE service_role")
             cur.execute(
                 "UPDATE project_tasks SET confidence = "
                 "(COALESCE(confidence, '{}'::jsonb) - %s::text[]) || %s::jsonb WHERE task_id = %s",
@@ -106,7 +106,7 @@ with ThreadPoolExecutor(max_workers=8) as pool:
 
 snapshot_keys = list(PAIR_KEYS + SC_KEYS + tuple(LEGACY_KEYS))
 with db().cursor() as cur:
-    cur.execute("SET ROLE anon")
+    cur.execute("SET ROLE service_role")
     cur.execute(
         "UPDATE projects p SET confidence = (COALESCE(p.confidence, '{}'::jsonb) - %s::text[]) || COALESCE(("
         "SELECT jsonb_object_agg(key, value) FROM jsonb_each(t.confidence) WHERE key = ANY(%s::text[])), '{}'::jsonb) "

@@ -88,7 +88,7 @@ python3 -m unittest discover -s vbio-api-access/tests
 python3 -m unittest discover -s pymol-skill/tests
 ```
 
-网关测试需要与服务相同的 PostgREST 环境变量，并要求设置 `VBIO_RUNTIME_API_TOKEN` 与 `PGRST_JWT_SECRET`（任意非空值即可）。PyMOL 集成测试需要设置 `PYMOL_SKILL_TEST_PYTHON`，见 [pymol-skill/README_zh.md](pymol-skill/README_zh.md#开发)。
+网关测试需要与服务相同的 PostgREST 环境变量，并要求设置 `VBIO_RUNTIME_API_TOKEN` 与 `PGRST_JWT_SECRET`（任意非空值即可）。PyMOL 集成测试需要设置 `PYMOL_SKILL_TEST_PYTHON`，见 [pymol-skill/README_zh.md](pymol-skill/README_zh.md#开发)。行级安全的集成测试针对真实的 PostgREST 运行，需要设置 `VBIO_TEST_POSTGREST_URL` 与 `VBIO_TEST_JWT_SECRET_FILE`，未设置时跳过。
 
 ## AI 助手技能
 

@@ -28,7 +28,7 @@ def db():
 
 conn = psycopg2.connect(DB_URL, application_name='vbio-refresh-plan')
 cur = conn.cursor()
-cur.execute("SET ROLE anon")
+cur.execute("SET ROLE service_role")
 cur.execute(
     "SELECT task_id FROM project_tasks "
     "WHERE backend IN ('alphafold3', 'protenix', 'mol1') "
@@ -54,7 +54,7 @@ def refresh(tid):
         payload = json.dumps(compact, ensure_ascii=False)
         conn = db()
         with conn.cursor() as cur:
-            cur.execute("SET ROLE anon")
+            cur.execute("SET ROLE service_role")
             cur.execute(
                 "UPDATE project_tasks SET confidence = COALESCE(confidence, '{}'::jsonb) "
                 "|| %s::jsonb WHERE task_id = %s",

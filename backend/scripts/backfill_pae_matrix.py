@@ -19,7 +19,7 @@ OFFSET = int(sys.argv[2]) if len(sys.argv) > 2 else 0
 conn = psycopg2.connect(os.environ['VBIO_MONITOR_DATABASE_URL'], application_name='vbio-pae-backfill')
 conn.autocommit = True
 cur = conn.cursor()
-cur.execute("SET ROLE anon")
+cur.execute("SET ROLE service_role")
 cur.execute(
     "SELECT task_id FROM project_tasks "
     "WHERE name LIKE 'RFD4 verify mol1%%' AND task_state='SUCCESS' "
@@ -41,7 +41,7 @@ for tid in rows:
             skip += 1
             continue
         with conn.cursor() as cur:
-            cur.execute("SET ROLE anon")
+            cur.execute("SET ROLE service_role")
             cur.execute("SELECT confidence FROM project_tasks WHERE task_id = %s", (tid,))
             row = cur.fetchone()
             if row is None:
