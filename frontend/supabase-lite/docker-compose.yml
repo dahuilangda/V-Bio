@@ -1,3 +1,5 @@
+name: supabase-lite
+
 services:
   db:
     image: postgres:15
@@ -17,7 +19,9 @@ services:
       - ./data/postgres:/var/lib/postgresql/data
       - ./init:/docker-entrypoint-initdb.d:ro
     ports:
-      - '54322:5432'
+      # The management API on the host reaches the database through loopback; containers
+      # join supabase_net. Another host needs an internal address here (docs/deployment/multi-node.md).
+      - '${SUPABASE_DB_BIND:-127.0.0.1}:54322:5432'
     networks:
       - supabase_net
 

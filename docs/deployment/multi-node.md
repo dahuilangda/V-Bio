@@ -18,6 +18,8 @@ cp deploy/docker/DOCKER_STACK_CENTRAL_DECOUPLED.env.example deploy/docker/DOCKER
 docker compose -f deploy/docker/DOCKER_STACK_CENTRAL_DECOUPLED.compose.yml   --env-file deploy/docker/DOCKER_STACK_CENTRAL_DECOUPLED.env up -d --build
 ```
 
+监控库默认经 docker 网络访问本机的 `frontend/supabase-lite`。数据库不在本机时：在数据库主机把 `frontend/supabase-lite/.env` 的 `SUPABASE_DB_BIND` 改为内网地址，把两个 `VBIO_MONITOR_*DATABASE_URL` 的主机改为该地址，并从 `DOCKER_STACK_CENTRAL_DECOUPLED.compose.yml` 去掉 `database` 网络。
+
 ## GPU worker
 
 ```bash

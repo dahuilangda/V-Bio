@@ -28,6 +28,9 @@ services:
     volumes:
       - ${VBIO_HOST_ROOT:-/data/V-Bio}:${VBIO_HOST_ROOT:-/data/V-Bio}
       - ${RESULTS_BASE_DIR:-/data/boltz_central_results}:${RESULTS_BASE_DIR:-/data/boltz_central_results}
+    networks:
+      - default
+      - database
     extra_hosts:
       - "host.docker.internal:host-gateway"
     command: >-
@@ -48,6 +51,9 @@ services:
     env_file:
       - ./.vbio.generated.env
       - ./DOCKER_STACK_CENTRAL.env
+    networks:
+      - default
+      - database
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -59,6 +65,12 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+
+# 监控库所在的 docker 网络，由 frontend/supabase-lite 创建。数据库不在本机时见 docs/deployment/multi-node.md。
+networks:
+  database:
+    external: true
+    name: supabase-lite_supabase_net
 
 volumes:
   redis_data:

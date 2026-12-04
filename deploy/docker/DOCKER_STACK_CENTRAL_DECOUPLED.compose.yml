@@ -14,6 +14,9 @@ services:
     volumes:
       - ${VBIO_HOST_ROOT:-/data/V-Bio}:${VBIO_HOST_ROOT:-/data/V-Bio}
       - ${RESULTS_BASE_DIR:-/data/boltz_central_results}:${RESULTS_BASE_DIR:-/data/boltz_central_results}
+    networks:
+      - default
+      - database
     extra_hosts:
       - "host.docker.internal:host-gateway"
     command: >-
@@ -35,7 +38,16 @@ services:
       - ${VBIO_HOST_ROOT:-/data/V-Bio}:${VBIO_HOST_ROOT:-/data/V-Bio}
       - ${RESULTS_BASE_DIR:-/data/boltz_central_results}:${RESULTS_BASE_DIR:-/data/boltz_central_results}
       - ${VBIO_MSA_CACHE_DIR:-/data/boltz_msa_cache}:${VBIO_MSA_CACHE_DIR:-/data/boltz_msa_cache}
+    networks:
+      - default
+      - database
     extra_hosts:
       - "host.docker.internal:host-gateway"
     command: >-
       bash -lc "cd ${VBIO_HOST_ROOT:-/data/V-Bio} && python -m backend.scripts.runtime_entrypoint monitor"
+
+# 监控库所在的 docker 网络，由 frontend/supabase-lite 创建。数据库不在本机时见 docs/deployment/multi-node.md。
+networks:
+  database:
+    external: true
+    name: supabase-lite_supabase_net
