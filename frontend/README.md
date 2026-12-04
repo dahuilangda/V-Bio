@@ -1,19 +1,17 @@
 # V-Bio 前端
 
-前端目录包含 Web UI、management API 和本地 Postgres/PostgREST（supabase-lite）。
+前端目录包含 Web UI、management API 和本地 Postgres/PostgREST（supabase-lite）。命令默认在仓库根目录执行。
 
 ## 安装
 
 ```bash
-cd /data/V-Bio
 python3 -m venv venv
 source ./venv/bin/activate
 pip install -U pip
 pip install -r requirements.txt
 
-cd frontend
-npm install
-cp .env.example .env
+(cd frontend && npm install)
+cp frontend/.env.example frontend/.env
 ```
 
 ## 必填配置
@@ -33,7 +31,6 @@ VBIO_SESSION_SECRET=<server-session-secret>
 ## 启动
 
 ```bash
-cd /data/V-Bio
 bash frontend/run.sh start
 ```
 
@@ -43,6 +40,16 @@ bash frontend/run.sh start
 bash frontend/run.sh status
 bash frontend/run.sh stop
 bash frontend/run.sh dev
+```
+
+## 开发
+
+在 `frontend/` 下执行：
+
+```bash
+npm run typecheck
+npm test
+npm run build
 ```
 
 默认地址：
@@ -55,10 +62,9 @@ PostgREST: http://127.0.0.1:54321
 
 ## 管理员
 
-创建或升级管理员：
+创建或升级管理员，在 `frontend/` 下执行：
 
 ```bash
-cd /data/V-Bio/frontend
 npm run create-admin -- --username admin --password 'YourPassword' --name 'System Admin' --email admin@example.com
 ```
 
