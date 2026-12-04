@@ -208,19 +208,33 @@ def project_query(project):
 
 def task_url(base, project, task_id, kind):
     segment = quote(task_id, safe="")
+    if kind == "workspace":
+        return f"{base}/tasks/{segment}/workspace?{project_query(project)}"
     prefix = "status" if kind == "status" else "results"
     suffix = f"/{kind}" if kind in {"screening", "view"} else ""
     return f"{base}/{prefix}/{segment}{suffix}?{project_query(project)}"
 
 
-def save_result(url, token, task_id, output, timeout=300):
+def validate_workspace_archive(path):
+    try:
+        with zipfile.ZipFile(path) as archive:
+            manifest = json.loads(archive.read("workspace.json"))
+    except (OSError, KeyError, zipfile.BadZipFile, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("File is not a valid V-Bio workspace (.vbio) archive.") from exc
+    if not isinstance(manifest, dict) or manifest.get("format") != "vbio.workspace" or manifest.get("version") != 1:
+        raise ValueError("Unsupported V-Bio workspace format or version.")
+    return manifest
+
+
+def save_result(url, token, task_id, output, timeout=300, *, archive_format="zip"):
+    suffix = ".vbio" if archive_format == "vbio" else ".zip"
     if output is not None:
         destination = output.expanduser().absolute()
     else:
         directory = Path.cwd() / "vbio-results"
         directory.mkdir(exist_ok=True)
         safe_id = quote(task_id, safe="-_").replace("%", "_")
-        destination = directory / f"vbio-{safe_id}.zip"
+        destination = directory / f"vbio-{safe_id}{suffix}"
     if destination.exists():
         raise ValueError("Output already exists. Choose another path.")
     with tempfile.TemporaryDirectory(dir=destination.parent) as temporary:
@@ -228,8 +242,23 @@ def save_result(url, token, task_id, output, timeout=300):
         request(url, token, body, (), timeout)
         if not zipfile.is_zipfile(body):
             raise ValueError("Gateway did not return a ZIP archive.")
+        if archive_format == "vbio":
+            validate_workspace_archive(body)
         os.link(body, destination)
     return str(destination)
+
+
+def upload_workspace(base, project, token, archive_path, timeout=300):
+    source = archive_path.expanduser().resolve()
+    if not source.is_file():
+        raise ValueError(f"Workspace archive does not exist: {source}")
+    validate_workspace_archive(source)
+    escaped = str(source).replace("\\", "\\\\").replace('"', '\\"')
+    form = [
+        "--form-string", f"project_id={project}",
+        "--form", f'file=@"{escaped}"',
+    ]
+    return read_json(f"{base}/workspaces/import", token, form, timeout=timeout)
 
 
 def read_compact_metrics(url, token):
@@ -396,11 +425,13 @@ def status_for(history, key, token, timeout=300):
     return response, receipt
 
 
-def wait_for_result(history, key, token, output, interval, wait_seconds):
+def wait_for_result(history, key, token, output, interval, wait_seconds, *, archive_format="zip"):
     deadline = time.monotonic() + wait_seconds
     last_state = None
     last_update = None
     last_error = None
+    download_kind = "workspace" if archive_format == "vbio" else "results"
+    path_field = "workspace_path" if archive_format == "vbio" else "result_path"
     while (remaining := deadline - time.monotonic()) > 0:
         try:
             if last_state != "SUCCESS":
@@ -415,11 +446,18 @@ def wait_for_result(history, key, token, output, interval, wait_seconds):
                 if last_state in TERMINAL_STATES and last_state != "SUCCESS":
                     return 1
             if last_state == "SUCCESS" and (remaining := deadline - time.monotonic()) > 0:
-                saved = receipt.get("result_path")
+                saved = receipt.get(path_field)
                 if output is None and saved and zipfile.is_zipfile(saved):
                     return 0
-                path = save_result(task_url(*key, "results"), token, key[2], output, min(300, remaining))
-                result = remember(history, key, result_path=path, downloaded_at=now())
+                path = save_result(
+                    task_url(*key, download_kind),
+                    token,
+                    key[2],
+                    output,
+                    min(300, remaining),
+                    archive_format=archive_format,
+                )
+                result = remember(history, key, **{path_field: path, "downloaded_at": now()})
                 print(json.dumps(result, ensure_ascii=False), flush=True)
                 return 0
             last_error = None
@@ -463,18 +501,24 @@ def main():
     stats = commands.add_parser("stats", help="Summarize every task recorded in this workspace.")
     stats.add_argument("--refresh", action="store_true",
                        help="Re-read the non-terminal tasks from the gateway before summarizing.")
+    import_cmd = commands.add_parser("import", help="Upload a .vbio workspace archive into the configured project.")
+    import_cmd.add_argument("archive", type=Path)
     for name, help_text in (
         ("status", "Read the current task state."),
-        ("results", "Download a completed result ZIP to a new file."),
+        ("results", "Download a completed result archive (.zip or .vbio) to a new file."),
+        ("workspace", "Download a completed task as a re-openable .vbio workspace archive."),
         ("metrics", "Read compact metrics from the task result view."),
         ("screening", "Read Virtual Screening results as JSON."),
-        ("wait", "Follow one task and download its ZIP when ready."),
+        ("wait", "Follow one task and download its archive when ready."),
     ):
         command = commands.add_parser(name, help=help_text)
         command.add_argument("task_id")
-        if name in ("results", "wait"):
+        if name in ("results", "workspace", "wait"):
             command.add_argument("output", type=Path, nargs="?",
-                                 help="Defaults to vbio-results/vbio-<task_id>.zip in this workspace.")
+                                 help="Defaults to vbio-results/vbio-<task_id>.<ext> in this workspace.")
+        if name in ("results", "wait"):
+            command.add_argument("--format", choices=("zip", "vbio"), default="zip",
+                                 help="Archive format to download: raw engine zip or re-openable .vbio workspace.")
         if name == "wait":
             command.add_argument("--interval", type=int, default=15, help="Seconds between checks.")
             command.add_argument("--timeout", type=int, default=900, help="Maximum seconds to wait.")
@@ -529,6 +573,22 @@ def main():
         if args.operation == "submit" and args.approved_preview:
             if args.approved_preview != preview_id(preview, base):
                 raise ValueError("The approved preview is stale. Preview the current plan and confirm it again.")
+        if args.operation == "import":
+            response = upload_workspace(base, project, token, args.archive)
+            task_id = response.get("task_id") if isinstance(response, dict) else None
+            if isinstance(task_id, str) and task_id.strip():
+                remember(
+                    history,
+                    (base, project, task_id),
+                    state=str(response.get("state") or "SUCCESS").upper(),
+                    workflow=str(response.get("workflow") or ""),
+                    backend=str(response.get("backend") or ""),
+                    task_name=str(response.get("name") or "").replace(token, "[redacted]"),
+                    workspace_path=str(args.archive.expanduser().resolve()),
+                    imported_at=now(),
+                )
+            print(json.dumps(response, ensure_ascii=False))
+            return 0
         if args.operation == "submit":
             may_have_submitted = True
             try:
@@ -551,13 +611,25 @@ def main():
             if args.operation == "wait":
                 if args.interval < 1 or args.timeout < 1:
                     raise ValueError("Wait interval and timeout must be positive seconds.")
-                return wait_for_result(history, key, token, args.output, args.interval, args.timeout)
+                return wait_for_result(
+                    history, key, token, args.output, args.interval, args.timeout, archive_format=args.format
+                )
             if args.operation == "metrics":
                 metrics = read_compact_metrics(task_url(*key, "view"), token)
                 print(json.dumps({"metrics": metrics}, ensure_ascii=False))
+            elif args.operation == "workspace":
+                path = save_result(
+                    task_url(*key, "workspace"), token, args.task_id, args.output, archive_format="vbio"
+                )
+                remember(history, key, workspace_path=path, downloaded_at=now())
+                print(path)
             elif args.operation == "results":
-                path = save_result(task_url(*key, "results"), token, args.task_id, args.output)
-                remember(history, key, result_path=path, downloaded_at=now())
+                download_kind = "workspace" if args.format == "vbio" else "results"
+                path_field = "workspace_path" if args.format == "vbio" else "result_path"
+                path = save_result(
+                    task_url(*key, download_kind), token, args.task_id, args.output, archive_format=args.format
+                )
+                remember(history, key, **{path_field: path, "downloaded_at": now()})
                 print(path)
             else:
                 if args.operation == "status":

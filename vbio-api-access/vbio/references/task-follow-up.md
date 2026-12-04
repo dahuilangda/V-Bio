@@ -1,6 +1,6 @@
 # Task follow-up
 
-The Builder uses `GET /status/<task_id>` and `GET /results/<task_id>`. Virtual Screening also exposes `GET /results/<task_id>/screening`. Every route includes the `project_id` query parameter and the `X-API-Token` header. A failed submission can be ambiguous after a timeout or connection drop. Inspect the project task list for the original task before sending another POST.
+The Builder uses `GET /status/<task_id>` and `GET /results/<task_id>`. Virtual Screening also exposes `GET /results/<task_id>/screening`. Re-openable V-Bio workspaces use `GET /tasks/<task_id>/workspace` for export and `POST /workspaces/import` for upload. Every route includes `project_id` and the `X-API-Token` header. A failed submission can be ambiguous after a timeout or connection drop. Inspect the project task list for the original task before sending another POST.
 
 ### Browser link
 
@@ -25,8 +25,9 @@ Use it when the user asks for an overview, a success rate, a trend, or recurring
 ## Match the requested action
 
 - For a status check, use `status <task_id>` and report the current state.
-- For monitoring, use `wait <task_id>` when download is wanted. When the user wants only to wait, poll status and stop at a terminal state.
-- For downloads limited to completed jobs, check status and call `results <task_id> [output.zip]` for successful jobs.
+- For monitoring, use `wait <task_id>` (`--format vbio` for a re-openable `.vbio` workspace) when download is wanted. When the user wants only to wait, poll status and stop at a terminal state.
+- For downloads limited to completed jobs, check status and call `results <task_id> [output.zip]` for raw engine outputs, or `workspace <task_id> [output.vbio]` (equivalent to `results <task_id> --format vbio`) for a portable `.vbio` workspace.
+- To upload a `.vbio` workspace into the configured project, run `import <archive.vbio>`. Importing requires Submit permission and a project whose workflow matches the archive's `workflow` field; report the newly assigned `task_id` and row `id`.
 - After a new submission, default to monitoring and downloading unless the user gives different instructions.
 
 Report a task ID and a known task-list link in the submission receipt. For a single status check, give the state and any available stage, estimate, or failure reason. If the archive is still publishing, report computation success and archive availability separately. For multiple tasks, use a table with one row per task. Offer the next action only when there is a decision or blocker.

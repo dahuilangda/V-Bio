@@ -52,6 +52,8 @@ class Gateway(BaseHTTPRequestHandler):
             self.respond(200, json.dumps({"task_id": task_id, "state": state, "info": info}).encode())
         elif "/screening?" in self.path:
             self.respond(200, b'{"rows":[]}')
+        elif "/tasks/job-1/workspace?" in self.path or "/tasks/job-2/workspace?" in self.path:
+            self.respond(200, self.server.workspace_archive)
         elif "/results/job-1?" in self.path or "/results/job-2?" in self.path:
             if getattr(self.server, "archive_delay", 0):
                 self.server.archive_delay -= 1
@@ -86,6 +88,11 @@ class ClientTest(unittest.TestCase):
         with zipfile.ZipFile(archive, "w") as result:
             result.writestr("sample.txt", "mock result")
         gateway.archive = archive.getvalue()
+        workspace = io.BytesIO()
+        with zipfile.ZipFile(workspace, "w") as ws:
+            ws.writestr("workspace.json", json.dumps({"format": "vbio.workspace", "version": 1, "workflow": "prediction"}))
+            ws.writestr("results.zip", gateway.archive)
+        gateway.workspace_archive = workspace.getvalue()
         thread = threading.Thread(target=gateway.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(thread.join)
@@ -363,6 +370,50 @@ class ClientTest(unittest.TestCase):
         for key in ("VBIO_API_BASE", "VBIO_PROJECT_ID", "VBIO_API_TOKEN"):
             self.env.pop(key)
         self.assertIn("No V-Bio tasks", self.cli("stats").stdout)
+
+    def test_workspace_export_and_import(self):
+        exported = Path(self.cli("workspace", "job-1").stdout.strip())
+        self.assertEqual(exported, self.root / "vbio-results" / "vbio-job-1.vbio")
+        self.assertEqual(exported.read_bytes(), self.gateway.workspace_archive)
+        self.assertEqual(self.gateway.requests[-1], ("/vbio-api/tasks/job-1/workspace?project_id=project%2BA", TOKEN))
+
+        via_results = Path(self.cli("results", "job-1", "custom.vbio", "--format", "vbio").stdout.strip())
+        self.assertEqual(via_results, self.root / "custom.vbio")
+
+        self.gateway.submit_response = (
+            201,
+            json.dumps({
+                "id": "row-9",
+                "project_id": "project+A",
+                "task_id": "job-imported",
+                "workflow": "prediction",
+                "name": "Target Complex",
+                "backend": "protenix",
+                "state": "SUCCESS",
+            }).encode(),
+        )
+        imported = json.loads(self.cli("import", "custom.vbio").stdout)
+        self.assertEqual(imported["task_id"], "job-imported")
+        path, token, parts = self.gateway.requests[-1]
+        self.assertEqual((path, token), ("/vbio-api/workspaces/import", TOKEN))
+        self.assertIn(("project_id", b"project+A"), parts)
+        self.assertIn(("file", self.gateway.workspace_archive), parts)
+
+        tasks = {row["task_id"]: row for row in json.loads(self.cli("tasks").stdout)}
+        self.assertTrue(tasks["job-imported"]["workspace_file_exists"])
+        self.assertEqual(tasks["job-imported"]["workflow"], "prediction")
+
+        (self.root / "bad.vbio").write_bytes(self.gateway.archive)
+        self.assertIn("valid V-Bio workspace", self.cli("import", "bad.vbio", code=1).stderr)
+
+    def test_wait_can_download_vbio_workspace(self):
+        self.gateway.status_queue = [("SUCCESS", {})]
+        events = [
+            json.loads(line)
+            for line in self.cli("wait", "job-1", "--format", "vbio", "--interval", "1", "--timeout", "5").stdout.splitlines()
+        ]
+        self.assertTrue(events[-1]["workspace_path"].endswith("vbio-job-1.vbio"))
+        self.assertTrue(Path(events[-1]["workspace_path"]).is_file())
 
 
 if __name__ == "__main__":

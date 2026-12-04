@@ -44,7 +44,8 @@ export VBIO_API_TOKEN
 | `residues` | 把 SMILES 解析为指定引擎可用的残基定义。 |
 | `submit` | 预览或提交清单。 |
 | `tasks`、`status`、`wait` | 恢复本地记录、查询单个任务、跟踪到结束。 |
-| `results`、`metrics`、`screening` | 下载结果包、读取紧凑指标、读取筛选结果。 |
+| `results`、`workspace`、`import` | 下载原始引擎结果 ZIP、导出可重开工作区 `.vbio`（`workspace` 或 `--format vbio`）、或上传 `.vbio` 到当前项目。 |
+| `metrics`、`screening` | 读取紧凑指标或虚拟筛选结果。 |
 | `stats` | 汇总工作区内的全部任务。 |
 
 ## 查看工作区统计

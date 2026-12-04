@@ -1,6 +1,6 @@
 ---
 name: vbio
-description: Prepare, revise, submit, and track V-Bio structure prediction, virtual screening, and affinity jobs through API Access. Use when a user invokes vbio, refer to a V-Bio project or draft, or asks for V-Bio task status or results.
+description: Prepare, revise, submit, track, export, and import V-Bio structure prediction, virtual screening, affinity jobs, and .vbio workspaces through API Access. Use when a user invokes vbio, refers to a V-Bio project, draft, or .vbio archive, or asks for V-Bio task status or results.
 ---
 
 # V-Bio API Access
@@ -16,7 +16,7 @@ Run [the bundled client](scripts/vbio.py) from the user's current workspace, on 
 | A residue that is not one of the twenty, a modified or cyclic chain, stereochemistry | Read [peptide compatibility](references/peptide-compatibility.md), then the [engine input contract](references/engine-inputs.md) for the fields. |
 | Choose an engine, or ask what an engine can do | Run `capabilities`. Read the [capability guide](references/capabilities.md) to interpret it. |
 | Confirm a draft | Recover the selected draft and its shown preview. Use [plan review](references/plan-review.md) for approvals, changed inputs, or ambiguous submissions. |
-| Find a task, check progress, or download | Read [task follow-up](references/task-follow-up.md). Start with the task ID or run `tasks` in this workspace. |
+| Find a task, check progress, download `.zip` / `.vbio`, or import a `.vbio` workspace | Read [task follow-up](references/task-follow-up.md). Start with the task ID, archive path, or run `tasks` in this workspace. |
 | Summarize activity, success rates, or failures | Read [task follow-up](references/task-follow-up.md). Run `stats` in this workspace. |
 
 Open [connection setup](references/connection.md) for first-time setup, missing credentials, or project changes. For any input beyond a plain sequence, the [engine input contract](references/engine-inputs.md) is the authority on fields and their validation.

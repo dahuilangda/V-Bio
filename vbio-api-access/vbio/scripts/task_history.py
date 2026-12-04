@@ -91,4 +91,7 @@ class TaskHistory:
             path = receipt.get("result_path")
             if path:
                 receipt["result_file_exists"] = Path(path).is_file()
+            workspace_path = receipt.get("workspace_path")
+            if workspace_path:
+                receipt["workspace_file_exists"] = Path(workspace_path).is_file()
         return records

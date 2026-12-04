@@ -35,7 +35,8 @@ A non-standard residue is a SMILES definition. `residues` turns the SMILES into 
 | `residues` | Resolve SMILES into residue definitions for one engine. |
 | `submit` | Preview or submit a manifest. |
 | `tasks`, `status`, `wait` | Recover local records, read one task, follow it until it finishes. |
-| `results`, `metrics`, `screening` | Download the result archive, read compact metrics, read screening results. |
+| `results`, `workspace`, `import` | Download raw engine ZIP (`--format zip`), export a re-openable `.vbio` workspace (`workspace` / `--format vbio`), or upload `.vbio` into the project. |
+| `metrics`, `screening` | Read compact metrics from the result view, or read Virtual Screening results. |
 | `stats` | Summarize every task recorded in the workspace. |
 
 ## Review workspace statistics
