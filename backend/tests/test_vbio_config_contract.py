@@ -86,8 +86,8 @@ def _code_keys() -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     for root in SCAN_ROOTS:
         for path in sorted(root.rglob("*.py")):
-            relative = str(path.relative_to(REPO_ROOT))
-            if any(part in relative for part in VENDORED_PATH_PARTS):
+            relative = path.relative_to(REPO_ROOT)
+            if any(part in relative.parts for part in VENDORED_PATH_PARTS) or "tests" in relative.parts:
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")
             keys = {match.group(1) for match in

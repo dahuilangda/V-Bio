@@ -1,10 +1,11 @@
 """V-Bio 标准配置加载器。
 
 configs/vbio.toml 是部署配置的单一事实源（模板见 vbio.example.toml）。
-本工具把 TOML 中的键导出为环境变量：
+本工具把 TOML 中的键导出为环境变量，按消费者分发：
 
-  --export             输出 shell export 语句（供 run.sh eval，进程环境生效）
-  --env-file <path>    写 docker env_file 格式文件（供 compose 注入容器）
+  --export             输出全部小节的 export 语句（frontend/run.sh 载入管理网关）
+  --env-file <path>    写 docker env_file 格式文件（backend/run.sh 注入容器），
+                       只含后端进程读取的小节
   --check              对照模板校验：未知键 / 模板缺失键
 
 优先级：真实环境变量 > vbio.toml > 代码默认值。导出时跳过调用环境中
@@ -22,8 +23,11 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_FILE = REPO_ROOT / "configs" / "vbio.toml"
 EXAMPLE_FILE = REPO_ROOT / "configs" / "vbio.example.toml"
 
+# 只属于管理网关与浏览器构建的小节：由 frontend/run.sh 载入，不进入容器环境。
+FRONTEND_SECTIONS = frozenset({"management", "copilot", "frontend"})
 
-def load_pairs(path: Path) -> dict[str, str]:
+
+def load_pairs(path: Path, *, exclude: frozenset[str] = frozenset()) -> dict[str, str]:
     """读 TOML，展平为 {ENV 名: 字符串值}。布尔转 1/0，其余 str()。"""
     if not path.exists():
         raise SystemExit(f"配置文件不存在: {path}（模板见 vbio.example.toml）")
@@ -31,6 +35,8 @@ def load_pairs(path: Path) -> dict[str, str]:
         data = tomllib.load(handle)
     pairs: dict[str, str] = {}
     for section, entries in data.items():
+        if section in exclude:
+            continue
         if not isinstance(entries, dict):
             raise SystemExit(f"[{section}] 小节必须是键值表")
         for key, value in entries.items():
@@ -91,8 +97,9 @@ def main() -> int:
         return check(pairs)
     if args.env_file:
         args.env_file.parent.mkdir(parents=True, exist_ok=True)
-        args.env_file.write_text(env_file_text(pairs), encoding="utf-8")
-        print(f"已生成 {args.env_file}（{len(pairs)} 键）")
+        container_pairs = load_pairs(args.file, exclude=FRONTEND_SECTIONS)
+        args.env_file.write_text(env_file_text(container_pairs), encoding="utf-8")
+        print(f"已生成 {args.env_file}（{len(container_pairs)} 键）")
     if args.export:
         sys.stdout.write(export_script(pairs))
     if not args.export and not args.env_file and not args.check:

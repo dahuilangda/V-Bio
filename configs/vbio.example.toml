@@ -21,6 +21,10 @@ REDIS_URL = "redis://localhost:6379/0"
 CENTRAL_API_URL = "http://localhost:5000"
 # 前端基址（邮件深链、RFD4 策略网关地址推导）
 FRONTEND_URL = ""
+# worker 编排子任务的网关地址（留空按 FRONTEND_URL + /vbio-api 推导）
+VBIO_GATEWAY_URL = ""
+# 运行时下载模型文件的重试次数
+VBIO_DOWNLOAD_RETRIES = 3
 # 结果存储根目录
 RESULTS_BASE_DIR = "/data/boltz_central_results"
 # 能力资产根目录（HALO 先验与语料等，按能力分子目录，只读使用）
@@ -241,13 +245,6 @@ BOLTZ_CACHE = ""
 
 # ---------------------------------------------------------------- 数据库与监控
 [database]
-# PostgREST（用户/项目/任务行）。网关以 PGRST_JWT_SECRET 签名访问，浏览器数据请求经网关转发。
-VBIO_POSTGREST_URL = "http://127.0.0.1:54321"
-VBIO_POSTGREST_TIMEOUT_SECONDS = 8
-# 浏览器数据请求（/vbio-api/data）转发到 PostgREST 的超时，需小于前端的 15 秒
-VBIO_DATA_TIMEOUT_SECONDS = 14
-VBIO_POSTGREST_HTTP_POOL_SIZE = ""
-PGRST_JWT_SECRET = ""
 # 监控库（任务事件流、worker 心跳、对账清扫器）
 VBIO_MONITOR_DATABASE_URL = ""
 VBIO_MONITOR_MIGRATION_DATABASE_URL = ""
@@ -266,6 +263,8 @@ VBIO_MONITOR_TASK_LEASE_SECONDS = ""
 VBIO_MONITOR_WORKER_LEASE_SECONDS = ""
 
 # ---------------------------------------------------------------- 管理面
+# [management]、[copilot]、[frontend] 只由 frontend/run.sh 载入管理网关与浏览器构建，
+# 不注入容器。后端进程读取的键放在别的小节。
 [management]
 # 管理面 API 监听
 VBIO_MGMT_HOST = ""
@@ -280,6 +279,13 @@ VBIO_RUNTIME_TIMEOUT_SECONDS = 180
 VBIO_RUNTIME_HTTP_POOL_SIZE = 64
 VBIO_RUNTIME_MAX_INFLIGHT_REQUESTS = ""
 VBIO_RUNTIME_STATUS_HISTORY_SIZE = ""
+# PostgREST（用户/项目/任务行）。网关以 PGRST_JWT_SECRET 签名访问，浏览器数据请求经网关转发。
+VBIO_POSTGREST_URL = "http://127.0.0.1:54321"
+VBIO_POSTGREST_TIMEOUT_SECONDS = 8
+# 浏览器数据请求（/vbio-api/data）转发到 PostgREST 的超时，需小于前端的 15 秒
+VBIO_DATA_TIMEOUT_SECONDS = 14
+VBIO_POSTGREST_HTTP_POOL_SIZE = ""
+PGRST_JWT_SECRET = ""
 # 会话签名密钥（生产必改，只放服务端）
 VBIO_SESSION_SECRET = "change-me-session-secret"
 VBIO_MANAGEMENT_SESSION_TTL_SECONDS = ""
@@ -302,9 +308,6 @@ VBIO_LEAD_OPT_OVERLAY_CACHE_SIZE = ""
 VBIO_LEAD_OPT_OVERLAY_CACHE_TTL_SECONDS = ""
 # 管理面侧结果根目录覆盖（默认沿用 RESULTS_BASE_DIR）
 VBIO_RESULTS_ROOT = ""
-VBIO_DOWNLOAD_RETRIES = 3
-# worker 编排子任务的网关地址（默认由 FRONTEND_URL + /vbio-api 推导）
-VBIO_GATEWAY_URL = ""
 
 # ---------------------------------------------------------------- Copilot
 [copilot]
