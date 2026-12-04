@@ -28,6 +28,7 @@ from backend.scheduling.capability_router import parse_capability_queue
 from backend.core.errors import DomainError, TransientError
 from backend.runtime import candidate_pool
 from backend.runtime.backends import resolve_ccd_before_gpu
+from backend.runtime.backends.support import resolve_backend_results_root
 from backend.runtime.docker_exec import remove_container
 from backend.runtime.storage import task_storage
 from backend.worker.docker_cmd import (
@@ -882,6 +883,17 @@ def _stream_process_output(
         on_line(line.rstrip())
 
 
+def _persist_affinity_uploads(task_id: str, *, target: tuple[str, str], ligand: tuple[Optional[str], Optional[str]]) -> None:
+    uploads_dir = resolve_backend_results_root("boltz2score", task_id, task_id) / "runtime" / "uploads"
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    for default_name, (filename, content) in (("target.pdb", target), ("ligand.sdf", ligand)):
+        if not filename or not content:
+            continue
+        safe_name = secure_filename(filename) or default_name
+        with open(uploads_dir / safe_name, "w", encoding="utf-8") as f:
+            f.write(content)
+
+
 def _write_smiles_to_sdf(smiles: str, out_path: str) -> None:
     """Build a 3D ligand from SMILES and write SDF for Boltz2Score separate mode."""
     from rdkit import Chem
@@ -1662,6 +1674,12 @@ def boltz2score_task(self, score_args: dict):
             protein_file_path = os.path.join(task_temp_dir, protein_filename)
             with open(protein_file_path, 'w', encoding='utf-8') as f:
                 f.write(score_args['protein_file_content'])
+
+            _persist_affinity_uploads(
+                task_id,
+                target=(protein_filename, score_args['protein_file_content']),
+                ligand=(score_args.get('ligand_filename'), score_args.get('ligand_file_content')),
+            )
 
             ligand_file_path = os.path.join(task_temp_dir, ligand_filename)
             if staging_mode == 'dock':
