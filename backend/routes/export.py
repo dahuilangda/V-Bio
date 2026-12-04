@@ -5,7 +5,9 @@ GET    /api/export/tasks_excel/<id>/status      -> {status, total, done, error, 
 GET    /api/export/tasks_excel/<id>/download    -> the finished .xlsx (streamed from disk)
 
 The export job itself runs on the CPU worker via the `cap.export.default`
-queue so large exports never block API requests or the browser.
+queue so large exports never block API requests or the browser. An export
+belongs to the signed-in user who requested it: only that user may follow,
+cancel or download it.
 """
 from __future__ import annotations
 
@@ -17,6 +19,7 @@ from typing import Any, Dict
 from flask import jsonify, request, send_file
 from werkzeug.utils import secure_filename
 
+from backend.core.auth import read_submitter
 from backend.services.export_job_store import ExportJobStore
 
 _EXPORT_ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
@@ -77,6 +80,9 @@ def register_export_routes(
         if not target_queue:
             return jsonify({"error": "Resolved queue is empty for the export capability."}), 500
 
+        submitter, refusal = _named_submitter()
+        if refusal:
+            return refusal
         export_id = uuid.uuid4().hex
         celery_task_id = str(uuid.uuid4())
         project_name = str(payload.get("project_name") or "Tasks").strip()[:120] or "Tasks"
@@ -84,6 +90,7 @@ def register_export_routes(
             "export_id": export_id,
             "project_name": project_name,
             "tasks": raw_tasks,
+            "owner": submitter or "",
         }
         export_store.create(
             export_id=export_id,
@@ -91,6 +98,7 @@ def register_export_routes(
             project_name=project_name,
             total=len(raw_tasks),
             queue=target_queue,
+            owner=submitter or "",
         )
         try:
             async_result = export_tasks_excel_task.apply_async(
@@ -115,6 +123,23 @@ def register_export_routes(
             "queue": target_queue,
             "total": len(raw_tasks),
         }), 202
+
+    def _named_submitter():
+        """The signed-in user the gateway names, or an error response for a malformed header."""
+        try:
+            return read_submitter(request.headers), None
+        except ValueError as exc:
+            return None, (jsonify({"error": str(exc)}), 400)
+
+    def _load_own_export(export_id: str, submitter):
+        """The export record for its owner; otherwise the response that refuses it."""
+        job = export_store.load(export_id)
+        if job is None:
+            return None, (jsonify({"error": "Export job not found or expired."}), 404)
+        owner = str(job.get("owner") or "")
+        if owner and submitter != owner:
+            return None, (jsonify({"error": "This export belongs to another user."}), 403)
+        return job, None
 
     def _export_file_path(export_id: str) -> str:
         return os.path.join(config_module.EXPORTS_BASE_DIR, f"{export_id}.xlsx")
@@ -161,9 +186,12 @@ def register_export_routes(
     def get_tasks_excel_export_status(export_id):
         if not _is_valid_export_id(export_id):
             return jsonify({"error": "Invalid export id."}), 400
-        job = export_store.load(export_id)
-        if job is None:
-            return jsonify({"error": "Export job not found or expired."}), 404
+        submitter, refusal = _named_submitter()
+        if refusal:
+            return refusal
+        job, refusal = _load_own_export(export_id, submitter)
+        if refusal:
+            return refusal
         job = _resolve_job_status(job, export_id)
 
         file_name = str(job.get("file_name") or "")
@@ -189,9 +217,12 @@ def register_export_routes(
     def cancel_tasks_excel_export(export_id):
         if not _is_valid_export_id(export_id):
             return jsonify({"error": "Invalid export id."}), 400
-        job = export_store.load(export_id)
-        if job is None:
-            return jsonify({"error": "Export job not found or expired."}), 404
+        submitter, refusal = _named_submitter()
+        if refusal:
+            return refusal
+        job, refusal = _load_own_export(export_id, submitter)
+        if refusal:
+            return refusal
         status = str(job.get("status") or "queued")
         if status in {"success", "failure"}:
             # Terminal already — idempotent no-op.
@@ -222,9 +253,12 @@ def register_export_routes(
     def download_tasks_excel_export(export_id):
         if not _is_valid_export_id(export_id):
             return jsonify({"error": "Invalid export id."}), 400
-        job = export_store.load(export_id)
-        if job is None:
-            return jsonify({"error": "Export job not found or expired."}), 404
+        submitter, refusal = _named_submitter()
+        if refusal:
+            return refusal
+        job, refusal = _load_own_export(export_id, submitter)
+        if refusal:
+            return refusal
         job = _resolve_job_status(job, export_id)
         if str(job.get("status")) != "success":
             return jsonify({"error": f"Export is not finished (status={job.get('status')})."}), 409

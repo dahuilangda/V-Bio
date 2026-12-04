@@ -32,6 +32,7 @@ def _blank_job(export_id: str, **overrides: Any) -> Dict[str, Any]:
         "celery_task_id": "",
         "project_name": "",
         "queue": "",
+        "owner": "",
         "status": "queued",
         "total": 0,
         "done": 0,
@@ -62,6 +63,7 @@ class ExportJobStore:
         project_name: str,
         total: int,
         queue: str,
+        owner: str = "",
     ) -> Dict[str, Any]:
         job = _blank_job(
             export_id,
@@ -69,6 +71,7 @@ class ExportJobStore:
             project_name=project_name,
             total=int(total),
             queue=queue,
+            owner=str(owner or ""),
         )
         self._write(job)
         return job

@@ -260,6 +260,9 @@ def normalize_export_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "export_id": _clean_text(payload.get("export_id"), 80),
         "project_name": project_name,
+        # Set by the API server from the authenticated caller; carried so the
+        # owner survives when this worker has to recreate a lost job record.
+        "owner": str(payload.get("owner") or ""),
         "tasks": rows,
     }
 
@@ -707,8 +710,9 @@ def export_tasks_excel_task(self, payload: dict):
                 project_name=normalized["project_name"],
                 total=len(rows),
                 queue="",
+                owner=normalized["owner"],
             )
-        store.update(export_id, status="running", total=len(rows), done=0, error="")
+        store.update(export_id, status="running", total=len(rows), done=0, error="", owner=normalized["owner"])
 
         def _report_progress(done: int) -> None:
             store.update(export_id, done=done)

@@ -15,11 +15,16 @@ def token_is_valid(presented, expected):
     return hmac.compare_digest(presented.encode("utf-8"), expected.encode("utf-8"))
 
 
-def read_submitter(headers) -> Optional[str]:
-    """The signed-in user the gateway names, or None for a caller that reached the runtime directly."""
-    value = (headers.get(SUBMITTER_HEADER) or "").strip()
+def normalize_submitter(value) -> Optional[str]:
+    """The canonical form of a submitter id; None when absent, ValueError when malformed."""
+    value = str(value or "").strip()
     if not value:
         return None
     if not _SUBMITTER_ID.fullmatch(value):
         raise ValueError(f"Invalid {SUBMITTER_HEADER} header.")
     return value
+
+
+def read_submitter(headers) -> Optional[str]:
+    """The signed-in user the gateway names, or None for a caller that reached the runtime directly."""
+    return normalize_submitter(headers.get(SUBMITTER_HEADER))
