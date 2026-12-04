@@ -159,8 +159,8 @@ export function ProjectTasksHeader({
               className="task-row-action-btn"
               onClick={onDownloadExcel}
               disabled={!isExportingExcel && filteredCount === 0}
-              title={isExportingExcel ? 'Cancel export' : 'Export task list'}
-              aria-label={isExportingExcel ? 'Cancel export' : 'Export task list'}
+              title={isExportingExcel ? 'Cancel export' : 'Export tasks to Excel'}
+              aria-label={isExportingExcel ? 'Cancel export' : 'Export tasks to Excel'}
             >
               {isExportingExcel ? (
                 <>

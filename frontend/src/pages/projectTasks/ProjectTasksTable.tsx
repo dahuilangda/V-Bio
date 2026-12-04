@@ -279,7 +279,7 @@ export function ProjectTasksTable({
                 {!isLeadOptMode && !isPeptideMode && (
                   <th className="task-th-backend">
                     <button type="button" className={`task-th-sort ${sortKey === 'backend' ? 'active' : ''}`} onClick={() => onSort('backend')}>
-                      <span className="project-th">Backend <span className="task-th-arrow">{sortMark('backend')}</span></span>
+                      <span className="project-th">Engine <span className="task-th-arrow">{sortMark('backend')}</span></span>
                     </button>
                   </th>
                 )}

@@ -35,7 +35,7 @@ describe('ProjectTasksHeader export progress UI', () => {
     const html = renderHeader(headerProps());
     expect(html).not.toContain('task-export-popover');
     expect(html).toContain('task-export-anchor'); // button wrapper is always present
-    expect(html).toContain('title="Export task list"');
+    expect(html).toContain('title="Export tasks to Excel"');
     expect(html).not.toContain('task-export-cancel-icon');
   });
 
