@@ -1,6 +1,6 @@
 import type { InputComponent, ProjectTask, ProteinModification } from '../../types/models';
 import type { WorkflowKey } from '../../utils/workflows';
-export type { MetricTone } from '../../pages/projectDetail/projectMetrics';
+export type { MetricTone } from '../../utils/metricTone';
 
 
 /** Phases of the async server-side Excel export, in order. */

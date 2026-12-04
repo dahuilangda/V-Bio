@@ -1,6 +1,6 @@
-import { readFiniteNumber, readObjectPath } from '../pages/projectTasks/recordReaders';
+import { readFiniteNumber, readObjectPath } from './recordReaders';
 
-export function normalizeChainToken(value: string): string {
+export function normalizeChainToken(value: string | null | undefined): string {
   return String(value || '').trim().toUpperCase();
 }
 

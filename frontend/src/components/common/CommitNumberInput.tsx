@@ -16,11 +16,10 @@ interface CommitNumberInputProps {
   min: number;
   max: number;
   step?: number;
-  isDisabled?: boolean;
   onCommit: (value: number) => void;
 }
 
-export function CommitNumberInput({ value, min, max, step, isDisabled, onCommit, ...rest }: CommitNumberInputProps & React.InputHTMLAttributes<HTMLInputElement>) {
+export function CommitNumberInput({ value, min, max, step, onCommit, ...rest }: CommitNumberInputProps & React.InputHTMLAttributes<HTMLInputElement>) {
   const [draftValue, setDraftValue] = useState(String(value));
 
   useEffect(() => {
@@ -35,8 +34,8 @@ export function CommitNumberInput({ value, min, max, step, isDisabled, onCommit,
 
   return (
     <input
-          {...rest}
-    type="number"
+      {...rest}
+      type="number"
       min={min}
       max={max}
       step={step}
@@ -48,7 +47,6 @@ export function CommitNumberInput({ value, min, max, step, isDisabled, onCommit,
         commit(event.currentTarget.value);
         event.currentTarget.blur();
       }}
-      disabled={isDisabled}
     />
   );
 }

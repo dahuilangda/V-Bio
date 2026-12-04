@@ -21,8 +21,8 @@ export const WORKFLOWS: WorkflowDefinition[] = [
     taskType: 'prediction',
     title: 'Structure Prediction',
     shortTitle: 'Prediction',
-    description: 'Protein-ligand structure prediction with Boltz-2 / AlphaFold3 / Protenix.',
-    runLabel: 'Run Prediction',
+    description: 'Predict how proteins, peptides and ligands fit together.',
+    runLabel: 'Run prediction',
     supportsSequenceInputs: true
   },
   {
@@ -31,16 +31,16 @@ export const WORKFLOWS: WorkflowDefinition[] = [
     title: 'Virtual Screening',
     shortTitle: 'Screening',
     description: 'Rank a batch of SMILES against one target with Nesso-1 affinity inference.',
-    runLabel: 'Run Virtual Screen',
+    runLabel: 'Run screening',
     supportsSequenceInputs: true
   },
   {
     key: 'peptide_design',
     taskType: 'peptide_design',
-    title: 'Peptide Designer',
+    title: 'Peptide Design',
     shortTitle: 'Peptide',
-    description: 'Unified cyclic and bicyclic peptide design workflow.',
-    runLabel: 'Run Peptide Designer',
+    description: 'Design cyclic and bicyclic peptide binders.',
+    runLabel: 'Run peptide design',
     supportsSequenceInputs: false
   },
   {
@@ -48,8 +48,8 @@ export const WORKFLOWS: WorkflowDefinition[] = [
     taskType: 'lead_optimization',
     title: 'Lead Optimization',
     shortTitle: 'Lead Opt',
-    description: 'Iterative lead optimization pipeline.',
-    runLabel: 'Run Optimization',
+    description: 'Generate analogues around a reference ligand and rank them.',
+    runLabel: 'Run optimization',
     supportsSequenceInputs: false
   },
   {
@@ -58,7 +58,7 @@ export const WORKFLOWS: WorkflowDefinition[] = [
     title: 'Docking',
     shortTitle: 'Docking',
     description: 'Dock a ligand SMILES into a target pocket and score the binding pose.',
-    runLabel: 'Run Docking',
+    runLabel: 'Run docking',
     supportsSequenceInputs: false
   }
 ];

@@ -21,8 +21,6 @@ export function WorkspaceStepper({
   componentStepLabel
 }: WorkspaceStepperProps) {
   const componentsLabel = isLeadOptimizationWorkflow ? 'Build' : componentStepLabel;
-  const constraintsLabel = isLeadOptimizationWorkflow ? 'Results' : 'Constraints';
-  const showConstraintsStep = isPredictionWorkflow && constraintsSupported;
 
   return (
     <aside className="workspace-stepper" aria-label="Workspace sections">
@@ -30,9 +28,9 @@ export function WorkspaceStepper({
       <button
         type="button"
         className={`workspace-step ${workspaceTab === 'basics' ? 'active' : ''}`}
-          aria-current={workspaceTab === 'basics' ? 'step' : undefined}
+        aria-current={workspaceTab === 'basics' ? 'step' : undefined}
         onClick={() => onWorkspaceTabChange('basics')}
-        aria-label="Edit basics"
+        aria-label="Basics"
         data-label="Basics"
         title="Basics"
       >
@@ -46,7 +44,7 @@ export function WorkspaceStepper({
           className={`workspace-step ${workspaceTab === 'components' ? 'active' : ''}`}
           aria-current={workspaceTab === 'components' ? 'step' : undefined}
           onClick={() => onWorkspaceTabChange('components')}
-          aria-label={`Edit ${componentsLabel.toLowerCase()}`}
+          aria-label={componentsLabel}
           data-label={componentsLabel}
           title={componentsLabel}
         >
@@ -55,15 +53,15 @@ export function WorkspaceStepper({
           </span>
         </button>
       )}
-      {showConstraintsStep && (
+      {isPredictionWorkflow && constraintsSupported && (
         <button
           type="button"
           className={`workspace-step ${workspaceTab === 'constraints' ? 'active' : ''}`}
           aria-current={workspaceTab === 'constraints' ? 'step' : undefined}
           onClick={() => onWorkspaceTabChange('constraints')}
-          aria-label={`Edit ${constraintsLabel.toLowerCase()}`}
-          data-label={constraintsLabel}
-          title={constraintsLabel}
+          aria-label="Constraints"
+          data-label="Constraints"
+          title="Constraints"
         >
           <span className="workspace-step-dot">
             <Target size={13} />
@@ -73,11 +71,11 @@ export function WorkspaceStepper({
       <button
         type="button"
         className={`workspace-step ${workspaceTab === 'results' ? 'active' : ''}`}
-          aria-current={workspaceTab === 'results' ? 'step' : undefined}
+        aria-current={workspaceTab === 'results' ? 'step' : undefined}
         onClick={() => onWorkspaceTabChange('results')}
-        aria-label="View current result"
-          data-label="Results"
-          title="Results"
+        aria-label="Results"
+        data-label="Results"
+        title="Results"
       >
         <span className="workspace-step-dot">
           <Eye size={13} />

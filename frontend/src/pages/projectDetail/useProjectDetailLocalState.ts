@@ -3,6 +3,7 @@ import type { CustomCcdMoleculeInput, InputComponent, Project, ProjectTask, Prot
 import type { ConstraintResiduePick } from '../../components/project/ConstraintEditor';
 import { useTaskAttachmentCache } from './useTaskAttachmentCache';
 import { useProjectPaneLayouts } from './useProjectPaneLayouts';
+import type { RunNotice } from './runControls';
 import type { ProjectWorkspaceDraft, WorkspaceTab } from './workspaceTypes';
 
 export function useProjectDetailLocalState() {
@@ -14,8 +15,9 @@ export function useProjectDetailLocalState() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resultError, setResultError] = useState<string | null>(null);
+  const [loadWarning, setLoadWarning] = useState<string | null>(null);
   const [runRedirectTaskId, setRunRedirectTaskId] = useState<string | null>(null);
-  const [runSuccessNotice, setRunSuccessNotice] = useState<string | null>(null);
+  const [runNotice, setRunNotice] = useState<RunNotice | null>(null);
   const [showFloatingRunButton, setShowFloatingRunButton] = useState(false);
   const [structureText, setStructureText] = useState('');
   const [structureFormat, setStructureFormat] = useState<'cif' | 'pdb'>('cif');
@@ -57,7 +59,7 @@ export function useProjectDetailLocalState() {
   const statusRefreshInFlightRef = useRef<Set<string>>(new Set());
   const submitInFlightRef = useRef(false);
   const runRedirectTimerRef = useRef<number | null>(null);
-  const runSuccessNoticeTimerRef = useRef<number | null>(null);
+  const runNoticeTimerRef = useRef<number | null>(null);
   const runActionRef = useRef<HTMLDivElement | null>(null);
   const topRunButtonRef = useRef<HTMLButtonElement | null>(null);
   const [activeComponentId, setActiveComponentId] = useState<string | null>(null);
@@ -87,10 +89,12 @@ export function useProjectDetailLocalState() {
     setError,
     resultError,
     setResultError,
+    loadWarning,
+    setLoadWarning,
     runRedirectTaskId,
     setRunRedirectTaskId,
-    runSuccessNotice,
-    setRunSuccessNotice,
+    runNotice,
+    setRunNotice,
     showFloatingRunButton,
     setShowFloatingRunButton,
     structureText,
@@ -138,7 +142,7 @@ export function useProjectDetailLocalState() {
     statusRefreshInFlightRef,
     submitInFlightRef,
     runRedirectTimerRef,
-    runSuccessNoticeTimerRef,
+    runNoticeTimerRef,
     runActionRef,
     topRunButtonRef,
     activeComponentId,

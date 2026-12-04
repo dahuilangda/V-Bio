@@ -104,6 +104,7 @@ export interface ProjectLoadFlowResult {
   customResidueLibrary: CustomCcdMoleculeInput[];
   taskProteinTemplates: Record<string, Record<string, ProteinTemplateUpload>>;
   taskAffinityUploads: Record<string, AffinityPersistedUploads>;
+  loadWarning: string | null;
   activeConstraintId: string | null;
   selectedConstraintTemplateComponentId: string | null;
   suggestedWorkspaceTab: 'results' | 'components' | 'basics' | null;
@@ -270,6 +271,7 @@ export async function loadProjectFlow(params: {
         loadedDraft.inputConfig.components.some((c) => c.type === 'protein') &&
         isPredictionLikeWorkflow));
 
+  let templateFetchError: string | null = null;
   if (shouldFetchServerTemplates && ownerBackendTaskId) {
     try {
       const serverTemplates = await fetchTaskProteinTemplates(ownerBackendTaskId, accessibleProject.id);
@@ -292,8 +294,8 @@ export async function loadProjectFlow(params: {
           chainSequences: parsedChains,
         };
       }
-    } catch {
-      void 0;
+    } catch (err) {
+      templateFetchError = err instanceof Error ? err.message : 'Failed to load task templates.';
     }
   }
 
@@ -384,6 +386,7 @@ export async function loadProjectFlow(params: {
     customResidueLibrary: savedUiState?.customResidueLibrary || [],
     taskProteinTemplates: hydratedTaskTemplates,
     taskAffinityUploads: hydratedTaskAffinityUploads,
+    loadWarning: templateFetchError,
     activeConstraintId: savedUiState?.activeConstraintId || null,
     selectedConstraintTemplateComponentId: savedUiState?.selectedConstraintTemplateComponentId || null,
     suggestedWorkspaceTab,

@@ -1,6 +1,8 @@
 import { API_HEADERS, fetchWithTimeout as sharedFetchWithTimeout } from './backendClient';
 import { apiUrl } from '../utils/env';
 
+export { downloadBlob as triggerBrowserDownload } from './downloadBlob';
+
 export interface TasksExcelExportRowPayload {
   row_id: string;
   task_id: string;
@@ -187,15 +189,4 @@ async function fetchWithTimeout(path: string, init: RequestInit, timeoutMs: numb
     }
     throw new Error(`Backend request failed for ${path} (${url}): ${message}`);
   }
-}
-
-export function triggerBrowserDownload(blob: Blob, fileName: string): void {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = fileName;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
 }

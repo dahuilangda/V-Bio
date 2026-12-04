@@ -2,13 +2,49 @@ import { describe, expect, it, vi, afterEach } from 'vitest';
 import {
   detectStructureFormat,
   detectStructureTextFormat,
+  extractProteinChainSequences,
+  extractStructureChainIds,
+  extractStructureResidueAtomOptions,
   fetchValidatedStructure,
   isRcsbEntryId,
+  normalizeAtomName,
   normalizeStructureFileName,
   resolveStructureFormat,
   rcsbCifUrl,
   structureTextHasAtomRecords,
+  stripCifTokenQuotes,
+  tokenizeCifRow,
 } from './structureParser';
+
+describe('CIF row primitives', () => {
+  it('splits a loop row into raw tokens and strips quotes separately', () => {
+    expect(tokenizeCifRow(`ATOM 1 'C1' "A B" CA`)).toEqual(['ATOM', '1', "'C1'", '"A B"', 'CA']);
+    expect(tokenizeCifRow(`ATOM 1 'C1' "A B" CA`).map(stripCifTokenQuotes)).toEqual(['ATOM', '1', 'C1', 'A B', 'CA']);
+    expect(stripCifTokenQuotes('CA')).toBe('CA');
+    expect(stripCifTokenQuotes("'C1'")).toBe('C1');
+  });
+
+  it('reads quoted chain, residue and atom ids from atom_site rows', () => {
+    const cif = [
+      'data_x',
+      'loop_',
+      '_atom_site.group_PDB',
+      '_atom_site.label_atom_id',
+      '_atom_site.label_comp_id',
+      '_atom_site.auth_asym_id',
+      '_atom_site.auth_seq_id',
+      "ATOM 'CA' 'MET' 'A' 1"
+    ].join('\n');
+    expect(extractProteinChainSequences(cif, 'cif')).toEqual({ A: 'M' });
+    expect(extractStructureChainIds(cif, 'cif')).toEqual(['A']);
+    expect(extractStructureResidueAtomOptions(cif, 'cif')).toEqual({ A: [{ chainId: 'A', residue: 1, residueName: 'MET', atoms: ['CA'] }] });
+  });
+
+  it('normalizes atom names case- and whitespace-insensitively', () => {
+    expect(normalizeAtomName(' c a ')).toBe('CA');
+    expect(normalizeAtomName(null)).toBe('');
+  });
+});
 
 describe('detectStructureFormat', () => {
   it('recognizes pdb, legacy ent, and cif/mmcif names (case-insensitive)', () => {

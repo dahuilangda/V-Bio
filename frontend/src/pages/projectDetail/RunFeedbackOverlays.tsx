@@ -1,9 +1,18 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
-import { CheckCircle2, LoaderCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Info, LoaderCircle } from 'lucide-react';
 import { RunPlayIcon } from './RunPlayIcon';
+import { RunOptionsMenu } from './RunOptionsMenu';
+import type { RunNotice, RunNoticeTone } from './runControls';
+import { useMenuKeyboard } from './useMenuKeyboard';
+
+const RUN_NOTICE_ICONS: Record<RunNoticeTone, typeof CheckCircle2> = {
+  success: CheckCircle2,
+  warning: AlertTriangle,
+  info: Info
+};
 
 export interface RunFeedbackOverlaysProps {
-  runSuccessNotice: string | null;
+  runNotice: RunNotice | null;
   taskHistoryPath: string;
   onOpenTaskHistory: (event: MouseEvent<HTMLElement>) => void;
   isQuickRunFabVisible: boolean;
@@ -23,10 +32,11 @@ export interface RunFeedbackOverlaysProps {
   resultError: string | null;
   affinityPreviewError: string | null;
   resultChainConsistencyWarning: string | null;
+  loadWarning: string | null;
 }
 
 export function RunFeedbackOverlays({
-  runSuccessNotice,
+  runNotice,
   onOpenTaskHistory,
   isQuickRunFabVisible,
   runAction,
@@ -44,10 +54,12 @@ export function RunFeedbackOverlays({
   error,
   resultError,
   affinityPreviewError,
-  resultChainConsistencyWarning
+  resultChainConsistencyWarning,
+  loadWarning
 }: RunFeedbackOverlaysProps) {
   const [fabMenuOpen, setFabMenuOpen] = useState(false);
   const fabAnchorRef = useRef<HTMLDivElement | null>(null);
+  const fabButtonRef = useRef<HTMLButtonElement | null>(null);
   const showMenuOnClick = !usesConfirmDialog && isRunMenuAllowed && hasUnsavedChanges;
 
   useEffect(() => {
@@ -58,80 +70,68 @@ export function RunFeedbackOverlays({
 
   useEffect(() => {
     if (!fabMenuOpen) return;
-    const onPointerDown = (event: globalThis.PointerEvent) => {
+    const onPointerDown = (event: PointerEvent) => {
       if (fabAnchorRef.current?.contains(event.target as Node)) return;
       setFabMenuOpen(false);
     };
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setFabMenuOpen(false);
-      }
-    };
     document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown);
-    };
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
   }, [fabMenuOpen]);
 
-  const handleFabClick = () => {
+  const fabMenu = useMenuKeyboard({
+    open: fabMenuOpen,
+    onOpen: () => {
+      if (showMenuOnClick) setFabMenuOpen(true);
+    },
+    onClose: () => setFabMenuOpen(false),
+    triggerRef: fabButtonRef
+  });
+
+  const handleFabClick = (event: MouseEvent<HTMLButtonElement>) => {
+    fabMenu.onTriggerClick(event);
     if (isRunDisabled) return;
     if (showMenuOnClick) {
-      setFabMenuOpen((prev) => !prev);
+      setFabMenuOpen((open) => !open);
       return;
     }
     runAction();
   };
 
+  const NoticeIcon = runNotice ? RUN_NOTICE_ICONS[runNotice.tone] : null;
+
   return (
     <>
-      {runSuccessNotice && (
-        <div className="run-inline-toast" role="status" aria-live="polite" aria-label="New task started">
+      {runNotice && NoticeIcon && (
+        <div className={`run-inline-toast run-inline-toast-${runNotice.tone}`} role="status" aria-live="polite" aria-label="Run update">
           <span className="run-inline-toast-icon" aria-hidden="true">
-            <CheckCircle2 size={16} />
+            <NoticeIcon size={16} />
           </span>
           <div className="run-inline-toast-line">
-            <div className="run-inline-toast-text">{runSuccessNotice}</div>
+            <div className="run-inline-toast-text">{runNotice.text}</div>
             <button type="button" className="run-inline-toast-link" onClick={onOpenTaskHistory}>
-              Tasks
+              View tasks
             </button>
           </div>
         </div>
       )}
 
       {isQuickRunFabVisible && (
-        <div className="run-fab-anchor" ref={fabAnchorRef}>
+        <div className="run-fab-anchor" ref={fabAnchorRef} onKeyDown={fabMenu.onContainerKeyDown}>
           {fabMenuOpen && showMenuOnClick && (
-            <div className="run-action-menu run-fab-menu" role="menu" aria-label="Run options">
-              <button
-                type="button"
-                className="run-action-item"
-                onClick={() => {
-                  setFabMenuOpen(false);
-                  onRestoreSavedDraft();
-                }}
-                disabled={isLoading || isSaving || isSubmitting}
-              >
-                Restore Saved
-              </button>
-              <button
-                type="button"
-                className="run-action-item primary"
-                onClick={() => {
-                  setFabMenuOpen(false);
-                  onRunCurrentDraft();
-                }}
-                disabled={isLoading || isSaving || isSubmitting}
-              >
-                Run Current
-              </button>
-            </div>
+            <RunOptionsMenu
+              className="run-fab-menu"
+              menuProps={fabMenu.menuProps}
+              isBusy={isLoading || isSaving || isSubmitting}
+              onRestoreSavedDraft={() => fabMenu.activateItem(onRestoreSavedDraft)}
+              onRunCurrentDraft={() => fabMenu.activateItem(onRunCurrentDraft)}
+            />
           )}
           <button
+            ref={fabButtonRef}
             type="button"
             className="run-fab"
             onClick={handleFabClick}
+            onKeyDown={fabMenu.onTriggerKeyDown}
             disabled={isRunDisabled}
             title={runBlockedReason || workflowRunLabel}
             aria-label={runBlockedReason || workflowRunLabel}
@@ -147,6 +147,7 @@ export function RunFeedbackOverlays({
         <div className="alert error" role="alert">{error || resultError || affinityPreviewError}</div>
       )}
       {resultChainConsistencyWarning && <div className="alert warning">{resultChainConsistencyWarning}</div>}
+      {loadWarning && <div className="alert warning" role="status">{loadWarning}</div>}
     </>
   );
 }

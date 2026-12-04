@@ -1,5 +1,14 @@
 import { useEffect, useState } from 'react';
 import { formatDuration } from '../../utils/date';
+import type { TaskState } from '../../types/models';
+import { isOneOf } from '../../utils/copilotPayload';
+import { taskStateLabel } from '../projectTasks/taskPresentation';
+
+const TASK_STATES = ['DRAFT', 'QUEUED', 'RUNNING', 'SUCCESS', 'FAILURE', 'REVOKED'] as const;
+
+function toTaskState(value: string): TaskState {
+  return isOneOf(value, TASK_STATES) ? value : 'DRAFT';
+}
 
 export interface ProjectHeaderMetaProps {
   projectName: string;
@@ -49,7 +58,7 @@ export function ProjectHeaderMeta({
     <div className="page-header-left">
       <h1>{projectName}</h1>
       <div className="project-compact-meta">
-        <span className={`badge state-${displayTaskState.toLowerCase()}`}>{displayTaskState}</span>
+        <span className={`badge state-${displayTaskState.toLowerCase()}`}>{taskStateLabel(toTaskState(displayTaskState))}</span>
         <span className="meta-chip">{workflowShortTitle}</span>
         {isActiveRuntime ? (
           <>

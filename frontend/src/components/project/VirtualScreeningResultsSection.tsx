@@ -32,6 +32,7 @@ import type {
 import { MemoLigand2DPreview } from './Ligand2DPreview';
 import { MolstarViewer } from './MolstarViewer';
 import { useVirtualScreeningPredictions } from './useVirtualScreeningPredictions';
+import { ViewerColorModeSwitch } from './ViewerColorModeSwitch';
 import { asRecord } from '../../pages/projectTasks/recordReaders';
 import '../../styles/virtual-screening.css';
 
@@ -494,28 +495,7 @@ export function VirtualScreeningResultsSection({
                 isSequenceVisible={false}
               />
               <div className="vs-viewer-color-mode-overlay">
-                <div className="prediction-render-mode-switch" role="tablist" aria-label="3D color mode">
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={viewerColorMode === 'alphafold'}
-                    className={`prediction-render-mode-btn ${viewerColorMode === 'alphafold' ? 'active' : ''}`}
-                    onClick={() => setViewerColorMode('alphafold')}
-                    title="Color structure by model confidence"
-                  >
-                    AF
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={viewerColorMode === 'default'}
-                    className={`prediction-render-mode-btn ${viewerColorMode === 'default' ? 'active' : ''}`}
-                    onClick={() => setViewerColorMode('default')}
-                    title="Use standard element colors"
-                  >
-                    Std
-                  </button>
-                </div>
+                <ViewerColorModeSwitch value={viewerColorMode} onChange={setViewerColorMode} />
               </div>
             </>
           ) : (

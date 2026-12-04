@@ -13,6 +13,7 @@ import { pocketOptionsWithRestoredTemplate } from '../../utils/peptidePocket';
 import { parseVirtualScreeningInput, validateVirtualScreeningSmiles } from '../../utils/virtualScreening';
 import { normalizeTaskSummary } from '../../utils/taskMetadata';
 import { firstBackboneSlotError } from '../../utils/constraintAtomOptions';
+import { queuedRunNotice, type RunNotice } from './runControls';
 import { molHasAminoAcidBackbone, validateCustomResidueBackbone } from '../../utils/rdkitClient';
 
 export type PredictionWorkspaceTab = 'results' | 'basics' | 'components' | 'constraints';
@@ -39,12 +40,12 @@ export interface PredictionSubmitDeps {
   customResidueLibrary?: CustomCcdMoleculeInput[];
   submitInFlightRef: MutableRefObject<boolean>;
   runRedirectTimerRef: MutableRefObject<number | null>;
-  runSuccessNoticeTimerRef: MutableRefObject<number | null>;
+  runNoticeTimerRef: MutableRefObject<number | null>;
   setWorkspaceTab: (value: PredictionWorkspaceTab) => void;
   setSubmitting: (value: boolean) => void;
   setError: (value: string | null) => void;
   setRunRedirectTaskId: (value: string | null) => void;
-  setRunSuccessNotice: (value: string | null) => void;
+  setRunNotice: (value: RunNotice | null) => void;
   setDraft: (value: PredictionDraftFields) => void;
   setSavedDraftFingerprint: (value: string) => void;
   setSavedComputationFingerprint: (value: string) => void;
@@ -54,7 +55,7 @@ export interface PredictionSubmitDeps {
   setProjectTasks: (updater: (prev: ProjectTask[]) => ProjectTask[]) => void;
   setProject: (updater: (prev: Project | null) => Project | null) => void;
   setStatusInfo: (value: Record<string, unknown> | null) => void;
-  showRunQueuedNotice: (message: string) => void;
+  showRunQueuedNotice: (notice: RunNotice) => void;
   normalizeConfigForBackend: (
     inputConfig: ProjectInputConfig, backend: string, workflow?: WorkflowKey
   ) => ProjectInputConfig;
@@ -276,12 +277,12 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
     proteinTemplates,
     submitInFlightRef,
     runRedirectTimerRef,
-    runSuccessNoticeTimerRef,
+    runNoticeTimerRef,
     setWorkspaceTab,
     setSubmitting,
     setError,
     setRunRedirectTaskId,
-    setRunSuccessNotice,
+    setRunNotice,
     setDraft,
     setSavedDraftFingerprint,
     setSavedComputationFingerprint,
@@ -477,10 +478,10 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
       runRedirectTimerRef.current = null;
     }
     setRunRedirectTaskId(null);
-    setRunSuccessNotice(null);
-    if (runSuccessNoticeTimerRef.current !== null) {
-      window.clearTimeout(runSuccessNoticeTimerRef.current);
-      runSuccessNoticeTimerRef.current = null;
+    setRunNotice(null);
+    if (runNoticeTimerRef.current !== null) {
+      window.clearTimeout(runNoticeTimerRef.current);
+      runNoticeTimerRef.current = null;
     }
 
     try {
@@ -706,11 +707,7 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
       setStatusInfo(null);
       setRunRedirectTaskId(null);
       syncWorkspaceTaskRow(syncedTaskRowId);
-      if (persistenceWarnings.length > 0) {
-        showRunQueuedNotice(`Task ${taskId.slice(0, 8)} queued with sync warning.`);
-      } else {
-        showRunQueuedNotice(`Task ${taskId.slice(0, 8)} queued.`);
-      }
+      showRunQueuedNotice(queuedRunNotice({ taskId, hasPersistenceWarnings: persistenceWarnings.length > 0 }));
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to submit prediction.';
       if (runRedirectTimerRef.current !== null) {

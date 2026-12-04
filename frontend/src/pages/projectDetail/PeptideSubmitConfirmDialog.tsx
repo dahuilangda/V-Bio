@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { InfoTip } from '../../components/common/InfoTip';
 import { useModalDialog } from '../../components/ui/useModalDialog';
-import { ENGINES } from '../../config/engineCapabilities';
+import { backendLabel } from '../../config/engineCapabilities';
 import { isValidNotifyEmail } from '../../utils/projectInputs';
 
 export interface PeptideSubmitSummary {
@@ -27,11 +27,6 @@ interface PeptideSubmitConfirmDialogProps {
   summary: PeptideSubmitSummary;
 }
 
-function backendLabel(backend: string): string {
-  const key = backend.trim().toLowerCase();
-  return ENGINES[key]?.label || backend;
-}
-
 export function PeptideSubmitConfirmDialog({
   isOpen,
   isSubmitting,
@@ -51,24 +46,26 @@ export function PeptideSubmitConfirmDialog({
 
   if (!isOpen) return null;
 
+  const designMode = summary.designMode.charAt(0).toUpperCase() + summary.designMode.slice(1);
+  const hasInvalidEmail = notifyEmail.trim().length > 0 && !isValidNotifyEmail(notifyEmail);
   const rows: Array<[string, string]> = [
     ['Design strategy', backendLabel(summary.proposerBackend || 'esm3')],
     ['Predict & score', backendLabel(summary.backend)],
-    ['Design mode', summary.designMode],
-    ['Chirality', summary.chirality === 'd' ? 'D-peptide (mirror workflow)' : 'L-peptide'],
+    ['Design mode', designMode],
+    ['Chirality', summary.chirality === 'd' ? 'D-peptide' : 'L-peptide'],
     ['Binder length', summary.binderLengthLabel],
-    ['Generations × Population', `${summary.iterations} × ${summary.populationSize} (elite ${summary.eliteSize})`],
-    ['Pocket guidance', summary.hasPocket ? 'Enabled' : 'None (free exploration)']
+    ['Generations × population', `${summary.iterations} × ${summary.populationSize} (elite ${summary.eliteSize})`],
+    ['Pocket guidance', summary.hasPocket ? 'Enabled' : 'None']
   ];
 
   return (
-    <div className="modal-mask" role="dialog" aria-modal="true" aria-label="Confirm submission" onClick={isSubmitting ? undefined : onCancel}>
+    <div className="modal-mask" role="dialog" aria-modal="true" aria-label="Review and submit" onClick={isSubmitting ? undefined : onCancel}>
       <div
         className="modal modal-sm"
         onClick={(event) => event.stopPropagation()}
         {...dialog}
       >
-        <h2>Review &amp; Submit</h2>
+        <h2>Review &amp; submit</h2>
         <table className="peptide-submit-confirm-table">
           <tbody>
             {rows.map(([key, value]) => (
@@ -83,22 +80,19 @@ export function PeptideSubmitConfirmDialog({
             </tr>
             <tr>
               <td className="muted">Estimated time</td>
-              <td>
-                ~2–15 min per candidate on the GPU pool
-                <span className="muted small"> (total depends on queue load and pool occupancy)</span>
-              </td>
+              <td>~2–15 min per candidate; total time depends on queue load</td>
             </tr>
           </tbody>
         </table>
-        {notifyEmail.trim().length > 0 && !isValidNotifyEmail(notifyEmail) ? (
+        {hasInvalidEmail ? (
           <p className="muted small" style={{ color: 'var(--danger)' }}>
-            Enter a valid email address, or clear the field to skip notifications.
+            Enter a valid email, or leave it empty for no notification.
           </p>
         ) : null}
         <label className="field peptide-submit-confirm-email">
           <span>
-            Notify email (optional)
-            <InfoTip text="Send a completion email for this long-running job. Prefilled from your account." align="start" />
+            Email me when finished (optional)
+            <InfoTip text="Sends one email when the run completes." align="start" />
           </span>
           <input
             type="email"
@@ -116,9 +110,9 @@ export function PeptideSubmitConfirmDialog({
             type="button"
             className="btn btn-primary"
             onClick={() => onConfirm(notifyEmail.trim())}
-            disabled={isSubmitting || (notifyEmail.trim().length > 0 && !isValidNotifyEmail(notifyEmail))}
+            disabled={isSubmitting || hasInvalidEmail}
           >
-            {isSubmitting ? 'Submitting…' : 'Confirm & Submit'}
+            {isSubmitting ? 'Submitting…' : 'Submit'}
           </button>
         </div>
       </div>

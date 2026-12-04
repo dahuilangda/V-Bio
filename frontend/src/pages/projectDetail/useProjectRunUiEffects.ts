@@ -6,7 +6,7 @@ interface UseProjectRunUiEffectsInput {
   projectId: string | null;
   navigate: (to: string) => void;
   runRedirectTimerRef: MutableRefObject<number | null>;
-  runSuccessNoticeTimerRef: MutableRefObject<number | null>;
+  runNoticeTimerRef: MutableRefObject<number | null>;
   runMenuOpen: boolean;
   hasUnsavedChanges: boolean;
   submitting: boolean;
@@ -23,7 +23,7 @@ interface UseProjectRunUiEffectsInput {
 
 export function useProjectRunUiEffects({
   runRedirectTimerRef,
-  runSuccessNoticeTimerRef,
+  runNoticeTimerRef,
   runMenuOpen,
   hasUnsavedChanges,
   submitting,
@@ -44,12 +44,12 @@ export function useProjectRunUiEffects({
         window.clearTimeout(runRedirectTimerRef.current);
         runRedirectTimerRef.current = null;
       }
-      if (runSuccessNoticeTimerRef.current !== null) {
-        window.clearTimeout(runSuccessNoticeTimerRef.current);
-        runSuccessNoticeTimerRef.current = null;
+      if (runNoticeTimerRef.current !== null) {
+        window.clearTimeout(runNoticeTimerRef.current);
+        runNoticeTimerRef.current = null;
       }
     };
-  }, [runRedirectTimerRef, runSuccessNoticeTimerRef]);
+  }, [runRedirectTimerRef, runNoticeTimerRef]);
 
   // Post-submit navigation was removed: jumping to the task list unmounted the whole
   // workspace and remounted it (the "flash" on every submit). The inline queued toast

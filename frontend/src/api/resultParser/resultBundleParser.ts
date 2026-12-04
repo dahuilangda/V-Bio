@@ -8,22 +8,20 @@ import {
   collectCifPolymerResidueKeys,
   hasNonEmptyResiduePlddtByChain,
   isHydrogenLikeElement,
-  normalizeChainToken,
   parseJsonObject,
-  selectByChainHints,
-  tokenizeCifRow
+  selectByChainHints
 } from './resultBundleHelpers';
 import {
   asString,
   toFiniteNumber
 } from '../../pages/projectTasks/recordReaders';
-import { stripCifTokenQuotes } from '../../utils/structureParser';
+import { normalizeChainToken } from '../../utils/confidenceMetrics';
+import { readFiniteNumber, readObjectPath } from '../../utils/recordReaders';
+import { stripCifTokenQuotes, tokenizeCifRow } from '../../utils/structureParser';
 import {
   firstNonEmptyTextByKeys,
   getBaseName,
-  readFirstObjectArrayPath,
-  readFiniteNumberLoose,
-  readObjectPathLoose
+  readFirstObjectArrayPath
 } from './parserPrimitives';
 import {
   compactConfidenceForStorage,
@@ -1429,7 +1427,7 @@ function extractPeptideCandidateModificationPayload(row: Record<string, unknown>
     }
   }
   for (const path of ['result.modifications', 'prediction.modifications', 'metadata.modifications', 'structure_payload.modifications']) {
-    const value = readObjectPathLoose(row, path);
+    const value = readObjectPath(row, path);
     if (Array.isArray(value) && value.length > 0) {
       payload.modifications = value;
       return payload;
@@ -1447,7 +1445,7 @@ function extractPeptideCandidateResiduePayload(row: Record<string, unknown>): Re
   }
   for (const alias of PEPTIDE_CANDIDATE_RESIDUE_PATH_ALIASES) {
     if (Object.prototype.hasOwnProperty.call(payload, alias.asKey)) continue;
-    const value = readObjectPathLoose(row, alias.path);
+    const value = readObjectPath(row, alias.path);
     if (value !== undefined) {
       payload[alias.asKey] = value;
     }
@@ -1465,7 +1463,7 @@ function countLooseFiniteNumbers(value: unknown): number {
       0
     );
   }
-  return readFiniteNumberLoose(value) !== null ? 1 : 0;
+  return readFiniteNumber(value) !== null ? 1 : 0;
 }
 
 function peptideResiduePayloadHasUsableSeries(payload: Record<string, unknown>, sequenceLength: number): boolean {
@@ -1747,9 +1745,9 @@ async function parsePeptideDesignCandidatesFromBundle(
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index];
     const rankRaw =
-      readFiniteNumberLoose(row.rank) ??
-      readFiniteNumberLoose(row.ranking) ??
-      readFiniteNumberLoose(row.order) ??
+      readFiniteNumber(row.rank) ??
+      readFiniteNumber(row.ranking) ??
+      readFiniteNumber(row.order) ??
       index + 1;
     const rank = Math.max(1, Math.floor(rankRaw));
     // Preferred-structure archives contain only ONE candidate structure while
@@ -1788,31 +1786,31 @@ async function parsePeptideDesignCandidatesFromBundle(
     }
     const candidate: Record<string, unknown> = {
       rank,
-      generation: readFiniteNumberLoose(row.generation) ?? readFiniteNumberLoose(row.iteration),
+      generation: readFiniteNumber(row.generation) ?? readFiniteNumber(row.iteration),
       sequence,
       score:
-        readFiniteNumberLoose(row.composite_score) ??
-        readFiniteNumberLoose(row.score) ??
-        readFiniteNumberLoose(row.fitness) ??
-        readFiniteNumberLoose(row.objective),
+        readFiniteNumber(row.composite_score) ??
+        readFiniteNumber(row.score) ??
+        readFiniteNumber(row.fitness) ??
+        readFiniteNumber(row.objective),
       interface_metric:
-        readFiniteNumberLoose(row.ligand_ipsae_max) ??
-        readFiniteNumberLoose(row.ipsae_dom) ??
-        readFiniteNumberLoose(row.pair_iptm_target_binder) ??
-        readFiniteNumberLoose(row.pair_iptm) ??
-        readFiniteNumberLoose(row.iptm),
+        readFiniteNumber(row.ligand_ipsae_max) ??
+        readFiniteNumber(row.ipsae_dom) ??
+        readFiniteNumber(row.pair_iptm_target_binder) ??
+        readFiniteNumber(row.pair_iptm) ??
+        readFiniteNumber(row.iptm),
       interface_metric_label:
-        readFiniteNumberLoose(row.ligand_ipsae_max) !== null || readFiniteNumberLoose(row.ipsae_dom) !== null ? 'ipSAE' : 'ipTM',
-      iptm: readFiniteNumberLoose(row.pair_iptm_target_binder) ?? readFiniteNumberLoose(row.pair_iptm) ?? readFiniteNumberLoose(row.iptm),
-      pair_iptm: readFiniteNumberLoose(row.pair_iptm),
-      pair_iptm_target_binder: readFiniteNumberLoose(row.pair_iptm_target_binder),
-      pair_iptm_target_linker: readFiniteNumberLoose(row.pair_iptm_target_linker),
+        readFiniteNumber(row.ligand_ipsae_max) !== null || readFiniteNumber(row.ipsae_dom) !== null ? 'ipSAE' : 'ipTM',
+      iptm: readFiniteNumber(row.pair_iptm_target_binder) ?? readFiniteNumber(row.pair_iptm) ?? readFiniteNumber(row.iptm),
+      pair_iptm: readFiniteNumber(row.pair_iptm),
+      pair_iptm_target_binder: readFiniteNumber(row.pair_iptm_target_binder),
+      pair_iptm_target_linker: readFiniteNumber(row.pair_iptm_target_linker),
       pair_iptm_formula: asString(row.pair_iptm_formula),
       plddt:
-        readFiniteNumberLoose(row.binder_avg_plddt) ??
-        readFiniteNumberLoose(row.plddt) ??
-        readFiniteNumberLoose(row.ligand_mean_plddt) ??
-        readFiniteNumberLoose(row.mean_plddt),
+        readFiniteNumber(row.binder_avg_plddt) ??
+        readFiniteNumber(row.plddt) ??
+        readFiniteNumber(row.ligand_mean_plddt) ??
+        readFiniteNumber(row.mean_plddt),
       target_chain_id: asString(row.target_chain_id),
       binder_chain_id: asString(row.binder_chain_id),
       linker_chain_id: asString(row.linker_chain_id),

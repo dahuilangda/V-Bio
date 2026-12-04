@@ -249,7 +249,7 @@ export function ProjectTasksTable({
                         onClick={() => onSort('ipsae')}
                       >
                         <span className="project-th">
-                          IPSAE <span className="task-th-arrow">{sortMark('ipsae')}</span>
+                          ipSAE <span className="task-th-arrow">{sortMark('ipsae')}</span>
                         </span>
                       </button>
                     </th>

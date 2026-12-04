@@ -21,6 +21,7 @@ export async function loadProjectIntoWorkspace<TDraft extends DraftLike>(params:
   setSaving: Dispatch<SetStateAction<boolean>>;
   setSubmitting: Dispatch<SetStateAction<boolean>>;
   setError: Dispatch<SetStateAction<string | null>>;
+  setLoadWarning: Dispatch<SetStateAction<string | null>>;
   setProjectTasks: Dispatch<SetStateAction<ProjectTask[]>>;
   setWorkspaceTab: Dispatch<SetStateAction<any>>;
   setDraft: Dispatch<SetStateAction<TDraft | null>>;
@@ -50,6 +51,7 @@ export async function loadProjectIntoWorkspace<TDraft extends DraftLike>(params:
     setSaving,
     setSubmitting,
     setError,
+    setLoadWarning,
     setProjectTasks,
     setWorkspaceTab,
     setDraft,
@@ -75,6 +77,7 @@ export async function loadProjectIntoWorkspace<TDraft extends DraftLike>(params:
   setSaving(false);
   setSubmitting(false);
   setError(null);
+  setLoadWarning(null);
 
   try {
     const loaded = await loadProjectFlow({
@@ -99,6 +102,7 @@ export async function loadProjectIntoWorkspace<TDraft extends DraftLike>(params:
     setCustomResidueLibrary(loaded.customResidueLibrary);
     setTaskProteinTemplates(loaded.taskProteinTemplates);
     setTaskAffinityUploads(loaded.taskAffinityUploads);
+    setLoadWarning(loaded.loadWarning);
     setActiveConstraintId(loaded.activeConstraintId);
     setSelectedContactConstraintIds([]);
     constraintSelectionAnchorRef.current = null;

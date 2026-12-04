@@ -4,12 +4,9 @@
 // resultConfidenceStorage) — deliberately free of jszip so eager modules do
 // not pull the parser bundle.
 import { asRecordArray, asString } from '../../pages/projectTasks/recordReaders';
+import { readFiniteNumber, readObjectPath } from '../../utils/recordReaders';
 import { hasStorageValue, isPlainRecord } from './resultBundleHelpers';
-import {
-  firstNonEmptyTextByKeys,
-  readFiniteNumberLoose,
-  readObjectPathLoose
-} from './parserPrimitives';
+import { firstNonEmptyTextByKeys } from './parserPrimitives';
 
 export const PEPTIDE_CANDIDATE_MODIFICATION_KEYS = [
   'modifications',
@@ -75,8 +72,8 @@ export function peptideCandidateStorageIdentity(row: Record<string, unknown>, in
     'designed_sequence',
     'sequence'
   ]).replace(/\s+/g, '').trim().toUpperCase();
-  const generation = readFiniteNumberLoose(row.generation) ?? readFiniteNumberLoose(row.iteration) ?? readFiniteNumberLoose(row.iter);
-  const rank = readFiniteNumberLoose(row.rank) ?? readFiniteNumberLoose(row.ranking) ?? readFiniteNumberLoose(row.order);
+  const generation = readFiniteNumber(row.generation) ?? readFiniteNumber(row.iteration) ?? readFiniteNumber(row.iter);
+  const rank = readFiniteNumber(row.rank) ?? readFiniteNumber(row.ranking) ?? readFiniteNumber(row.order);
   if (sequence) {
     return `seq:${sequence}|gen:${generation ?? ''}|rank:${rank ?? ''}`;
   }
@@ -102,7 +99,7 @@ export function countCandidateStorageNumbers(value: unknown): number {
 export function peptideCandidateHasModifications(row: Record<string, unknown>): boolean {
   if (PEPTIDE_CANDIDATE_MODIFICATION_KEYS.some((key) => Array.isArray(row[key]) && (row[key] as unknown[]).length > 0)) return true;
   return ['result.modifications', 'prediction.modifications', 'metadata.modifications', 'structure_payload.modifications'].some((path) => {
-    const value = readObjectPathLoose(row, path);
+    const value = readObjectPath(row, path);
     return Array.isArray(value) && value.length > 0;
   });
 }
@@ -111,9 +108,9 @@ export function peptideCandidateStorageRichness(row: Record<string, unknown>): n
   let score = 0;
   if (firstNonEmptyTextByKeys(row, ['structure_name', 'structureName', 'structure_file', 'structure_path', 'name'])) score += 8;
   if (peptideCandidateHasModifications(row)) score += 10;
-  if (readFiniteNumberLoose(row.pair_iptm_target_binder) !== null || readFiniteNumberLoose(row.pair_iptm) !== null) score += 8;
-  if (readFiniteNumberLoose(row.binder_avg_plddt) !== null || readFiniteNumberLoose(row.plddt) !== null) score += 6;
-  if (readFiniteNumberLoose(row.score) !== null || readFiniteNumberLoose(row.composite_score) !== null) score += 4;
+  if (readFiniteNumber(row.pair_iptm_target_binder) !== null || readFiniteNumber(row.pair_iptm) !== null) score += 8;
+  if (readFiniteNumber(row.binder_avg_plddt) !== null || readFiniteNumber(row.plddt) !== null) score += 6;
+  if (readFiniteNumber(row.score) !== null || readFiniteNumber(row.composite_score) !== null) score += 4;
   score += countCandidateStorageNumbers(row.residue_plddt_by_chain) > 0 ? 4 : 0;
   score += countCandidateStorageNumbers(row.residue_plddt) > 0 ? 3 : 0;
   score += Object.keys(row).length / 100;
@@ -177,7 +174,7 @@ export function collectPeptideCandidateRows(input: Record<string, unknown>): Arr
   const byIdentity = new Map<string, { row: Record<string, unknown>; score: number; index: number }>();
   let index = 0;
   for (const path of PEPTIDE_CANDIDATE_ARRAY_PATHS) {
-    for (const row of asRecordArray(readObjectPathLoose(input, path))) {
+    for (const row of asRecordArray(readObjectPath(input, path))) {
       const key = peptideCandidateStorageIdentity(row, index);
       const score = peptideCandidateStorageRichness(row);
       const existing = byIdentity.get(key);

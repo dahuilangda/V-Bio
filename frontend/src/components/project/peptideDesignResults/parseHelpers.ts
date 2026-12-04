@@ -1,14 +1,18 @@
-import type { CSSProperties, KeyboardEvent, PointerEvent, RefObject } from 'react';
+import type { KeyboardEvent, PointerEvent, RefObject } from 'react';
 import { normalizePlddt } from '../../../pages/projectTasks/taskDataConfidence';
 import { asRecord, asRecordArray, asString } from '../../../pages/projectTasks/recordReaders';
 import {
   chainTokenEquals,
   isNumericChainToken as isNumericToken,
+  normalizeChainToken,
   readPairIptmForChains,
   readPairValueFromAnyTwoKeyMap,
   readPairValueFromNestedMap,
   readPairValueFromNumericMap
 } from '../../../utils/confidenceMetrics';
+import { readFiniteNumber, readObjectPath } from '../../../utils/recordReaders';
+import { detectStructureFormat, stripCifTokenQuotes, tokenizeCifRow } from '../../../utils/structureParser';
+import type { ResultsGridStyle } from '../resultsGridLayout';
 
 export {
   chainTokenEquals,
@@ -18,9 +22,8 @@ export {
   readPairValueFromNestedMap,
   readPairValueFromNumericMap
 };
+export type { ResultsGridStyle };
 
-
-export type ResultsGridStyle = CSSProperties & { '--results-main-width'?: string };
 export type RuntimeState = 'SUCCESS' | 'RUNNING' | 'QUEUED' | 'FAILURE' | 'UNSCORED';
 export type PeptideSortKey = 'rank' | 'generation' | 'length' | 'score' | 'plddt' | 'interface';
 export type ConfidenceTone = 'vhigh' | 'high' | 'low' | 'vlow' | 'na';
@@ -103,8 +106,6 @@ export interface PeptideRuntimeContext {
   liveCandidateRows: Array<Record<string, unknown>>;
 }
 
-
-
 export function getBaseName(path: string): string {
   const parts = path.split(/[\/\\]/);
   return parts[parts.length - 1] || path;
@@ -121,24 +122,6 @@ export function structureNameMatches(loadedName: string, candidateName: string):
   if (!loadedToken || loadedToken === '-') return false;
   if (loadedToken === candidateToken) return true;
   return normalizeStructureToken(getBaseName(loadedToken)) === normalizeStructureToken(getBaseName(candidateToken));
-}
-
-export function readFiniteNumber(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'string') {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return null;
-}
-
-export function readObjectPath(payload: Record<string, unknown>, path: string): unknown {
-  let current: unknown = payload;
-  for (const token of path.split('.')) {
-    if (!current || typeof current !== 'object' || Array.isArray(current)) return undefined;
-    current = (current as Record<string, unknown>)[token];
-  }
-  return current;
 }
 
 export function chainVariants(chainId: string): string[] {
@@ -184,14 +167,6 @@ export function addChainHints(bucket: string[], value: unknown) {
       bucket.push(token);
     }
   }
-}
-
-export function readMapValueByChainToken(record: Record<string, unknown>, token: string): unknown {
-  if (Object.prototype.hasOwnProperty.call(record, token)) return record[token];
-  for (const [key, value] of Object.entries(record)) {
-    if (chainTokenEquals(key, token) || chainTokenEquals(token, key)) return value;
-  }
-  return undefined;
 }
 
 export function resolvePairIptmForCandidate(
@@ -380,14 +355,6 @@ export function normalizeIptm(value: number | null): number | null {
   return value;
 }
 
-export function detectStructureFormat(text: string, hinted: unknown): 'cif' | 'pdb' {
-  const hint = asString(hinted).trim().toLowerCase();
-  if (hint === 'pdb' || hint === 'cif') return hint;
-  const head = text.trim().slice(0, 20).toUpperCase();
-  if (head.startsWith('ATOM') || head.startsWith('HETATM') || head.startsWith('HEADER')) return 'pdb';
-  return 'cif';
-}
-
 export function firstNonEmptyText(source: Record<string, unknown>, keys: string[]): string {
   for (const key of keys) {
     const value = asString(source[key]).trim();
@@ -543,10 +510,6 @@ export function readResiduePlddtByChainSeries(
   return alignResidueSeriesToSequence(best.values, sequenceLength);
 }
 
-export function normalizeChainToken(chainId: string): string {
-  return chainId.trim().toUpperCase();
-}
-
 export function residueToOneLetter(name: string): string {
   const token = name.trim().toUpperCase();
   if (token === 'ALA') return 'A';
@@ -596,16 +559,6 @@ export function sequenceMatchScore(chainSequence: string, peptideSequence: strin
     }
   }
   return (bestMatches / peptide.length) * 1000 - Math.abs(chain.length - peptide.length) * 2;
-}
-
-export function tokenizeCifRow(line: string): string[] {
-  const tokens: string[] = [];
-  const re = /'([^']*)'|"([^"]*)"|(\S+)/g;
-  let match: RegExpExecArray | null = null;
-  while ((match = re.exec(line)) !== null) {
-    tokens.push(match[1] ?? match[2] ?? match[3]);
-  }
-  return tokens;
 }
 
 export interface PolymerResidueEntry {
@@ -685,7 +638,7 @@ export function extractPolymerChainsFromCif(structureText: string): Map<string, 
         j -= 1;
         break;
       }
-      const tokens = tokenizeCifRow(rowLine);
+      const tokens = tokenizeCifRow(rowLine).map(stripCifTokenQuotes);
       if (tokens.length <= Math.max(chainIdx, seqIdx, compIdx)) {
         j += 1;
         continue;
@@ -915,8 +868,10 @@ export function parseCandidateStructure(row: Record<string, unknown>): { structu
       'name'
     ]);
     if (!structureName) continue;
-    const formatHint = source.structureFormat ?? source.structure_format ?? source.format ?? structureName;
-    const structureFormat = detectStructureFormat('', formatHint);
+    const declaredFormat = asString(source.structureFormat ?? source.structure_format ?? source.format).trim().toLowerCase();
+    const structureFormat = declaredFormat === 'pdb' || declaredFormat === 'cif'
+      ? declaredFormat
+      : detectStructureFormat(structureName) ?? 'cif';
     return { structureText: '', structureFormat, structureName };
   }
   return { structureText: '', structureFormat: 'cif', structureName: '' };

@@ -188,7 +188,7 @@ export function LigandPropertyGrid({ smiles, variant = 'grid' }: LigandPropertyG
   }
 
   if (loading) {
-    return <div className="ligand-prop-empty">Calculating properties...</div>;
+    return <div className="ligand-prop-empty">Calculating properties…</div>;
   }
 
   const cards = [

@@ -148,42 +148,42 @@ export function validateCysLayout(params: {
 }): string | null {
   const { mode, layout, lengthMin, lengthMax, fixTerminalCys } = params;
   if (lengthMin > lengthMax) {
-    return `肽长度窗口无效：min ${lengthMin} > max ${lengthMax}。`;
+    return `Invalid length range: minimum ${lengthMin} is greater than maximum ${lengthMax}.`;
   }
   if (mode === 'ring') {
     if (layout.ring.ring1 < MIN_RING_SIZE || layout.ring.ring2 < MIN_RING_SIZE) {
-      return '环大小至少为 1 个残基。';
+      return `Each ring must be at least ${MIN_RING_SIZE} residue.`;
     }
     const core = minFeasibleLength('ring', layout, fixTerminalCys);
     if (core > lengthMax) {
-      return `环 1 (${layout.ring.ring1}) + 环 2 (${layout.ring.ring2}) + 3 个 Cys 至少需要 ${core} aa，超过长度上限 ${lengthMax}。`;
+      return `Ring 1 (${layout.ring.ring1}) + ring 2 (${layout.ring.ring2}) + the 3 Cys anchors need at least ${core} residues, above the maximum length of ${lengthMax}.`;
     }
     return null;
   }
   if (mode === 'ratio') {
     const { pct1, pct2, pct3 } = layout.ratio;
     if (pct1 < 0 || pct2 < 0 || pct3 < 0 || pct1 > 100 || pct2 > 100 || pct3 > 100) {
-      return '比例需在 0–100 之间。';
+      return 'Percentages must be between 0 and 100.';
     }
     const feasible = minFeasibleLength('ratio', layout, fixTerminalCys);
     if (feasible > lengthMax) {
-      return `当前比例即使拉到最大长度 ${lengthMax} 也放不下三个 Cys（间距至少 ${MIN_ANCHOR_GAP}）。请调开比例或缩短 Fix Terminal。`;
+      return `At the maximum length of ${lengthMax}, these percentages cannot place the three Cys at least ${MIN_ANCHOR_GAP} residues apart. Spread the percentages further apart or increase the maximum length.`;
     }
     return null;
   }
   if (mode === 'absolute') {
     if (lengthMin !== lengthMax) {
-      return '绝对位置要求固定的肽长度（min = max）。';
+      return 'Absolute positions need a fixed length: set minimum and maximum to the same value.';
     }
     const { cys1, cys2, cys3 } = layout.absolute;
     if (cys3 > lengthMax) {
-      return `Cys 3 位置 ${cys3} 超出肽长度 ${lengthMax}。`;
+      return `Cys 3 position ${cys3} is beyond the peptide length of ${lengthMax}.`;
     }
     if (!(cys1 < cys2 && cys2 < cys3)) {
-      return '三个 Cys 位置必须严格递增。';
+      return 'Cys positions must be strictly increasing.';
     }
     if (cys2 - cys1 < MIN_ANCHOR_GAP || cys3 - cys2 < MIN_ANCHOR_GAP) {
-      return `相邻 Cys 之间至少间隔 ${MIN_ANCHOR_GAP} 个残基。`;
+      return `Adjacent Cys must be at least ${MIN_ANCHOR_GAP} residues apart.`;
     }
     return null;
   }
@@ -205,14 +205,14 @@ export function cysLayoutRangeNotice(params: {
   if (mode === 'ring') {
     const core = minFeasibleLength('ring', layout, fixTerminalCys);
     if (lengthMin < core) {
-      return `环占用 ${core} aa：长度低于 ${core} 的候选放不下该环，实际最小长度为 ${core}。`;
+      return `The rings need ${core} residues, so the effective minimum length is ${core}.`;
     }
     return null;
   }
   if (mode === 'ratio') {
     const feasible = minFeasibleLength('ratio', layout, fixTerminalCys);
     if (lengthMin < feasible) {
-      return `长度低于 ${feasible} aa 的候选放不下三个 Cys，实际最小长度为 ${feasible}。`;
+      return `Three Cys cannot fit below ${feasible} residues, so the effective minimum length is ${feasible}.`;
     }
     return null;
   }

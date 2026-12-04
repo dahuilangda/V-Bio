@@ -54,7 +54,7 @@ export function ProjectStatsPanel(p: ProjectStatsPanelProps) {
           <option value="all">All</option>
           <option value="prediction">Prediction</option>
           <option value="virtual_screening">Virtual Screening</option>
-          <option value="affinity">Affinity</option>
+          <option value="affinity">Docking</option>
         </select>
       </label>
       <label className="field api-project-sort-field">

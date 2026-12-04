@@ -589,7 +589,7 @@ export function SharesPage() {
               <input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search project, task, user..."
+                placeholder="Search project, task, user…"
                 aria-label="Search shares"
               />
             </div>

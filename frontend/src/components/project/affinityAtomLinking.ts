@@ -1,6 +1,7 @@
-import { readObjectPath } from '../../pages/projectDetail/projectMetrics';
-import { WATER_COMP_IDS } from '../../api/resultParser/resultBundleHelpers';
-import { stripCifTokenQuotes } from '../../utils/structureParser';
+import { POLYMER_COMP_IDS, WATER_COMP_IDS } from '../../api/resultParser/resultBundleHelpers';
+import { normalizeChainToken } from '../../utils/confidenceMetrics';
+import { readObjectPath } from '../../utils/recordReaders';
+import { stripCifTokenQuotes, tokenizeCifRow } from '../../utils/structureParser';
 
 export interface ExactLigandAtomLink {
   chainId: string;
@@ -16,55 +17,7 @@ export interface ExactLigandAtomLinkMap {
   displayAtomIndexByAtomName: Map<string, number>;
 }
 
-
-const POLYMER_COMP_IDS = new Set([
-  'ACE',
-  'NME',
-  'NMA',
-  'NH2',
-  'ALA',
-  'ARG',
-  'ASN',
-  'ASP',
-  'CYS',
-  'GLN',
-  'GLU',
-  'GLY',
-  'HIS',
-  'ILE',
-  'LEU',
-  'LYS',
-  'MET',
-  'PHE',
-  'PRO',
-  'SER',
-  'THR',
-  'TRP',
-  'TYR',
-  'VAL',
-  'SEC',
-  'PYL',
-  'ASX',
-  'GLX',
-  'UNK',
-  'A',
-  'C',
-  'G',
-  'U',
-  'I',
-  'DA',
-  'DC',
-  'DG',
-  'DT',
-  'DI',
-  'DU'
-]);
-
-function normalizeChainId(value: string): string {
-  return String(value || '').trim().toUpperCase();
-}
-
-function normalizeAtomName(value: string): string {
+function trimAtomName(value: string): string {
   return String(value || '').trim();
 }
 
@@ -87,19 +40,19 @@ function readAtomNameKeysByChain(
   candidates: string[],
   selectedLigandChainId: string
 ): string[] {
-  const normalizedSelectedChainId = normalizeChainId(selectedLigandChainId);
+  const normalizedSelectedChainId = normalizeChainToken(selectedLigandChainId);
   if (!normalizedSelectedChainId) return [];
 
   for (const candidate of candidates) {
     const value = readMetricCandidate(confidence, candidate);
     if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
     const entries = Object.entries(value as Record<string, unknown>);
-    const matched = entries.find(([chainId]) => normalizeChainId(chainId) === normalizedSelectedChainId);
+    const matched = entries.find(([chainId]) => normalizeChainToken(chainId) === normalizedSelectedChainId);
     if (!matched || !Array.isArray(matched[1])) continue;
     const keys: string[] = [];
     const seen = new Set<string>();
     for (const item of matched[1]) {
-      const atomName = normalizeAtomName(String(item || ''));
+      const atomName = trimAtomName(String(item || ''));
       if (!atomName || seen.has(atomName)) continue;
       seen.add(atomName);
       keys.push(atomName);
@@ -150,17 +103,6 @@ function selectAtomNameKeysForRenderedSmiles(
   return [];
 }
 
-function tokenizeCifRow(row: string): string[] {
-  const matcher = /'(?:[^']*)'|"(?:[^"]*)"|[^\s]+/g;
-  const tokens: string[] = [];
-  let match = matcher.exec(row);
-  while (match) {
-    tokens.push(match[0]);
-    match = matcher.exec(row);
-  }
-  return tokens;
-}
-
 function findHeaderIndex(headers: string[], names: string[]): number {
   const lowered = headers.map((header) => header.toLowerCase());
   for (const name of names) {
@@ -201,7 +143,7 @@ function parseSingleLigandResidueFromCif(
   structureText: string,
   selectedLigandChainId: string
 ): StructureLigandAtomEntry[] | null {
-  const normalizedSelectedChainId = normalizeChainId(selectedLigandChainId);
+  const normalizedSelectedChainId = normalizeChainToken(selectedLigandChainId);
   if (!structureText.trim() || !normalizedSelectedChainId) return null;
   const lines = structureText.split(/\r?\n/);
 
@@ -252,13 +194,13 @@ function parseSingleLigandResidueFromCif(
       }
 
       const chainId = stripCifTokenQuotes(tokens[chainCol]).trim();
-      if (normalizeChainId(chainId) !== normalizedSelectedChainId) {
+      if (normalizeChainToken(chainId) !== normalizedSelectedChainId) {
         rowIndex += 1;
         continue;
       }
       const compId = stripCifTokenQuotes(tokens[compCol]).trim().toUpperCase();
       const groupPdb = groupCol >= 0 ? stripCifTokenQuotes(tokens[groupCol]).trim().toUpperCase() : '';
-      const atomName = normalizeAtomName(stripCifTokenQuotes(tokens[atomIdCol]));
+      const atomName = trimAtomName(stripCifTokenQuotes(tokens[atomIdCol]));
       const element = typeCol >= 0 ? stripCifTokenQuotes(tokens[typeCol]).trim() : atomName;
       const residue = Number.parseInt(stripCifTokenQuotes(tokens[seqCol]).trim(), 10);
       if (!Number.isFinite(residue) || !atomName) {
@@ -269,7 +211,7 @@ function parseSingleLigandResidueFromCif(
         rowIndex += 1;
         continue;
       }
-      const residueKey = `${normalizeChainId(chainId)}|${residue}|${compId}`;
+      const residueKey = `${normalizeChainToken(chainId)}|${residue}|${compId}`;
       residueKeys.add(residueKey);
       if (residueKeys.size > 1) {
         return null;
@@ -293,7 +235,7 @@ function parseSingleLigandResidueFromPdb(
   structureText: string,
   selectedLigandChainId: string
 ): StructureLigandAtomEntry[] | null {
-  const normalizedSelectedChainId = normalizeChainId(selectedLigandChainId);
+  const normalizedSelectedChainId = normalizeChainToken(selectedLigandChainId);
   if (!structureText.trim() || !normalizedSelectedChainId) return null;
   const lines = structureText.split(/\r?\n/);
   const residueKeys = new Set<string>();
@@ -302,14 +244,14 @@ function parseSingleLigandResidueFromPdb(
   for (const line of lines) {
     if (!line.startsWith('HETATM') && !line.startsWith('ATOM')) continue;
     const chainId = line.slice(21, 22).trim();
-    if (normalizeChainId(chainId) !== normalizedSelectedChainId) continue;
+    if (normalizeChainToken(chainId) !== normalizedSelectedChainId) continue;
     const compId = line.slice(17, 20).trim().toUpperCase();
-    const atomName = normalizeAtomName(line.slice(12, 16));
+    const atomName = trimAtomName(line.slice(12, 16));
     const element = (line.length >= 78 ? line.slice(76, 78) : atomName).trim();
     const residue = Number.parseInt(line.slice(22, 26).trim(), 10);
     if (!Number.isFinite(residue) || !atomName) continue;
     if (!isLikelyLigandCompId(compId) || isHydrogenLikeElement(element)) continue;
-    const residueKey = `${normalizeChainId(chainId)}|${residue}|${compId}`;
+    const residueKey = `${normalizeChainToken(chainId)}|${residue}|${compId}`;
     residueKeys.add(residueKey);
     if (residueKeys.size > 1) {
       return null;
@@ -341,7 +283,7 @@ export function resolveExactLigandAtomLinks(params: {
   selectedLigandChainId: string | null;
 }): ExactLigandAtomLinkMap | null {
   const { confidence, renderedSmiles, structureText, structureFormat, selectedLigandChainId } = params;
-  const normalizedSelectedChainId = normalizeChainId(String(selectedLigandChainId || ''));
+  const normalizedSelectedChainId = normalizeChainToken(String(selectedLigandChainId || ''));
   if (!confidence || !normalizedSelectedChainId || !String(renderedSmiles || '').trim() || !String(structureText || '').trim()) {
     return null;
   }

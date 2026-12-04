@@ -10,7 +10,7 @@ function headerProps(overrides: Partial<ProjectHeaderActionsProps> = {}): Projec
     onDownloadResult: () => {},
     onDownloadWorkspace: () => {},
     canDownloadResult: true,
-    isDownloadingResult: false,
+    isWorkspaceExportAvailable: true,
     saveDraftAction: () => {},
     isEditable: true,
     isSaving: false,
@@ -30,26 +30,38 @@ function headerProps(overrides: Partial<ProjectHeaderActionsProps> = {}): Projec
     isRunMenuOpen: false,
     onRestoreSavedDraft: () => {},
     onRunCurrentDraft: () => {},
+    onRunMenuOpenChange: () => {},
     ...overrides
   };
 }
 
-describe('ProjectHeaderActions download menu trigger', () => {
-  it('renders menu trigger with aria-haspopup when downloadable', () => {
-    const html = renderToString(<ProjectHeaderActions {...headerProps()} />);
-    expect(html).toContain('download-action');
-    expect(html).toContain('aria-haspopup="menu"');
-    expect(html).toContain('aria-label="Download options"');
+function downloadTrigger(overrides: Partial<ProjectHeaderActionsProps> = {}): string {
+  const html = renderToString(<ProjectHeaderActions {...headerProps(overrides)} />);
+  const start = html.indexOf('<button type="button" class="task-row-action-btn task-row-action-btn-menu"');
+  return html.slice(start, html.indexOf('>', start) + 1);
+}
+
+describe('ProjectHeaderActions download trigger', () => {
+  it('is an enabled menu trigger labelled Download', () => {
+    const trigger = downloadTrigger();
+    expect(trigger).toContain('aria-label="Download"');
+    expect(trigger).toContain('aria-haspopup="menu"');
+    expect(trigger).toContain('aria-expanded="false"');
+    expect(trigger).not.toContain('disabled');
   });
 
-  it('disables download trigger when no task result exists', () => {
-    const html = renderToString(<ProjectHeaderActions {...headerProps({ canDownloadResult: false })} />);
-    expect(html).toMatch(/aria-label="Download options"[^>]*disabled=""|disabled=""[^>]*aria-label="Download options"/);
+  it('is disabled when the task has no result', () => {
+    expect(downloadTrigger({ canDownloadResult: false })).toContain('disabled=""');
   });
 
-  it('shows busy indicator while downloading', () => {
-    const html = renderToString(<ProjectHeaderActions {...headerProps({ isDownloadingResult: true })} />);
-    expect(html).toContain('aria-label="Downloading"');
-    expect(html).toContain('aria-busy="true"');
+  it('stays enabled while a task runs, because the workspace item alone is gated', () => {
+    expect(downloadTrigger({ isWorkspaceExportAvailable: false })).not.toContain('disabled');
+  });
+
+  it('reports a download in progress', () => {
+    const trigger = downloadTrigger({ isDownloadingResult: true });
+    expect(trigger).toContain('aria-label="Downloading…"');
+    expect(trigger).toContain('aria-busy="true"');
+    expect(trigger).toContain('disabled=""');
   });
 });

@@ -424,7 +424,7 @@ export function AdminMonitorPage() {
       {loading && !overview ? (
         <section className="panel admin-monitor-loading">
           <RefreshCcw size={18} className="spinning" />
-          <span>Collecting worker and task snapshots...</span>
+          <span>Collecting worker and task snapshots…</span>
         </section>
       ) : (
         <>

@@ -219,7 +219,7 @@ export const PeptideCandidateCard = memo(function PeptideCandidateCard({
         </span>
         {isIpsaeVisible ? (
           <span className={`lead-opt-card-pill conf-tone-${ipsaeTone}`}>
-            <span className="lead-opt-card-pill-key">IPSAE</span>
+            <span className="lead-opt-card-pill-key">ipSAE</span>
             <strong>{formatInterfaceMetric(candidate.ipsae)}</strong>
           </span>
         ) : null}

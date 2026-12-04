@@ -1,10 +1,10 @@
 import { Suspense, lazy, memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { LoadingLine } from '../ui/Pending';
-import { useTabsKeyboard } from '../ui/useTabsKeyboard';
 import { OverviewLigandSequencePreview } from '../../pages/projectDetail/OverviewLigandSequencePreview';
 import type { AffinitySignalCard, ResultsGridStyle } from './AffinityWorkspace';
 import { LigandPropertyGrid } from './LigandPropertyGrid';
 import { MetricsPanel } from './MetricsPanel';
+import { ViewerColorModeSwitch } from './ViewerColorModeSwitch';
 import type {
   InputComponent,
   VirtualScreeningPredictionRecord
@@ -426,13 +426,6 @@ export const ProjectResultsSection = memo(function ProjectResultsSection({
     setPredictionViewerColorMode(initialPredictionColorMode);
   }
 
-  // APG tabs keyboard behaviour for the 3D color mode switch.
-  const colorModeTabs = useTabsKeyboard<'default' | 'alphafold'>(
-    predictionViewerColorMode,
-    setPredictionViewerColorMode,
-    ['alphafold', 'default']
-  );
-
   const predictionViewerStructureText = useMemo(
     () => displayStructureConfidenceText,
     [displayStructureConfidenceText]
@@ -531,39 +524,7 @@ export const ProjectResultsSection = memo(function ProjectResultsSection({
               <div className="result-aside-head">
                 <div className="result-aside-title">Ligand</div>
                 {!isAffinityOnlyPrediction && (
-                  <div
-                    className="prediction-render-mode-switch"
-                    role="tablist"
-                    aria-label="3D color mode"
-                    {...colorModeTabs.props}
-                  >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={predictionViewerColorMode === 'alphafold'}
-                    tabIndex={colorModeTabs.tabTabIndex(predictionViewerColorMode === 'alphafold')}
-                    className={`prediction-render-mode-btn ${
-                      predictionViewerColorMode === 'alphafold' ? 'active' : ''
-                    }`}
-                    onClick={() => setPredictionViewerColorMode('alphafold')}
-                    title="Color structure by model confidence"
-                  >
-                    AF
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={predictionViewerColorMode === 'default'}
-                    tabIndex={colorModeTabs.tabTabIndex(predictionViewerColorMode === 'default')}
-                    className={`prediction-render-mode-btn ${
-                      predictionViewerColorMode === 'default' ? 'active' : ''
-                    }`}
-                    onClick={() => setPredictionViewerColorMode('default')}
-                    title="Use standard element colors"
-                  >
-                    Std
-                  </button>
-                  </div>
+                  <ViewerColorModeSwitch value={predictionViewerColorMode} onChange={setPredictionViewerColorMode} />
                 )}
               </div>
               <div className="ligand-preview-panel">

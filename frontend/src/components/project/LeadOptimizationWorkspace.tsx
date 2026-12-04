@@ -24,6 +24,7 @@ import {
 import { useLeadOptHaloRun, type LeadOptHaloCandidate } from './leadopt/hooks/useLeadOptHaloRun';
 import type { LeadOptHaloMode } from '../../api/backendLeadOptimizationApi';
 import { PocketBoxControls } from './PocketBoxControls';
+import { detectStructureFormat } from '../../utils/structureParser';
 import '../../styles/lead-optimization.css';
 
 export interface LeadOptHaloSnapshot {
@@ -69,10 +70,6 @@ interface LeadOptimizationWorkspaceProps {
   onHaloTaskFailed: (payload: { taskId: string; error: string }) => Promise<void> | void;
   onNavigateToResults?: () => void;
   onRegisterHeaderRunAction?: (action: (() => void | Promise<void>) | null) => void;
-}
-
-function detectStructureFormat(fileName: string): 'pdb' | 'cif' {
-  return fileName.toLowerCase().endsWith('.pdb') ? 'pdb' : 'cif';
 }
 
 // Resizable split: 3D reference on the left, fragments + run parameters on the right.
@@ -153,7 +150,7 @@ export function LeadOptimizationWorkspace({
       targetUpload && targetUpload.content.trim()
         ? {
             fileName: targetUpload.fileName,
-            format: detectStructureFormat(targetUpload.fileName),
+            format: detectStructureFormat(targetUpload.fileName) ?? 'cif',
             content: targetUpload.content
           }
         : null,

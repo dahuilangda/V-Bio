@@ -5,8 +5,11 @@ import {
   readPairIptmForChains
 } from '../../utils/confidenceMetrics';
 
+import { toneForIptm, toneForPlddt, toneForProbability, type MetricTone } from '../../utils/metricTone';
+
 export { normalizeChainToken, readChainMeanPlddtForChain, readPairIptmForChains };
-export type MetricTone = 'excellent' | 'good' | 'medium' | 'low' | 'neutral';
+export { toneForIptm, toneForPlddt, toneForProbability };
+export type { MetricTone };
 export type InterfaceMetricSource = 'ipsae' | 'iptm' | 'none';
 export type InterfaceMetricKind = 'ligand_ipsae' | 'ipsae_dom' | 'interface_metric' | 'pair_iptm' | 'iptm' | 'none';
 
@@ -186,33 +189,6 @@ export function readFiniteMetricSeries(data: Record<string, unknown>, paths: str
     if (typeof value === 'number' && Number.isFinite(value)) values.push(value);
   }
   return values;
-}
-
-export function toneForPlddt(value: number | null): MetricTone {
-  if (value === null) return 'neutral';
-  const normalized = value <= 1 ? value * 100 : value;
-  if (normalized >= 90) return 'excellent';
-  if (normalized >= 70) return 'good';
-  if (normalized >= 50) return 'medium';
-  return 'low';
-}
-
-export function toneForProbability(value: number | null): MetricTone {
-  if (value === null) return 'neutral';
-  const normalized = value <= 1 ? value * 100 : value;
-  if (normalized >= 90) return 'excellent';
-  if (normalized >= 70) return 'good';
-  if (normalized >= 50) return 'medium';
-  return 'low';
-}
-
-export function toneForIptm(value: number | null): MetricTone {
-  if (value === null) return 'neutral';
-  const normalized = value <= 1 ? value : value / 100;
-  if (normalized >= 0.8) return 'excellent';
-  if (normalized >= 0.6) return 'good';
-  if (normalized >= 0.4) return 'medium';
-  return 'low';
 }
 
 export function toneForIc50(value: number | null): MetricTone {

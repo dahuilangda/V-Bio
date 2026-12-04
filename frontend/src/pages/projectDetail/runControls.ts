@@ -1,20 +1,35 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { Project } from '../../types/models';
 
-export function showRunQueuedNotice(params: {
-  message: string;
-  runSuccessNoticeTimerRef: MutableRefObject<number | null>;
-  setRunSuccessNotice: Dispatch<SetStateAction<string | null>>;
-}): void {
-  const { message, runSuccessNoticeTimerRef, setRunSuccessNotice } = params;
-  if (runSuccessNoticeTimerRef.current !== null) {
-    window.clearTimeout(runSuccessNoticeTimerRef.current);
-    runSuccessNoticeTimerRef.current = null;
+export type RunNoticeTone = 'info' | 'success' | 'warning';
+
+export interface RunNotice {
+  text: string;
+  tone: RunNoticeTone;
+}
+
+export function queuedRunNotice(params: { taskId: string; hasPersistenceWarnings: boolean }): RunNotice {
+  const taskLabel = `Task ${params.taskId.slice(0, 8)}`;
+  if (params.hasPersistenceWarnings) {
+    return { text: `${taskLabel} queued, but some task details could not be saved.`, tone: 'warning' };
   }
-  setRunSuccessNotice(message);
-  runSuccessNoticeTimerRef.current = window.setTimeout(() => {
-    runSuccessNoticeTimerRef.current = null;
-    setRunSuccessNotice(null);
+  return { text: `${taskLabel} queued.`, tone: 'success' };
+}
+
+export function showRunQueuedNotice(params: {
+  notice: RunNotice;
+  runNoticeTimerRef: MutableRefObject<number | null>;
+  setRunNotice: Dispatch<SetStateAction<RunNotice | null>>;
+}): void {
+  const { notice, runNoticeTimerRef, setRunNotice } = params;
+  if (runNoticeTimerRef.current !== null) {
+    window.clearTimeout(runNoticeTimerRef.current);
+    runNoticeTimerRef.current = null;
+  }
+  setRunNotice(notice);
+  runNoticeTimerRef.current = window.setTimeout(() => {
+    runNoticeTimerRef.current = null;
+    setRunNotice(null);
   }, 4200);
 }
 
@@ -57,7 +72,7 @@ export function handleResetFromHeader(params: {
 }): void {
   const { saving, submitting, loading, hasUnsavedChanges, onRestore } = params;
   if (saving || submitting || loading || !hasUnsavedChanges) return;
-  if (!window.confirm('Discard unsaved changes and reset to the last saved version?')) {
+  if (!window.confirm('Discard your unsaved changes?')) {
     return;
   }
   onRestore();
@@ -95,13 +110,13 @@ export async function submitTaskByWorkflow(params: {
     return;
   }
   if (workflowKey === 'lead_optimization') {
-    setError('Lead Optimization run is only available from the Lead Optimization workspace actions.');
+    setError('Start lead optimization from the Build panel.');
     return;
   }
 
   const workflow = getWorkflowDefinition(project.task_type);
   if (workflow.key !== 'prediction' && workflow.key !== 'peptide_design' && workflow.key !== 'virtual_screening') {
-    setError(`${workflow.title} runner is not wired yet in React UI.`);
+    setError(`${workflow.title} can't be run from this page yet.`);
     return;
   }
 

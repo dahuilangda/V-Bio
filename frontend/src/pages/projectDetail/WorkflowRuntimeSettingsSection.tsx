@@ -1387,7 +1387,7 @@ export function WorkflowRuntimeSettingsSection({
                   isOpen={customEditorOpen}
                   userId={currentUserId ?? 'anon'}
                   editingCcd={customEditingCcd}
-                  isDisabled={residuePoolControlsDisabled}
+                  disabled={residuePoolControlsDisabled}
                   draftSmiles={customDraftSmiles}
                   draftName={customDraftName}
                   draftBaseResidue={customDraftBaseResidue}
@@ -1453,7 +1453,7 @@ export function WorkflowRuntimeSettingsSection({
                       max={100}
                       value={peptideIterations}
                       onCommit={onPeptideIterationsChange}
-                      isDisabled={!isEditable}
+                      disabled={!isEditable}
                     />
                   </Field>
                   <Field
@@ -1465,7 +1465,7 @@ export function WorkflowRuntimeSettingsSection({
                       max={100}
                       value={peptidePopulationSize}
                       onCommit={onPeptidePopulationSizeChange}
-                      isDisabled={!isEditable}
+                      disabled={!isEditable}
                     />
                   </Field>
                   <Field
@@ -1477,7 +1477,7 @@ export function WorkflowRuntimeSettingsSection({
                       max={Math.max(1, peptidePopulationSize - 1)}
                       value={peptideEliteSize}
                       onCommit={onPeptideEliteSizeChange}
-                      isDisabled={!isEditable}
+                      disabled={!isEditable}
                     />
                   </Field>
                 </div>

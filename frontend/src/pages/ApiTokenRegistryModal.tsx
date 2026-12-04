@@ -237,7 +237,7 @@ export function ApiTokenRegistryModal({
                 <tbody>
                   {isTokenLoading ? (
                     <tr>
-                      <td colSpan={isRegistryProjectColumnVisible ? 5 : 4} className="muted">Loading...</td>
+                      <td colSpan={isRegistryProjectColumnVisible ? 5 : 4} className="muted">Loading…</td>
                     </tr>
                   ) : pagedTokens.length === 0 ? (
                     <tr>

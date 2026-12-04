@@ -61,6 +61,11 @@ export function engineCapability(backend: string, workflow?: WorkflowKey): Engin
   return override ? { ...base, ...override } : base;
 }
 
+export function backendLabel(backend: string): string {
+  const key = backend.trim().toLowerCase();
+  return ENGINES[key]?.label || key.toUpperCase() || 'Unknown';
+}
+
 export function activeEngineIds(): string[] {
   return Object.entries(ENGINES)
     .filter(([, engine]) => engine.status === 'active')

@@ -1,7 +1,7 @@
 import { useCallback } from 'react';
 import { buildResidueLoci } from '../loci';
 import { tryFocusLikelyLigand } from '../theme';
-import { normalizeChainToken } from '../../../../pages/projectDetail/projectMetrics';
+import { normalizeChainToken } from '../../../../utils/confidenceMetrics';
 
 interface UseMolstarFocusArgs {
   format: 'cif' | 'pdb';

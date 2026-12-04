@@ -5,6 +5,7 @@ import type { AffinityPreviewPayload, InputComponent, Project, ProjectInputConfi
 import { normalizeTaskSummary } from '../../utils/taskMetadata';
 import { normalizeAffinityBackend } from '../apiAccessHelpers';
 import { mergeTaskInputOptionsIntoProperties } from './projectTaskSnapshot';
+import { queuedRunNotice, type RunNotice } from './runControls';
 
 export interface AffinityDraftFields {
   taskName: string;
@@ -36,11 +37,11 @@ export interface AffinitySubmitDeps {
   proteinTemplates: Record<string, ProteinTemplateUpload>;
   submitInFlightRef: MutableRefObject<boolean>;
   runRedirectTimerRef: MutableRefObject<number | null>;
-  runSuccessNoticeTimerRef: MutableRefObject<number | null>;
+  runNoticeTimerRef: MutableRefObject<number | null>;
   setSubmitting: (value: boolean) => void;
   setError: (value: string | null) => void;
   setRunRedirectTaskId: (value: string | null) => void;
-  setRunSuccessNotice: (value: string | null) => void;
+  setRunNotice: (value: RunNotice | null) => void;
   setDraft: (value: AffinityDraftFields) => void;
   setSavedDraftFingerprint: (value: string) => void;
   setSavedComputationFingerprint: (value: string) => void;
@@ -51,7 +52,7 @@ export interface AffinitySubmitDeps {
   setProjectTasks: (updater: (prev: ProjectTask[]) => ProjectTask[]) => void;
   setProject: (updater: (prev: Project | null) => Project | null) => void;
   setStatusInfo: (value: Record<string, unknown> | null) => void;
-  showRunQueuedNotice: (message: string) => void;
+  showRunQueuedNotice: (notice: RunNotice) => void;
   normalizeConfigForBackend: (inputConfig: ProjectInputConfig, backend: string) => ProjectInputConfig;
   computeUseMsaFlag: (components: InputComponent[], fallback?: boolean) => boolean;
   createDraftFingerprint: (draft: AffinityDraftFields) => string;
@@ -107,11 +108,11 @@ export async function submitAffinityTaskFromDraft(deps: AffinitySubmitDeps): Pro
     proteinTemplates,
     submitInFlightRef,
     runRedirectTimerRef,
-    runSuccessNoticeTimerRef,
+    runNoticeTimerRef,
     setSubmitting,
     setError,
     setRunRedirectTaskId,
-    setRunSuccessNotice,
+    setRunNotice,
     setDraft,
     setSavedDraftFingerprint,
     setSavedComputationFingerprint,
@@ -213,10 +214,10 @@ export async function submitAffinityTaskFromDraft(deps: AffinitySubmitDeps): Pro
     runRedirectTimerRef.current = null;
   }
   setRunRedirectTaskId(null);
-  setRunSuccessNotice(null);
-  if (runSuccessNoticeTimerRef.current !== null) {
-    window.clearTimeout(runSuccessNoticeTimerRef.current);
-    runSuccessNoticeTimerRef.current = null;
+  setRunNotice(null);
+  if (runNoticeTimerRef.current !== null) {
+    window.clearTimeout(runNoticeTimerRef.current);
+    runNoticeTimerRef.current = null;
   }
 
   try {
@@ -394,11 +395,7 @@ export async function submitAffinityTaskFromDraft(deps: AffinitySubmitDeps): Pro
     setStatusInfo(null);
     setRunRedirectTaskId(null);
     syncWorkspaceTaskRow(syncedTaskRowId);
-    if (persistenceWarnings.length > 0) {
-      showRunQueuedNotice(`Task ${taskId.slice(0, 8)} queued with sync warning.`);
-    } else {
-      showRunQueuedNotice(`Task ${taskId.slice(0, 8)} queued.`);
-    }
+    showRunQueuedNotice(queuedRunNotice({ taskId, hasPersistenceWarnings: persistenceWarnings.length > 0 }));
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to submit the docking run.';
     if (runRedirectTimerRef.current !== null) {

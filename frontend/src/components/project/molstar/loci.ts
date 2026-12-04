@@ -1,3 +1,5 @@
+import { normalizeAtomName } from '../../../utils/structureParser';
+
 export function readIndexedValue(source: any, index: number): any {
   if (source == null || !Number.isFinite(index) || index < 0) return undefined;
   if (typeof source.value === 'function') {
@@ -196,10 +198,6 @@ export function buildResidueLoci(viewer: any, chainId: string, residue: number):
     if (loci) return loci;
   }
   return null;
-}
-
-function normalizeAtomName(value: unknown): string {
-  return String(value ?? '').replace(/\s+/g, '').trim().toUpperCase();
 }
 
 function buildAtomLociForStructure(

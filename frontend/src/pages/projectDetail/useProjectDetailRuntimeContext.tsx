@@ -65,7 +65,8 @@ import { isTransientRuntimeStatusText } from '../../utils/taskRuntime';
 import { useProjectWorkspaceLoader } from './useProjectWorkspaceLoader';
 import {
   showRunQueuedNotice as showRunQueuedNoticeControl,
-  submitTaskByWorkflow
+  submitTaskByWorkflow,
+  type RunNotice
 } from './runControls';
 import { useProjectDirtyState } from './useProjectDirtyState';
 import { useProjectConfidenceSignals } from './useProjectConfidenceSignals';
@@ -136,9 +137,10 @@ export function useProjectDetailRuntimeContext() {
     setSubmitting,
     setError,
     setResultError,
+    setLoadWarning,
     runRedirectTaskId,
     setRunRedirectTaskId,
-    setRunSuccessNotice,
+    setRunNotice,
     setShowFloatingRunButton,
     setStructureText,
     setStructureFormat,
@@ -181,7 +183,7 @@ export function useProjectDetailRuntimeContext() {
     statusRefreshInFlightRef,
     submitInFlightRef,
     runRedirectTimerRef,
-    runSuccessNoticeTimerRef,
+    runNoticeTimerRef,
     runActionRef,
     topRunButtonRef,
     activeComponentId,
@@ -1449,6 +1451,7 @@ export function useProjectDetailRuntimeContext() {
     setSaving,
     setSubmitting,
     setError,
+    setLoadWarning,
     setProjectTasks,
     setWorkspaceTab,
     setDraft,
@@ -1633,12 +1636,8 @@ export function useProjectDetailRuntimeContext() {
     void refreshStatus({ silent: true, taskId: sourceTaskId });
   }, [activeResultTask, refreshStatus, requestedStatusTaskRow, statusContextTaskRow, workflowKey]);
 
-  const showRunQueuedNotice = (message: string) => {
-    showRunQueuedNoticeControl({
-      message,
-      runSuccessNoticeTimerRef,
-      setRunSuccessNotice
-    });
+  const showRunQueuedNotice = (notice: RunNotice) => {
+    showRunQueuedNoticeControl({ notice, runNoticeTimerRef, setRunNotice });
   };
 
   const syncWorkspaceTaskRow = useCallback(
@@ -1683,12 +1682,12 @@ export function useProjectDetailRuntimeContext() {
     proteinTemplates,
     submitInFlightRef,
     runRedirectTimerRef,
-    runSuccessNoticeTimerRef,
+    runNoticeTimerRef,
     setWorkspaceTab,
     setSubmitting,
     setError,
     setRunRedirectTaskId,
-    setRunSuccessNotice,
+    setRunNotice,
     setDraft,
     setSavedDraftFingerprint,
     setSavedComputationFingerprint,
@@ -1765,7 +1764,7 @@ export function useProjectDetailRuntimeContext() {
     projectId: project?.id || null,
     navigate: (to: string) => navigate(to),
     runRedirectTimerRef,
-    runSuccessNoticeTimerRef,
+    runNoticeTimerRef,
     runMenuOpen,
     hasUnsavedChanges,
     submitting,

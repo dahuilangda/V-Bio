@@ -16,11 +16,17 @@ import {
 import type { AffinityDockPocket, AffinityScoringMode } from '../../types/models';
 import { PocketBoxControls } from './PocketBoxControls';
 import { pocketTargetChanged, type PocketTargetSignature } from '../../utils/pocketBox';
-import { useTabsKeyboard } from '../ui/useTabsKeyboard';
 import type { MetricTone } from '../../pages/projectDetail/projectMetrics';
 
 export type { ResultsGridStyle } from './peptideDesignResults/parseHelpers';
 import type { ResultsGridStyle } from './peptideDesignResults/parseHelpers';
+import { ViewerColorModeSwitch } from './ViewerColorModeSwitch';
+import { AffinityEngineSelect, AffinitySeedInput } from './AffinityRunControls';
+
+const AFFINITY_ENGINES = [
+  { value: 'boltz', label: 'Boltz2Dock' },
+  { value: 'protenix', label: 'Protenix2Dock' }
+];
 
 function normalizeChainToken(value: string | null | undefined): string {
   return String(value || '').trim().toUpperCase();
@@ -337,31 +343,18 @@ export function AffinityBasicsWorkspace({
       <section className="panel subtle affinity-runtime-card">
         <div className="affinity-basics-settings-row">
           <label className="field affinity-inline-field">
-            <span className="affinity-field-title">Backend</span>
-            <select
+            <span className="affinity-field-title">Engine</span>
+            <AffinityEngineSelect
               value={backend}
+              onChange={onBackendChange}
+              engines={AFFINITY_ENGINES}
               disabled={!isEditable || isSubmitting}
-              onChange={(event) => onBackendChange(event.target.value)}
-            >
-              <option value="boltz">Boltz2Dock</option>
-              <option value="protenix">Protenix2Dock</option>
-            </select>
+            />
           </label>
 
           <label className="field affinity-inline-field">
             <span>Seed (optional)</span>
-            <input
-              type="number"
-              min={0}
-              value={seed ?? ''}
-              onChange={(event) => {
-                const value = event.target.value;
-                const nextSeed = value === '' ? null : Math.max(0, Math.floor(Number(value) || 0));
-                onSeedChange(nextSeed);
-              }}
-              disabled={!isEditable || isSubmitting}
-              placeholder="Default: 42"
-            />
+            <AffinitySeedInput value={seed} onChange={onSeedChange} disabled={!isEditable || isSubmitting} />
           </label>
         </div>
       </section>
@@ -454,13 +447,6 @@ export function AffinityResultsWorkspace({
     setPrevViewerColorModeKey({ initialViewerColorMode, structureText });
     setViewerColorMode(initialViewerColorMode);
   }
-
-  // APG tabs keyboard behaviour for the 3D color mode switch.
-  const colorModeTabs = useTabsKeyboard<'alphafold' | 'default'>(
-    viewerColorMode,
-    setViewerColorMode,
-    ['alphafold', 'default']
-  );
 
   const [prevExactLigandAtomLinks, setPrevExactLigandAtomLinks] = useState(exactLigandAtomLinks);
   if (exactLigandAtomLinks !== prevExactLigandAtomLinks) {
@@ -566,35 +552,7 @@ export function AffinityResultsWorkspace({
           <section className="result-aside-block result-aside-block-ligand">
             <div className="result-aside-head">
               <div className="result-aside-title">Ligand</div>
-              <div
-                className="prediction-render-mode-switch"
-                role="tablist"
-                aria-label="3D color mode"
-                {...colorModeTabs.props}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewerColorMode === 'alphafold'}
-                  tabIndex={colorModeTabs.tabTabIndex(viewerColorMode === 'alphafold')}
-                  className={`prediction-render-mode-btn ${viewerColorMode === 'alphafold' ? 'active' : ''}`}
-                  onClick={() => setViewerColorMode('alphafold')}
-                  title="Color structure by model confidence"
-                >
-                  AF
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewerColorMode === 'default'}
-                  tabIndex={colorModeTabs.tabTabIndex(viewerColorMode === 'default')}
-                  className={`prediction-render-mode-btn ${viewerColorMode === 'default' ? 'active' : ''}`}
-                  onClick={() => setViewerColorMode('default')}
-                  title="Use standard element colors"
-                >
-                  Std
-                </button>
-              </div>
+              <ViewerColorModeSwitch value={viewerColorMode} onChange={setViewerColorMode} />
             </div>
             <div className="ligand-preview-panel">
               <Ligand2DPreview

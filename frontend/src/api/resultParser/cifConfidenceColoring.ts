@@ -1,9 +1,5 @@
-import { stripCifTokenQuotes } from '../../utils/structureParser';
-import {
-  cifResidueKey,
-  collectCifPolymerResidueKeys,
-  tokenizeCifRow
-} from './resultBundleHelpers';
+import { stripCifTokenQuotes, tokenizeCifRow } from '../../utils/structureParser';
+import { cifResidueKey, collectCifPolymerResidueKeys } from './resultBundleHelpers';
 
 function parseMaQaLocalMetricIdFromCif(structureText: string): string | null {
   const lines = structureText.split(/\r?\n/);

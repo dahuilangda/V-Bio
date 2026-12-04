@@ -6,7 +6,7 @@ export function ProtectedRoute({ children }: { children: JSX.Element }) {
   const location = useLocation();
 
   if (loading) {
-    return <div className="centered-page">Loading...</div>;
+    return <div className="centered-page">Loading…</div>;
   }
 
   if (!session) {
@@ -21,7 +21,7 @@ export function AdminRoute({ children }: { children: JSX.Element }) {
   const location = useLocation();
 
   if (loading) {
-    return <div className="centered-page">Loading...</div>;
+    return <div className="centered-page">Loading…</div>;
   }
 
   if (!session) {
@@ -44,7 +44,7 @@ export function SuperAdminRoute({ children }: { children: JSX.Element }) {
   const { session, loading } = useAuth();
 
   if (loading) {
-    return <div className="centered-page">Loading...</div>;
+    return <div className="centered-page">Loading…</div>;
   }
 
   if (!session) {

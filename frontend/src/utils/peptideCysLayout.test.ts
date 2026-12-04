@@ -67,22 +67,40 @@ describe('validateCysLayout', () => {
   it('accepts ring layout spanning the range and reports the raised floor', () => {
     expect(validateCysLayout({ mode: 'ring', layout: LAYOUT, lengthMin: 13, lengthMax: 25, fixTerminalCys: true })).toBeNull();
     expect(validateCysLayout({ mode: 'ring', layout: LAYOUT, lengthMin: 8, lengthMax: 25, fixTerminalCys: true })).toBeNull();
-    expect(validateCysLayout({ mode: 'ring', layout: LAYOUT, lengthMin: 8, lengthMax: 12, fixTerminalCys: true })).toMatch(/超过长度上限/);
-    expect(cysLayoutRangeNotice({ mode: 'ring', layout: LAYOUT, lengthMin: 8, lengthMax: 25, fixTerminalCys: true })).toMatch(/实际最小长度为 13/);
+    expect(validateCysLayout({ mode: 'ring', layout: LAYOUT, lengthMin: 8, lengthMax: 12, fixTerminalCys: true })).toMatch(/maximum length of 12/);
+    expect(cysLayoutRangeNotice({ mode: 'ring', layout: LAYOUT, lengthMin: 8, lengthMax: 25, fixTerminalCys: true })).toMatch(/minimum length is 13/);
     expect(cysLayoutRangeNotice({ mode: 'ring', layout: LAYOUT, lengthMin: 13, lengthMax: 25, fixTerminalCys: true })).toBeNull();
   });
 
   it('requires a pinned length for absolute layout', () => {
     const abs: CysLayoutParams = { ...LAYOUT, absolute: { cys1: 3, cys2: 8, cys3: 15 } };
     expect(validateCysLayout({ mode: 'absolute', layout: abs, lengthMin: 15, lengthMax: 15, fixTerminalCys: true })).toBeNull();
-    expect(validateCysLayout({ mode: 'absolute', layout: abs, lengthMin: 10, lengthMax: 25, fixTerminalCys: true })).toMatch(/固定/);
+    expect(validateCysLayout({ mode: 'absolute', layout: abs, lengthMin: 10, lengthMax: 25, fixTerminalCys: true })).toMatch(/fixed length/);
   });
 
   it('flags ratio layouts that cannot fit the configured range', () => {
     const ok: CysLayoutParams = { ...LAYOUT, ratio: { pct1: 15, pct2: 50, pct3: 100 } };
     expect(validateCysLayout({ mode: 'ratio', layout: ok, lengthMin: 8, lengthMax: 25, fixTerminalCys: true })).toBeNull();
     const bad: CysLayoutParams = { ...LAYOUT, ratio: { pct1: 90, pct2: 95, pct3: 100 } };
-    expect(validateCysLayout({ mode: 'ratio', layout: bad, lengthMin: 8, lengthMax: 12, fixTerminalCys: true })).not.toBeNull();
+    expect(validateCysLayout({ mode: 'ratio', layout: bad, lengthMin: 8, lengthMax: 12, fixTerminalCys: true })).toMatch(/maximum length of 12/);
+  });
+
+  it('reports every validation problem in English', () => {
+    const tight: CysLayoutParams = { ...LAYOUT, ring: { ring1: 0, ring2: 6 }, ratio: { pct1: 101, pct2: 50, pct3: 100 } };
+    const messages = [
+      validateCysLayout({ mode: 'auto', layout: LAYOUT, lengthMin: 20, lengthMax: 10, fixTerminalCys: true }),
+      validateCysLayout({ mode: 'ring', layout: tight, lengthMin: 8, lengthMax: 25, fixTerminalCys: true }),
+      validateCysLayout({ mode: 'ratio', layout: tight, lengthMin: 8, lengthMax: 25, fixTerminalCys: true }),
+      validateCysLayout({ mode: 'absolute', layout: { ...LAYOUT, absolute: { cys1: 3, cys2: 8, cys3: 30 } }, lengthMin: 15, lengthMax: 15, fixTerminalCys: true }),
+      validateCysLayout({ mode: 'absolute', layout: { ...LAYOUT, absolute: { cys1: 8, cys2: 3, cys3: 15 } }, lengthMin: 15, lengthMax: 15, fixTerminalCys: true }),
+      validateCysLayout({ mode: 'absolute', layout: { ...LAYOUT, absolute: { cys1: 3, cys2: 4, cys3: 15 } }, lengthMin: 15, lengthMax: 15, fixTerminalCys: true }),
+      cysLayoutRangeNotice({ mode: 'ring', layout: LAYOUT, lengthMin: 8, lengthMax: 25, fixTerminalCys: true }),
+      cysLayoutRangeNotice({ mode: 'ratio', layout: { ...LAYOUT, ratio: { pct1: 20, pct2: 50, pct3: 100 } }, lengthMin: 4, lengthMax: 25, fixTerminalCys: true })
+    ];
+    expect(messages.every((message) => message !== null)).toBe(true);
+    for (const message of messages) {
+      expect(message).not.toMatch(/[\u3000-\u9fff]/);
+    }
   });
 });
 

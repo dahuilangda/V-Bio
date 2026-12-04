@@ -149,7 +149,7 @@ function readLeadOptTerminalStatusText(task: ProjectTask | null, taskState: Task
   return taskState === 'SUCCESS' ? 'Task completed.' : fallback;
 }
 
-function isTerminalTaskState(value: unknown): boolean {
+export function isTerminalTaskState(value: unknown): boolean {
   const token = String(value || '').trim().toUpperCase();
   return token === 'SUCCESS' || token === 'FAILURE' || token === 'REVOKED';
 }

@@ -1,4 +1,5 @@
 import { Field } from '../components/common/Field';
+import { AffinitySeedInput } from '../components/project/AffinityRunControls';
 /**
  * Affinity workflow config block: 17 controlled pairs; reads only the
  * workflow gate flags.
@@ -64,24 +65,15 @@ export function AffinityConfigBlock(p: AffinityConfigBlockProps) {
         value={p.builderAffinityMode}
         onChange={(e) => p.onAffinityModeChange(p.normalizeMode(e.target.value))}
       >
-        <option value="score">score</option>
-        <option value="pose">pose</option>
-        <option value="refine">refine</option>
-        <option value="interface">interface</option>
-        <option value="dock">dock</option>
+        <option value="score">Score</option>
+        <option value="pose">Pose</option>
+        <option value="refine">Refine</option>
+        <option value="interface">Interface</option>
+        <option value="dock">Dock</option>
       </select>
     </Field>
     <Field label="Seed (optional)">
-      <input
-        type="number"
-        min={0}
-        value={p.builderAffinitySeed ?? ''}
-        onChange={(e) => {
-          const value = e.target.value;
-          p.onAffinitySeedChange(value === '' ? null : Math.max(0, Math.floor(Number(value) || 0)));
-        }}
-        placeholder="Default: 42"
-      />
+      <AffinitySeedInput value={p.builderAffinitySeed} onChange={p.onAffinitySeedChange} />
     </Field>
     <Field label="Target file path">
       <input value={p.builderTargetPath} onChange={(e) => p.onTargetPathChange(e.target.value)} placeholder="./protein.pdb" />

@@ -124,32 +124,30 @@ export async function fetchValidatedStructure(
   return { fileName, format, contentText };
 }
 
-function cleanToken(token: string): string {
-  const trimmed = token.trim();
-  if (
-    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
-    (trimmed.startsWith('"') && trimmed.endsWith('"'))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-}
-
 function normalizeChainId(value: string): string {
   const v = value.trim();
   if (!v || v === '.' || v === '?') return '_';
   return v;
 }
 
-function tokenizeCifRow(row: string): string[] {
+export function tokenizeCifRow(row: string): string[] {
   const tokens: string[] = [];
   const matcher = /'(?:[^']*)'|"(?:[^"]*)"|[^\s]+/g;
   let match: RegExpExecArray | null = matcher.exec(row);
   while (match) {
-    tokens.push(cleanToken(match[0]));
+    tokens.push(match[0]);
     match = matcher.exec(row);
   }
   return tokens;
+}
+
+export function stripCifTokenQuotes(value: string): string {
+  if (value.length >= 2) {
+    if ((value.startsWith("'") && value.endsWith("'")) || (value.startsWith('"') && value.endsWith('"'))) {
+      return value.slice(1, -1);
+    }
+  }
+  return value;
 }
 
 function appendResidue(
@@ -293,7 +291,7 @@ function parseCifProteinChains(text: string): Record<string, string> {
       }
       if (row === 'loop_' || row.startsWith('_')) break;
 
-      const tokens = tokenizeCifRow(rowRaw);
+      const tokens = tokenizeCifRow(rowRaw).map(stripCifTokenQuotes);
       if (tokens.length < headers.length) {
         j += 1;
         continue;
@@ -368,7 +366,7 @@ function parseCifProteinResidueIndexMap(text: string): Record<string, Record<num
       }
       if (row === 'loop_' || row.startsWith('_')) break;
 
-      const tokens = tokenizeCifRow(rowRaw);
+      const tokens = tokenizeCifRow(rowRaw).map(stripCifTokenQuotes);
       if (tokens.length < headers.length) {
         j += 1;
         continue;
@@ -486,7 +484,7 @@ function parseCifChainIds(text: string): string[] {
       }
       if (row === 'loop_' || row.startsWith('_')) break;
 
-      const tokens = tokenizeCifRow(rowRaw);
+      const tokens = tokenizeCifRow(rowRaw).map(stripCifTokenQuotes);
       if (tokens.length < headers.length) {
         j += 1;
         continue;
@@ -528,8 +526,8 @@ export interface StructureResidueAtomOption {
 
 export type StructureAtomOptionsByChain = Record<string, StructureResidueAtomOption[]>;
 
-function normalizeAtomName(value: string): string {
-  return value.replace(/\s+/g, '').trim().toUpperCase();
+export function normalizeAtomName(value: unknown): string {
+  return String(value ?? '').replace(/\s+/g, '').trim().toUpperCase();
 }
 
 function appendStructureAtomOption(
@@ -613,7 +611,7 @@ function parseCifStructureResidueAtomOptions(text: string): StructureAtomOptions
       }
       if (row === 'loop_' || row.startsWith('_')) break;
 
-      const tokens = tokenizeCifRow(rowRaw);
+      const tokens = tokenizeCifRow(rowRaw).map(stripCifTokenQuotes);
       if (tokens.length < headers.length) {
         j += 1;
         continue;
@@ -674,16 +672,4 @@ export function rcsbCifUrl(pdbId: string): string {
 /** True when the string looks like a 4-character RCSB entry id (e.g. 8YGY, 1UBQ). */
 export function isRcsbEntryId(value: string): boolean {
   return /^[0-9A-Za-z]{4}$/.test(value.trim());
-}
-
-/** Strip surrounding single/double quotes from a CIF field token. Identical to the
- *  local copies that used to live in cifConfidenceColoring, resultBundleParser and
- *  affinityAtomLinking. */
-export function stripCifTokenQuotes(value: string): string {
-  if (value.length >= 2) {
-    if ((value.startsWith("'") && value.endsWith("'")) || (value.startsWith('"') && value.endsWith('"'))) {
-      return value.slice(1, -1);
-    }
-  }
-  return value;
 }

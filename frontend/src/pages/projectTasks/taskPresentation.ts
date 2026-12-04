@@ -1,7 +1,12 @@
 import type { ProjectTask } from '../../types/models';
-import { ENGINES } from '../../config/engineCapabilities';
 import { isPredictionLikeWorkflowKey, normalizeWorkflowKey, type WorkflowKey } from '../../utils/workflows';
-import type { MetricTone } from './taskListTypes';
+import { toneForIptm, toneForPae, toneForPlddt, toneForProbability, type MetricTone } from '../../utils/metricTone';
+
+export { backendLabel } from '../../config/engineCapabilities';
+export { toneForIptm, toneForPae, toneForPlddt, toneForProbability };
+export type { MetricTone };
+
+export const TASK_STATE_FILTER_OPTIONS = ['all', 'DRAFT', 'QUEUED', 'RUNNING', 'SUCCESS', 'FAILURE', 'REVOKED'] as const;
 
 function hasObjectFields(value: unknown): boolean {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value as Record<string, unknown>).length > 0);
@@ -15,41 +20,6 @@ function includesAny(text: string, tokens: string[]): boolean {
   return tokens.some((token) => text.includes(token));
 }
 
-export function toneForPlddt(value: number | null): MetricTone {
-  if (value === null) return 'neutral';
-  const normalized = value <= 1 ? value * 100 : value;
-  if (normalized >= 90) return 'excellent';
-  if (normalized >= 70) return 'good';
-  if (normalized >= 50) return 'medium';
-  return 'low';
-}
-
-export function toneForIptm(value: number | null): MetricTone {
-  if (value === null) return 'neutral';
-  const normalized = value <= 1 ? value : value / 100;
-  if (normalized >= 0.8) return 'excellent';
-  if (normalized >= 0.6) return 'good';
-  if (normalized >= 0.4) return 'medium';
-  return 'low';
-}
-
-export function toneForProbability(value: number | null): MetricTone {
-  if (value === null) return 'neutral';
-  const normalized = value <= 1 ? value * 100 : value;
-  if (normalized >= 90) return 'excellent';
-  if (normalized >= 70) return 'good';
-  if (normalized >= 50) return 'medium';
-  return 'low';
-}
-
-export function toneForPae(value: number | null): MetricTone {
-  if (value === null) return 'neutral';
-  if (value <= 5) return 'excellent';
-  if (value <= 10) return 'good';
-  if (value <= 20) return 'medium';
-  return 'low';
-}
-
 export function formatMetric(value: number | null, fractionDigits: number): string {
   if (value === null) return '-';
   return value.toFixed(fractionDigits);
@@ -58,9 +28,9 @@ export function formatMetric(value: number | null, fractionDigits: number): stri
 export function taskStateLabel(state: ProjectTask['task_state']): string {
   if (state === 'QUEUED') return 'Queued';
   if (state === 'RUNNING') return 'Running';
-  if (state === 'SUCCESS') return 'Success';
+  if (state === 'SUCCESS') return 'Completed';
   if (state === 'FAILURE') return 'Failed';
-  if (state === 'REVOKED') return 'Revoked';
+  if (state === 'REVOKED') return 'Cancelled';
   return 'Draft';
 }
 
@@ -85,21 +55,14 @@ export function shouldShowRunNote(state: ProjectTask['task_state'], note: string
   if (normalizedNote === normalizedState) return false;
   const label = taskStateLabel(state);
   if (normalizedNote === normalizeStatusToken(label)) return false;
-  // 成功态的通用文案（如 "Task completed successfully."）与徽章重复，
-  // 不再占一行；错误/进度说明仍然显示
-  if (normalizedState === 'success'
-      && /completed successfully|succeeded/i.test(trimmed)) return false;
+  if (
+    normalizedState === 'success' &&
+    (/completed successfully|succeeded/i.test(trimmed) || /^(task\s+)?finished\.?$/i.test(trimmed))
+  ) {
+    return false;
+  }
+  if (normalizedState === 'revoked' && normalizedNote === 'canceled') return false;
   return true;
-}
-
-export function backendLabel(value: string): string {
-  if (value === 'alphafold3') return 'AlphaFold3';
-  if (value === 'protenix') return 'Protenix';
-  if (value === 'boltz') return 'Boltz-2';
-  if (value === 'nesso') return 'Nesso-1';
-  const matrixLabel = ENGINES[value]?.label;
-  if (matrixLabel) return matrixLabel;
-  return value ? value.toUpperCase() : 'Unknown';
 }
 
 export function resolveTaskWorkflowKey(task: ProjectTask, fallbackTaskType: string): WorkflowKey {

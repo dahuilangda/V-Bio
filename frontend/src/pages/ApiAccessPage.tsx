@@ -1854,7 +1854,7 @@ ${submitTaskIdCapture}`;
             {(isPredictionWorkflow || isVirtualScreeningWorkflow || (LEAD_OPT_API_ACCESS_ENABLED && isLeadOptimizationWorkflow)) && (
               <>
                 {isPeptideDesignWorkflow && (
-                  <Field label="Design Engine" hint="rfd4: motif 条件化生成（种子+靶点合并结构，走 rfd4 队列）；esm3: ESM3+RL 进化循环（peptide_design 流程）">
+                  <Field label="Design Engine" hint="RFD4: motif-conditioned generation from the seed and target complex. ESM3: an evolutionary loop with reinforcement learning.">
                     <select
                       value={builderDesignStrategy}
                       onChange={(e) => setBuilderDesignStrategy(e.target.value as 'esm3' | 'rfd4')}

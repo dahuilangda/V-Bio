@@ -1,8 +1,5 @@
 import { FormEvent, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { SkeletonRows } from '../components/ui/Pending';
 import { Link, useNavigate } from 'react-router-dom';
-import { useOverlayHost } from '../components/ui/OverlayContext';
-import { useModalDialog } from '../components/ui/useModalDialog';
 import {
   Activity,
   Atom,
@@ -12,35 +9,39 @@ import {
   Dna,
   ExternalLink,
   Filter,
-  FolderOpen,
   FlaskConical,
+  FolderOpen,
+  FolderPlus,
   Hash,
   LoaderCircle,
   Plus,
   RefreshCcw,
-  Search,
+  RotateCcw,
   ScanSearch,
+  Search,
   Share2,
   SlidersHorizontal,
   Square,
-  Trash2
-, FolderPlus , RotateCcw } from 'lucide-react';
+  Trash2,
+  X
+} from 'lucide-react';
+import { Field } from '../components/common/Field';
 import { readStoredCopilotOpen, writeStoredCopilotOpen } from '../components/copilot/copilotSessionState';
-
-// The modal drags in the whole Copilot chat UI; only its open state is read
-// during first render, so the component itself loads on first open.
-const ProjectCopilotModal = lazy(() => import('../components/copilot/ProjectCopilotModal').then((m) => ({ default: m.ProjectCopilotModal })));
-const SharingModal = lazy(() => import('../components/project/SharingModal').then((m) => ({ default: m.SharingModal })));
+import { useOverlayHost } from '../components/ui/OverlayContext';
+import { SkeletonRows } from '../components/ui/Pending';
+import { useModalDialog } from '../components/ui/useModalDialog';
 import { useAuth } from '../hooks/useAuth';
 import { useCopilotAvailability } from '../hooks/useCopilotAvailability';
 import { useProjects } from '../hooks/useProjects';
-import { formatDateTime } from '../utils/date';
-import { canDeleteProject, canEditProject as canEditProjectAccess, canManageProjectShares } from '../utils/accessControl';
-import { getWorkflowDefinition, type WorkflowKey, WORKFLOWS } from '../utils/workflows';
 import type { CopilotPlanAction, Project, TaskState } from '../types/models';
-import { backendLabel } from './projectTasks/taskPresentation';
-import { readCopilotText, readCopilotNumber, isOneOf } from '../utils/copilotPayload';
-import { Field } from '../components/common/Field';
+import { canDeleteProject, canEditProject as canEditProjectAccess, canManageProjectShares } from '../utils/accessControl';
+import { isOneOf, readCopilotNumber, readCopilotText } from '../utils/copilotPayload';
+import { formatDateTime } from '../utils/date';
+import { getWorkflowDefinition, type WorkflowKey, WORKFLOWS } from '../utils/workflows';
+import { backendLabel, TASK_STATE_FILTER_OPTIONS } from './projectTasks/taskPresentation';
+
+const ProjectCopilotModal = lazy(() => import('../components/copilot/ProjectCopilotModal').then((m) => ({ default: m.ProjectCopilotModal })));
+const SharingModal = lazy(() => import('../components/project/SharingModal').then((m) => ({ default: m.SharingModal })));
 
 const workflowIconMap: Record<WorkflowKey, JSX.Element> = {
   prediction: <Dna size={16} />,
@@ -60,7 +61,6 @@ const PROJECT_SORT_OPTIONS: ProjectSortBy[] = ['updated_desc', 'updated_asc', 'c
 const UPDATED_WITHIN_DAYS_OPTIONS: UpdatedWithinDaysOption[] = ['all', '1', '7', '30', '90'];
 const MIN_TASK_COUNT_OPTIONS: MinTaskCountOption[] = ['all', '1', '3', '5', '10'];
 const PROJECTS_PAGE_SIZE_OPTIONS = [8, 12, 20, 50];
-const PROJECT_STATE_FILTER_OPTIONS = ['all', 'DRAFT', 'QUEUED', 'RUNNING', 'SUCCESS', 'FAILURE', 'REVOKED'] as const;
 const PROJECT_TYPE_FILTER_OPTIONS = ['all', 'prediction', 'virtual_screening', 'affinity', 'peptide_design', 'lead_optimization'] as const;
 const PROJECT_ACTIVITY_FILTER_OPTIONS = ['all', 'active', 'completed', 'failed', 'no_tasks'] as const;
 
@@ -100,7 +100,9 @@ export function ProjectsPage() {
   const [editingProjectNameId, setEditingProjectNameId] = useState<string | null>(null);
   const [editingProjectNameValue, setEditingProjectNameValue] = useState('');
   const [savingProjectNameId, setSavingProjectNameId] = useState<string | null>(null);
-  const [renameError, setRenameError] = useState<string | null>(null);
+  const savingProjectNameIdRef = useRef<string | null>(null);
+  const [renameValidationError, setRenameValidationError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [workflow, setWorkflow] = useState<WorkflowKey>('prediction');
   const [typeFilter, setTypeFilter] = useState<'all' | WorkflowKey>('all');
   const [stateFilter, setStateFilter] = useState<'all' | TaskState>('all');
@@ -112,7 +114,7 @@ export function ProjectsPage() {
   const [minTaskCount, setMinTaskCount] = useState<MinTaskCountOption>('all');
   const [pageSize, setPageSize] = useState<number>(12);
   const [page, setPage] = useState<number>(1);
-  const [filtersHydrated, setFiltersHydrated] = useState(false);
+  const [hydratedStorageKey, setHydratedStorageKey] = useState<string | null>(null);
   const [sharedProject, setSharedProject] = useState<Project | null>(null);
   const [cancellingProjectId, setCancellingProjectId] = useState<string | null>(null);
   const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null);
@@ -162,56 +164,70 @@ export function ProjectsPage() {
   };
 
   useEffect(() => {
-    setFiltersHydrated(false);
-    if (typeof window === 'undefined') {
-      setFiltersHydrated(true);
-      return;
-    }
+    let nextSearch = '';
+    let nextTypeFilter: 'all' | WorkflowKey = 'all';
+    let nextStateFilter: 'all' | TaskState = 'all';
+    let nextSortBy: ProjectSortBy = 'created_desc';
+    let nextShowAdvancedFilters = false;
+    let nextBackendFilter: 'all' | string = 'all';
+    let nextActivityFilter: ProjectActivityFilter = 'all';
+    let nextUpdatedWithinDays: UpdatedWithinDaysOption = 'all';
+    let nextMinTaskCount: MinTaskCountOption = 'all';
+    let nextPageSize = 12;
+
     try {
       const raw = window.localStorage.getItem(projectsFiltersStorageKey);
-      if (!raw) return;
-      const saved = JSON.parse(raw) as Record<string, unknown>;
-      const workflowKeys = new Set<WorkflowKey>(WORKFLOWS.map((item) => item.key));
-      if (typeof saved.search === 'string') setSearch(saved.search);
-      if (typeof saved.typeFilter === 'string' && (saved.typeFilter === 'all' || workflowKeys.has(saved.typeFilter as WorkflowKey))) {
-        setTypeFilter(saved.typeFilter as 'all' | WorkflowKey);
-      }
-      if (
-        typeof saved.stateFilter === 'string' &&
-        ['all', 'DRAFT', 'QUEUED', 'RUNNING', 'SUCCESS', 'FAILURE', 'REVOKED'].includes(saved.stateFilter)
-      ) {
-        setStateFilter(saved.stateFilter as 'all' | TaskState);
-      }
-      if (typeof saved.sortBy === 'string' && PROJECT_SORT_OPTIONS.includes(saved.sortBy as ProjectSortBy)) {
-        setSortBy(saved.sortBy as ProjectSortBy);
-      }
-      if (typeof saved.showAdvancedFilters === 'boolean') {
-        setShowAdvancedFilters(saved.showAdvancedFilters);
-      }
-      if (typeof saved.backendFilter === 'string' && saved.backendFilter.trim()) {
-        setBackendFilter(saved.backendFilter.trim().toLowerCase());
-      }
-      if (typeof saved.activityFilter === 'string' && ['all', 'active', 'completed', 'failed', 'no_tasks'].includes(saved.activityFilter)) {
-        setActivityFilter(saved.activityFilter as ProjectActivityFilter);
-      }
-      if (typeof saved.updatedWithinDays === 'string' && UPDATED_WITHIN_DAYS_OPTIONS.includes(saved.updatedWithinDays as UpdatedWithinDaysOption)) {
-        setUpdatedWithinDays(saved.updatedWithinDays as UpdatedWithinDaysOption);
-      }
-      if (typeof saved.minTaskCount === 'string' && MIN_TASK_COUNT_OPTIONS.includes(saved.minTaskCount as MinTaskCountOption)) {
-        setMinTaskCount(saved.minTaskCount as MinTaskCountOption);
-      }
-      if (typeof saved.pageSize === 'number' && PROJECTS_PAGE_SIZE_OPTIONS.includes(saved.pageSize)) {
-        setPageSize(saved.pageSize);
+      if (raw) {
+        const saved = JSON.parse(raw) as Record<string, unknown>;
+        const workflowKeys = new Set<WorkflowKey>(WORKFLOWS.map((item) => item.key));
+        if (typeof saved.search === 'string') nextSearch = saved.search;
+        if (typeof saved.typeFilter === 'string' && (saved.typeFilter === 'all' || workflowKeys.has(saved.typeFilter as WorkflowKey))) {
+          nextTypeFilter = saved.typeFilter as 'all' | WorkflowKey;
+        }
+        if (typeof saved.stateFilter === 'string' && isOneOf(saved.stateFilter, TASK_STATE_FILTER_OPTIONS)) {
+          nextStateFilter = saved.stateFilter;
+        }
+        if (typeof saved.sortBy === 'string' && PROJECT_SORT_OPTIONS.includes(saved.sortBy as ProjectSortBy)) {
+          nextSortBy = saved.sortBy as ProjectSortBy;
+        }
+        if (typeof saved.showAdvancedFilters === 'boolean') {
+          nextShowAdvancedFilters = saved.showAdvancedFilters;
+        }
+        if (typeof saved.backendFilter === 'string' && saved.backendFilter.trim()) {
+          nextBackendFilter = saved.backendFilter.trim().toLowerCase();
+        }
+        if (typeof saved.activityFilter === 'string' && isOneOf(saved.activityFilter, PROJECT_ACTIVITY_FILTER_OPTIONS)) {
+          nextActivityFilter = saved.activityFilter;
+        }
+        if (typeof saved.updatedWithinDays === 'string' && UPDATED_WITHIN_DAYS_OPTIONS.includes(saved.updatedWithinDays as UpdatedWithinDaysOption)) {
+          nextUpdatedWithinDays = saved.updatedWithinDays as UpdatedWithinDaysOption;
+        }
+        if (typeof saved.minTaskCount === 'string' && MIN_TASK_COUNT_OPTIONS.includes(saved.minTaskCount as MinTaskCountOption)) {
+          nextMinTaskCount = saved.minTaskCount as MinTaskCountOption;
+        }
+        if (typeof saved.pageSize === 'number' && PROJECTS_PAGE_SIZE_OPTIONS.includes(saved.pageSize)) {
+          nextPageSize = saved.pageSize;
+        }
       }
     } catch {
       // ignore malformed storage
-    } finally {
-      setFiltersHydrated(true);
     }
+
+    setSearch(nextSearch);
+    setTypeFilter(nextTypeFilter);
+    setStateFilter(nextStateFilter);
+    setSortBy(nextSortBy);
+    setShowAdvancedFilters(nextShowAdvancedFilters);
+    setBackendFilter(nextBackendFilter);
+    setActivityFilter(nextActivityFilter);
+    setUpdatedWithinDays(nextUpdatedWithinDays);
+    setMinTaskCount(nextMinTaskCount);
+    setPageSize(nextPageSize);
+    setHydratedStorageKey(projectsFiltersStorageKey);
   }, [projectsFiltersStorageKey, setSearch]);
 
   useEffect(() => {
-    if (!filtersHydrated || typeof window === 'undefined') return;
+    if (hydratedStorageKey !== projectsFiltersStorageKey) return;
     const timer = window.setTimeout(() => {
       const snapshot = {
         search,
@@ -234,7 +250,7 @@ export function ProjectsPage() {
     return () => window.clearTimeout(timer);
   }, [
     projectsFiltersStorageKey,
-    filtersHydrated,
+    hydratedStorageKey,
     search,
     typeFilter,
     stateFilter,
@@ -351,7 +367,7 @@ export function ProjectsPage() {
         ligandSmiles: ''
       });
       if (!created?.id) {
-        throw new Error('Project was created but no project ID was returned.');
+        throw new Error('Project was created, but the server didn\'t return its ID. Refresh the list.');
       }
       navigate(`/projects/${created.id}`);
       return `Project "${name}" created. You are now in the project task list.`;
@@ -383,7 +399,7 @@ export function ProjectsPage() {
       const target = projects.find((p) => p.id === projectId);
       if (!target) throw new Error('Could not find the project referenced by Copilot.');
       const canRemove = canDeleteProject(target, session?.userId || null);
-      if (!canRemove) throw new Error('Only the project owner can delete this project.');
+      if (!canRemove) throw new Error('Only the owner can delete this project.');
       await softDeleteProject(projectId);
       return;
     }
@@ -405,7 +421,7 @@ export function ProjectsPage() {
       if (isOneOf(typePatch, PROJECT_TYPE_FILTER_OPTIONS)) setTypeFilter(typePatch);
 
       const statePatch = readCopilotText(payload.stateFilter);
-      if (isOneOf(statePatch, PROJECT_STATE_FILTER_OPTIONS)) setStateFilter(statePatch);
+      if (isOneOf(statePatch, TASK_STATE_FILTER_OPTIONS)) setStateFilter(statePatch);
 
       const sortPatch = readCopilotText(payload.sortBy);
       if (PROJECT_SORT_OPTIONS.includes(sortPatch as ProjectSortBy)) setSortBy(sortPatch as ProjectSortBy);
@@ -587,10 +603,9 @@ export function ProjectsPage() {
         ligandSmiles: ''
       });
       if (!created?.id) {
-        throw new Error('Project was created but no project ID was returned from PostgREST.');
+        throw new Error('Project was created, but the server didn\'t return its ID. Refresh the list.');
       }
       setShowCreate(false);
-      // land on the task list; its "New Task" button is the entry point for the first task
       navigate(`/projects/${created.id}/tasks`);
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : 'Failed to create project.');
@@ -600,40 +615,46 @@ export function ProjectsPage() {
   };
 
   const beginProjectNameEdit = (projectId: string, displayName: string) => {
-    if (savingProjectNameId) return;
+    if (savingProjectNameId || savingProjectNameIdRef.current) return;
     setEditingProjectNameId(projectId);
     setEditingProjectNameValue(displayName);
-    setRenameError(null);
+    setRenameValidationError(null);
+    setActionError(null);
   };
 
   const cancelProjectNameEdit = () => {
-    if (savingProjectNameId) return;
+    if (savingProjectNameId || savingProjectNameIdRef.current) return;
     setEditingProjectNameId(null);
     setEditingProjectNameValue('');
+    setRenameValidationError(null);
   };
 
   const saveProjectNameEdit = async (projectId: string, currentName: string) => {
     if (editingProjectNameId !== projectId) return;
-    if (savingProjectNameId && savingProjectNameId !== projectId) return;
+    if (savingProjectNameId || savingProjectNameIdRef.current) return;
     const normalizedName = editingProjectNameValue.trim();
     if (!normalizedName) {
-      setRenameError('Project name cannot be empty.');
+      setRenameValidationError('Enter a project name.');
       return;
     }
     if (normalizedName === currentName.trim()) {
       setEditingProjectNameId(null);
       setEditingProjectNameValue('');
+      setRenameValidationError(null);
       return;
     }
+    savingProjectNameIdRef.current = projectId;
     setSavingProjectNameId(projectId);
-    setRenameError(null);
+    setRenameValidationError(null);
+    setActionError(null);
     try {
       await patchProject(projectId, { name: normalizedName });
       setEditingProjectNameId(null);
       setEditingProjectNameValue('');
     } catch (err) {
-      setRenameError(err instanceof Error ? err.message : 'Failed to update project name.');
+      setActionError(err instanceof Error ? err.message : 'Failed to update project name.');
     } finally {
+      savingProjectNameIdRef.current = null;
       setSavingProjectNameId(null);
     }
   };
@@ -641,12 +662,13 @@ export function ProjectsPage() {
   const cancelProjectRuns = async (project: Project) => {
     if (cancellingProjectId) return;
     const projectName = String(project.name || '').trim() || `Project ${String(project.id || '').slice(0, 8)}`;
-    if (!window.confirm(`Cancel active runtime tasks for "${projectName}"?`)) return;
+    if (!window.confirm(`Stop all running and queued tasks in "${projectName}"?`)) return;
     setCancellingProjectId(project.id);
+    setActionError(null);
     try {
       await cancelProjectRuntimeTasks(project.id);
     } catch {
-      // 失败经 hook 的 error 横幅展示，避免 unhandled rejection。
+      void 0;
     } finally {
       setCancellingProjectId(null);
     }
@@ -655,8 +677,9 @@ export function ProjectsPage() {
   const handleDeleteProject = (projectId: string) => {
     if (deletingProjectId) return;
     setDeletingProjectId(projectId);
+    setActionError(null);
     softDeleteProject(projectId).catch((err) => {
-      setRenameError(err instanceof Error ? err.message : 'Failed to delete project.');
+      setActionError(err instanceof Error ? err.message : 'Failed to delete project.');
     }).finally(() => {
       setDeletingProjectId(null);
     });
@@ -688,7 +711,7 @@ export function ProjectsPage() {
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search projects..."
+                  placeholder="Search projects…"
                 />
               </div>
             </div>
@@ -763,9 +786,9 @@ export function ProjectsPage() {
           <div className="advanced-filter-panel">
             <div className="advanced-filter-grid">
               <label className="advanced-filter-field">
-                <span>Backend</span>
-                <select value={backendFilter} onChange={(e) => setBackendFilter(e.target.value)} aria-label="Advanced filter backend">
-                  <option value="all">All backends</option>
+                <span>Engine</span>
+                <select value={backendFilter} onChange={(e) => setBackendFilter(e.target.value)} aria-label="Advanced filter engine">
+                  <option value="all">All engines</option>
                   {backendOptions.map((value) => (
                     <option key={`advanced-backend-${value}`} value={value}>
                       {backendLabel(value)}
@@ -830,11 +853,19 @@ export function ProjectsPage() {
           </div>
         )}
 
-        {(error || renameError) && (
+        {error && (
           <div className="alert error" role="alert">
-            <span>{error || renameError}</span>
+            <span>{error}</span>
             <button type="button" className="btn btn-ghost btn-compact" onClick={() => void load()}>
               <RotateCcw size={13} /> Retry
+            </button>
+          </div>
+        )}
+        {actionError && (
+          <div className="alert error" role="alert">
+            <span>{actionError}</span>
+            <button type="button" className="btn btn-ghost btn-compact" onClick={() => setActionError(null)}>
+              <X size={13} /> Dismiss
             </button>
           </div>
         )}
@@ -962,6 +993,9 @@ export function ProjectsPage() {
                             </button>
                           )}
                         </div>
+                        {isEditingProjectName && renameValidationError ? (
+                          <div className="field-error" role="alert">{renameValidationError}</div>
+                        ) : null}
                         {accessLabel ? <div className="muted project-row-summary clamp-1">{accessLabel}</div> : null}
                         {project.summary ? <div className="muted project-row-summary clamp-1">{project.summary}</div> : null}
                       </td>

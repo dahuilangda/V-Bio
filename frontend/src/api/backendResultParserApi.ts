@@ -1,6 +1,7 @@
 import { createRpc } from '../bundles/rpc';
 import type { Envelope } from '../bundles/rpc';
 import { downloadResultBlob, downloadWorkspaceBlob } from './backendTaskApi';
+import { downloadBlob } from './downloadBlob';
 import type {
   ParseResultBundleOptions,
   ParseResultBundlePayload,
@@ -25,21 +26,12 @@ export function parseResultBundle(blob: Blob, options?: ParseResultBundleOptions
   return rpc.call({ blob, options });
 }
 
-function triggerBlobDownload(blob: Blob, fileName: string): void {
-  const href = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = href;
-  anchor.download = fileName;
-  anchor.click();
-  URL.revokeObjectURL(href);
-}
-
 export async function downloadResultFile(taskId: string, projectId?: string | null): Promise<void> {
   const blob = await downloadResultBlob(taskId, { mode: 'full', projectId });
-  triggerBlobDownload(blob, `${taskId}_results.zip`);
+  downloadBlob(blob, `${taskId}_results.zip`);
 }
 
 export async function downloadWorkspaceFile(taskId: string, projectId?: string | null): Promise<void> {
   const { blob, fileName } = await downloadWorkspaceBlob(taskId, { projectId });
-  triggerBlobDownload(blob, fileName);
+  downloadBlob(blob, fileName);
 }

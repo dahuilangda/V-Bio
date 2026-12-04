@@ -5,7 +5,7 @@ import { assignChainIdsForComponents } from './chainAssignments';
 export const DOCKING_ENGINE_ID = 'protenix2dock';
 
 export const DOCKING_ENGINE_REQUIRES_TEMPLATE =
-  'Protenix2Dock needs a receptor chain with a structure template. Upload one or pick Protenix / AlphaFold3.';
+  'Protenix2Dock needs a target structure. Upload a PDB/mmCIF file or use a Protenix or AlphaFold3 prediction as the template.';
 
 export function designedPeptideComponentId(
   components: InputComponent[],

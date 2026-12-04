@@ -411,7 +411,7 @@ export function VirtualScreeningWorkflowSection({
             ) : parsed.compounds.length > VIRTUAL_SCREENING_VALIDATION_LIMIT ? (
               <span className="text-warning">Batch limit is 200 ligands; the first 200 were checked.</span>
             ) : validationState === 'checking' ? (
-              <span className="muted">Checking SMILES...</span>
+              <span className="muted">Checking SMILES…</span>
             ) : validationState === 'ready' && invalidIndexes.size ? (
               <span className="text-error">
                 {invalidIndexes.size} invalid / {validCount} valid

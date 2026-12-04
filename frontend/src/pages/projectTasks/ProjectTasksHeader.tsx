@@ -99,7 +99,7 @@ export function ProjectTasksHeader({
         <h1>Tasks</h1>
         <p className="muted">
           {projectName} · {taskCountText}
-          {isRefreshing ? ' · Syncing...' : ''}
+          {isRefreshing ? ' · Syncing…' : ''}
         </p>
       </div>
       <div className="row gap-8 page-header-actions page-header-actions-minimal">

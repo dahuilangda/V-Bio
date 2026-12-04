@@ -14,6 +14,7 @@ import { deleteProjectTask, getProjectTaskById } from '../../api/supabaseLite';
 import { isProjectTaskRow } from '../projectTasks/taskDataCore';
 import { updateProfile } from '../../api/authServerApi';
 import { readTaskInputOptions } from './projectTaskSnapshot';
+import { isTerminalTaskState } from './projectTaskRuntime';
 import { useReloadBlockers } from '../../utils/appUpdate';
 import { createInputComponent, saveProjectInputConfig } from '../../utils/projectInputs';
 import { dockingEngineAvailable } from '../../utils/dockingEngine';
@@ -309,9 +310,10 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     totalRuntimeSeconds,
     hasUnsavedChanges,
     runMenuOpen,
-    runSuccessNotice,
+    runNotice,
     resultError,
     resultChainConsistencyWarning,
+    loadWarning,
     runActionRef,
     topRunButtonRef,
     affinityDockPocket,
@@ -376,16 +378,17 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
           }
         }));
         setWorkspaceTab('basics');
-        runtime.setRunSuccessNotice(
-          `Parameters loaded from "${row.name?.trim() || 'task'}" — review and press Run.`
-        );
+        runtime.setRunNotice({
+          text: `Inputs copied from "${row.name?.trim() || 'task'}". Review them, then select Run.`,
+          tone: 'info'
+        });
       } finally {
         if (!cancelled) navigate(`/projects/${runtimeProjectId}?tab=basics`, { replace: true });
       }
     })();
     return () => { cancelled = true; };
     // deps 精意排除 runtime: 它每次渲染都是新对象, 放入会使 effect 无限重跑;
-    // setRunSuccessNotice 通过 navigate 后的重渲染自行刷新, 无需依赖。
+    // setRunNotice 通过 navigate 后的重渲染自行刷新, 无需依赖。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clonedTaskRowId, runtimeLoading, runtimeSubmitting, project, runtimeProjectId,
       isLeadOptimizationWorkflow, setDraft, setWorkspaceTab, setError, navigate]);
@@ -2154,6 +2157,14 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     return readText(project.task_id).trim();
   }, [activeResultTask?.structure_name, activeResultTask?.task_id, project.task_id, structureTaskId]);
 
+  const workspaceExportState = useMemo(() => {
+    if (readText(structureTaskId).trim()) return displayTaskState;
+    const activeStructureName = readText(activeResultTask?.structure_name).trim();
+    if (activeStructureName && readText(activeResultTask?.task_id).trim()) return activeResultTask?.task_state;
+    return project.task_state;
+  }, [activeResultTask?.structure_name, activeResultTask?.task_id, activeResultTask?.task_state, displayTaskState, project.task_state, structureTaskId]);
+  const isWorkspaceExportAvailable = isTerminalTaskState(workspaceExportState);
+
   const handleDownloadResult = useCallback(() => {
     setError(null);
     const taskId = defaultDownloadTaskId;
@@ -2201,7 +2212,9 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
         onDownloadResult: handleDownloadResult,
         onDownloadWorkspace: handleDownloadWorkspace,
         canDownloadResult: Boolean(defaultDownloadTaskId),
+        isWorkspaceExportAvailable,
         isDownloadingResult: downloadingResult,
+        onRunMenuOpenChange: setRunMenuOpen,
         saveDraftAction: () => {
           void saveDraft();
         },
@@ -2231,7 +2244,8 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
         stopAction: handleHeaderStopAction
       }}
       overlaysProps={{
-        runSuccessNotice,
+        runNotice,
+        loadWarning,
         taskHistoryPath,
         onOpenTaskHistory: handleOpenTaskHistory,
         isQuickRunFabVisible: showQuickRunFab,

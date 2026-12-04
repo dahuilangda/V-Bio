@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent, RefObject } from 'react';
 import { ArrowLeft, ChevronDown, Download, LoaderCircle, RefreshCcw, Save, Square } from 'lucide-react';
 import { RunPlayIcon } from './RunPlayIcon';
+import { RunOptionsMenu } from './RunOptionsMenu';
+import { useMenuKeyboard } from './useMenuKeyboard';
 
 export interface ProjectHeaderActionsProps {
   taskHistoryPath: string;
@@ -9,6 +11,7 @@ export interface ProjectHeaderActionsProps {
   onDownloadResult: () => void;
   onDownloadWorkspace: () => void;
   canDownloadResult: boolean;
+  isWorkspaceExportAvailable: boolean;
   isDownloadingResult?: boolean;
   saveDraftAction: () => void;
   isEditable: boolean;
@@ -27,6 +30,7 @@ export interface ProjectHeaderActionsProps {
   isRunRedirecting: boolean;
   isRunMenuAllowed: boolean;
   isRunMenuOpen: boolean;
+  onRunMenuOpenChange: (open: boolean) => void;
   onRestoreSavedDraft: () => void;
   onRunCurrentDraft: () => void;
   isRunActionVisible?: boolean;
@@ -43,6 +47,7 @@ export function ProjectHeaderActions({
   onDownloadWorkspace,
   isDownloadingResult = false,
   canDownloadResult,
+  isWorkspaceExportAvailable,
   saveDraftAction,
   isEditable,
   isSaving,
@@ -60,6 +65,7 @@ export function ProjectHeaderActions({
   isRunRedirecting,
   isRunMenuAllowed,
   isRunMenuOpen,
+  onRunMenuOpenChange,
   onRestoreSavedDraft,
   onRunCurrentDraft,
   isRunActionVisible = true,
@@ -71,25 +77,16 @@ export function ProjectHeaderActions({
 }: ProjectHeaderActionsProps) {
   const [downloadMenuOpen, setDownloadMenuOpen] = useState(false);
   const downloadMenuRef = useRef<HTMLDivElement | null>(null);
+  const downloadTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!downloadMenuOpen) return;
     const onPointerDown = (event: PointerEvent) => {
-      if (!downloadMenuRef.current?.contains(event.target as Node)) {
-        setDownloadMenuOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setDownloadMenuOpen(false);
-      }
+      if (downloadMenuRef.current?.contains(event.target as Node)) return;
+      setDownloadMenuOpen(false);
     };
     document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
+    return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [downloadMenuOpen]);
 
   useEffect(() => {
@@ -98,25 +95,25 @@ export function ProjectHeaderActions({
     }
   }, [canDownloadResult, isDownloadingResult]);
 
-  const runTitle =
-    isRunSubmitting
-      ? 'Submitting'
-      : isRunRedirecting
-        ? 'Opening task history'
-        : runBlockedReason
-          ? runBlockedReason
-          : hasUnsavedChanges
-            ? `${workflowRunLabel} (has unsaved changes)`
-            : workflowRunLabel;
+  const downloadMenu = useMenuKeyboard({
+    open: downloadMenuOpen,
+    onOpen: () => setDownloadMenuOpen(true),
+    onClose: () => setDownloadMenuOpen(false),
+    triggerRef: downloadTriggerRef
+  });
+  const runMenu = useMenuKeyboard({
+    open: isRunMenuOpen,
+    onOpen: () => onRunMenuOpenChange(true),
+    onClose: () => onRunMenuOpenChange(false),
+    triggerRef: topRunButtonRef
+  });
 
-  const runAriaLabel =
+  const runLabel =
     isRunSubmitting
       ? 'Submitting'
       : isRunRedirecting
         ? 'Opening task history'
-        : runBlockedReason
-          ? runBlockedReason
-          : workflowRunLabel;
+        : runBlockedReason || (hasUnsavedChanges ? `${workflowRunLabel} · unsaved changes` : workflowRunLabel);
 
   return (
     <div className="row gap-8 page-header-actions">
@@ -129,14 +126,19 @@ export function ProjectHeaderActions({
       >
         <ArrowLeft size={14} />
       </button>
-      <div className="download-action" ref={downloadMenuRef}>
+      <div className="download-action" ref={downloadMenuRef} onKeyDown={downloadMenu.onContainerKeyDown}>
         <button
+          ref={downloadTriggerRef}
           type="button"
           className="task-row-action-btn task-row-action-btn-menu"
-          onClick={() => setDownloadMenuOpen((open) => !open)}
+          onClick={(event) => {
+            downloadMenu.onTriggerClick(event);
+            setDownloadMenuOpen((open) => !open);
+          }}
+          onKeyDown={downloadMenu.onTriggerKeyDown}
           disabled={!canDownloadResult || isDownloadingResult}
-          title={isDownloadingResult ? 'Downloading' : 'Download options'}
-          aria-label={isDownloadingResult ? 'Downloading' : 'Download options'}
+          title={isDownloadingResult ? 'Downloading…' : 'Download'}
+          aria-label={isDownloadingResult ? 'Downloading…' : 'Download'}
           aria-busy={isDownloadingResult}
           aria-haspopup="menu"
           aria-expanded={downloadMenuOpen}
@@ -151,32 +153,35 @@ export function ProjectHeaderActions({
           )}
         </button>
         {downloadMenuOpen && (
-          <div className="download-action-menu" role="menu" aria-label="Download formats">
+          <div className="download-action-menu" role="menu" aria-label="Download options" {...downloadMenu.menuProps}>
             <button
               type="button"
               role="menuitem"
+              tabIndex={-1}
               className="download-action-item"
-              onClick={() => {
+              onClick={() => downloadMenu.activateItem(() => {
                 setDownloadMenuOpen(false);
                 onDownloadWorkspace();
-              }}
-              disabled={!canDownloadResult || isDownloadingResult}
+              })}
+              disabled={!isWorkspaceExportAvailable}
             >
-              <span className="download-action-item-title">V-Bio Workspace (.vbio)</span>
-              <span className="download-action-item-sub">Re-openable workspace &amp; inputs</span>
+              <span className="download-action-item-title">V-Bio workspace (.vbio)</span>
+              <span className="download-action-item-sub">
+                {isWorkspaceExportAvailable ? 'Inputs, settings and results; re-open it any time' : 'Available once the run has finished'}
+              </span>
             </button>
             <button
               type="button"
               role="menuitem"
+              tabIndex={-1}
               className="download-action-item"
-              onClick={() => {
+              onClick={() => downloadMenu.activateItem(() => {
                 setDownloadMenuOpen(false);
                 onDownloadResult();
-              }}
-              disabled={!canDownloadResult || isDownloadingResult}
+              })}
             >
-              <span className="download-action-item-title">Result Archive (.zip)</span>
-              <span className="download-action-item-sub">Raw engine output files</span>
+              <span className="download-action-item-title">Results (.zip)</span>
+              <span className="download-action-item-sub">Raw engine output</span>
             </button>
           </div>
         )}
@@ -214,39 +219,31 @@ export function ProjectHeaderActions({
         </button>
       ) : null}
       {isRunActionVisible ? (
-        <div className="run-action" ref={runActionRef}>
+        <div className="run-action" ref={runActionRef} onKeyDown={runMenu.onContainerKeyDown}>
           <button
             className="task-row-action-btn task-row-action-btn-primary"
             type="button"
             ref={topRunButtonRef}
-            onClick={runAction}
+            onClick={(event) => {
+              runMenu.onTriggerClick(event);
+              runAction();
+            }}
+            onKeyDown={runMenu.onTriggerKeyDown}
             disabled={isRunDisabled}
-            title={runTitle}
-            aria-label={runAriaLabel}
+            title={runLabel}
+            aria-label={runLabel}
             aria-haspopup={isRunMenuAllowed ? 'menu' : undefined}
             aria-expanded={isRunMenuAllowed ? isRunMenuOpen : undefined}
           >
             {isRunSubmitting || isRunRedirecting ? <LoaderCircle size={14} className="spin" /> : <RunPlayIcon size={14} />}
           </button>
           {isRunMenuOpen && hasUnsavedChanges && (
-            <div className="run-action-menu" role="menu" aria-label="Run options">
-              <button
-                type="button"
-                className="run-action-item"
-                onClick={onRestoreSavedDraft}
-                disabled={isLoading || isSaving || isSubmitting}
-              >
-                Restore Saved
-              </button>
-              <button
-                type="button"
-                className="run-action-item primary"
-                onClick={onRunCurrentDraft}
-                disabled={isLoading || isSaving || isSubmitting}
-              >
-                Run Current
-              </button>
-            </div>
+            <RunOptionsMenu
+              menuProps={runMenu.menuProps}
+              isBusy={isLoading || isSaving || isSubmitting}
+              onRestoreSavedDraft={() => runMenu.activateItem(onRestoreSavedDraft)}
+              onRunCurrentDraft={() => runMenu.activateItem(onRunCurrentDraft)}
+            />
           )}
         </div>
       ) : null}

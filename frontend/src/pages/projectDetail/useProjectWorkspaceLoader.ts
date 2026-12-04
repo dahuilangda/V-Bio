@@ -22,6 +22,7 @@ interface UseProjectWorkspaceLoaderOptions<TDraft extends ProjectWorkspaceDraft>
   setSaving: Dispatch<SetStateAction<boolean>>;
   setSubmitting: Dispatch<SetStateAction<boolean>>;
   setError: Dispatch<SetStateAction<string | null>>;
+  setLoadWarning: Dispatch<SetStateAction<string | null>>;
   setProjectTasks: Dispatch<SetStateAction<ProjectTask[]>>;
   setWorkspaceTab: Dispatch<SetStateAction<WorkspaceTab>>;
   setDraft: Dispatch<SetStateAction<TDraft | null>>;
@@ -52,6 +53,7 @@ export function useProjectWorkspaceLoader<TDraft extends ProjectWorkspaceDraft>(
   setSaving,
   setSubmitting,
   setError,
+  setLoadWarning,
   setProjectTasks,
   setWorkspaceTab,
   setDraft,
@@ -90,6 +92,7 @@ export function useProjectWorkspaceLoader<TDraft extends ProjectWorkspaceDraft>(
       setSaving,
       setSubmitting,
       setError,
+      setLoadWarning,
       setProjectTasks,
       setWorkspaceTab,
       setDraft,

@@ -3,10 +3,10 @@ import {
   asRecordArray,
   readFirstFinite as firstFiniteMetric,
   readFirstText as firstTextMetric,
-  readFiniteNumber,
-  readObjectPath,
   readText
 } from '../pages/projectTasks/recordReaders';
+import { normalizeChainToken } from './confidenceMetrics';
+import { readFiniteNumber, readObjectPath } from './recordReaders';
 
 export const PEPTIDE_TASK_PREVIEW_KEY = 'peptide_preview';
 
@@ -114,10 +114,6 @@ function normalizeResiduePlddts(values: number[]): number[] {
   return values
     .map((value) => normalizePlddtValue(value))
     .filter((value): value is number => value !== null);
-}
-
-function normalizeChainToken(value: string): string {
-  return value.trim().toUpperCase();
 }
 
 function alignResidueSeriesToSequence(values: number[], sequenceLength: number): number[] {

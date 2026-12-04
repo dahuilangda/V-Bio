@@ -7,6 +7,11 @@ import { type LigandFragmentItem } from '../../LigandFragmentSketcher';
 import { type MolstarAtomHighlight, type MolstarResidueHighlight, type MolstarResiduePick } from '../../MolstarViewer';
 import { resolveVariableSelection, type LigandAtomBond } from '../fragmentVariableSelection';
 import { asString } from '../../../../pages/projectTasks/recordReaders';
+import { readFiniteNumber } from '../../../../utils/recordReaders';
+import { normalizeAtomName } from '../../../../utils/structureParser';
+
+export type { LeadOptPersistedUpload, LeadOptPersistedUploads } from '../../../../pages/projectDetail/projectTaskSnapshot';
+import type { LeadOptPersistedUpload, LeadOptPersistedUploads } from '../../../../pages/projectDetail/projectTaskSnapshot';
 
 type PocketResidue = {
   chain_id: string;
@@ -47,20 +52,8 @@ interface UseLeadOptReferenceFragmentParams {
   } | null;
 }
 
-export type { LeadOptPersistedUpload, LeadOptPersistedUploads } from '../../../../pages/projectDetail/projectTaskSnapshot';
-import type { LeadOptPersistedUpload, LeadOptPersistedUploads } from '../../../../pages/projectDetail/projectTaskSnapshot';
-
 function readNumber(value: unknown): number {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'string') {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return 0;
-}
-
-function normalizeAtomName(value: string): string {
-  return String(value || '').replace(/\s+/g, '').trim().toUpperCase();
+  return readFiniteNumber(value) ?? 0;
 }
 
 function normalizeFragments(rows: unknown): LigandFragmentItem[] {
