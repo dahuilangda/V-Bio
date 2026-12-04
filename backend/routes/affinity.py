@@ -12,6 +12,20 @@ from werkzeug.utils import secure_filename
 from backend.core import config
 
 VALID_BOLTZ2SCORE_MODES = {"score", "pose", "refine", "interface", "dock"}
+DOCK_POCKET_FORM_FIELDS = (
+    'center_x', 'center_y', 'center_z', 'size_x', 'size_y', 'size_z', 'pocket_residues',
+)
+DOCK_POCKET_FILE_FIELDS = ('pocket_ligand',)
+DOCK_POCKET_FIELDS = DOCK_POCKET_FORM_FIELDS + DOCK_POCKET_FILE_FIELDS
+
+
+def _present_dock_pocket_fields(request_form, request_files) -> list:
+    present = [field for field in DOCK_POCKET_FORM_FIELDS if (request_form.get(field) or '').strip()]
+    present.extend(
+        field for field in DOCK_POCKET_FILE_FIELDS
+        if getattr(request_files.get(field), 'filename', '')
+    )
+    return present
 
 
 def _parse_dock_pocket_fields(request_form, request_files):
@@ -289,19 +303,24 @@ def register_affinity_routes(
         requested_backend = (request.form.get('backend') or 'boltz').strip().lower()
         is_protenix_backend = requested_backend in ('protenix', 'protenix2dock', 'p2d')
 
+        pocket_fields = _present_dock_pocket_fields(request.form, request.files)
+        if is_protenix_backend and pocket_fields:
+            return jsonify({'error': (
+                "protenix2dock docking is blind (whole-surface search) and does not accept a "
+                f"pocket definition: {', '.join(pocket_fields)}. Remove these fields for blind "
+                "docking, or use backend=boltz for pocket-guided docking."
+            )}), 400
+
         dock_pocket = None
         if requested_mode == 'dock':
             try:
                 dock_pocket, pocket_error, missing_pocket = _parse_dock_pocket_fields(request.form, request.files)
             except ValueError as exc:
                 return jsonify({'error': str(exc)}), 400
-            if pocket_error:
-                # Only "no pocket provided" is a valid BLIND dock for protenix2dock;
-                # malformed pocket definitions stay 400.
-                if not is_protenix_backend or not missing_pocket:
-                    return jsonify({'error': pocket_error}), 400
+            if pocket_error and not is_protenix_backend:
+                return jsonify({'error': pocket_error}), 400
+            if missing_pocket:
                 logger.info('protenix2dock blind dock (no pocket fields) from %s.', request.remote_addr)
-                dock_pocket = None
 
         msa_server_url = str(getattr(config_module, 'MSA_SERVER_URL', '') or '').strip()
         if not msa_server_url:
@@ -472,7 +491,6 @@ def register_affinity_routes(
         if is_protenix_backend:
             from backend.worker.protenix2dock_task import protenix2dock_task
 
-            has_box_size = any((request.form.get(f) or '').strip() for f in ('size_x', 'size_y', 'size_z'))
             ignored_fields = [
                 key for key, enabled in (
                     ('enable_affinity', parse_bool(request.form.get('enable_affinity'), False)),
@@ -486,11 +504,6 @@ def register_affinity_routes(
                     ('compute_ipsae', requested_compute_ipsae),
                     ('ligand_chain', bool((request.form.get('ligand_chain') or '').strip())),
                     ('ligand_smiles_map', bool((request.form.get('ligand_smiles_map') or '').strip())),
-                    ('size_x/size_y/size_z',
-                     has_box_size
-                     and bool(request.form.get('pocket_residues')
-                              or (request.files.get('pocket_ligand') is not None
-                                  and getattr(request.files.get('pocket_ligand'), 'filename', '')))),
                 ) if enabled
             ]
             if ignored_fields:

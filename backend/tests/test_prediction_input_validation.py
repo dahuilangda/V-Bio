@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import io
+import json
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+import yaml
+from flask import Flask
+
+from backend.routes.prediction import MSA_MODES, register_prediction_routes
+
+_YAML = yaml.safe_dump({"sequences": [{"protein": {"id": "A", "sequence": "ACDEFGHIK"}}]})
+
+
+def _app() -> tuple[Flask, mock.Mock]:
+    app = Flask(__name__)
+    predict_task = mock.Mock()
+    predict_task.apply_async.return_value = SimpleNamespace(id="task-1")
+    register_prediction_routes(
+        app,
+        require_api_token=lambda handler: handler,
+        logger=mock.Mock(),
+        config_module=SimpleNamespace(MSA_SERVER_URL="http://msa", TENANT_MAX_DAILY=0),
+        predict_task=predict_task,
+        parse_bool=lambda value, default: default if value is None else str(value).lower() == "true",
+        parse_int=lambda value, default: default if value is None else int(value),
+        infer_use_msa_server_from_yaml_text=lambda _text: True,
+        extract_template_meta_from_yaml=lambda _source: {},
+        normalize_chain_id_list=lambda _value: [],
+        select_queue_for_capability=lambda capability, priority: {
+            "online": True, "queue": f"cap.{capability}.{priority}"},
+        capability_from_prediction_backend=lambda _backend: "protenix",
+    )
+    return app, predict_task
+
+
+def _post(app: Flask, **fields):
+    data = {"backend": "protenix", "workflow": "prediction", "yaml_file": (io.BytesIO(_YAML.encode()), "input.yaml")}
+    data.update(fields)
+    return app.test_client().post("/predict", data=data, content_type="multipart/form-data")
+
+
+class PredictRouteInputValidationTests(unittest.TestCase):
+    def test_every_documented_msa_mode_is_accepted(self):
+        app, predict_task = _app()
+        for mode in MSA_MODES:
+            with self.subTest(mode=mode):
+                response = _post(app, msa_mode=mode)
+                self.assertEqual(response.status_code, 202, response.get_json())
+                self.assertEqual(predict_task.apply_async.call_args.kwargs["args"][0]["msa_mode"], mode)
+
+    def test_omitting_msa_mode_uses_the_default(self):
+        app, predict_task = _app()
+        self.assertEqual(_post(app).status_code, 202)
+        self.assertEqual(predict_task.apply_async.call_args.kwargs["args"][0]["msa_mode"], "auto")
+
+    def test_unknown_msa_mode_is_rejected_instead_of_replaced(self):
+        app, predict_task = _app()
+        response = _post(app, msa_mode="uniprot")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("msa_mode", response.get_json()["error"])
+        self.assertIn("uniref", response.get_json()["error"])
+        predict_task.apply_async.assert_not_called()
+
+    def test_linear_and_cyclic_design_modes_are_accepted(self):
+        for mode in ("linear", "cyclic"):
+            with self.subTest(mode=mode):
+                app, predict_task = _app()
+                options = {"peptideDesignMode": mode, "peptideLengthMin": 8, "peptideLengthMax": 12}
+                response = _post(app, workflow="peptide_design", peptide_design_options=json.dumps(options))
+                self.assertEqual(response.status_code, 202, response.get_json())
+                predict_task.apply_async.assert_called()
+
+    def test_bicyclic_design_mode_passes_mode_validation(self):
+        app, _ = _app()
+        options = {"peptideDesignMode": "bicyclic", "peptideLengthMin": 8, "peptideLengthMax": 12}
+        response = _post(app, workflow="peptide_design", peptide_design_options=json.dumps(options))
+        error = response.get_json().get("error", "")
+        self.assertNotIn("peptideDesignMode", error)
+        self.assertNotIn("Use one of: linear, cyclic, bicyclic", error)
+
+    def test_unknown_peptide_design_mode_is_rejected_and_names_the_key(self):
+        app, predict_task = _app()
+        for key in ("peptideDesignMode", "peptide_design_mode"):
+            with self.subTest(key=key):
+                response = _post(app, workflow="peptide_design", peptide_design_options=json.dumps({key: "spiral"}))
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(key, response.get_json()["error"])
+                self.assertIn("bicyclic", response.get_json()["error"])
+        predict_task.apply_async.assert_not_called()
+
+    def test_malformed_or_non_list_template_meta_is_rejected(self):
+        app, predict_task = _app()
+        for raw in ("{not json", '{"file_name": "a.pdb"}'):
+            with self.subTest(raw=raw):
+                response = _post(app, template_meta=raw)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("template_meta", response.get_json()["error"])
+        predict_task.apply_async.assert_not_called()
+
+    def test_valid_template_meta_list_is_accepted(self):
+        app, _ = _app()
+        response = _post(app, template_meta=json.dumps([{"file_name": "a.pdb", "format": "pdb"}]))
+        self.assertEqual(response.status_code, 202, response.get_json())
+
+
+if __name__ == "__main__":
+    unittest.main()

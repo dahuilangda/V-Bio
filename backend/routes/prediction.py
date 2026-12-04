@@ -25,6 +25,8 @@ from backend.runtime.nesso_backend import normalize_nesso_screening_input_yaml
 from backend.runtime.screening_library import merge_screening_compounds_file_into_yaml
 from backend.services.common_utils import error_payload
 
+MSA_MODES = ('auto', 'uniref', 'env', 'none')
+
 
 def _parse_prediction_properties(raw_value: Optional[str]) -> Optional[Dict[str, Any]]:
     if raw_value is None or not str(raw_value).strip():
@@ -360,9 +362,10 @@ def register_prediction_routes(
             )
         else:
             use_msa_server = parse_bool(use_msa_server_raw, False)
-        msa_mode = str(request.form.get('msa_mode') or 'auto').strip()
-        if msa_mode not in ('auto', 'uniref', 'env', 'none'):
-            msa_mode = 'uniref'
+        msa_mode_raw = str(request.form.get('msa_mode') or '').strip()
+        if msa_mode_raw and msa_mode_raw not in MSA_MODES:
+            return jsonify({'error': f"Invalid msa_mode '{msa_mode_raw}'. Use one of: {', '.join(sorted(MSA_MODES))}."}), 400
+        msa_mode = msa_mode_raw or 'auto'
         if msa_mode == 'none':
             use_msa_server = False
         logger.info('msa_mode=%s (use_msa_server=%s) for client %s.',
@@ -498,13 +501,18 @@ def register_prediction_routes(
                     return jsonify({
                         'error': f'Invalid peptide_design_options JSON: {exc}',
                     }), 400
-            design_mode_raw = (
-                peptide_design_options.get('peptideDesignMode')
-                or peptide_design_options.get('peptide_design_mode')
-                or 'linear'
+            design_mode_key = (
+                'peptideDesignMode' if peptide_design_options.get('peptideDesignMode')
+                else 'peptide_design_mode' if peptide_design_options.get('peptide_design_mode')
+                else None
             )
+            design_mode_raw = peptide_design_options.get(design_mode_key) if design_mode_key else None
             from backend.services.common_utils import normalize_peptide_design_mode
-            design_mode = normalize_peptide_design_mode(design_mode_raw)
+            if design_mode_raw is not None and normalize_peptide_design_mode(design_mode_raw) != str(design_mode_raw).strip().lower():
+                return jsonify({
+                    'error': f"Invalid {design_mode_key} '{design_mode_raw}'. Use one of: linear, cyclic, bicyclic.",
+                }), 400
+            design_mode = normalize_peptide_design_mode(design_mode_raw or 'linear')
             if design_mode == 'bicyclic':
                 from backend.runtime import bicyclic_linkers as _bcl
                 seed_mask = str(peptide_design_options.get('peptideSequenceMask')
@@ -618,7 +626,9 @@ def register_prediction_routes(
             try:
                 template_meta = json.loads(template_meta_raw)
             except json.JSONDecodeError:
-                logger.warning('Invalid template_meta JSON provided; ignoring template metadata.')
+                return jsonify({'error': 'Invalid template_meta JSON.'}), 400
+            if not isinstance(template_meta, list):
+                return jsonify({'error': 'template_meta must be a JSON list.'}), 400
         yaml_template_meta_map = extract_template_meta_from_yaml(yaml_content)
 
         meta_map = {

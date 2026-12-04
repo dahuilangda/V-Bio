@@ -169,6 +169,8 @@ PROTENIX_DISABLE_TFG = ""
 PROTENIX2DOCK_REFINE_SAMPLING_STEPS = ""
 # protenix2dock 亲和头权重（空 = 关闭）
 PROTENIX2DOCK_AFFINITY_CKPT = ""
+# 亲和头训练数据根目录，/api/affinity_train 只接受该目录下的路径
+AFFINITY_TRAINING_DATA_ROOT = "/data/affinity_training"
 # protenix 嵌套容器镜像 tag
 P2D_IMAGE = "vbio-protenix-v2-runtime:2.0.0"
 
