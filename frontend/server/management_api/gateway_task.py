@@ -1,14 +1,17 @@
 from __future__ import annotations
 
-import time
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Tuple
 from urllib.parse import quote
 
-import requests
 from flask import Response, jsonify, request
-from management_api.runtime_proxy import RuntimeProxyBusyError
+from management_api.gateway_call import GatewayCall, InvalidInput, api_token
 from management_api.rfd4_consistency import maybe_enrich_view
+from management_api.task_files import safe_task_id
 from management_api.task_store import terminal_outcomes
+
+
+def _task_not_in_project() -> PermissionError:
+    return PermissionError("Task not found in this project")
 
 
 def forward_task_read(
@@ -19,272 +22,89 @@ def forward_task_read(
     *,
     upstream_suffix: str = "",
 ) -> Tuple[Response, int]:
-    started = time.perf_counter()
-    project_id: Optional[str] = None
-    token = None
-
+    call = GatewayCall(gateway, action, log="Task read forward failed", task_id=task_id)
     try:
-        project_id = gateway._read_project_id_from_query()
-        token_plain = (request.headers.get("X-API-Token") or "").strip()
-        token = gateway._authorize_project_read(project_id, token_plain)
-
-        if not token.is_platform:
-            task_row = gateway.task_store.find_project_task(task_id, project_id)
-            if not task_row:
-                raise PermissionError("Task not found in this project")
+        call.authorize_task_read()
+        if not call.token.is_platform:
+            call.task_row(task_id, gateway.task_store.find_project_task, missing=_task_not_in_project)
 
         passthrough_query = {key: value for key, value in request.args.items() if key != "project_id"}
         upstream = gateway._proxy_get(f"{upstream_prefix}/{quote(task_id, safe='')}{upstream_suffix}", passthrough_query)
-        status_code = getattr(upstream, "status_code", None)
-        if action == "read_results_view" and isinstance(status_code, int) and 200 <= status_code < 300 and project_id:
-            enriched = maybe_enrich_view(gateway, task_id, project_id, upstream)
+        status_code = int(getattr(upstream, "status_code", 0) or 0)
+        if action == "read_results_view" and 200 <= status_code < 300 and call.project_id:
+            enriched = maybe_enrich_view(gateway, task_id, call.project_id, upstream)
             if enriched is not None:
-                response = Response(enriched, status=status_code, content_type="application/zip")
-                gateway._record_usage(
-                    token,
-                    action=action,
-                    status_code=status_code,
-                    succeeded=True,
-                    started_at=started,
-                    project_id=project_id,
-                    task_id=task_id,
+                return call.complete(
+                    Response(enriched, status=status_code, content_type="application/zip"), status_code, succeeded=True
                 )
-                return response, status_code
         response, status_code = gateway._build_flask_response(upstream)
-        succeeded = 200 <= status_code < 400
-
-
-        gateway._record_usage(
-            token,
-            action=action,
-            status_code=status_code,
-            succeeded=succeeded,
-            started_at=started,
-            project_id=project_id,
-            task_id=task_id,
-        )
-        return response, status_code
-    except PermissionError as exc:
-        return gateway._forbidden(str(exc), token, action, started, project_id)
-    except requests.Timeout:
-        gateway._record_usage(
-            token,
-            action=action,
-            status_code=504,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id,
-            task_id=task_id,
-        )
-        return jsonify({"error": "Upstream runtime request timed out"}), 504
-    except RuntimeProxyBusyError as exc:
-        gateway._record_usage(
-            token,
-            action=action,
-            status_code=429,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id,
-            task_id=task_id,
-        )
-        return jsonify({"error": str(exc)}), 429
-    except Exception as exc:  # noqa: BLE001
-        gateway.logger.exception("Task read forward failed")
-        gateway._record_usage(
-            token,
-            action=action,
-            status_code=500,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id,
-            task_id=task_id,
-        )
-        return jsonify({"error": "Internal server error"}), 500
+        return call.complete(response, status_code, succeeded=200 <= status_code < 400)
+    except Exception as exc:
+        return call.fail(exc)
 
 
 def forward_task_status_stubs(gateway: Any) -> Tuple[Response, int]:
-    """增量轮询第一阶段：每任务的轻量状态指纹（无 reconcile、无 usage 放大）。"""
-    started = time.perf_counter()
-    project_id: Optional[str] = None
-    token = None
-
-    try:
-        project_id = gateway._read_project_id_from_query()
-        token_plain = (request.headers.get("X-API-Token") or "").strip()
-        token = gateway._authorize_project_read(project_id, token_plain)
-
-        payload = request.get_json(silent=True) or {}
-        task_ids_input = payload.get("task_ids")
-        if not isinstance(task_ids_input, list):
-            raise PermissionError("task_ids must be a list")
-        task_ids = list(dict.fromkeys(str(item or "").strip() for item in task_ids_input if str(item or "").strip()))
-        if not task_ids:
-            return jsonify({"stubs": []}), 200
-
-        if not token.is_platform:
-            found_by_task_id = gateway.task_store.find_project_tasks(task_ids, project_id)
-            missing = [task_id for task_id in task_ids if task_id not in found_by_task_id]
-            if missing:
-                raise PermissionError("One or more tasks were not found in this project")
-
-        upstream = gateway._proxy_post_json("/status/stubs", {"task_ids": task_ids})
-        response, status_code = gateway._build_flask_response(upstream)
-        succeeded = 200 <= status_code < 400
-
-        gateway._record_usage(
-            token,
-            action="read_status_stubs",
-            status_code=status_code,
-            succeeded=succeeded,
-            started_at=started,
-            project_id=project_id,
-            task_id=None,
-        )
-        return response, status_code
-    except PermissionError as exc:
-        return gateway._forbidden(str(exc), token, "read_status_stubs", started, project_id)
-    except requests.Timeout:
-        gateway._record_usage(
-            token,
-            action="read_status_stubs",
-            status_code=504,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id,
-            task_id=None,
-        )
-        return jsonify({"error": "Upstream runtime timed out."}), 504
-    except RuntimeProxyBusyError as exc:
-        gateway._record_usage(
-            token,
-            action="read_status_stubs",
-            status_code=429,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id,
-            task_id=None,
-        )
-        return jsonify({"error": str(exc)}), 429
-    except Exception:
-        gateway.logger.exception("Task status stubs forward failed")
-        gateway._record_usage(
-            token,
-            action="read_status_stubs",
-            status_code=500,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id,
-            task_id=None,
-        )
-        return jsonify({"error": "Internal server error"}), 500
+    return _forward_task_status(gateway, action="read_status_stubs", upstream_path="/status/stubs", result_key="stubs")
 
 
 def forward_task_status_batch(gateway: Any) -> Tuple[Response, int]:
-    started = time.perf_counter()
-    project_id: Optional[str] = None
-    token = None
+    return _forward_task_status(
+        gateway, action="read_status_batch", upstream_path="/status/batch", result_key="statuses", reconcile=True
+    )
 
+
+def _forward_task_status(
+    gateway: Any, *, action: str, upstream_path: str, result_key: str, reconcile: bool = False
+) -> Tuple[Response, int]:
+    call = GatewayCall(gateway, action, log=f"Task status forward failed for {upstream_path}")
     try:
-        project_id = gateway._read_project_id_from_query()
-        token_plain = (request.headers.get("X-API-Token") or "").strip()
-        token = gateway._authorize_project_read(project_id, token_plain)
-
+        call.authorize_task_read()
         payload = request.get_json(silent=True) or {}
         task_ids_input = payload.get("task_ids")
         if not isinstance(task_ids_input, list):
-            raise PermissionError("task_ids must be a list")
+            raise InvalidInput("task_ids must be a list")
         task_ids = list(dict.fromkeys(str(item or "").strip() for item in task_ids_input if str(item or "").strip()))
+        if any(safe_task_id(task_id) is None for task_id in task_ids):
+            raise InvalidInput("Invalid task_id.")
         if not task_ids:
-            return jsonify({"statuses": []}), 200
+            return call.complete(jsonify({result_key: []}), 200, succeeded=True)
 
-        if not token.is_platform:
-            found_by_task_id: Dict[str, Dict[str, Any]] = gateway.task_store.find_project_tasks(task_ids, project_id)
-            missing = [task_id for task_id in task_ids if task_id not in found_by_task_id]
-            if missing:
+        if not call.token.is_platform:
+            found_by_task_id = call.verified(gateway.task_store.find_project_tasks, task_ids, call.project_id)
+            if any(task_id not in found_by_task_id for task_id in task_ids):
                 raise PermissionError("One or more tasks were not found in this project")
 
-        upstream = gateway._proxy_post_json("/status/batch", {"task_ids": task_ids})
+        upstream = gateway._proxy_post_json(upstream_path, {"task_ids": task_ids})
         response, status_code = gateway._build_flask_response(upstream)
         succeeded = 200 <= status_code < 400
-
-        if succeeded:
+        if succeeded and reconcile:
             # 服务端对账: 运行时已终态而行未推进的(页面没开着/经 API 直提),
             # 在任意一次状态轮询时自愈。仅处理明确终态, 失败不影响读取。
             try:
                 terminal = terminal_outcomes((upstream.json() or {}).get("statuses", []))
                 if terminal:
-                    gateway.task_store.reconcile_terminal_rows(project_id, terminal)
+                    gateway.task_store.reconcile_terminal_rows(call.project_id, terminal)
             except Exception:
                 gateway.logger.debug("task state reconcile failed", exc_info=True)
-        gateway._record_usage(
-            token,
-            action="read_status_batch",
-            status_code=status_code,
-            succeeded=succeeded,
-            started_at=started,
-            project_id=project_id,
-            task_id=None,
-        )
-        return response, status_code
-    except PermissionError as exc:
-        return gateway._forbidden(str(exc), token, "read_status_batch", started, project_id)
-    except requests.Timeout:
-        gateway._record_usage(
-            token,
-            action="read_status_batch",
-            status_code=504,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id,
-            task_id=None,
-        )
-        return jsonify({"error": "Upstream runtime request timed out"}), 504
-    except RuntimeProxyBusyError as exc:
-        gateway._record_usage(
-            token,
-            action="read_status_batch",
-            status_code=429,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id,
-            task_id=None,
-        )
-        return jsonify({"error": str(exc)}), 429
-    except Exception as exc:  # noqa: BLE001
-        gateway.logger.exception("Task batch read forward failed")
-        gateway._record_usage(
-            token,
-            action="read_status_batch",
-            status_code=500,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id,
-            task_id=None,
-        )
-        return jsonify({"error": "Internal server error"}), 500
+        return call.complete(response, status_code, succeeded=succeeded)
+    except Exception as exc:
+        return call.fail(exc)
 
 
 def cancel_or_delete_task(gateway: Any, task_id: str) -> Tuple[Response, int]:
-    started = time.perf_counter()
-    project_id: Optional[str] = None
-    token = None
-
+    require_delete = (request.args.get("operation_mode") or "cancel").strip().lower() == "delete"
+    action = "delete_task" if require_delete else "cancel_task"
+    call = GatewayCall(gateway, action, log="Cancel/Delete forward failed", task_id=task_id)
     try:
-        project_id = gateway._read_project_id_from_query()
-        mode = (request.args.get("operation_mode") or "cancel").strip().lower()
-        require_delete = mode == "delete"
-
-        token_plain = (request.headers.get("X-API-Token") or "").strip()
-        token = gateway._authorize_task_action(project_id, token_plain, require_delete=require_delete)
+        call.project_id = gateway._read_project_id_from_query()
+        call.authorize(gateway._authorize_task_action, call.project_id, api_token(), require_delete=require_delete)
 
         # Project tokens always carry a non-empty project_id; the platform token without one
         # mirrors forward_task_read and skips the project-scoped lookup (the runtime task row
-        # is the authority) — previously this path 403'd "Task not found in this project".
+        # is the authority).
         task_row = None
-        if project_id:
-            task_row = gateway.task_store.find_project_task(task_id, project_id)
-            if not task_row:
-                raise PermissionError("Task not found in this project")
+        if call.project_id:
+            task_row = call.task_row(task_id, gateway.task_store.find_project_task, missing=_task_not_in_project)
 
         passthrough_query = {
             key: value for key, value in request.args.items() if key not in {"project_id", "operation_mode"}
@@ -310,50 +130,6 @@ def cancel_or_delete_task(gateway: Any, task_id: str) -> Tuple[Response, int]:
                     exc,
                 )
 
-        gateway._record_usage(
-            token,
-            action="delete_task" if require_delete else "cancel_task",
-            status_code=status_code,
-            succeeded=succeeded,
-            started_at=started,
-            project_id=project_id,
-            task_id=task_id,
-        )
-        return response, status_code
-    except PermissionError as exc:
-        action = "delete_task" if (request.args.get("operation_mode") or "").strip().lower() == "delete" else "cancel_task"
-        return gateway._forbidden(str(exc), token, action, started, project_id)
-    except requests.Timeout:
-        gateway._record_usage(
-            token,
-            action="cancel_or_delete_task",
-            status_code=504,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id,
-            task_id=task_id,
-        )
-        return jsonify({"error": "Upstream runtime request timed out"}), 504
-    except RuntimeProxyBusyError as exc:
-        gateway._record_usage(
-            token,
-            action="cancel_or_delete_task",
-            status_code=429,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id,
-            task_id=task_id,
-        )
-        return jsonify({"error": str(exc)}), 429
-    except Exception as exc:  # noqa: BLE001
-        gateway.logger.exception("Cancel/Delete forward failed")
-        gateway._record_usage(
-            token,
-            action="cancel_or_delete_task",
-            status_code=500,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id,
-            task_id=task_id,
-        )
-        return jsonify({"error": "Internal server error"}), 500
+        return call.complete(response, status_code, succeeded=succeeded)
+    except Exception as exc:
+        return call.fail(exc)

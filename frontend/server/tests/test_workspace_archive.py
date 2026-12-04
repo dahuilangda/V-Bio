@@ -16,7 +16,7 @@ SERVER_DIR = Path(__file__).resolve().parents[1]
 if str(SERVER_DIR) not in sys.path:
     sys.path.insert(0, str(SERVER_DIR))
 
-from management_api import workspace_archive, workspace_service, workspace_workflows
+from management_api import task_files, workspace_archive, workspace_service, workspace_workflows
 from management_api.auth_service import PLATFORM_TOKEN_CONTEXT
 
 
@@ -319,13 +319,14 @@ class WorkspaceRouteTests(unittest.TestCase):
             inserted: list[dict] = []
             gw = self._build_gateway(projects, tasks, inserted)
 
-            with mock.patch.object(workspace_service, "RESULTS_ROOT", str(root)):
+            with mock.patch.object(task_files, "RESULTS_ROOT", str(root)):
                 with self.app.test_request_context("/vbio-api/tasks/task-orig/workspace?project_id=proj-1"):
                     resp, status = workspace_service.export_task_workspace(gw, "task-orig")
                     self.assertEqual(status, 200)
                     self.assertEqual(resp.mimetype, workspace_archive.MEDIA_TYPE)
                     self.assertIn("Target_Complex.vbio", resp.headers["Content-Disposition"])
                     vbio_bytes = resp.get_data()
+                    resp.close()
 
                 with self.app.test_request_context(
                     "/vbio-api/workspaces/import",
@@ -365,9 +366,41 @@ class WorkspaceRouteTests(unittest.TestCase):
                     content_type="multipart/form-data",
                 ):
                     _resp, status = workspace_service.import_task_workspace(gw_fail)
-                    self.assertEqual(status, 500)
+                    self.assertEqual(status, 503)
+                    self.assertEqual(_resp.get_json()["error"], "Unable to verify access")
                 self.assertEqual(set(root.iterdir()), before_root)
                 self.assertEqual(set((root / "workspaces").iterdir()), before_ws)
+
+    def test_export_cleans_its_temporary_directory_on_every_outcome(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _make_zip(root / "task-done_results.zip", {"model_0.cif": b"data_model\n"})
+            tasks = {
+                "task-done": {"id": "row-1", "project_id": "proj-1", "task_id": "task-done", "task_state": "SUCCESS",
+                              "backend": "protenix", "components": [], "constraints": [], "properties": {}},
+                "task-running": {"id": "row-2", "project_id": "proj-1", "task_id": "task-running", "task_state": "RUNNING",
+                                 "backend": "protenix", "components": [], "constraints": [], "properties": {}},
+                "task-missing": {"id": "row-3", "project_id": "proj-1", "task_id": "task-missing", "task_state": "SUCCESS",
+                                 "backend": "protenix", "components": [], "constraints": [], "properties": {}},
+            }
+            projects = {"proj-1": {"id": "proj-1", "name": "Pred", "task_type": "prediction"}}
+            gateway = self._build_gateway(projects, tasks, [])
+            self.app.add_url_rule("/w/<task_id>", "w", lambda task_id: workspace_service.export_task_workspace(gateway, task_id))
+            client = self.app.test_client()
+            export_dir = Path(tempfile.gettempdir())
+
+            def leftover() -> list[str]:
+                return sorted(p.name for p in export_dir.glob("vbio-export-*"))
+
+            with mock.patch.object(task_files, "RESULTS_ROOT", str(root)):
+                before = leftover()
+                outcomes = {("GET", "task-done"): 200, ("GET", "task-running"): 409,
+                            ("GET", "task-missing"): 404, ("HEAD", "task-done"): 200}
+                for (method, task_id), expected in outcomes.items():
+                    response = client.open(f"/w/{task_id}", method=method)
+                    self.assertEqual(response.status_code, expected, (method, task_id))
+                    response.close()
+                    self.assertEqual(leftover(), before, (method, task_id))
 
 
 if __name__ == "__main__":

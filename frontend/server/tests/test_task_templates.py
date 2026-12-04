@@ -14,7 +14,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from management_api import task_templates
+from management_api import task_files, task_templates
 from management_api.task_snapshot import build_prediction_task_snapshot_from_yaml
 
 
@@ -50,7 +50,7 @@ class TaskTemplatesTests(unittest.TestCase):
                     }
                 ]
             }
-            with mock.patch.object(task_templates, "RESULTS_ROOT", tmp), self.app.app_context():
+            with mock.patch.object(task_files, "RESULTS_ROOT", tmp), self.app.app_context():
                 resp, status = task_templates.build_task_templates_response("task-123", task_row=task_row)
 
             self.assertEqual(status, 200)

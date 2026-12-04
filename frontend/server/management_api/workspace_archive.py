@@ -5,10 +5,12 @@ import json
 import re
 import shutil
 import zipfile
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic_core import PydanticCustomError
 
 FORMAT = "vbio.workspace"
 VERSION = 1
@@ -23,16 +25,21 @@ MAX_EXPANDED_BYTES = 2 * 1024 * 1024 * 1024
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 MAX_EVIDENCE_BYTES = 64 * 1024 * 1024
 MAX_MEMBERS = 20_000
+INT32_MIN, INT32_MAX = -(2**31), 2**31 - 1
+IMPORTABLE_STATE = "SUCCESS"
 
 WorkflowName = Literal["prediction", "virtual_screening", "peptide_design", "lead_optimization", "affinity"]
 ArchiveKind = Literal["results", "affinity_results", "lead_optimization_results"]
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-_SAFE_TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 
 class ArchiveError(ValueError):
-    pass
+    status_code = 400
+
+
+class ArchiveSizeError(ArchiveError):
+    status_code = 413
 
 
 class _StrictModel(BaseModel):
@@ -58,7 +65,7 @@ class TaskRecord(_StrictModel):
     name: str = ""
     summary: str = ""
     backend: str = Field(min_length=1)
-    seed: int | None = None
+    seed: int | None = Field(default=None, ge=INT32_MIN, le=INT32_MAX)
     state: str = Field(min_length=1)
     status_text: str = ""
     error_text: str = ""
@@ -66,28 +73,41 @@ class TaskRecord(_StrictModel):
     ligand_smiles: str = ""
     submitted_at: str | None = None
     completed_at: str | None = None
-    duration_seconds: int | float | None = None
+    duration_seconds: int | float | None = Field(default=None, allow_inf_nan=False)
     structure_name: str = ""
     confidence: dict[str, Any] = Field(default_factory=dict)
     affinity: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("submitted_at", "completed_at")
+    @classmethod
+    def _iso_timestamp(cls, value: str | None) -> str | None:
+        return _iso8601(value)
 
 
 class Workspace(_StrictModel):
     format: Literal["vbio.workspace"] = FORMAT
     version: Literal[1] = VERSION
-    exported_at: str = Field(min_length=1)
+    exported_at: str
     workflow: WorkflowName
     task: TaskRecord
     inputs: dict[str, Any]
     result: ResultArchive
     evidence: list[EvidenceFile] = Field(default_factory=list)
 
+    @field_validator("exported_at")
+    @classmethod
+    def _iso_exported_at(cls, value: str) -> str:
+        return _iso8601(value)
 
-def safe_task_id(task_id: str) -> str | None:
-    tid = str(task_id or "").strip()
-    if not tid or ".." in tid or not _SAFE_TASK_ID_RE.match(tid):
+
+def _iso8601(value: str | None) -> str | None:
+    if value is None:
         return None
-    return tid
+    try:
+        datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise PydanticCustomError("iso8601", "Input must be an ISO-8601 timestamp") from exc
+    return value
 
 
 def file_sha256(path: Path) -> str:
@@ -119,9 +139,14 @@ def validate_manifest(payload: Any) -> Workspace:
     if payload.get("version") != VERSION:
         raise ArchiveError("Unsupported workspace version.")
     try:
-        return Workspace.model_validate(payload)
+        workspace = Workspace.model_validate(payload)
     except ValidationError as exc:
-        raise ArchiveError(f"Invalid workspace manifest: {exc.error_count()} field(s) rejected.") from exc
+        error = exc.errors()[0]
+        field = ".".join(str(part) for part in error["loc"])
+        raise ArchiveError(f"Invalid workspace manifest: {field}: {error['msg']}") from exc
+    if workspace.task.state != IMPORTABLE_STATE:
+        raise ArchiveError(f"Invalid workspace manifest: task.state: Only {IMPORTABLE_STATE} workspaces can be imported.")
+    return workspace
 
 
 class WorkspaceWriter:
@@ -138,7 +163,7 @@ class WorkspaceWriter:
             raise ArchiveError(f"Evidence file is missing: {name}")
         size = source.stat().st_size
         if size > MAX_EVIDENCE_BYTES:
-            raise ArchiveError(f"Evidence file exceeds size limit: {name}")
+            raise ArchiveSizeError(f"Evidence file exceeds size limit: {name}")
         entry = EvidenceFile(name=name, role=role, sha256=file_sha256(source), bytes=size)
         self._sources[name] = source
         self.evidence.append(entry)
@@ -149,21 +174,21 @@ class WorkspaceWriter:
             raise ArchiveError("Result archive is missing.")
         manifest_bytes = workspace.model_dump_json().encode("utf-8")
         if len(manifest_bytes) > MAX_MANIFEST_BYTES:
-            raise ArchiveError("Workspace manifest exceeds the size limit.")
+            raise ArchiveSizeError("Workspace manifest exceeds the size limit.")
         total = (
             len(manifest_bytes)
             + result_zip.stat().st_size
             + sum(path.stat().st_size for path in self._sources.values())
         )
-        if total > MAX_EXPANDED_BYTES:
-            raise ArchiveError("Workspace exceeds the expanded size limit.")
+        if total > MAX_ARCHIVE_BYTES:
+            raise ArchiveSizeError("Workspace exceeds the download size limit.")
         with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
             archive.writestr(MANIFEST_MEMBER, manifest_bytes)
             archive.write(result_zip, RESULT_MEMBER, compress_type=zipfile.ZIP_STORED)
             for name, source in sorted(self._sources.items()):
                 archive.write(source, evidence_member(name), compress_type=zipfile.ZIP_STORED)
         if destination.stat().st_size > MAX_ARCHIVE_BYTES:
-            raise ArchiveError("Workspace exceeds the download size limit.")
+            raise ArchiveSizeError("Workspace exceeds the download size limit.")
 
 
 def read_workspace(path: Path, staging: Path) -> tuple[Workspace, Path, Path]:
@@ -174,12 +199,12 @@ def read_workspace(path: Path, staging: Path) -> tuple[Workspace, Path, Path]:
             if len(entries) > MAX_MEMBERS or len(set(names)) != len(names):
                 raise ArchiveError("Invalid workspace archive members.")
             if sum(item.file_size for item in entries) > MAX_EXPANDED_BYTES:
-                raise ArchiveError("Workspace exceeds the expanded size limit.")
+                raise ArchiveSizeError("Workspace exceeds the expanded size limit.")
             if MANIFEST_MEMBER not in names:
                 raise ArchiveError("Workspace manifest is missing.")
             manifest_info = archive.getinfo(MANIFEST_MEMBER)
             if manifest_info.file_size > MAX_MANIFEST_BYTES:
-                raise ArchiveError("Workspace manifest exceeds the size limit.")
+                raise ArchiveSizeError("Workspace manifest exceeds the size limit.")
             workspace = validate_manifest(json.loads(archive.read(manifest_info)))
 
             evidence_names = [item.name for item in workspace.evidence]
@@ -210,16 +235,6 @@ def read_workspace(path: Path, staging: Path) -> tuple[Workspace, Path, Path]:
     except ArchiveError:
         shutil.rmtree(staging, ignore_errors=True)
         raise
-    except (
-        OSError,
-        KeyError,
-        zipfile.BadZipFile,
-        UnicodeDecodeError,
-        json.JSONDecodeError,
-        NotImplementedError,
-        RuntimeError,
-        RecursionError,
-        ValueError,
-    ) as exc:
+    except (OSError, KeyError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
         shutil.rmtree(staging, ignore_errors=True)
         raise ArchiveError("Invalid workspace archive.") from exc

@@ -8,70 +8,44 @@ token must not learn other tenants' task ids.
 """
 from __future__ import annotations
 
-import time
 from typing import Any, Tuple
 
-import requests
+from flask import Response, jsonify, request
 
-from flask import Response, request
-
-from management_api.runtime_proxy import RuntimeProxyBusyError
+from management_api.gateway_call import GatewayCall
+from management_api.gateway_quick_forward import authorize_quick
 
 
 def handle_tasks_runtime_index(gateway: Any) -> Tuple[Response, int]:
     """Runtime worker index filtered to the caller's project (token-authenticated)."""
-    from flask import jsonify
-
-    started = time.perf_counter()
-    token = None
+    call = GatewayCall(gateway, "read_tasks_runtime_index", log="Runtime index forward failed")
     try:
-        token_plain = (request.headers.get("X-API-Token") or "").strip()
-        raw_project_id = str(request.args.get("project_id") or "").strip() or None
-        token = gateway._authorize_quick_project_action(token_plain, raw_project_id, require_submit=False)
-        project_id = raw_project_id or token.project_id
+        project_id = str(request.args.get("project_id") or "").strip() or None
+        call.project_id = project_id
+        authorize_quick(gateway, call, project_id, require_submit=False)
 
         upstream = gateway._proxy_get("/tasks/runtime_index", {})
-        if not (200 <= upstream.status_code < 300):
+        if not 200 <= upstream.status_code < 300:
             response, status = gateway._build_flask_response(upstream)
-            return response, status
+            return call.complete(response, status, succeeded=False)
         try:
             payload = upstream.json()
-        except Exception:
-            return jsonify({"error": "Runtime returned an invalid runtime index."}), 502
+        except ValueError:
+            return call.reject("Runtime returned an invalid runtime index.", 502)
 
-        if project_id:
+        if call.project_id:
             # Only ids this project owns may cross the gateway (upstream field names:
             # active_task_ids / reserved_task_ids / scheduled_task_ids).
-            known_ids = set(gateway.task_store.list_project_task_ids(project_id))
+            known_ids = set(gateway.task_store.list_project_task_ids(call.project_id))
             payload = {
-                "active_task_ids": [tid for tid in _id_list(payload.get("active_task_ids")) if tid in known_ids],
-                "reserved_task_ids": [tid for tid in _id_list(payload.get("reserved_task_ids")) if tid in known_ids],
-                "scheduled_task_ids": [
-                    tid for tid in _id_list(payload.get("scheduled_task_ids")) if tid in known_ids
-                ],
+                field: [tid for tid in _id_list(payload.get(field)) if tid in known_ids]
+                for field in ("active_task_ids", "reserved_task_ids", "scheduled_task_ids")
             }
         # else: the trusted platform caller (shared runtime token, not project-bound) gets
         # the full index — the same view it had before the runtime moved behind the gateway.
-        gateway._record_usage(
-            None if token.is_platform else token,
-            action="read_tasks_runtime_index",
-            status_code=200,
-            succeeded=True,
-            started_at=started,
-            project_id=project_id,
-            task_id=None,
-        )
-        return jsonify(payload), 200
-    except RuntimeProxyBusyError:
-        return jsonify({"error": "Runtime is busy; retry shortly."}), 429
-    except PermissionError as exc:
-        gateway.logger.warning("runtime index unauthorized: %s", exc)
-        return jsonify({"error": str(exc)}), 403
-    except requests.Timeout:
-        return jsonify({"error": "Runtime API timeout"}), 504
-    except Exception:
-        gateway.logger.exception("runtime index forward failed")
-        return jsonify({"error": "Internal server error"}), 500
+        return call.complete(jsonify(payload), 200, succeeded=True)
+    except Exception as exc:
+        return call.fail(exc)
 
 
 def _id_list(value: Any) -> list:

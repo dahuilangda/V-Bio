@@ -14,7 +14,7 @@ from flask import Flask
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from management_api import auth_endpoints, ccd_download
+from management_api import auth_endpoints, ccd_download, task_files
 
 
 class FakePostgrest:
@@ -216,11 +216,11 @@ class CcdDownloadSecurityTests(unittest.TestCase):
             results = Path(tmp) / "results"
             outside = Path(tmp) / "outside"
             (results / "protenix").mkdir(parents=True)
-            outside.mkdir()
+            (outside / "runtime" / "ccd").mkdir(parents=True)
+            (outside / "runtime" / "ccd" / ccd_download.CCD_MEMBER).write_text("data_LIG\n", encoding="utf-8")
             os.symlink(outside, results / "protenix" / "escape-task")
-            with mock.patch.object(ccd_download, "RESULTS_ROOT", str(results)):
-                self.assertEqual(ccd_download._find_task_dir("escape-task"), (None, None))
-
+            with mock.patch.object(task_files, "RESULTS_ROOT", str(results)):
+                self.assertIsNone(ccd_download._recorded_ccd(results, "escape-task"))
 
 if __name__ == "__main__":
     unittest.main()

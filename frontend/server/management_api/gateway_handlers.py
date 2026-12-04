@@ -5,7 +5,7 @@ from typing import Any, Dict, Optional, Tuple
 import requests
 from flask import Response, request
 
-from management_api.auth_service import AuthService, TokenContext
+from management_api.auth_service import AuthService, TokenContext, _is_platform_token
 from management_api.gateway_quick_forward import forward_quick_get, forward_quick_json, forward_quick_multipart
 from management_api.gateway_quick_overlay import handle_lead_optimization_pocket_overlay
 from management_api.gateway_submit import forward_submit
@@ -74,7 +74,7 @@ class GatewayHandlers:
         )
 
     @staticmethod
-    def _task_backend_label(path: str, form_backend: str) -> str:
+    def _task_backend_label(form_backend: str) -> str:
         backend = (form_backend or "").strip().lower()
         if backend:
             return backend
@@ -93,10 +93,7 @@ class GatewayHandlers:
         if not project_id:
             # The platform (shared runtime) token is not project-bound; every other token
             # MUST name the project it is bound to.
-            token_plain = (request.headers.get("X-API-Token") or "").strip()
-            from management_api.auth_service import _is_platform_token
-
-            if _is_platform_token(token_plain):
+            if _is_platform_token((request.headers.get("X-API-Token") or "").strip()):
                 return ""
             raise PermissionError("project_id query is required")
         return project_id

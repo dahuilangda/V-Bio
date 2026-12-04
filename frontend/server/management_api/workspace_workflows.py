@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from management_api.task_files import WORKSPACES_DIR, task_dir
+from management_api.task_templates import discover_task_templates, find_template_dir, template_metadata
 from management_api.workspace_archive import (
     ArchiveError,
     ArchiveKind,
@@ -17,12 +19,8 @@ from management_api.workspace_archive import (
     valid_member_name,
 )
 
-TEMPLATE_BACKENDS = ("protenix", "protenix2dock", "alphafold3", "boltz2", "boltz", "mol1", "esmfold2", "rfd4", "nesso", "esm3")
 AFFINITY_BACKEND = "boltz2score"
-WORKSPACES_DIR = "workspaces"
 
-_TEMPLATE_FILE_RE = re.compile(r"^(?:(?P<idx>\d+)_)?template_(?P<comp>[A-Za-z0-9_-]+)\.(?P<ext>pdb|cif|mmcif)$", re.IGNORECASE)
-_DERIVED_STEM_RE = re.compile(r"(?:_chain[A-Za-z0-9]+|_author)$", re.IGNORECASE)
 _UNSAFE_CHARS_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -47,6 +45,26 @@ class RestoredWorkspace:
     created_paths: list[Path] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class _UploadSpec:
+    camel: str
+    snake: str
+    role: str
+    directory: str
+    target_name: str
+    ligand_name: str
+
+
+_AFFINITY_UPLOAD = _UploadSpec(
+    camel="affinityUpload", snake="affinity_upload", role="affinity_upload", directory="affinity",
+    target_name="target_upload.pdb", ligand_name="ligand_upload.sdf",
+)
+_LEAD_OPT_UPLOAD = _UploadSpec(
+    camel="leadOptUpload", snake="lead_opt_upload", role="lead_opt_upload", directory="lead_opt",
+    target_name="leadopt_target.pdb", ligand_name="leadopt_ligand.sdf",
+)
+
+
 def _portable_name(raw: str, default: str) -> str:
     cleaned = _UNSAFE_CHARS_RE.sub("_", Path(str(raw or "")).name).lstrip(".")
     if valid_member_name(cleaned):
@@ -67,47 +85,6 @@ def _unique_name(base: str, used: set[str]) -> str:
             used.add(candidate)
             return candidate
         index += 1
-
-
-def _task_subdir(results_root: Path, backend: str, task_id: str) -> Path | None:
-    base = (results_root / backend).resolve()
-    candidate = (base / task_id).resolve()
-    if not candidate.is_relative_to(base):
-        return None
-    return candidate if candidate.is_dir() else None
-
-
-def _template_metadata(components: list[Any]) -> dict[str, dict[str, Any]]:
-    metadata: dict[str, dict[str, Any]] = {}
-    for comp in components:
-        if not isinstance(comp, dict) or comp.get("type") != "protein":
-            continue
-        comp_id = str(comp.get("id") or "").strip()
-        upload = comp.get("templateUpload") or comp.get("template_upload")
-        if comp_id and isinstance(upload, dict):
-            metadata[comp_id] = upload
-    return metadata
-
-
-def _original_templates(template_dir: Path, metadata: dict[str, dict[str, Any]]) -> dict[str, Path]:
-    by_comp: dict[str, dict[str, Path]] = {}
-    for path in sorted(template_dir.iterdir()):
-        match = _TEMPLATE_FILE_RE.match(path.name)
-        if not path.is_file() or not match or _DERIVED_STEM_RE.search(match.group("comp")):
-            continue
-        ext = "pdb" if match.group("ext").lower() == "pdb" else "cif"
-        by_comp.setdefault(match.group("comp"), {}).setdefault(ext, path)
-
-    originals: dict[str, Path] = {}
-    for comp_id, upload in metadata.items():
-        candidates = by_comp.get(comp_id) or {}
-        desired = "pdb" if str(upload.get("format") or "pdb").lower() == "pdb" else "cif"
-        chosen = candidates.get(desired) or candidates.get("pdb") or candidates.get("cif")
-        if chosen is not None:
-            originals[comp_id] = chosen
-    for comp_id, candidates in by_comp.items():
-        originals.setdefault(comp_id, candidates.get("pdb") or next(iter(candidates.values())))
-    return originals
 
 
 def _base_inputs(row: dict[str, Any]) -> dict[str, Any]:
@@ -142,6 +119,59 @@ def _extract_upload_meta(comp: dict[str, Any], camel: str, snake: str) -> dict[s
     return raw if isinstance(raw, dict) else None
 
 
+def _stage_inline_uploads(
+    components: list[Any],
+    spec: _UploadSpec,
+    staging: Path,
+    used: set[str],
+    captured_lower: dict[str, str] | None,
+) -> list[EvidenceSource]:
+    staged: list[EvidenceSource] = []
+    for comp in components:
+        if not isinstance(comp, dict):
+            continue
+        upload = _extract_upload_meta(comp, spec.camel, spec.snake)
+        if upload is None:
+            continue
+        role = str(upload.get("role") or "").strip().lower()
+        default_name = spec.target_name if role == "target" else spec.ligand_name
+        raw_name = str(upload.get("fileName") or upload.get("file_name") or "").strip()
+        content = upload.pop("content", None)
+        if captured_lower is not None:
+            portable = _portable_name(raw_name, default_name)
+            if portable.lower() in captured_lower:
+                upload["evidenceName"] = captured_lower[portable.lower()]
+                continue
+        if isinstance(content, str) and content.strip():
+            name = _unique_name(_portable_name(raw_name, default_name), used)
+            evidence = EvidenceSource(role=spec.role, name=name, path=_write_staged(staging / spec.directory, name, content))
+            if captured_lower is not None:
+                captured_lower[name.lower()] = name
+            upload["evidenceName"] = name
+            staged.append(evidence)
+    return staged
+
+
+def _restore_inline_uploads(components: list[Any], spec: _UploadSpec, workspace: Workspace, evidence_dir: Path) -> None:
+    by_name = {item.name: evidence_dir / item.name for item in workspace.evidence if item.role == spec.role}
+    by_lower = {name.lower(): path for name, path in by_name.items()}
+    for comp in components:
+        if not isinstance(comp, dict):
+            continue
+        upload = _extract_upload_meta(comp, spec.camel, spec.snake)
+        if upload is None:
+            continue
+        evidence_name = str(upload.pop("evidenceName", "") or "").strip()
+        file_name = str(upload.get("fileName") or upload.get("file_name") or "").strip()
+        matched = (
+            by_name.get(evidence_name)
+            or by_name.get(file_name)
+            or by_lower.get(_portable_name(file_name, "").lower())
+        )
+        if matched is not None:
+            upload["content"] = matched.read_text(encoding="utf-8", errors="replace")
+
+
 class WorkflowHandler(ABC):
     workflow: WorkflowName
     archive_kinds: tuple[ArchiveKind, ...]
@@ -173,33 +203,16 @@ class _TemplateWorkflowHandler(WorkflowHandler):
     archive_kinds: tuple[ArchiveKind, ...] = ("results",)
 
     def capture(self, row: dict[str, Any], task_id: str, results_root: Path, staging: Path) -> CapturedWorkspace:
-        inputs = _base_inputs(row)
-        evidence: list[EvidenceSource] = []
+        template_dir = find_template_dir(results_root, task_id, row)
+        if template_dir is None:
+            return CapturedWorkspace(inputs=_base_inputs(row))
         used: set[str] = set()
-        preferred = str(row.get("backend") or "").strip().lower()
-        backends = [preferred] if preferred in TEMPLATE_BACKENDS else []
-        backends.extend(b for b in TEMPLATE_BACKENDS if b not in backends)
-        meta = _template_metadata(inputs["components"])
-
-        candidate_dirs: list[Path] = []
-        ws_dir = _task_subdir(results_root, WORKSPACES_DIR, task_id)
-        if ws_dir is not None:
-            candidate_dirs.append(ws_dir / "templates")
-        for backend in backends:
-            task_dir = _task_subdir(results_root, backend, task_id)
-            if task_dir is not None:
-                candidate_dirs.append(task_dir / "runtime" / "templates")
-
-        for template_dir in candidate_dirs:
-            if not template_dir.is_dir():
-                continue
-            for path in _original_templates(template_dir, meta).values():
-                if not valid_member_name(path.name):
-                    raise ArchiveError(f"Template file name is not portable: {path.name}")
-                name = _unique_name(path.name, used)
-                evidence.append(EvidenceSource(role="template", name=name, path=path))
-            break
-        return CapturedWorkspace(inputs=inputs, evidence=evidence)
+        evidence: list[EvidenceSource] = []
+        for _fmt, path in discover_task_templates(template_dir, template_metadata(row)).values():
+            if not valid_member_name(path.name):
+                raise ArchiveError(f"Template file name is not portable: {path.name}")
+            evidence.append(EvidenceSource(role="template", name=_unique_name(path.name, used), path=path))
+        return CapturedWorkspace(inputs=_base_inputs(row), evidence=evidence)
 
     def restore(
         self,
@@ -208,21 +221,18 @@ class _TemplateWorkflowHandler(WorkflowHandler):
         evidence_dir: Path,
         results_root: Path,
     ) -> RestoredWorkspace:
-        components = copy.deepcopy(workspace.inputs.get("components") or [])
-        constraints = copy.deepcopy(workspace.inputs.get("constraints") or [])
-        properties = copy.deepcopy(workspace.inputs.get("properties") or {})
-        created_paths: list[Path] = []
+        inputs = _base_inputs(workspace.inputs)
         templates = [item for item in workspace.evidence if item.role == "template"]
+        created_paths: list[Path] = []
         if templates:
-            task_dir = _workspace_task_dir(results_root, new_task_id)
-            template_dir = task_dir / "templates"
+            task_dir_new = _workspace_task_dir(results_root, new_task_id)
             for item in templates:
-                _copy_readable(evidence_dir / item.name, template_dir / item.name)
-            created_paths.append(task_dir)
+                _copy_readable(evidence_dir / item.name, task_dir_new / "templates" / item.name)
+            created_paths.append(task_dir_new)
         return RestoredWorkspace(
-            components=components,
-            constraints=constraints,
-            properties=properties,
+            components=inputs["components"],
+            constraints=inputs["constraints"],
+            properties=inputs["properties"],
             created_paths=created_paths,
         )
 
@@ -245,17 +255,17 @@ class AffinityWorkflowHandler(WorkflowHandler):
 
     def capture(self, row: dict[str, Any], task_id: str, results_root: Path, staging: Path) -> CapturedWorkspace:
         inputs = _base_inputs(row)
-        evidence: list[EvidenceSource] = []
-        used: set[str] = set()
         captured_lower: dict[str, str] = {}
-
+        used: set[str] = set()
         candidate_dirs: list[Path] = []
-        ws_dir = _task_subdir(results_root, WORKSPACES_DIR, task_id)
-        if ws_dir is not None:
-            candidate_dirs.append(ws_dir / "uploads")
-        task_dir = _task_subdir(results_root, AFFINITY_BACKEND, task_id)
-        if task_dir is not None:
-            candidate_dirs.append(task_dir / "runtime" / "uploads")
+        imported = task_dir(results_root, WORKSPACES_DIR, task_id)
+        if imported is not None:
+            candidate_dirs.append(imported / "uploads")
+        task_path = task_dir(results_root, AFFINITY_BACKEND, task_id)
+        if task_path is not None:
+            candidate_dirs.append(task_path / "runtime" / "uploads")
+
+        evidence: list[EvidenceSource] = []
         for uploads_dir in candidate_dirs:
             if not uploads_dir.is_dir():
                 continue
@@ -264,29 +274,9 @@ class AffinityWorkflowHandler(WorkflowHandler):
                     continue
                 name = _unique_name(path.name, used)
                 captured_lower[name.lower()] = name
-                evidence.append(EvidenceSource(role="affinity_upload", name=name, path=path))
+                evidence.append(EvidenceSource(role=_AFFINITY_UPLOAD.role, name=name, path=path))
             break
-
-        for comp in inputs["components"]:
-            if not isinstance(comp, dict):
-                continue
-            upload = _extract_upload_meta(comp, "affinityUpload", "affinity_upload")
-            if upload is None:
-                continue
-            role = str(upload.get("role") or "").strip().lower()
-            default_name = "target_upload.pdb" if role == "target" else "ligand_upload.sdf"
-            raw_name = str(upload.get("fileName") or upload.get("file_name") or "").strip()
-            portable = _portable_name(raw_name, default_name)
-            content = upload.pop("content", None)
-            if portable.lower() in captured_lower:
-                upload["evidenceName"] = captured_lower[portable.lower()]
-                continue
-            if isinstance(content, str) and content.strip():
-                name = _unique_name(portable, used)
-                staged = _write_staged(staging / "affinity", name, content)
-                evidence.append(EvidenceSource(role="affinity_upload", name=name, path=staged))
-                captured_lower[name.lower()] = name
-                upload["evidenceName"] = name
+        evidence.extend(_stage_inline_uploads(inputs["components"], _AFFINITY_UPLOAD, staging, used, captured_lower))
         return CapturedWorkspace(inputs=inputs, evidence=evidence)
 
     def restore(
@@ -296,44 +286,19 @@ class AffinityWorkflowHandler(WorkflowHandler):
         evidence_dir: Path,
         results_root: Path,
     ) -> RestoredWorkspace:
-        components = copy.deepcopy(workspace.inputs.get("components") or [])
-        constraints = copy.deepcopy(workspace.inputs.get("constraints") or [])
-        properties = copy.deepcopy(workspace.inputs.get("properties") or {})
+        inputs = _base_inputs(workspace.inputs)
         created_paths: list[Path] = []
-        uploads = [item for item in workspace.evidence if item.role == "affinity_upload"]
-        by_name: dict[str, Path] = {}
-        by_lower: dict[str, Path] = {}
-
+        uploads = [item for item in workspace.evidence if item.role == _AFFINITY_UPLOAD.role]
         if uploads:
-            task_dir = _workspace_task_dir(results_root, new_task_id)
-            uploads_dir = task_dir / "uploads"
+            task_dir_new = _workspace_task_dir(results_root, new_task_id)
             for item in uploads:
-                src = evidence_dir / item.name
-                _copy_readable(src, uploads_dir / item.name)
-                by_name[item.name] = src
-                by_lower[item.name.lower()] = src
-            created_paths.append(task_dir)
-
-        for comp in components:
-            if not isinstance(comp, dict):
-                continue
-            upload = _extract_upload_meta(comp, "affinityUpload", "affinity_upload")
-            if upload is None:
-                continue
-            evidence_name = str(upload.pop("evidenceName", "") or "").strip()
-            file_name = str(upload.get("fileName") or upload.get("file_name") or "").strip()
-            matched = (
-                by_name.get(evidence_name)
-                or by_name.get(file_name)
-                or by_lower.get(_portable_name(file_name, "").lower())
-            )
-            if matched is not None:
-                upload["content"] = matched.read_text(encoding="utf-8", errors="replace")
-
+                _copy_readable(evidence_dir / item.name, task_dir_new / "uploads" / item.name)
+            created_paths.append(task_dir_new)
+        _restore_inline_uploads(inputs["components"], _AFFINITY_UPLOAD, workspace, evidence_dir)
         return RestoredWorkspace(
-            components=components,
-            constraints=constraints,
-            properties=properties,
+            components=inputs["components"],
+            constraints=inputs["constraints"],
+            properties=inputs["properties"],
             created_paths=created_paths,
         )
 
@@ -344,23 +309,7 @@ class LeadOptimizationWorkflowHandler(WorkflowHandler):
 
     def capture(self, row: dict[str, Any], task_id: str, results_root: Path, staging: Path) -> CapturedWorkspace:
         inputs = _base_inputs(row)
-        evidence: list[EvidenceSource] = []
-        used: set[str] = set()
-        for comp in inputs["components"]:
-            if not isinstance(comp, dict):
-                continue
-            upload = _extract_upload_meta(comp, "leadOptUpload", "lead_opt_upload")
-            if upload is None:
-                continue
-            role = str(upload.get("role") or "").strip().lower()
-            default_name = "leadopt_target.pdb" if role == "target" else "leadopt_ligand.sdf"
-            raw_name = str(upload.get("fileName") or upload.get("file_name") or "").strip()
-            content = upload.pop("content", None)
-            if isinstance(content, str) and content.strip():
-                name = _unique_name(_portable_name(raw_name, default_name), used)
-                staged = _write_staged(staging / "lead_opt", name, content)
-                evidence.append(EvidenceSource(role="lead_opt_upload", name=name, path=staged))
-                upload["evidenceName"] = name
+        evidence = _stage_inline_uploads(inputs["components"], _LEAD_OPT_UPLOAD, staging, set(), None)
         return CapturedWorkspace(inputs=inputs, evidence=evidence)
 
     def restore(
@@ -370,29 +319,12 @@ class LeadOptimizationWorkflowHandler(WorkflowHandler):
         evidence_dir: Path,
         results_root: Path,
     ) -> RestoredWorkspace:
-        components = copy.deepcopy(workspace.inputs.get("components") or [])
-        constraints = copy.deepcopy(workspace.inputs.get("constraints") or [])
-        properties = copy.deepcopy(workspace.inputs.get("properties") or {})
-        by_name = {
-            item.name: evidence_dir / item.name
-            for item in workspace.evidence
-            if item.role == "lead_opt_upload"
-        }
-        for comp in components:
-            if not isinstance(comp, dict):
-                continue
-            upload = _extract_upload_meta(comp, "leadOptUpload", "lead_opt_upload")
-            if upload is None:
-                continue
-            evidence_name = str(upload.pop("evidenceName", "") or "").strip()
-            file_name = str(upload.get("fileName") or upload.get("file_name") or "").strip()
-            matched = by_name.get(evidence_name) or by_name.get(file_name)
-            if matched is not None:
-                upload["content"] = matched.read_text(encoding="utf-8", errors="replace")
+        inputs = _base_inputs(workspace.inputs)
+        _restore_inline_uploads(inputs["components"], _LEAD_OPT_UPLOAD, workspace, evidence_dir)
         return RestoredWorkspace(
-            components=components,
-            constraints=constraints,
-            properties=properties,
+            components=inputs["components"],
+            constraints=inputs["constraints"],
+            properties=inputs["properties"],
         )
 
 
@@ -409,7 +341,4 @@ WORKFLOW_HANDLERS: dict[str, WorkflowHandler] = {
 
 
 def get_workflow_handler(workflow: str) -> WorkflowHandler:
-    handler = WORKFLOW_HANDLERS.get(str(workflow or "").strip().lower())
-    if handler is None:
-        raise ArchiveError(f"Unsupported workflow: {workflow}")
-    return handler
+    return WORKFLOW_HANDLERS[workflow]

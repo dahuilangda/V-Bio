@@ -2,14 +2,12 @@ from __future__ import annotations
 
 import itertools
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Optional, Tuple
 
-import requests
-from flask import Response, jsonify, request
+from flask import Response, request
 
-from management_api.runtime_proxy import RuntimeProxyBusyError
+from management_api.gateway_call import GatewayCall, api_token
 from management_api.task_snapshot import (
     build_affinity_task_snapshot,
     build_prediction_task_snapshot_from_yaml,
@@ -72,15 +70,11 @@ def _persist_submit_snapshot_async(
 
 
 def forward_submit(gateway: Any, upstream_path: str, action: str) -> Tuple[Response, int]:
-    started = time.perf_counter()
-    project_id: Optional[str] = None
-    token = None
-
+    call = GatewayCall(gateway, action, log="Submit forward failed")
     try:
-        project_id = gateway._read_project_id_from_form()
-        token_plain = (request.headers.get("X-API-Token") or "").strip()
-        token = gateway._authorize_submit(project_id, token_plain)
-        backend = gateway._task_backend_label(upstream_path, request.form.get("backend", ""))
+        call.project_id = gateway._read_project_id_from_form()
+        call.authorize(gateway._authorize_submit, call.project_id, api_token())
+        backend = gateway._task_backend_label(request.form.get("backend", ""))
         extra_snapshot_payload = _build_submit_snapshot(gateway, upstream_path)
 
         upstream = gateway._proxy_multipart(upstream_path)
@@ -96,6 +90,7 @@ def forward_submit(gateway: Any, upstream_path: str, action: str) -> Tuple[Respo
                 task_id = None
 
             if task_id:
+                call.task_id = task_id
                 task_name = read_task_name(request, task_id)
                 task_summary = read_task_summary(request)
                 seed = read_seed(
@@ -103,10 +98,10 @@ def forward_submit(gateway: Any, upstream_path: str, action: str) -> Tuple[Respo
                     backend=backend,
                     default_protenix_predict_seed=gateway.default_protenix_predict_seed,
                 )
-                gateway.task_store.remember_task_alias(project_id, task_id)
+                gateway.task_store.remember_task_alias(call.project_id, task_id)
                 snapshot_kwargs = {
                     "gateway": gateway,
-                    "project_id": project_id,
+                    "project_id": call.project_id,
                     "task_id": task_id,
                     "task_name": task_name,
                     "task_summary": task_summary,
@@ -131,49 +126,6 @@ def forward_submit(gateway: Any, upstream_path: str, action: str) -> Tuple[Respo
                 except Exception:  # noqa: BLE001 — 快照失败不得影响提交
                     gateway.logger.exception("Submit snapshot persistence failed")
 
-        gateway._record_usage(
-            token,
-            action=action,
-            status_code=status_code,
-            succeeded=succeeded,
-            started_at=started,
-            project_id=project_id,
-            task_id=task_id,
-        )
-        return response, status_code
-    except PermissionError as exc:
-        return gateway._forbidden(str(exc), token, action, started, project_id)
-    except requests.Timeout:
-        gateway._record_usage(
-            token,
-            action=action,
-            status_code=504,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id,
-            task_id=None,
-        )
-        return jsonify({"error": "Upstream runtime request timed out"}), 504
-    except RuntimeProxyBusyError as exc:
-        gateway._record_usage(
-            token,
-            action=action,
-            status_code=429,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id,
-            task_id=None,
-        )
-        return jsonify({"error": str(exc)}), 429
-    except Exception as exc:  # noqa: BLE001
-        gateway.logger.exception("Submit forward failed")
-        gateway._record_usage(
-            token,
-            action=action,
-            status_code=500,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id,
-            task_id=None,
-        )
-        return jsonify({"error": "Internal server error"}), 500
+        return call.complete(response, status_code, succeeded=succeeded)
+    except Exception as exc:
+        return call.fail(exc)

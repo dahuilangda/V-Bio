@@ -1,28 +1,24 @@
 from __future__ import annotations
 
-import time
-from typing import Any, List, Optional, Tuple
+from typing import Any, List, Tuple
 
 from flask import Response, jsonify, request
 
+from management_api.gateway_call import GatewayCall
+from management_api.gateway_quick_forward import authorize_quick
 from management_api.lead_opt_overlay import OverlayBusyError
 
 
 def handle_lead_optimization_pocket_overlay(gateway: Any) -> Tuple[Response, int]:
-    started = time.perf_counter()
-    token = None
-    project_id: Optional[str] = None
-
+    call = GatewayCall(gateway, "lead_opt_pocket_overlay", log="Lead optimization pocket overlay failed")
     try:
         payload = request.get_json(silent=True) or {}
         if not isinstance(payload, dict):
             payload = {}
-        raw_project_id = str(payload.get("project_id") or request.args.get("project_id") or "").strip()
-        project_id = raw_project_id or None
-        token_plain = (request.headers.get("X-API-Token") or "").strip()
+        project_id = str(payload.get("project_id") or request.args.get("project_id") or "").strip() or None
+        call.project_id = project_id
         # 不设 loopback 捷径：反代下 remote_addr 恒为 127.0.0.1，会构成跨项目越权。
-        token = gateway._authorize_quick_project_action(token_plain, project_id, require_submit=True)
-        effective_project_id = project_id or token.project_id
+        authorize_quick(gateway, call, project_id, require_submit=True)
 
         complex_structure_text = str(payload.get("complex_structure_text") or "").strip()
         complex_structure_format = str(payload.get("complex_structure_format") or "cif").strip().lower()
@@ -30,13 +26,13 @@ def handle_lead_optimization_pocket_overlay(gateway: Any) -> Tuple[Response, int
         residues_raw = payload.get("residues")
 
         if not complex_structure_text:
-            return jsonify({"error": "'complex_structure_text' is required."}), 400
+            return call.reject("'complex_structure_text' is required.", 400)
         if complex_structure_format not in {"pdb", "cif", "mmcif"}:
-            return jsonify({"error": "'complex_structure_format' must be 'pdb' or 'cif'."}), 400
+            return call.reject("'complex_structure_format' must be 'pdb' or 'cif'.", 400)
         if not ligand_chain_id_text:
-            return jsonify({"error": "'ligand_chain_id' is required."}), 400
+            return call.reject("'ligand_chain_id' is required.", 400)
         if not isinstance(residues_raw, list) or not residues_raw:
-            return jsonify({"error": "'residues' must be a non-empty array."}), 400
+            return call.reject("'residues' must be a non-empty array.", 400)
 
         ligand_chain_ids = [part.strip() for part in ligand_chain_id_text.split(",") if part.strip()]
         residue_pairs: List[tuple[str, int]] = []
@@ -58,7 +54,7 @@ def handle_lead_optimization_pocket_overlay(gateway: Any) -> Tuple[Response, int
             residue_pairs.append(key)
 
         if not residue_pairs:
-            return jsonify({"error": "No valid residues were provided for pocket overlay."}), 400
+            return call.reject("No valid residues were provided for pocket overlay.", 400)
 
         overlay_text, overlay_format = gateway.lead_opt_overlay_service.build_overlay(
             complex_structure_text=complex_structure_text,
@@ -66,59 +62,20 @@ def handle_lead_optimization_pocket_overlay(gateway: Any) -> Tuple[Response, int
             ligand_chain_ids=ligand_chain_ids,
             residue_pairs=residue_pairs,
         )
-
-        status_code = 200
-        response = jsonify(
-            {
-                "overlay_structure_text": overlay_text,
-                "overlay_structure_format": overlay_format,
-                "residue_count": len(residue_pairs),
-            }
-        )
-
-        gateway._record_usage(
-            token,
-            action="lead_opt_pocket_overlay",
-            status_code=status_code,
+        return call.complete(
+            jsonify(
+                {
+                    "overlay_structure_text": overlay_text,
+                    "overlay_structure_format": overlay_format,
+                    "residue_count": len(residue_pairs),
+                }
+            ),
+            200,
             succeeded=True,
-            started_at=started,
-            project_id=effective_project_id,
-            task_id=None,
         )
-        return response, status_code
-    except PermissionError as exc:
-        return gateway._forbidden(str(exc), token, "lead_opt_pocket_overlay", started, project_id)
     except OverlayBusyError as exc:
-        gateway._record_usage(
-            token,
-            action="lead_opt_pocket_overlay",
-            status_code=429,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id or (token.project_id if token else None),
-            task_id=None,
-        )
-        return jsonify({"error": str(exc)}), 429
+        return call.reject(str(exc), 429)
     except TimeoutError as exc:
-        gateway._record_usage(
-            token,
-            action="lead_opt_pocket_overlay",
-            status_code=504,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id or (token.project_id if token else None),
-            task_id=None,
-        )
-        return jsonify({"error": str(exc)}), 504
-    except Exception as exc:  # noqa: BLE001
-        gateway.logger.exception("Lead optimization pocket overlay failed")
-        gateway._record_usage(
-            token,
-            action="lead_opt_pocket_overlay",
-            status_code=500,
-            succeeded=False,
-            started_at=started,
-            project_id=project_id or (token.project_id if token else None),
-            task_id=None,
-        )
-        return jsonify({"error": "Internal server error"}), 500
+        return call.reject(str(exc), 504)
+    except Exception as exc:
+        return call.fail(exc)

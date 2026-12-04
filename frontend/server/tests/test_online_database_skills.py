@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import email.utils
 import json
+import os
 import sys
 import time
 import unittest
@@ -742,6 +743,7 @@ class ResilienceTests(unittest.TestCase):
             session=FakeHttpSession([]), timeout_seconds=3, ncbi_api_key="KEY123")
         self.assertAlmostEqual(keyed._host_rate_interval("eutils.ncbi.nlm.nih.gov"), 0.11, places=2)
 
+    @patch.dict(os.environ, {"VBIO_COPILOT_CONTACT_EMAIL": "", "VBIO_COPILOT_NCBI_EMAIL": ""})
     def test_user_agent_carries_contact_email_when_configured(self):
         # UniProt's programmatic-access help asks for a contact email inside the User-Agent so
         # they can reach the operator before blocking.
