@@ -291,16 +291,17 @@ wait_for_management_api() {
 }
 
 start_frontend_prod() {
-  if unit_active "${FRONTEND_UNIT}"; then
-    echo "[V-Bio frontend] tracked instance found, restarting..."
-    stop_unit "V-Bio frontend" "${FRONTEND_UNIT}" "${FRONTEND_PID_FILE}"
-  fi
-  force_clear_listeners_on_port "${VBIO_FRONTEND_PORT}"
+  # The bundle is built while the running preview keeps serving it: the service is
+  # interrupted only for the switch, and a failed build leaves the current version up.
   echo "[V-Bio frontend] building..."
   (
     cd "${VBIO_DIR}"
     npm run build -- --outDir dist-new --emptyOutDir >/dev/null
   )
+  if unit_active "${FRONTEND_UNIT}"; then
+    stop_unit "V-Bio frontend" "${FRONTEND_UNIT}" "${FRONTEND_PID_FILE}"
+  fi
+  force_clear_listeners_on_port "${VBIO_FRONTEND_PORT}"
   # An open tab keeps requesting the chunk files of the build it was loaded with, so the
   # previous build's assets stay served until the app update guard reloads that tab.
   # Anything older can no longer be reached by a tab that is still on its previous build.
