@@ -1,22 +1,22 @@
 # Palettes
 
-Five palettes ship with `style --palette`. Each defines muted receptor and pocket colors, an accent for the ligand and the peptide, a non-natural residue accent, a contact color, and a chain cycle.
+Five palettes ship with `style --palette` and `color by-chain --palette`. Each defines muted receptor and pocket colors, an accent for the ligand and the peptide, a non-natural residue accent, a contact color, and a chain cycle.
 
 ## nature
 
-| Role | Hex | RGB |
-| --- | --- | --- |
-| Chain 1, slate blue | `#3C5488` | 0.235, 0.329, 0.533 |
-| Chain 2, teal | `#00A087` | 0.000, 0.627, 0.529 |
-| Chain 3, coral | `#E64B35` | 0.902, 0.294, 0.208 |
-| Chain 4, sky | `#4DBBD5` | 0.302, 0.733, 0.835 |
-| Chain 5, apricot | `#F39B7F` | 0.953, 0.608, 0.498 |
-| Ligand carbon | `#E64B35` | |
-| Peptide | `#00A087` | |
-| Non-natural residue | `#F39B7F` | |
-| Receptor | `#C7D0D8` | |
-| Pocket side chain | `#7F8F9F` | |
-| Contacts | `#36495E` | |
+| Role | Hex |
+| --- | --- |
+| Chain 1, slate blue | `#3C5488` |
+| Chain 2, teal | `#00A087` |
+| Chain 3, coral | `#E64B35` |
+| Chain 4, sky | `#4DBBD5` |
+| Chain 5, apricot | `#F39B7F` |
+| Ligand carbon | `#E64B35` |
+| Peptide | `#00A087` |
+| Non-natural residue | `#F39B7F` |
+| Receptor | `#C7D0D8` |
+| Pocket side chain | `#7F8F9F` |
+| Contacts | `#36495E` |
 
 ## cell
 
@@ -36,7 +36,7 @@ Gray context `#C8D1D9`, teal `#1F6E6C`, rust `#C84B31`. For SAR series where onl
 
 ## Element colors
 
-All palettes share softened CPK colors: N `#305BC7`, O `#D64545`, S `#D9B338`, F `#66C2A5`, Cl `#2E9E5B`, P `#E68A2E`. Carbon takes the role color.
+All palettes share softened CPK colors: N `#305BC7`, O `#D64545`, S `#D9B338`, F `#66C2A5`, Cl `#2E9E5B`, P `#E68A2E`. Carbon takes the role color. `color by-element` applies them.
 
 ## Confidence
 
@@ -54,8 +54,8 @@ The pLDDT bands match the AlphaFold Database: above 90 `#0053D6`, 70 to 90 `#65C
 
 ## Custom colors
 
-`py` exposes `cmd.set_color`:
-
 ```bash
-python3 <skill>/scripts/pymol_ctl.py py "cmd.set_color('lab_teal', [0.1, 0.55, 0.5]); cmd.color('lab_teal', 'chain B')"
+python3 <skill>/scripts/pymol_ctl.py cmd "set_color lab_teal, [0.1, 0.55, 0.5]"
+python3 <skill>/scripts/pymol_ctl.py color lab_teal "pred and chain B"
+python3 <skill>/scripts/pymol_ctl.py color 0x1F6E6C "pred and chain B"
 ```

@@ -1,0 +1,81 @@
+# Troubleshooting
+
+## Installation
+
+PyMOL runs in its own conda environment. The client does not need it. It finds the environment on `PATH`, in `$CONDA_PREFIX`, in `$MAMBA_ROOT_PREFIX/envs/pymol`, in the usual miniforge, miniconda and anaconda locations, and in `~/.conda/environments.txt`.
+
+```bash
+mamba create -n pymol -c conda-forge -c schrodinger pymol-open-source -y
+python3 <skill>/scripts/pymol_ctl.py doctor
+```
+
+`pymol-open-source` is the community build. PyMOL is a trademark of Schrödinger, LLC.
+
+`doctor` reports the PyMOL binary, its version, whether a headless session can start, whether Python can reach the loopback address, whether `ffmpeg` is on PATH, and any active session. `install_commands` are built from the mamba or conda it found. Exit code 0 means a working runtime; `hints` lists what to do next.
+
+Pass `--pymol-bin` or `--env <name>` to `doctor` and `start` when the environment has another name.
+
+## The session
+
+```bash
+python3 <skill>/scripts/pymol_ctl.py status
+python3 <skill>/scripts/pymol_ctl.py start
+python3 <skill>/scripts/pymol_ctl.py stop
+```
+
+`status` answers while another command is still running and reports `busy`. `start` reuses a running session. `stop` ends it and returns once the process has exited. A session left idle for 30 minutes exits on its own. State lives in `.pymol-session/` under the working directory; set `PYMOL_CTL_STATE_FILE` to place it elsewhere.
+
+A session that crashed is replaced by `stop` and `start`. Its log is `.pymol-session/server.log`.
+
+## Messages and what to do
+
+| Message | Meaning | Do |
+| --- | --- | --- |
+| `No active PyMOL session` | Nothing is running. | `start`. |
+| `Selection '…' matched 0 atoms` | The selection parses but finds nothing. | Read names with `inspect`, name the object when several are loaded. |
+| `Invalid selection name '…'` | PyMOL does not know the word. | It is an undefined object or selection name. Check `object list`. |
+| `Object '…' is not loaded` | Wrong object name. | `object list`. |
+| `An object named '…' already exists` | A new object needs a free name. | Choose another name or `object delete`. |
+| `'…' takes no parameter` or `needs the parameter` | Wrong option or a missing argument. | `--help` for that command. |
+| `… has one chain` / `has one state` | Nothing to split. | Nothing is wrong with the session. |
+| `Statement N of M failed` | A `cmd` statement failed. | Later statements did not run. Fix the named statement. |
+| `PyMOL aborts when 'rms' receives an empty selection` | `cmd` refused a command that would crash PyMOL. | Fix the selection, or use `align --rmsd-only`. |
+| `… leaves the PyMOL interpreter in Python mode` | `cmd` refused `python`. | Use `py`. |
+| `… did not finish within N s` | The operation still runs in the session. | Check `status`, wait, or pass a larger `--timeout`. |
+| `The PyMOL session closed the connection` | PyMOL crashed or was ended. | Read the log, then `stop` and `start`. |
+| `Could not reach the PyMOL session` | The process is gone or not ready. | `status`, then `start`. |
+| `Per-atom values cannot be read back` | Settings set for a selection cannot be read. | `get` globally or for an object. |
+| `PyMOL exposes no statistics for the map` | The map was created inside the session. | Load the map from a file. |
+| `'…' has no letters or digits` | PyMOL cannot use the name. | Give a name with ASCII letters or digits. |
+
+A diagnostic that comes with a traceback is a defect of the skill. Report it with the command that produced it.
+
+## The assistant's sandbox
+
+The session is a local process that the client reaches on 127.0.0.1. An assistant that runs commands in a sandbox must be allowed local connections. When `doctor` reports `loopback: false`, allow them in the sandbox settings of the assistant or run the commands outside the sandbox.
+
+## Limits of open-source PyMOL
+
+Not available, and reported as errors or missing commands when tried:
+
+- Morphing between conformations, structure minimization, π-stacking detection, protonation at a pH, and TM-score.
+- Measurement objects such as those made by `contacts --show` cannot be read back as atoms.
+- Maps created inside the session with `map_new` have no statistics and cannot be saved.
+- Settings that are set for a selection cannot be read back.
+- Electrostatics is a vacuum Coulomb potential on residues PyMOL recognizes.
+
+## Common mistakes
+
+| Mistake | Result | Instead |
+| --- | --- | --- |
+| Objects and selections confused | Styling a selection works until the object changes | Use selections for viewing, `object create` or `object extract` for independent copies. |
+| `show` on `polymer` for a ligand | The ligand disappears | Ligands are not polymers. Show them by name: `show sticks "pred and resn BEN"`. |
+| `byres A or B` | Everything gets selected | Parenthesize: `byres (A or B)`. |
+| `within 5 of ligand` | The ligand is included | Add `and not ligand`. |
+| Aligning without a copy | The mobile object moved | `object copy backup mobile` first, or `align --rmsd-only`. |
+| Aligning two chains at once | A poor fit for a peptide binder | `align pred template --selection "chain B"`. |
+| Waters removed by accident | They cannot come back | `reload` the file. `style` only hides them. |
+| Bare names with several objects loaded | Every object with that chain is selected | Name the object: `pred and chain A`. |
+| A long operation times out | The command returns, the session keeps working | `status`, then wait. |
+| Hydrogens added with `edit add-hydrogens` | Histidines and hydroxyls may be wrong | Contacts do not need hydrogens. For charges, use a dedicated tool. |
+| Hidden atoms count in measurements | Areas and contacts include them | Selections see all atoms. Remove what must not count. |

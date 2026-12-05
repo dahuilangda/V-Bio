@@ -2,14 +2,14 @@
 
 [简体中文](README_zh.md)
 
-An agent skill that installs PyMOL and operates it through a persistent local session. The agent loads a structure, inspects it, measures contacts, pockets, interfaces and surface areas, aligns models, applies publication styling and renders figures, one command at a time.
+An agent skill that lets an assistant operate PyMOL for the user through a persistent local session. The user says what they want in plain words; the assistant loads a structure, inspects it, selects, colors and labels, measures contacts, pockets, interfaces and surface areas, aligns models, applies publication styles and renders figures, one command at a time.
 
 ## Requirements
 
-- Python 3.9 or later on the machine that runs the agent.
+- Python 3.9 or later on the machine that runs the assistant.
 - conda or mamba to install PyMOL.
-- One of Codex, Claude Code, WorkBuddy or another assistant that reads `SKILL.md`.
 - Permission for the assistant's commands to connect to 127.0.0.1.
+- Codex, Claude Code, WorkBuddy or another assistant that reads `SKILL.md`.
 
 ## Install
 
@@ -35,27 +35,27 @@ python3 pymol/scripts/pymol_ctl.py doctor
 ```bash
 python3 pymol/scripts/pymol_ctl.py start
 python3 pymol/scripts/pymol_ctl.py load model.cif --name complex
-python3 pymol/scripts/pymol_ctl.py inspect complex
+python3 pymol/scripts/pymol_ctl.py inspect
+python3 pymol/scripts/pymol_ctl.py pocket "complex and resn BEN" --select pocket
 python3 pymol/scripts/pymol_ctl.py style pocket complex --cavity
 python3 pymol/scripts/pymol_ctl.py render draft.png --draft
 python3 pymol/scripts/pymol_ctl.py stop
 ```
 
-| Command | Purpose |
+| Group | Commands |
 | --- | --- |
-| `doctor` | Locate PyMOL, report version and session state. |
-| `start`, `stop`, `status` | Manage the persistent headless session. |
-| `connect` | Attach to a PyMOL started with `pymol -R`. |
-| `load` | Load a structure or a V-Bio `.vbio` workspace or result ZIP. |
-| `inspect` | List chains, non-natural residues, ligands, metals and B-factor range. |
-| `cmd`, `py` | Run any PyMOL command or Python in the session. |
-| `align` | Superpose two objects and report RMSD. |
-| `contacts`, `pocket`, `interface`, `sasa` | Structural measurements. |
-| `style`, `camera` | Publication styling and view control. |
-| `render`, `save` | Write a PNG or a `.pse` session. |
-| `history` | List the operations run in the session. |
+| Session | `doctor`, `start`, `stop`, `status`, `connect`, `history` |
+| Data | `load` a structure, result ZIP, `.vbio` workspace, map, saved session or PDB entry; `save`; `inspect`; `sequence` |
+| Selections and objects | `select`, `atoms`, `object`, `states` |
+| Editing | `edit` hydrogens, waters, chain IDs, residue numbers, secondary structure |
+| View | `show`, `hide`, `color`, `spectrum`, `label`, `set`, `get`, `unset`, `setting` |
+| Style | `style` studio, complex, pocket, plddt, peptide, surface, silhouette, align |
+| Analysis | `measure`, `contacts`, `pocket`, `interface`, `sasa`, `align` |
+| Maps and fields | `map`, `electrostatics`, `symmetry` |
+| Figures | `camera`, `scene`, `render`, `movie` |
+| Escape hatch | `cmd`, `py` |
 
-Every command prints JSON and lists its options with `--help`. Exit code `0` is success, `1` an error with its diagnostic on stderr, `2` invalid usage.
+Every command prints JSON. Exit code `0` is success, `1` an error with its diagnostic on stderr, `2` invalid usage. `--help` lists the options of every command. Commands marked read-only change nothing.
 
 ## Layout
 
@@ -64,9 +64,9 @@ pymol/
   SKILL.md                 Instructions for the agent
   scripts/pymol_ctl.py     Client: session management and commands
   scripts/pymol_server.py  Server: runs inside the PyMOL environment
-  scripts/pymol_ops.py     Analysis, styling and rendering
-  references/              Installation, analysis, style, palettes, recipes
-tests/test_pymol_ctl.py    Unit and integration tests
+  scripts/pymol_ops/       Operations, one module per group, and their registry
+  references/              Selections, viewing, analysis, figures, palettes, workflows, troubleshooting
+tests/                     Unit tests and tests against a real PyMOL
 ```
 
 The client uses only the Python standard library and runs without PyMOL installed. `start` locates the PyMOL environment and launches the server there.
@@ -77,11 +77,13 @@ The client uses only the Python standard library and runs without PyMOL installe
 python3 -m unittest discover -s pymol-skill/tests
 ```
 
-The logic tests run without PyMOL. Set `PYMOL_SKILL_TEST_PYTHON` to the Python of a PyMOL environment to also run the integration tests, which start a headless session and drive every command.
+The unit tests run without PyMOL. Set `PYMOL_SKILL_TEST_PYTHON` to the Python of a PyMOL environment to also run the integration tests, which start headless sessions and drive every command.
 
 ```bash
 PYMOL_SKILL_TEST_PYTHON=~/miniforge3/envs/pymol/bin/python \
   python3 -m unittest discover -s pymol-skill/tests
 ```
+
+One integration test fetches a structure from the RCSB and is skipped without network access.
 
 PyMOL is a trademark of Schrödinger, LLC.

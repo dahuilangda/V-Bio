@@ -1,92 +1,78 @@
 ---
 name: pymol
-description: Operate a local PyMOL session through scripts/pymol_ctl.py - load PDB, mmCIF, SDF, V-Bio .vbio workspaces or result ZIPs, inspect chains and non-natural residues, measure contacts, pockets, interfaces and SASA, align structures, apply publication styling, render figures, and install or troubleshoot PyMOL (pymol-open-source through conda or mamba). Use when the user asks to visualize or analyze a structure, measure a protein-ligand or peptide interface, superpose models, or make a Nature, Science or Cell style structural figure. Not for submitting V-Bio jobs or downloading their results (use the vbio skill).
-compatibility: Requires Python 3.9+ and connections to 127.0.0.1 on the machine that runs the assistant. PyMOL runs in its own conda environment, which the skill locates or installs.
+description: Operate PyMOL for the user through a persistent local session. Load PDB, mmCIF, SDF, V-Bio workspaces or PDB entries; select, show, color and label; measure contacts, pockets, interfaces, SASA and RMSD; apply publication styles, and render figures and turntables. Use when the user asks to show, analyze, compare or make a figure of a structure. Not for submitting V-Bio jobs (use the vbio skill).
 license: Apache-2.0
 metadata:
-  version: "1.1.0"
+  version: "2.0.0"
 ---
 
 # PyMOL Operation
 
-Drive PyMOL through [scripts/pymol_ctl.py](scripts/pymol_ctl.py). It talks to a persistent PyMOL session that keeps state between commands, so each step builds on the last: load once, inspect, measure, restyle, re-render. Do not write `.pml` files and do not restart PyMOL per command.
+Drive PyMOL through [scripts/pymol_ctl.py](scripts/pymol_ctl.py), written `<ctl>` below. Run it from the user's working directory by its path relative to this skill directory: `python3 <skill>/scripts/pymol_ctl.py <command>`. One headless session keeps state between commands, so each step builds on the last. Do not write `.pml` files and do not restart PyMOL per command.
 
-Run the client from the user's working directory by its path relative to this skill directory, written `<skill>` below, on the machine that runs the assistant. The client needs only Python 3.9+. PyMOL runs in its own conda environment, which `doctor` locates and [installation](references/install.md) creates.
+Every command prints JSON. Exit code `1` carries the diagnostic on stderr, `2` marks a usage error. `--help` on any command lists its options. Commands marked read-only change nothing. The client needs Python 3.9+; PyMOL runs in its own conda environment, which `doctor` locates.
 
 ## Start with the current request
 
-| Request | Action |
+| The user says | Do this | Read |
+| --- | --- | --- |
+| "Show", "visualize", "make a figure of" a structure | `start`, `load`, `inspect`, a `style`, `render` | [Figures](references/figures.md) |
+| "What interacts with", "pocket", "interface", "buried", "RMSD" | `contacts`, `pocket`, `interface`, `sasa`, `align` | [Analysis](references/analysis.md) |
+| "Show only", "color by", "label", "hide", "make it transparent" | `select`, `show`, `hide`, `color`, `spectrum`, `label`, `set` | [Viewing](references/viewing.md) |
+| "Remove waters", "renumber", "rename a chain", "split", "prepare for docking" | `edit`, `object`, `save` | [Selections](references/selections.md) |
+| "Fetch 3PTB", "biological assembly", "density map", "electrostatics" | `load`, `symmetry`, `map`, `electrostatics` | [Analysis](references/analysis.md) |
+| "Movie", "turntable", "same view for every panel" | `movie`, `scene`, `camera` | [Figures](references/figures.md) |
+| "Save as", "export", "give me the session" | `save` | |
+| PyMOL is missing, a session does not answer, a command fails | `doctor`, `status` | [Troubleshooting](references/troubleshooting.md) |
+
+Ask only for missing inputs: which file or entry, which chains, what to highlight. Choose colors, sizes, framing and render settings yourself.
+
+## Commands
+
+| Group | Command and purpose |
 | --- | --- |
-| PyMOL missing, broken, a version question, or a session that does not answer | `doctor`. Then [installation](references/install.md). |
-| "Show", "visualize", "make a figure of" a structure | `start`, `load`, `inspect`, then pick a `style` and `render`. |
-| "What interacts with", "pocket residues", "interface" | `pocket`, `contacts`, `interface`, `sasa`. Read [analysis](references/analysis.md). |
-| "Compare", "superpose", "RMSD" | `align`. Alignment moves the mobile object. |
-| A figure for a paper or slide | [publication style](references/publication-style.md), [palettes](references/palettes.md) and [recipes](references/recipes.md). |
-| A PyMOL feature the commands do not cover | `cmd` for a PyMOL command, `py` for Python with `cmd` in scope. |
+| Session | `doctor` check the installation · `start` launch or reuse a session · `stop` end it · `status` report it (read-only) · `connect` attach to a PyMOL started with `pymol -R` · `history` list operations (read-only) |
+| Data | `load` a structure, result ZIP, `.vbio`, map, saved session or PDB entry · `save` a `.pse`, structure, FASTA or 3D geometry file · `inspect` objects, chains, ligands, ions, states, B-factors (read-only) · `sequence` FASTA per chain (read-only) |
+| Selections and objects | `select` name, report, list or delete a selection · `atoms` list atoms with B-factor and coordinates (read-only) · `object` list, create, extract, copy, rename, delete, split by chain · `states` split or join states |
+| Editing | `edit` add or remove hydrogens, remove waters or atoms, rename a chain, renumber residues, recompute secondary structure |
+| View | `show` and `hide` a representation · `color` one color, by chain, secondary structure or element · `spectrum` a gradient of B-factor, occupancy or chain position · `label` residues or atoms · `set`, `get`, `unset` a setting · `setting` describe settings (read-only) |
+| Style | `style` studio, complex, pocket, plddt, peptide, surface, silhouette or align: lighting and representation in one step |
+| Analysis | `measure` distance, angle, dihedral, center, extent or overlap · `contacts` N/O or heavy-atom pairs · `pocket` residues around a ligand · `interface` residues and buried area · `sasa` area, per-residue exposure, burial · `align` superpose and report RMSD |
+| Maps and fields | `map` info, mesh, surface, level, color, delete · `electrostatics` vacuum potential surface of a copy · `symmetry` crystal mates |
+| Figures | `camera` get, set, orient, zoom, center, turn, move, clip, reset · `scene` store, recall, rename, clear, list · `render` PNG in six layouts, outline modes, several views · `movie` turntable frames |
+| Escape hatch | `cmd` one or more PyMOL commands · `py` Python with `cmd`, `util` and `stored` in scope |
 
-## Session lifecycle
+## The loop that produces good results
 
-```bash
-python3 <skill>/scripts/pymol_ctl.py start
-python3 <skill>/scripts/pymol_ctl.py load model.cif --name complex
-python3 <skill>/scripts/pymol_ctl.py inspect complex
-python3 <skill>/scripts/pymol_ctl.py stop
-```
-
-`start` launches a headless PyMOL that stays alive, or reuses the one that already runs. `status` reports it and answers while another command is still running. `stop` ends it and returns once the process has exited. A session left idle for 30 minutes exits on its own. State lives in `.pymol-session/` under the working directory; set `PYMOL_CTL_STATE_FILE` to place it elsewhere.
-
-Every command prints JSON on stdout. Exit code `0` is success, `1` an error with its diagnostic on stderr, `2` invalid usage. `--help` lists every command and option. Paths given to `load`, `render` and `save` are relative to the working directory.
-
-`connect --url http://127.0.0.1:9123` attaches to a PyMOL the user already started with `pymol -R`. That transport supports `cmd`, `load`, `align`, `camera`, `render` and `save`. Analysis and styling need `start`.
-
-## The loop that produces good figures
-
-1. `load`, then `inspect`. Read the chain list before writing any selection. Chain IDs, residue names and ligand names come from `inspect`, never from guesswork.
-2. Apply a style once. `style` sets lighting, outlines, colors and representation and re-orients the view.
-3. Look at the result before refining it. `render out.png --draft` takes a few seconds. Open the PNG, judge framing and occlusion, adjust with `camera turn y 30` or `camera zoom "lig or pocket" 3`, and render a draft again.
-4. Render at print size when the draft is right: `render fig2a.png --layout single`. A final render takes longer than a draft; pass `--timeout` when it exceeds 300 s.
+1. `load`, then `inspect`. Take chain IDs, residue names and ligand names from `inspect`, never from guesswork. Name the object in every selection when several are loaded: `pred and chain A`.
+2. Change the view with the commands above, then `render out.png --draft` and open the PNG. Judge framing and occlusion, adjust with `camera` or `select`, render a draft again.
+3. Render at print size when the draft is right: `render fig2a.png --layout single`. The first render in a session is the slowest.
+4. Report analysis results as tables and state what was measured.
 
 A draft is 960 px wide. Final sizes are 300 dpi: `single` 1051×840 (89 mm), `one-half` 1417×1063, `wide` 2161×1440 (183 mm), `square` 1800×1800, `tall` 1440×2000, `hd` 2400×1800.
 
-## Styles
-
-| Style | Produces |
-| --- | --- |
-| `complex` | Whole assembly, chains in palette colors, ligands as sticks, metals as spheres. |
-| `pocket` | Transparent receptor, ligand and 4.5 Å side chains as sticks, polar contacts as dashes, optional cavity surface. |
-| `plddt` | Confidence coloring in four bands. Refuses when the file carries no per-atom values. |
-| `peptide` | Receptor surface, peptide cartoon and sticks, non-natural residues in an accent color, interface contacts. |
-| `surface` | Solvent surface by chain, or by YRB hydrophobicity with `--color-by yrb`. |
-| `silhouette` | Flat outlined rendering for schematics. |
-| `align` | Two objects superposed, target in gray, mobile in color, with RMSD. |
-| `studio` | Lighting and rendering settings only. |
-
-Palettes: `nature`, `cell`, `science`, `okabe-ito` (color-vision safe), `monochrome`.
-
 ## Rules learned from running PyMOL
 
-- `align` and `style align` move the mobile object onto the target. To keep an unaligned copy, run `cmd "create backup, mobile"` first. `rmsd_before_angstrom` is measured before the move.
-- `cealign` matches standard amino-acid backbones. A chain that is mostly non-natural residues fails with "Your target selection is too short". Use `super` or `align` there.
-- Object names that are PyMOL selection keywords (`model`, `chain`, `name`, `id`, `all`, `b`, `x`) get an `_obj` suffix on load. Use the object name `load` returns.
-- A residue bonded to a polymer residue counts as part of its chain, in `inspect`, in `pocket` and `interface`, and in every `style`. PyMOL's own `polymer` selection leaves non-natural residues out.
-- `style` removes waters and non-polar hydrogens. Count atoms before styling when the number matters.
-- `cmd` runs PyMOL commands. It refuses `python`, which would switch the interpreter into Python mode for good; Python belongs in `py`. It refuses `quit`; `stop` ends the session.
-- `contacts` lists N or O atoms on both sides by default. `pocket`, `contacts` and `interface` return JSON tables; report them as tables.
-- `save session.pse` holds the whole session, and `load session.pse` restores it.
-- A failed command exits with code 1 and prints the diagnostic. Read it before changing anything. An unexpected error also prints a traceback from the session; report it as a defect of the skill.
+- A selection that matches nothing is an error, not an empty result. Read the diagnostic before changing anything.
+- `align` and `style align` move the mobile object. `align --rmsd-only` measures without moving. Copy first when the original pose matters: `object copy backup mobile`.
+- `align` suits sequences above 30 percent identity, `super` lower identity, `cealign` remote homologs.
+- A residue bonded to a polymer residue counts as part of its chain in `inspect`, `pocket`, `interface` and every `style`. PyMOL's own `polymer` selection leaves non-natural residues out.
+- Object names that are PyMOL selection keywords get an `_obj` suffix on load. Use the name `load` returns.
+- `style` hides waters and non-polar hydrogens and keeps them. `edit remove-waters` deletes them.
+- `cmd` refuses `python`, `quit` and `reinitialize`, which would break the session. Use `py` and `stop`. Statements run in order and stop at the first error.
+- `contacts` lists N or O atoms on both sides within the cutoff. It is a geometric contact, not proof of a hydrogen bond.
+- Surface areas come from a temporary copy, so they are correct for ligands and for sides in different objects.
+- `render` and `movie` restore the view and settings afterwards.
+- When vision is available, open every rendered PNG. When it is not, say that the figure was rendered but not reviewed.
 
-## V-Bio files
+## References
 
-`load` accepts `.vbio` workspaces and `_results.zip` archives and extracts the top-ranked prediction. For a workspace, `--with-template` also loads the receptor template so `align` can compare prediction against template.
-
-```bash
-python3 <skill>/scripts/pymol_ctl.py load vbio-results/vbio-<task_id>.vbio --name pred --with-template
-python3 <skill>/scripts/pymol_ctl.py inspect
-python3 <skill>/scripts/pymol_ctl.py style align pred --target pred_template
-```
-
-Download the workspace with the vbio skill first.
-
-## When vision is available
-
-Open every rendered PNG. Framing problems, clipped surfaces and occluded ligands are invisible in JSON. When vision is not available, say that the figure was rendered but not reviewed.
+| Open | When |
+| --- | --- |
+| [Selections](references/selections.md) | Writing a selection: objects, chains, residues, atoms, distances, common groups. |
+| [Viewing](references/viewing.md) | Representations, colors, labels, settings, and what `cmd` accepts. |
+| [Analysis](references/analysis.md) | Measuring contacts, pockets, interfaces, areas, RMSD, maps, electrostatics. |
+| [Figures](references/figures.md) | Styles, camera, scenes, layouts, render modes, movies. |
+| [Palettes](references/palettes.md) | Choosing colors for chains, ligands and journals. |
+| [Workflows](references/workflows.md) | A whole task from the user's words to the deliverable. |
+| [Troubleshooting](references/troubleshooting.md) | Installation, errors, sandbox limits, what open-source PyMOL cannot do. |
