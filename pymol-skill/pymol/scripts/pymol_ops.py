@@ -461,6 +461,10 @@ def _atom_lookup(cmd: Any, selection: str) -> dict[tuple[str, int], dict[str, An
     return lookup
 
 
+POLAR_ELEMENTS = frozenset({"N", "O"})
+MAX_CONTACTS = 200
+
+
 def find_contacts(
     cmd: Any,
     sel1: str,
@@ -470,35 +474,40 @@ def find_contacts(
     polar_only: bool = True,
     show_name: str | None = None,
     color: str = "0x36495E",
+    limit: int = MAX_CONTACTS,
 ) -> dict[str, Any]:
     if cmd.count_atoms(sel1) == 0:
         raise ValueError(f"Selection 1 '{sel1}' matched 0 atoms.")
     if cmd.count_atoms(sel2) == 0:
         raise ValueError(f"Selection 2 '{sel2}' matched 0 atoms.")
-    mode = 2 if polar_only else 0
-    pairs = cmd.find_pairs(sel1, sel2, mode=mode, cutoff=cutoff)
+    pairs = cmd.find_pairs(sel1, sel2, cutoff=cutoff)
     info1 = _atom_lookup(cmd, sel1)
     info2 = _atom_lookup(cmd, sel2)
     contacts: list[dict[str, Any]] = []
     seen: set[tuple[tuple[str, int], tuple[str, int]]] = set()
     for a_key, b_key in pairs:
         norm = (a_key, b_key) if a_key <= b_key else (b_key, a_key)
-        if norm in seen:
+        if a_key == b_key or norm in seen:
             continue
         seen.add(norm)
         a = info1.get(a_key)
         b = info2.get(b_key)
         if not a or not b:
             continue
-        dist = math.dist(a["coord"], b["coord"])
+        if polar_only and (a["elem"] not in POLAR_ELEMENTS or b["elem"] not in POLAR_ELEMENTS):
+            continue
         contacts.append({
             "atom1": f"{a['object']}/{a['chain']}/{a['resn']}{a['resi']}/{a['name']}",
             "atom2": f"{b['object']}/{b['chain']}/{b['resn']}{b['resi']}/{b['name']}",
-            "distance_angstrom": round(dist, 2),
+            "distance_angstrom": round(math.dist(a["coord"], b["coord"]), 2),
         })
     contacts.sort(key=lambda item: item["distance_angstrom"])
+    listed = contacts[:limit] if limit > 0 else contacts
     if show_name:
-        cmd.distance(show_name, sel1, sel2, cutoff=cutoff, mode=mode)
+        if polar_only:
+            cmd.distance(show_name, f"({sel1}) and elem N+O", f"({sel2}) and elem N+O", cutoff=cutoff)
+        else:
+            cmd.distance(show_name, sel1, sel2, cutoff=cutoff)
         cmd.color(color, show_name)
         cmd.set("dash_radius", 0.055, show_name)
         cmd.set("dash_gap", 0.32, show_name)
@@ -509,7 +518,8 @@ def find_contacts(
         "cutoff": cutoff,
         "polar_only": polar_only,
         "count": len(contacts),
-        "contacts": contacts,
+        "contacts": listed,
+        "truncated": len(listed) < len(contacts),
         "object": show_name,
     }
 
