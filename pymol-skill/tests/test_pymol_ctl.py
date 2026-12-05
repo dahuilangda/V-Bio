@@ -284,6 +284,21 @@ class SelectionGuardTests(unittest.TestCase):
         self.assertEqual(result["action"], "zoom")
         self.assertIn(("zoom", ("lig", 2.0), {}), cmd.calls)
 
+    def test_a_session_file_holds_the_whole_session(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cmd = self.Loaded()
+            cmd.objects = ["pred"]
+            target = Path(tmp) / "nested" / "session.pse"
+            self.assertEqual(pymol_ops.save_output(cmd, str(target))["bytes"], 4)
+            self.assertEqual(next(c[1] for c in cmd.calls if c[0] == "save"), (str(target), None))
+            pymol_ops.save_output(cmd, str(Path(tmp) / "lig.pdb"), selection="lig")
+            self.assertEqual(next(c[1] for c in cmd.calls if c[0] == "save" and c[1][0].endswith(".pdb"))[1], "lig")
+            with self.assertRaisesRegex(ValueError, "holds the whole session"):
+                pymol_ops.save_output(cmd, str(Path(tmp) / "part.pse"), selection="lig")
+            with self.assertRaisesRegex(ValueError, "holds no objects"):
+                pymol_ops.save_output(self.Loaded(), str(Path(tmp) / "empty.pse"))
+            self.assertFalse((Path(tmp) / "empty.pse").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

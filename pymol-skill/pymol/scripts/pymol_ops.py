@@ -1028,10 +1028,20 @@ def render_image(
 
 
 def save_output(cmd: Any, out_path: str, *, selection: str = "all") -> dict[str, Any]:
-    _require_atoms(cmd, selection)
     dest = Path(out_path).expanduser().resolve()
+    whole_session = dest.suffix.lower() == ".pse"
+    if whole_session and selection != "all":
+        raise ValueError("A .pse file holds the whole session. --selection applies to structure files.")
+    if whole_session:
+        if not cmd.get_object_list("all"):
+            raise ValueError("The session holds no objects to save. Load a structure first.")
+    else:
+        _require_atoms(cmd, selection)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    cmd.save(str(dest), selection)
+    if whole_session:
+        cmd.save(str(dest))
+    else:
+        cmd.save(str(dest), selection)
     if not dest.is_file():
         raise RuntimeError(f"PyMOL did not save file: {dest}")
     return {"path": str(dest), "bytes": dest.stat().st_size}
