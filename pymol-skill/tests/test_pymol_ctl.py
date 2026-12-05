@@ -26,6 +26,8 @@ sys.path.insert(0, str(SCRIPTS))
 
 import pymol_ctl
 import pymol_ops
+
+commands = pymol_ops
 import pymol_server
 
 PEPTIDE_CIF = """\
@@ -222,52 +224,142 @@ class AlignmentTests(unittest.TestCase):
             pymol_ops.align_structures(cmd, "mob", "ref", method="foldseek", selection="")
 
 
-class CommandTests(unittest.TestCase):
-    def test_command_errors_are_surfaced_with_the_pymol_diagnostic(self) -> None:
-        class Raising(FakeCmd):
-            def do(self, command, echo=0):
-                print("Error: Unknown color.")
-        with self.assertRaisesRegex(ValueError, "Error: Unknown color."):
-            pymol_ops.run_command(Raising(), "color nonexistent_color_xyz, pred")
-        plain = pymol_ops.run_command(FakeCmd(), "count_atoms pred")
-        self.assertEqual((plain["command"], plain["output"], plain["truncated"]), ("count_atoms pred", "", False))
+class StatementTests(unittest.TestCase):
+    def test_statements_split_on_new_lines_and_semicolons_but_not_inside_quotes(self) -> None:
+        text = "bg_color white; quit\nlabel t, 'a;b'\n\nset_title t, 1, \"x;y\"\ncount_atoms t"
+        self.assertEqual(commands.split_statements(text), [
+            "bg_color white", "quit", "label t, 'a;b'", "set_title t, 1, \"x;y\"", "count_atoms t",
+        ])
 
-    def test_commands_that_pymol_only_reports_through_python_are_errors(self) -> None:
-        class Do(FakeCmd):
-            def do(self, command, echo=0):
-                print("NameError: name 'nosuchcommand' is not defined")
-                print("SyntaxError: invalid syntax")
-        with self.assertRaisesRegex(ValueError, "NameError"):
-            pymol_ops.run_command(Do(), "nosuchcommand")
+    def test_a_trailing_backslash_joins_the_next_line(self) -> None:
+        self.assertEqual(commands.split_statements("color red,\\\n  t"), ["color red,   t"])
+        self.assertEqual(commands.split_statements("   \n  "), [])
 
-    def test_python_mode_and_quit_never_reach_pymol(self) -> None:
-        cmd = FakeCmd()
-        for command in ("python 1+1", "   python 1+1", "\npython 2+2", "count_atoms pred\npython 2+2", "PYTHON 1+1"):
-            with self.subTest(command=command), self.assertRaisesRegex(ValueError, "Use 'py' for Python"):
-                pymol_ops.run_command(cmd, command)
-        with self.assertRaisesRegex(ValueError, "Use 'stop' to end the session"):
-            pymol_ops.run_command(cmd, "quit")
-        pymol_ops.run_command(cmd, "set_name python_mode, pred")
-        self.assertEqual([c[0] for c in cmd.calls], ["do"])
+    def test_commands_that_end_the_process_are_refused_wherever_they_stand(self) -> None:
+        for text in ("quit", "bg_color white; quit", "count_atoms t\nquit", "python", "reinitialize", "set_name t, x;reinitialize"):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, "Use '(stop|py)"):
+                commands.check_command(text)
 
-    def test_long_output_is_cut_and_flagged(self) -> None:
-        class Chatty(FakeCmd):
-            def do(self, command, echo=0):
-                print("line" * 10000)
-        result = pymol_ops.run_command(Chatty(), "iterate all, print(name)")
-        self.assertEqual(len(result["output"]), pymol_ops.MAX_COMMAND_OUTPUT)
+    def test_the_words_in_arguments_are_not_commands(self) -> None:
+        self.assertEqual(commands.check_command("label t, 'quit'\nset_name t, python\ncolor reinitialize_red, t"), [
+            "label t, 'quit'", "set_name t, python", "color reinitialize_red, t",
+        ])
+        with self.assertRaisesRegex(ValueError, "empty"):
+            commands.check_command(" \n ")
+
+
+class CrashGuardTests(unittest.TestCase):
+    def test_the_selections_of_crashing_commands_are_named(self) -> None:
+        self.assertEqual(commands.crashing_selections("rms nosuchsel, t"), ["nosuchsel", "t"])
+        self.assertEqual(commands.crashing_selections("fit (m and name CA), t, 2.0"), ["(m and name CA)", "t"])
+        self.assertEqual(commands.crashing_selections("intra_rms (m and name CA), 1"), ["(m and name CA)"])
+        self.assertEqual(commands.crashing_selections("pair_fit a, b, c, d"), ["a", "b", "c", "d"])
+        self.assertEqual(commands.crashing_selections("zoom nosuchsel"), [])
+        self.assertEqual(commands.crashing_selections("rms_cur m"), ["m"])
+
+    def test_an_empty_selection_stops_the_command_before_pymol_aborts(self) -> None:
+        def count_atoms(selection: str) -> int:
+            if selection == "nosuchsel":
+                raise RuntimeError("invalid selection")
+            return 4
+        with self.assertRaisesRegex(ValueError, "PyMOL aborts when 'rms' receives an empty selection. 'nosuchsel' matched 0 atoms.*--rmsd-only"):
+            commands.check_crashing(count_atoms, "rms nosuchsel, t")
+        commands.check_crashing(count_atoms, "rms m, t")
+
+
+class Echo:
+    def __init__(self, replies: dict | None = None) -> None:
+        self.replies = replies or {}
+        self.done: list[str] = []
+
+    def __call__(self, statement: str, echo: int = 0) -> None:
+        self.done.append(statement)
+        reply = self.replies.get(statement, "")
+        if callable(reply):
+            reply = reply()
+        print(reply, end="" if not reply.endswith("\n") else "")
+
+
+class RunCommandTests(unittest.TestCase):
+    def test_statements_run_in_order_and_their_output_is_joined(self) -> None:
+        echo = Echo({"count_atoms t": "count_atoms: 8 atoms", "count_atoms lig": "count_atoms: 9 atoms"})
+        result = commands.run_command(types.SimpleNamespace(do=echo, count_atoms=lambda s: 1), "count_atoms t; count_atoms lig")
+        self.assertEqual(echo.done, ["count_atoms t", "count_atoms lig"])
+        self.assertEqual(result, {"statements": 2, "output": "count_atoms: 8 atoms\ncount_atoms: 9 atoms", "truncated": False})
+
+    def test_a_failed_statement_stops_the_rest_and_says_so(self) -> None:
+        echo = Echo({"color bad, t": "Error: Unknown color."})
+        with self.assertRaises(ValueError) as caught:
+            commands.run_command(types.SimpleNamespace(do=echo, count_atoms=lambda s: 1), "bg_color white\ncolor bad, t\nshow sticks")
+        self.assertEqual(echo.done, ["bg_color white", "color bad, t"])
+        message = str(caught.exception)
+        self.assertIn("Statement 2 of 3 failed: color bad, t", message)
+        self.assertIn("Error: Unknown color.", message)
+        self.assertIn("1 later statement(s) were not run.", message)
+
+    def test_errors_pymol_only_reports_as_text_are_detected(self) -> None:
+        for reply in ("NameError: name 'nosuchcommand' is not defined", "SyntaxError: invalid syntax",
+                      "Executive-Error: alignment object not found.", "Traceback (most recent call last)"):
+            with self.subTest(reply=reply), self.assertRaisesRegex(ValueError, "Statement 1 of 1 failed"):
+                commands.run_command(types.SimpleNamespace(do=Echo({"x": reply}), count_atoms=lambda s: 1), "x")
+
+    def test_silent_commands_say_so_and_long_output_keeps_head_and_tail(self) -> None:
+        result = commands.run_command(types.SimpleNamespace(do=Echo(), count_atoms=lambda s: 1), "bg_color white")
+        self.assertEqual(result["output"], "(no output)")
+        echo = Echo({"x": lambda: "line\n" * 5000})
+        result = commands.run_command(types.SimpleNamespace(do=echo, count_atoms=lambda s: 1), "x")
         self.assertTrue(result["truncated"])
+        self.assertLessEqual(len(result["output"]), commands.MAX_OUTPUT + 60)
+        self.assertIn("characters omitted", result["output"])
+        self.assertTrue(result["output"].rstrip().endswith("line"))
 
-    def test_python_exit_and_syntax_errors_are_reported_as_errors(self) -> None:
-        with self.assertRaisesRegex(ValueError, r"SyntaxError: invalid syntax \(line 1\)"):
-            pymol_ops.run_python(FakeCmd(), "def (")
+
+class RunPythonTests(unittest.TestCase):
+    def test_exit_calls_and_process_enders_are_refused(self) -> None:
+        for code in ("cmd.quit()", "cmd.reinitialize()", "cmd . quit ( )"):
+            with self.subTest(code=code), self.assertRaisesRegex(ValueError, "Use '(stop|the client commands)"):
+                commands.run_python(None, code)
         pymol = types.ModuleType("pymol")
         pymol.stored, pymol.util = types.SimpleNamespace(), types.SimpleNamespace()
-        with mock.patch.dict(sys.modules, {"pymol": pymol}), self.assertRaisesRegex(ValueError, r"exit\(\) or sys.exit\(\)"):
-            pymol_ops.run_python(FakeCmd(), "raise SystemExit(3)")
         with mock.patch.dict(sys.modules, {"pymol": pymol}):
-            result = pymol_ops.run_python(FakeCmd(), "print('hi'); result = 41 + 1")
-        self.assertEqual(result, {"stdout": "hi", "result": 42})
+            with self.assertRaisesRegex(ValueError, r"exit\(\) or sys\.exit\(\)"):
+                commands.run_python(types.SimpleNamespace(), "raise SystemExit(3)")
+            with self.assertRaisesRegex(ValueError, r"SyntaxError: invalid syntax \(line 1\)"):
+                commands.run_python(types.SimpleNamespace(), "def (")
+
+    def test_code_runs_with_result(self) -> None:
+        pymol = types.ModuleType("pymol")
+        pymol.stored, pymol.util = types.SimpleNamespace(), types.SimpleNamespace()
+        cmd = types.SimpleNamespace(get_version=lambda: ("1",))
+        with mock.patch.dict(sys.modules, {"pymol": pymol}):
+            result = commands.run_python(cmd, "print('hi'); result = cmd.get_version()[0]")
+        self.assertEqual(result, {"stdout": "hi", "result": "1"})
+
+
+class AttachedCommandTests(unittest.TestCase):
+    def test_an_attached_session_gets_the_same_guards_for_raw_commands(self) -> None:
+        class Proxy:
+            def __init__(self) -> None:
+                self.done = []
+
+            def do(self, command):
+                self.done.append(command)
+
+            def count_atoms(self, selection):
+                return 0 if selection == "nosuchsel" else 5
+
+            def get_object_list(self, selection):
+                return ["t"]
+
+        proxy = Proxy()
+        state = {"transport": "xmlrpc", "url": "http://127.0.0.1:9123/RPC2"}
+        with mock.patch.object(pymol_ctl.xmlrpc.client, "ServerProxy", return_value=proxy):
+            with self.assertRaisesRegex(ValueError, "'quit' would end the PyMOL process"):
+                pymol_ctl._xmlrpc_call(state, "cmd", {"command": "bg_color white; quit"})
+            with self.assertRaisesRegex(ValueError, "PyMOL aborts when 'rms'"):
+                pymol_ctl._xmlrpc_call(state, "cmd", {"command": "rms nosuchsel, t"})
+            self.assertEqual(pymol_ctl._xmlrpc_call(state, "cmd", {"command": "count_atoms t"}), {"command": "count_atoms t", "objects": ["t"]})
+        self.assertEqual(proxy.done, ["count_atoms t"])
 
 
 class ContactTests(unittest.TestCase):

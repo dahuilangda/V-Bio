@@ -195,7 +195,7 @@ class SessionRuntime:
 
 def _error_body(exc: BaseException) -> dict[str, Any]:
     body = {"error": str(exc).strip() or type(exc).__name__, "type": type(exc).__name__}
-    if not isinstance(exc, EXPECTED_ERRORS) and type(exc).__module__ != "pymol":
+    if not isinstance(exc, EXPECTED_ERRORS) and not type(exc).__module__.startswith("pymol"):
         body["traceback"] = traceback.format_exc()
     return body
 

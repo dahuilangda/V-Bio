@@ -21,6 +21,8 @@ from typing import Any
 SCRIPT_DIR = Path(__file__).resolve().parent
 STATE_FILE_ENV = "PYMOL_CTL_STATE_FILE"
 DEFAULT_STATE_FILE = Path(".pymol-session") / "state.json"
+import pymol_ops
+
 SERVER_SCRIPT = SCRIPT_DIR / "pymol_server.py"
 SERVER_LOG = "server.log"
 PING_TIMEOUT = 10
@@ -335,6 +337,8 @@ def _xmlrpc_call(state: dict[str, Any], method: str, params: dict[str, Any]) -> 
     if method == "ping":
         return {"ok": True, "mode": "xmlrpc", "version": proxy.get_version()[0], "objects": proxy.get_object_list("all")}
     if method == "cmd":
+        for statement in pymol_ops.check_command(params["command"]):
+            pymol_ops.check_crashing(proxy.count_atoms, statement)
         _XMLRPC_COMMANDS["cmd"](proxy, params)
         return {"command": params["command"], "objects": proxy.get_object_list("all")}
     if method == "load":
