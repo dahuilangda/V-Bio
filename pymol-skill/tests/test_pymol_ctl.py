@@ -348,5 +348,482 @@ class SelectionGuardTests(unittest.TestCase):
             self.assertFalse((Path(tmp) / "empty.pse").exists())
 
 
+class Bridge:
+    def __init__(self, cmd, state_file: Path, idle_timeout: int = 0) -> None:
+        self.state_file = state_file
+        self.finished = threading.Event()
+        self.main_thread: list[int] = []
+        ready = threading.Event()
+
+        def run() -> None:
+            server, runtime = pymol_server.start_bridge_server(
+                cmd, mode="headless", state_file=state_file, idle_timeout=idle_timeout
+            )
+            server.handle_error = lambda *args: None
+            self.runtime = runtime
+            self.main_thread.append(threading.get_ident())
+            ready.set()
+            pymol_server.serve(server, runtime)
+            self.finished.set()
+
+        threading.Thread(target=run, daemon=True).start()
+        if not ready.wait(10):
+            raise RuntimeError("bridge did not start")
+
+    @property
+    def state(self) -> dict:
+        return json.loads(self.state_file.read_text(encoding="utf-8"))
+
+    def call(self, method: str, params: dict | None = None, timeout: float = 5):
+        return pymol_ctl._http_call(self.state, method, params or {}, timeout=timeout,
+                                    log=self.state_file.parent / "server.log")
+
+    def post_raw(self, body: bytes, authorization: str | None = None) -> tuple[int, dict]:
+        request = urllib.request.Request(
+            self.state["url"], data=body, method="POST",
+            headers={"Content-Type": "application/json",
+                     "Authorization": f"Bearer {self.state['token'] if authorization is None else authorization}"},
+        )
+        try:
+            with pymol_ctl.OPENER.open(request, timeout=5) as response:
+                return response.status, json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode("utf-8"))
+
+    def stop(self) -> None:
+        self.runtime.stop_event.set()
+        if not self.finished.wait(10):
+            raise RuntimeError("bridge did not stop")
+
+
+class BridgeCase(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        self.state_file = self.work / "state.json"
+
+
+class BridgeControlPlaneTests(BridgeCase):
+    def test_ping_answers_while_an_operation_runs_and_reports_it(self) -> None:
+        class Slow(FakeCmd):
+            def __init__(self) -> None:
+                super().__init__()
+                self.started = threading.Event()
+                self.release = threading.Event()
+
+            def do(self, command, echo=0):
+                self.started.set()
+                self.release.wait(10)
+                self.objects = ["pred"]
+
+        cmd = Slow()
+        bridge = Bridge(cmd, self.state_file)
+        self.addCleanup(bridge.stop)
+        worker = threading.Thread(target=bridge.call, args=("cmd", {"command": "load pred"}), daemon=True)
+        worker.start()
+        self.assertTrue(cmd.started.wait(5))
+        started = time.monotonic()
+        ping = bridge.call("ping")
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertEqual((ping["busy"], ping["objects"], ping["pid"]), (True, [], os.getpid()))
+        cmd.release.set()
+        worker.join(5)
+        ping = bridge.call("ping")
+        self.assertEqual((ping["busy"], ping["objects"], ping["version"]), (False, ["pred"], "0.0.0"))
+        self.assertEqual(bridge.call("history")["history"], [{"method": "cmd", "params": {"command": "load pred"}}])
+
+    def test_a_session_file_loads_on_the_main_thread_and_other_files_in_place(self) -> None:
+        class Loading(FakeCmd):
+            def load(self, path, name=None):
+                self.calls.append(("load", (path, name), {"thread": threading.get_ident()}))
+
+        cmd = Loading()
+        bridge = Bridge(cmd, self.state_file)
+        self.addCleanup(bridge.stop)
+        (self.work / "plain.cif").write_text(PEPTIDE_CIF, encoding="utf-8")
+        (self.work / "saved.pse").write_bytes(b"pse")
+        bridge.call("load", {"path": str(self.work / "saved.pse"), "name": "ignored"})
+        bridge.call("load", {"path": str(self.work / "plain.cif"), "name": "pred"})
+        threads = {args[0]: extra["thread"] for name, args, extra in cmd.calls if name == "load"}
+        self.assertEqual(threads[str(self.work / "saved.pse")], bridge.main_thread[0])
+        self.assertNotEqual(threads[str(self.work / "plain.cif")], bridge.main_thread[0])
+
+    def test_an_idle_session_exits_but_not_while_busy(self) -> None:
+        idle = Bridge(FakeCmd(), self.state_file, idle_timeout=1)
+        self.assertTrue(idle.finished.wait(6))
+        self.assertFalse(self.state_file.exists())
+
+        class Busy(FakeCmd):
+            def __init__(self) -> None:
+                super().__init__()
+                self.release = threading.Event()
+
+            def do(self, command, echo=0):
+                self.release.wait(10)
+
+        cmd = Busy()
+        bridge = Bridge(cmd, self.state_file, idle_timeout=1)
+        self.addCleanup(bridge.stop)
+        worker = threading.Thread(target=bridge.call, args=("cmd", {"command": "wait"}), daemon=True)
+        worker.start()
+        time.sleep(2.5)
+        self.assertFalse(bridge.finished.is_set())
+        self.assertTrue(bridge.call("ping")["busy"])
+        cmd.release.set()
+        worker.join(5)
+        self.assertTrue(bridge.finished.wait(6))
+
+    def test_shutdown_answers_first_and_releases_the_state_file(self) -> None:
+        bridge = Bridge(FakeCmd(), self.state_file)
+        self.assertEqual(bridge.call("shutdown"), {"stopping": True})
+        self.assertTrue(bridge.finished.wait(10))
+        self.assertFalse(self.state_file.exists())
+
+
+class BridgeRequestTests(BridgeCase):
+    def test_a_missing_parameter_is_named_and_malformed_requests_are_refused(self) -> None:
+        bridge = Bridge(FakeCmd(), self.state_file)
+        self.addCleanup(bridge.stop)
+        with self.assertRaisesRegex(pymol_ctl.SessionError, "Missing parameter 'path'"):
+            bridge.call("load", {"name": "pred"})
+        self.assertEqual(bridge.post_raw(b"[1, 2]"), (400, {"error": "Invalid request: the body must be a JSON object."}))
+        self.assertEqual(bridge.post_raw(b'{"method": "ping", "params": 3}'),
+                         (400, {"error": "Invalid request: 'params' must be a JSON object."}))
+
+    def test_only_the_token_holder_is_heard(self) -> None:
+        bridge = Bridge(FakeCmd(), self.state_file)
+        self.addCleanup(bridge.stop)
+        self.assertEqual(bridge.post_raw(b"{}", authorization="Bearer t\u00f6lken")[0], 401)
+        self.assertEqual(bridge.post_raw(b"{}", authorization="Bearer wrong")[0], 401)
+        self.assertEqual(bridge.post_raw(b'{"method": "ping"}')[0], 200)
+
+    def test_unexpected_errors_carry_a_traceback_and_expected_ones_do_not(self) -> None:
+        class Broken(FakeCmd):
+            def do(self, command, echo=0):
+                raise TypeError("bad argument")
+
+        class Invalid(FakeCmd):
+            def do(self, command, echo=0):
+                raise CmdException(' Error: Invalid selection name "lig".')
+
+        broken = Bridge(Broken(), self.work / "broken.json")
+        self.addCleanup(broken.stop)
+        invalid = Bridge(Invalid(), self.work / "invalid.json")
+        self.addCleanup(invalid.stop)
+        with self.assertRaises(pymol_ctl.SessionError) as caught:
+            broken.call("cmd", {"command": "x"})
+        self.assertIn("TypeError: bad argument", caught.exception.traceback)
+        with self.assertRaisesRegex(pymol_ctl.SessionError, "Invalid selection name") as caught:
+            invalid.call("cmd", {"command": "x"})
+        self.assertEqual(caught.exception.traceback, "")
+        bridge = Bridge(FakeCmd(), self.state_file)
+        self.addCleanup(bridge.stop)
+        with self.assertRaisesRegex(pymol_ctl.SessionError, "Use 'py' for Python") as caught:
+            bridge.call("cmd", {"command": "python 1+1"})
+        self.assertEqual(caught.exception.traceback, "")
+
+
+def _pymol_runtime() -> str | None:
+    value = os.environ.get("PYMOL_SKILL_TEST_PYTHON", "").strip()
+    return value if value and Path(value).is_file() else None
+
+
+@unittest.skipIf(sys.platform == "win32", "reads /proc for the session process")
+class StateOwnershipTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        self.state_file = self.work / "state.json"
+
+    def write_state(self, **fields) -> None:
+        self.state_file.write_text(json.dumps({"transport": "http", "url": "http://127.0.0.1:1/rpc", "token": "x", **fields}))
+
+    def args(self, *argv: str):
+        return pymol_ctl.build_parser().parse_args(["--session", str(self.state_file), *argv])
+
+    def stop(self) -> tuple[int, str]:
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = pymol_ctl.cmd_stop(self.args("stop"))
+        return code, out.getvalue()
+
+    def test_a_process_removes_only_its_own_state_file(self) -> None:
+        self.write_state(pid=os.getpid())
+        pymol_server._release_state(self.state_file)
+        self.assertFalse(self.state_file.exists())
+        self.write_state(pid=os.getpid() + 1)
+        pymol_server._release_state(self.state_file)
+        self.assertTrue(self.state_file.exists())
+        self.state_file.write_text("{not json", encoding="utf-8")
+        pymol_server._release_state(self.state_file)
+        self.assertTrue(self.state_file.exists())
+
+    def test_stop_removes_the_file_of_a_session_that_died(self) -> None:
+        self.write_state(pid=999_999_999)
+        self.assertEqual(self.stop(), (0, json.dumps({"stopped": True, "stale": True}) + "\n"))
+        self.assertFalse(self.state_file.exists())
+
+    def test_stop_and_start_refuse_while_the_session_process_is_alive(self) -> None:
+        holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "pymol_server.py"])
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        self.write_state(pid=holder.pid)
+        with self.assertRaisesRegex(ValueError, f"kill {holder.pid}"):
+            self.stop()
+        with self.assertRaisesRegex(ValueError, "still running"):
+            pymol_ctl._discard_stale(self.state_file, "not answering")
+        self.assertTrue(self.state_file.exists())
+        holder.kill()
+        holder.wait()
+        pymol_ctl._discard_stale(self.state_file, "not answering")
+        self.assertFalse(self.state_file.exists())
+
+    def test_unreadable_state_files_name_the_file(self) -> None:
+        self.state_file.write_text("{not json", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "cannot be read"):
+            pymol_ctl._read_state(self.state_file)
+        self.state_file.write_text(json.dumps({"transport": "http", "token": "x"}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "is incomplete"):
+            pymol_ctl._read_state(self.state_file)
+        with self.assertRaisesRegex(ValueError, "No active PyMOL session"):
+            pymol_ctl._read_state(self.work / "missing.json")
+
+    def test_stop_detaches_from_an_attached_session(self) -> None:
+        self.state_file.write_text(json.dumps({"transport": "xmlrpc", "url": "http://127.0.0.1:9123/RPC2"}), encoding="utf-8")
+        self.assertEqual(self.stop(), (0, json.dumps({"detached": True}) + "\n"))
+        self.assertFalse(self.state_file.exists())
+
+
+class ClientTransportTests(BridgeCase):
+    def test_environment_proxies_do_not_intercept_the_loopback_connection(self) -> None:
+        bridge = Bridge(FakeCmd(), self.state_file)
+        self.addCleanup(bridge.stop)
+        with mock.patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:9", "no_proxy": ""}):
+            self.assertEqual(urllib.request.getproxies_environment().get("http"), "http://127.0.0.1:9")
+            with self.assertRaises(urllib.error.URLError):
+                urllib.request.urlopen(bridge.state["url"], timeout=5)
+            self.assertTrue(bridge.call("ping")["ok"])
+
+    def test_a_slow_operation_reports_the_timeout_and_the_session_keeps_it(self) -> None:
+        class Slow(FakeCmd):
+            def do(self, command, echo=0):
+                time.sleep(1.5)
+                self.objects = ["late"]
+
+        bridge = Bridge(Slow(), self.state_file)
+        self.addCleanup(bridge.stop)
+        with self.assertRaisesRegex(ValueError, r"did not finish 'cmd' within 0\.3 s.*--timeout"):
+            bridge.call("cmd", {"command": "wait"}, timeout=0.3)
+        time.sleep(2.0)
+        self.assertEqual(bridge.call("ping")["objects"], ["late"])
+
+    def test_a_dropped_connection_names_the_log(self) -> None:
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+
+        def drop() -> None:
+            conn, _ = listener.accept()
+            conn.close()
+
+        threading.Thread(target=drop, daemon=True).start()
+        state = {"url": f"http://127.0.0.1:{listener.getsockname()[1]}/rpc", "token": "x"}
+        with self.assertRaisesRegex(ValueError, "closed the connection during 'load'.*server\\.log"):
+            pymol_ctl._http_call(state, "load", {}, log=self.work / "server.log")
+        listener.close()
+        with self.assertRaisesRegex(ValueError, "Could not reach the PyMOL session"):
+            pymol_ctl._http_call(state, "ping", {}, timeout=3)
+
+    def test_an_unexpected_error_prints_the_traceback(self) -> None:
+        class Broken(FakeCmd):
+            def do(self, command, echo=0):
+                raise TypeError("bad argument")
+
+        bridge = Bridge(Broken(), self.state_file)
+        self.addCleanup(bridge.stop)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = pymol_ctl.main(["--session", str(self.state_file), "cmd", "x"])
+        self.assertEqual(code, 1)
+        self.assertIn("pymol_ctl: bad argument\n", err.getvalue())
+        self.assertIn("TypeError: bad argument", err.getvalue())
+
+
+@unittest.skipUnless(_pymol_runtime(), "set PYMOL_SKILL_TEST_PYTHON to the python of a pymol env")
+class RealPymolTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        (self.work / "peptide.cif").write_text(PEPTIDE_CIF, encoding="utf-8")
+        self.state = self.work / "state.json"
+        self.env = {**os.environ, "PYMOL_CTL_STATE_FILE": str(self.state), "PYMOL_CTL_IDLE_TIMEOUT": "120",
+                    "QT_QPA_PLATFORM": "offscreen"}
+        self.ctl = [sys.executable, str(SCRIPTS / "pymol_ctl.py")]
+        server_log = (self.work / "server.log").open("wb")
+        self.addCleanup(server_log.close)
+        self.proc = subprocess.Popen([_pymol_runtime(), str(SCRIPTS / "pymol_server.py")], cwd=self.work, env=self.env,
+                                     stdout=server_log, stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 40
+        while not self.state.is_file() and time.monotonic() < deadline and self.proc.poll() is None:
+            time.sleep(0.1)
+        self.assertTrue(self.state.is_file(), "bridge never wrote its state file:\n" + (self.work / "server.log").read_text()[-1500:])
+        self.addCleanup(self.end_session)
+
+    def end_session(self) -> None:
+        subprocess.run(self.ctl + ["stop"], cwd=self.work, env=self.env, capture_output=True, timeout=30)
+        try:
+            self.proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.fail("server did not exit after stop")
+
+    def request(self, *args):
+        done = subprocess.run(self.ctl + list(args), cwd=self.work, env=self.env, capture_output=True, text=True, timeout=300)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def fails(self, *args) -> str:
+        done = subprocess.run(self.ctl + list(args), cwd=self.work, env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        return done.stderr
+
+    def count_atoms(self, selection: str) -> str:
+        return self.request("cmd", f"count_atoms {selection}")["output"]
+
+    def test_full_control_chain(self) -> None:
+        self.assertEqual(self.request("status")["mode"], "headless")
+        loaded = self.request("load", str(self.work / "peptide.cif"), "--name", "pred")
+        self.assertEqual(loaded["atom_count"], 8)
+        info = self.request("inspect", "pred")
+        self.assertEqual(info["chains"][0]["chain"], "A")
+        self.assertEqual(info["chains"][0]["non_natural"], ["U73"])
+        self.assertEqual([l["resn"] for l in info["ligands"]], ["LIG"])
+        self.assertEqual(info["metals"], ["ZN"])
+        self.assertEqual(info["solvent_atoms"], 1)
+        self.assertGreaterEqual(self.request("pocket", "resn LIG")["count"], 1)
+        self.assertGreater(self.request("sasa", "pred and polymer")["area_angstrom2"], 0)
+        self.request("cmd", "create copy, pred")
+        self.assertEqual(self.request("align", "copy", "pred")["rmsd_angstrom"], 0.0)
+        self.assertGreaterEqual(self.request("interface", "pred and chain A", "pred and chain B")["buried_surface_area_angstrom2"], 0)
+        self.request("cmd", "delete copy")
+        self.assertEqual(self.count_atoms("pred"), "count_atoms: 8 atoms")
+        self.request("style", "complex", "pred")
+        draft = self.request("render", str(self.work / "draft.png"), "--draft")
+        self.assertTrue((self.work / "draft.png").is_file())
+        self.assertLess(draft["width"], 1051)
+        final = self.request("render", str(self.work / "final.png"), "--layout", "single")
+        self.assertEqual((final["width"], final["height"], final["dpi"]), (1051, 840, 300))
+        self.request("save", str(self.work / "session.pse"))
+        self.assertTrue((self.work / "session.pse").is_file())
+        self.assertEqual(self.count_atoms("pred"), "count_atoms: 7 atoms")
+        self.assertEqual(self.count_atoms("resn HOH"), "count_atoms: 0 atoms")
+        self.assertIn("Unknown color", self.fails("cmd", "color no_such_color_xyz, pred"))
+        self.assertGreaterEqual(len(self.request("history")["history"]), 10)
+
+    def test_session_file_round_trip_and_command_channel(self) -> None:
+        self.request("load", str(self.work / "peptide.cif"), "--name", "pred")
+        self.request("save", str(self.work / "session.pse"))
+        self.request("cmd", "delete all")
+        self.assertEqual(self.request("status")["objects"], [])
+        self.assertEqual(self.request("load", str(self.work / "session.pse"))["loaded"], ["pred"])
+        self.assertEqual(self.count_atoms("pred"), "count_atoms: 8 atoms")
+
+        self.assertIn("Use 'py' for Python", self.fails("cmd", "python 1+1"))
+        self.assertIn("Use 'stop' to end the session", self.fails("cmd", "quit"))
+        self.assertIn("NameError", self.fails("cmd", "nosuchcommand"))
+        self.assertIn("sys.exit()", self.fails("py", "raise SystemExit(1)"))
+        self.assertEqual(self.count_atoms("pred"), "count_atoms: 8 atoms")
+        self.assertIn("Invalid selection name", self.fails("contacts", "lig", "pocket"))
+
+        polar = self.request("contacts", "resn LIG", "chain A", "--cutoff", "5.0")
+        pairs = [f"{c['atom1'].split('/')[-1]}-{c['atom2'].split('/')[-1]}" for c in polar["contacts"]]
+        self.assertEqual((polar["count"], pairs), (1, ["O1-N"]))
+        self.assertEqual(self.request("contacts", "resn LIG", "chain A", "--cutoff", "5.0", "--all")["count"], 3)
+
+        self.request("style", "pocket", "pred")
+        self.assertEqual(self.count_atoms("pocket"), "count_atoms: 1 atoms")
+
+        self.assertIn("matched 0 atoms", self.fails("camera", "zoom", "resn ZZZ"))
+        self.assertIn("matched 0 atoms", self.fails("save", str(self.work / "none.pdb"), "--selection", "resn ZZZ"))
+
+        slow = subprocess.Popen(self.ctl + ["py", "import time; time.sleep(3)"], cwd=self.work, env=self.env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            time.sleep(0.8)
+            started = time.monotonic()
+            ping = self.request("status")
+            self.assertLess(time.monotonic() - started, 1.5)
+            self.assertTrue(ping["busy"])
+        finally:
+            slow.communicate(timeout=60)
+        self.assertFalse(self.request("status")["busy"])
+
+    def test_state_file_is_released_when_the_session_ends(self) -> None:
+        self.assertTrue(self.state.is_file())
+        self.assertEqual(self.request("stop"), {"stopped": True})
+        self.assertFalse(self.state.exists())
+        self.assertEqual(self.proc.wait(timeout=10), 0)
+
+
+@unittest.skipUnless(_pymol_runtime(), "set PYMOL_SKILL_TEST_PYTHON to the python of a pymol env")
+class RealSessionLifecycleTests(unittest.TestCase):
+    def test_stop_then_start_replaces_the_session_and_keeps_it_reachable(self) -> None:
+        pymol_bin = Path(_pymol_runtime()).parent / "pymol"
+        if not pymol_bin.is_file():
+            self.skipTest("no pymol executable next to the test python")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            state = work / "state.json"
+            env = {**os.environ, "PYMOL_CTL_STATE_FILE": str(state), "QT_QPA_PLATFORM": "offscreen"}
+            ctl = [sys.executable, str(SCRIPTS / "pymol_ctl.py")]
+
+            def run(*args):
+                done = subprocess.run(ctl + list(args), cwd=work, env=env, capture_output=True, text=True, timeout=120)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                return json.loads(done.stdout)
+
+            first = run("start", "--pymol-bin", str(pymol_bin))
+            self.assertEqual(first["reused"], False)
+            self.assertTrue(pymol_ctl._session_running(first["pid"]))
+            self.assertEqual(run("start")["reused"], True)
+            self.assertEqual(run("stop"), {"stopped": True})
+            second = run("start", "--pymol-bin", str(pymol_bin))
+            self.assertNotEqual(second["pid"], first["pid"])
+            time.sleep(1.0)
+            self.assertEqual(run("status")["pid"], second["pid"])
+            self.assertEqual(run("stop"), {"stopped": True})
+            self.assertEqual(run("stop"), {"stopped": False, "reason": "no active session"})
+            self.assertFalse(state.exists())
+            self.assertFalse(pymol_ctl._session_running(second["pid"]))
+
+
+@unittest.skipUnless(_pymol_runtime(), "set PYMOL_SKILL_TEST_PYTHON to the python of a pymol env")
+class ReservedNameRealPymolTest(unittest.TestCase):
+    def test_every_sanitized_name_survives_create_unchanged(self) -> None:
+        code = (
+            "import sys, pymol2, pymol_ops\n"
+            "names = [chr(x) for x in range(97, 123)] + ['model', 'target', 'lig', 'chain', 'first']\n"
+            "bad = []\n"
+            "with pymol2.PyMOL() as pm:\n"
+            "    cmd = pm.cmd\n"
+            "    cmd.fab('ACDEFGHIK', 'src')\n"
+            "    for name in names:\n"
+            "        for obj in cmd.get_object_list('all'):\n"
+            "            if obj != 'src': cmd.delete(obj)\n"
+            "        safe = pymol_ops._sanitize_object_name(name)\n"
+            "        cmd.create(safe, 'src')\n"
+            "        stored = [o for o in cmd.get_object_list('all') if o != 'src']\n"
+            "        if not stored or stored[0] != safe: bad.append((name, safe, stored))\n"
+            "print('BAD=' + repr(bad))\n"
+        )
+        env = {**os.environ, "PYTHONPATH": str(SCRIPTS)}
+        done = subprocess.run([_pymol_runtime(), "-c", code], capture_output=True, text=True, timeout=120, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr[-800:])
+        self.assertIn("BAD=[]", done.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

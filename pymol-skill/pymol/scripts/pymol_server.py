@@ -5,11 +5,13 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import queue
 import secrets
 import signal
 import sys
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -20,6 +22,13 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import pymol_ops
 
+EXPECTED_ERRORS = (ValueError, RuntimeError, OSError)
+
+
+class Params(dict):
+    def __missing__(self, key: str) -> Any:
+        raise ValueError(f"Missing parameter '{key}'.")
+
 
 class SessionRuntime:
     def __init__(self, cmd: Any, *, mode: str, state_file: Path, token: str, idle_timeout: int) -> None:
@@ -28,44 +37,67 @@ class SessionRuntime:
         self.state_file = state_file
         self.token = token
         self.idle_timeout = idle_timeout
+        self.version = cmd.get_version()[0]
         self.lock = threading.Lock()
+        self.main_thread_id = threading.get_ident()
+        self.main_queue: queue.Queue = queue.Queue()
+        self.stop_event = threading.Event()
+        self.busy = False
         self.last_active = time.monotonic()
+        self.objects: list[str] = []
         self.history: list[dict[str, Any]] = []
         self.extract_root = state_file.parent / "files"
-        self.stop_event = threading.Event()
 
     def dispatch(self, method: str, params: dict[str, Any]) -> Any:
         self.last_active = time.monotonic()
+        if method == "ping":
+            return {
+                "ok": True,
+                "mode": self.mode,
+                "pid": os.getpid(),
+                "version": self.version,
+                "busy": self.busy,
+                "objects": list(self.objects),
+            }
+        if method == "history":
+            return {"history": list(self.history)}
+        if method == "shutdown":
+            return {"stopping": True}
+
         with self.lock:
-            if method == "ping":
-                return {
-                    "ok": True,
-                    "mode": self.mode,
-                    "pid": os.getpid(),
-                    "version": self.cmd.get_version()[0],
-                    "objects": list(self.cmd.get_object_list("all")),
-                }
-            if method == "history":
-                return {"history": list(self.history)}
-            if method == "shutdown":
-                self.stop_event.set()
-                return {"stopping": True}
+            self.busy = True
+            try:
+                result = self._execute(method, Params(params))
+                self.objects = list(self.cmd.get_object_list("all"))
+                self.history.append({"method": method, "params": params})
+                return result
+            finally:
+                self.busy = False
+                self.last_active = time.monotonic()
 
-            result = self._execute(method, params)
-            self.history.append({"method": method, "params": params})
-            return result
+    def call_on_main(self, function: Any, *args: Any, **kwargs: Any) -> Any:
+        if threading.get_ident() == self.main_thread_id:
+            return function(*args, **kwargs)
+        outcome: queue.Queue = queue.Queue(maxsize=1)
+        self.main_queue.put((function, args, kwargs, outcome))
+        ok, value = outcome.get()
+        if not ok:
+            raise value
+        return value
 
-    def _execute(self, method: str, params: dict[str, Any]) -> Any:
+    def _execute(self, method: str, params: Params) -> Any:
         c = self.cmd
         if method == "load":
-            return pymol_ops.load_input(
-                c,
-                params["path"],
-                name=params.get("name"),
-                member=params.get("member"),
-                with_template=bool(params.get("with_template", False)),
-                extract_root=self.extract_root,
-            )
+            path = params["path"]
+            options = {
+                "name": params.get("name"),
+                "member": params.get("member"),
+                "with_template": bool(params.get("with_template", False)),
+                "extract_root": self.extract_root,
+            }
+            if path.lower().endswith(".pse"):
+                return self.call_on_main(pymol_ops.load_input, c, path, **options)
+            return pymol_ops.load_input(c, path, **options)
         if method == "inspect":
             return pymol_ops.inspect_session(c, obj=params.get("object"))
         if method == "cmd":
@@ -89,6 +121,7 @@ class SessionRuntime:
                 polar_only=bool(params.get("polar_only", True)),
                 show_name=params.get("show_name"),
                 color=params.get("color", "0x36495E"),
+                limit=int(params.get("limit", pymol_ops.MAX_CONTACTS)),
             )
         if method == "pocket":
             return pymol_ops.analyze_pocket(
@@ -160,31 +193,48 @@ class SessionRuntime:
         raise ValueError(f"Unknown RPC method: {method}")
 
 
+def _error_body(exc: BaseException) -> dict[str, Any]:
+    body = {"error": str(exc).strip() or type(exc).__name__, "type": type(exc).__name__}
+    if not isinstance(exc, EXPECTED_ERRORS) and type(exc).__module__ != "pymol":
+        body["traceback"] = traceback.format_exc()
+    return body
+
+
 def _make_handler(runtime: SessionRuntime):
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
             if self.path != "/rpc":
                 self._send(404, {"error": "Not found"})
                 return
-            auth = self.headers.get("Authorization", "")
-            expected = f"Bearer {runtime.token}"
-            if not hmac.compare_digest(auth, expected):
+            auth = self.headers.get("Authorization", "").encode("utf-8")
+            if not hmac.compare_digest(auth, f"Bearer {runtime.token}".encode("utf-8")):
                 self._send(401, {"error": "Unauthorized"})
                 return
             try:
-                length = int(self.headers.get("Content-Length", "0"))
-                payload = json.loads(self.rfile.read(length).decode("utf-8"))
-                method = str(payload.get("method") or "")
-                params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
-            except (ValueError, UnicodeDecodeError) as exc:
-                self._send(400, {"error": f"Invalid JSON request: {exc}"})
+                method, params = self._read_request()
+            except ValueError as exc:
+                self._send(400, {"error": f"Invalid request: {exc}"})
                 return
             try:
                 result = runtime.dispatch(method, params)
             except Exception as exc:
-                self._send(400, {"error": str(exc), "type": type(exc).__name__})
+                self._send(400, _error_body(exc))
                 return
-            self._send(200, {"result": result})
+            try:
+                self._send(200, {"result": result})
+            finally:
+                if method == "shutdown":
+                    runtime.stop_event.set()
+
+        def _read_request(self) -> tuple[str, dict[str, Any]]:
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("the body must be a JSON object.")
+            params = payload.get("params")
+            if params is not None and not isinstance(params, dict):
+                raise ValueError("'params' must be a JSON object.")
+            return str(payload.get("method") or ""), params or {}
 
         def _send(self, status: int, body: dict[str, Any]) -> None:
             data = json.dumps(body, ensure_ascii=False, default=str).encode("utf-8")
@@ -209,6 +259,22 @@ def _write_state(state_file: Path, payload: dict[str, Any]) -> None:
     os.replace(tmp, state_file)
 
 
+def _release_state(state_file: Path) -> None:
+    try:
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if isinstance(state, dict) and state.get("pid") == os.getpid():
+        state_file.unlink(missing_ok=True)
+
+
+def _watchdog(runtime: SessionRuntime) -> None:
+    while not runtime.stop_event.wait(1.0):
+        idle = time.monotonic() - runtime.last_active
+        if runtime.idle_timeout > 0 and not runtime.busy and idle > runtime.idle_timeout:
+            runtime.stop_event.set()
+
+
 def start_bridge_server(
     cmd: Any,
     *,
@@ -217,34 +283,23 @@ def start_bridge_server(
     port: int = 0,
     token: str | None = None,
     idle_timeout: int = 1800,
-    background: bool = False,
 ) -> tuple[ThreadingHTTPServer, SessionRuntime]:
     tok = token or secrets.token_hex(24)
     runtime = SessionRuntime(cmd, mode=mode, state_file=state_file, token=tok, idle_timeout=idle_timeout)
     server = ThreadingHTTPServer(("127.0.0.1", port), _make_handler(runtime))
-    bound_port = server.server_address[1]
     _write_state(
         state_file,
         {
             "transport": "http",
             "mode": mode,
             "pid": os.getpid(),
-            "url": f"http://127.0.0.1:{bound_port}/rpc",
+            "url": f"http://127.0.0.1:{server.server_address[1]}/rpc",
             "token": tok,
-            "pymol_version": cmd.get_version()[0],
+            "pymol_version": runtime.version,
         },
     )
-
-    def _watchdog() -> None:
-        while not runtime.stop_event.wait(1.0):
-            if idle_timeout > 0 and (time.monotonic() - runtime.last_active) > idle_timeout:
-                runtime.stop_event.set()
-        server.shutdown()
-        state_file.unlink(missing_ok=True)
-
-    threading.Thread(target=_watchdog, daemon=True).start()
-    if background:
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=_watchdog, args=(runtime,), daemon=True).start()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, runtime
 
 
@@ -257,6 +312,24 @@ def _session_settings() -> tuple[Path, int, str | None, int]:
     )
 
 
+def serve(server: ThreadingHTTPServer, runtime: SessionRuntime) -> None:
+    runtime.main_thread_id = threading.get_ident()
+    try:
+        while not runtime.stop_event.is_set():
+            try:
+                function, args, kwargs, outcome = runtime.main_queue.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            try:
+                outcome.put((True, function(*args, **kwargs)))
+            except BaseException as exc:
+                outcome.put((False, exc))
+    finally:
+        server.shutdown()
+        server.server_close()
+        _release_state(runtime.state_file)
+
+
 def run_headless() -> None:
     import pymol2
 
@@ -264,7 +337,7 @@ def run_headless() -> None:
     with pymol2.PyMOL() as pm:
         server, runtime = start_bridge_server(
             pm.cmd, mode="headless", state_file=state_file, port=port, token=token,
-            idle_timeout=idle_timeout, background=True,
+            idle_timeout=idle_timeout,
         )
 
         def _handle_sig(_signum: int, _frame: Any) -> None:
@@ -272,12 +345,7 @@ def run_headless() -> None:
 
         signal.signal(signal.SIGTERM, _handle_sig)
         signal.signal(signal.SIGINT, _handle_sig)
-        try:
-            runtime.stop_event.wait()
-        finally:
-            server.shutdown()
-            server.server_close()
-            state_file.unlink(missing_ok=True)
+        serve(server, runtime)
 
 
 if __name__ == "__main__":

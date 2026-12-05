@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -20,6 +22,12 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 STATE_FILE_ENV = "PYMOL_CTL_STATE_FILE"
 DEFAULT_STATE_FILE = Path(".pymol-session") / "state.json"
 SERVER_SCRIPT = SCRIPT_DIR / "pymol_server.py"
+SERVER_LOG = "server.log"
+PING_TIMEOUT = 10
+SHUTDOWN_TIMEOUT = 15
+DEFAULT_TIMEOUT = 300
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+TIMEOUT_ERRORS = (TimeoutError, socket.timeout)
 
 INSTALL_COMMANDS = {
     "mamba": "mamba create -n pymol -c conda-forge -c schrodinger pymol-open-source -y",
@@ -27,6 +35,12 @@ INSTALL_COMMANDS = {
     "apbs": "mamba install -n pymol -c conda-forge apbs pdb2pqr -y",
     "verify": "conda run -n pymol pymol -cq -d \"import pymol; print('PyMOL', pymol.cmd.get_version()[0])\"",
 }
+
+
+class SessionError(ValueError):
+    def __init__(self, message: str, traceback_text: str = "") -> None:
+        super().__init__(message)
+        self.traceback = traceback_text
 
 
 def _session_path(explicit: Path | None) -> Path:
@@ -135,26 +149,76 @@ def _probe_runtime(pymol_bin: str | None, python_bin: str | None) -> tuple[bool,
     return False, None
 
 
-def _probe_xmlrpc(url: str) -> list[Any] | None:
+def _probe_xmlrpc(url: str, timeout: float = 3.0) -> list[Any] | None:
+    previous = socket.getdefaulttimeout()
+    socket.setdefaulttimeout(timeout)
     try:
-        proxy = xmlrpc.client.ServerProxy(url, allow_none=True)
-        ver = proxy.get_version()
+        ver = xmlrpc.client.ServerProxy(url, allow_none=True).get_version()
         return list(ver) if isinstance(ver, (list, tuple)) else [str(ver)]
-    except Exception:
+    except (OSError, xmlrpc.client.Fault, ValueError):
         return None
+    finally:
+        socket.setdefaulttimeout(previous)
 
 
 def _read_state(session_file: Path) -> dict[str, Any]:
     if not session_file.is_file():
         raise ValueError(
-            f"No active PyMOL session at {session_file}. Run 'start' for a headless session, or 'connect' to a PyMOL started with 'pymol -R'."
+            f"No active PyMOL session at {session_file}. Run 'start' for a headless session, "
+            "or 'connect' for a PyMOL started with 'pymol -R'."
         )
-    return json.loads(session_file.read_text(encoding="utf-8"))
+    try:
+        state = json.loads(session_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"The session state file {session_file} cannot be read ({exc}). Run 'start' to replace it.") from None
+    if not isinstance(state, dict) or "url" not in state:
+        raise ValueError(f"The session state file {session_file} is incomplete. Run 'start' to replace it.")
+    return state
 
 
-def _http_call(state: dict[str, Any], method: str, params: dict[str, Any], timeout: int = 300) -> Any:
+def _session_pid(session_file: Path) -> int | None:
+    try:
+        state = json.loads(session_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    pid = state.get("pid") if isinstance(state, dict) else None
+    return pid if isinstance(pid, int) else None
+
+
+def _session_running(pid: int | None) -> bool:
+    if pid is None or sys.platform == "win32":
+        return False
+    if sys.platform.startswith("linux"):
+        try:
+            cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
+        except OSError:
+            return False
+        return b"pymol_server.py" in cmdline
+    try:
+        done = subprocess.run(["ps", "-p", str(pid), "-o", "args="], capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return "pymol_server.py" in done.stdout
+
+
+def _discard_stale(session_file: Path, reason: str) -> None:
+    pid = _session_pid(session_file)
+    if _session_running(pid):
+        raise ValueError(f"{reason}\nThe session process {pid} is still running. Run 'stop', or end it with: kill {pid}")
+    session_file.unlink(missing_ok=True)
+
+
+def _wait_for_exit(pid: int | None, timeout: float = SHUTDOWN_TIMEOUT) -> None:
+    deadline = time.monotonic() + timeout
+    while _session_running(pid):
+        if time.monotonic() > deadline:
+            raise ValueError(f"The PyMOL session {pid} is still shutting down after {timeout:g} s. Run 'status' later.")
+        time.sleep(0.05)
+
+
+def _http_call(state: dict[str, Any], method: str, params: dict[str, Any], timeout: float = DEFAULT_TIMEOUT, log: Path | None = None) -> Any:
     data = json.dumps({"method": method, "params": params}, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(
+    request = urllib.request.Request(
         state["url"],
         data=data,
         headers={
@@ -164,18 +228,32 @@ def _http_call(state: dict[str, Any], method: str, params: dict[str, Any], timeo
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-            return payload["result"]
+        with OPENER.open(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))["result"]
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")
         try:
-            err = json.loads(body).get("error") or body
+            error = json.loads(body)
         except ValueError:
-            err = body
-        raise ValueError(str(err)) from None
+            error = None
+        if isinstance(error, dict) and "error" in error:
+            raise SessionError(str(error["error"]), error.get("traceback", "")) from None
+        raise SessionError(f"The PyMOL session returned HTTP {exc.code}: {body[:500]}") from None
     except urllib.error.URLError as exc:
-        raise ValueError(f"Could not reach PyMOL session ({exc.reason}). Run 'start' to launch a new session.") from None
+        raise ValueError(
+            f"Could not reach the PyMOL session at {state['url']} ({exc.reason}). Run 'start' to launch a new session."
+        ) from None
+    except TIMEOUT_ERRORS:
+        raise ValueError(
+            f"PyMOL did not finish '{method}' within {timeout:g} s and is still running it. "
+            "Check with 'status', or pass a larger --timeout."
+        ) from None
+    except (http.client.HTTPException, ConnectionError) as exc:
+        where = f" See {log}." if log else ""
+        raise ValueError(
+            f"The PyMOL session closed the connection during '{method}' ({type(exc).__name__}). "
+            f"The PyMOL process crashed or was told to quit.{where}"
+        ) from None
 
 
 _XMLRPC_COMMANDS = {
@@ -230,15 +308,20 @@ def _xmlrpc_call(state: dict[str, Any], method: str, params: dict[str, Any]) -> 
         _XMLRPC_COMMANDS[method](proxy, params)
         return {method: str(Path(params["out"]).expanduser().resolve())}
     raise ValueError(
-        f"'{method}' needs a managed session. Run 'pymol_ctl.py start' for a headless session with full analysis."
+        f"'{method}' needs a managed session. Run 'start' for a headless session with full analysis."
     )
 
 
-def _rpc(session_file: Path, method: str, params: dict[str, Any], timeout: int = 300) -> Any:
+def _rpc(session_file: Path, method: str, params: dict[str, Any], timeout: float = DEFAULT_TIMEOUT) -> Any:
     state = _read_state(session_file)
     if state.get("transport") == "xmlrpc":
+        socket.setdefaulttimeout(timeout)
         return _xmlrpc_call(state, method, params)
-    return _http_call(state, method, params, timeout=timeout)
+    return _http_call(state, method, params, timeout=timeout, log=session_file.parent / SERVER_LOG)
+
+
+def _session_report(session_file: Path, ping: dict[str, Any], reused: bool) -> None:
+    print(json.dumps({"reused": reused, **ping, "session_file": str(session_file)}, ensure_ascii=False, indent=2))
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
@@ -268,15 +351,23 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def _end_child(proc: subprocess.Popen) -> None:
+    proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=10)
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     session_file = _session_path(args.session)
     if session_file.is_file():
         try:
-            ping = _rpc(session_file, "ping", {}, timeout=3)
-            print(json.dumps({"reused": True, **ping, "session_file": str(session_file)}, ensure_ascii=False, indent=2))
+            _session_report(session_file, _rpc(session_file, "ping", {}, timeout=PING_TIMEOUT), reused=True)
             return 0
-        except ValueError:
-            session_file.unlink(missing_ok=True)
+        except ValueError as exc:
+            _discard_stale(session_file, f"A session state file exists but does not answer: {exc}")
 
     pymol_bin, python_bin = _find_pymol_runtime(args.pymol_bin, args.env)
     if not pymol_bin:
@@ -285,23 +376,20 @@ def cmd_start(args: argparse.Namespace) -> int:
             f"Install with mamba:\n  {INSTALL_COMMANDS['mamba']}\n"
             f"or conda:\n  {INSTALL_COMMANDS['conda']}"
         )
+    if not python_bin:
+        raise ValueError(f"Could not find Python alongside {pymol_bin}; pass --pymol-bin inside the pymol environment.")
 
-    token = secrets.token_hex(24)
     session_file.parent.mkdir(parents=True, exist_ok=True)
-    log_path = session_file.parent / "server.log"
+    log_path = session_file.parent / SERVER_LOG
     env = dict(os.environ)
     env[STATE_FILE_ENV] = str(session_file)
-    env["PYMOL_CTL_TOKEN"] = token
+    env["PYMOL_CTL_TOKEN"] = secrets.token_hex(24)
     env["PYMOL_CTL_PORT"] = str(args.port)
     env["PYMOL_CTL_IDLE_TIMEOUT"] = str(args.idle_timeout)
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
-    if not python_bin:
-        raise ValueError(f"Could not find Python alongside {pymol_bin}; pass --pymol-bin pointing inside the pymol env.")
-    launch_cmd = [python_bin, str(SERVER_SCRIPT)]
-
     with log_path.open("wb") as log_fh:
         proc = subprocess.Popen(
-            launch_cmd,
+            [python_bin, str(SERVER_SCRIPT)],
             stdout=log_fh,
             stderr=subprocess.STDOUT,
             env=env,
@@ -312,17 +400,22 @@ def cmd_start(args: argparse.Namespace) -> int:
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             detail = log_path.read_text(encoding="utf-8", errors="replace").strip()[-500:]
-            raise ValueError(f"PyMOL session exited immediately (code {proc.returncode}): {detail}")
+            raise ValueError(f"The PyMOL session exited immediately (code {proc.returncode}): {detail}")
         if session_file.is_file():
             try:
                 ping = _rpc(session_file, "ping", {}, timeout=3)
-                print(json.dumps({"reused": False, **ping, "session_file": str(session_file)}, ensure_ascii=False, indent=2))
-                return 0
             except ValueError:
-                pass
+                ping = None
+            if ping:
+                if ping.get("pid") == proc.pid:
+                    _session_report(session_file, ping, reused=False)
+                    return 0
+                _end_child(proc)
+                _session_report(session_file, ping, reused=True)
+                return 0
         time.sleep(0.15)
-    proc.terminate()
-    raise ValueError(f"Timed out waiting for PyMOL session to start. See {log_path}.")
+    _end_child(proc)
+    raise ValueError(f"Timed out waiting for the PyMOL session to start. See {log_path}.")
 
 
 def cmd_connect(args: argparse.Namespace) -> int:
@@ -346,14 +439,102 @@ def cmd_stop(args: argparse.Namespace) -> int:
         print(json.dumps({"stopped": False, "reason": "no active session"}))
         return 0
     state = _read_state(session_file)
-    if state.get("transport") == "http":
-        try:
-            _http_call(state, "shutdown", {}, timeout=5)
-        except ValueError:
-            pass
-    session_file.unlink(missing_ok=True)
+    if state.get("transport") == "xmlrpc":
+        session_file.unlink()
+        print(json.dumps({"detached": True}))
+        return 0
+    try:
+        _http_call(state, "shutdown", {}, timeout=5, log=session_file.parent / SERVER_LOG)
+    except ValueError as exc:
+        _discard_stale(session_file, f"The session did not accept the shutdown request: {exc}")
+        print(json.dumps({"stopped": True, "stale": True}))
+        return 0
+    _wait_for_exit(state.get("pid"))
     print(json.dumps({"stopped": True}))
     return 0
+
+
+def _style_request(args: argparse.Namespace) -> tuple[str, dict[str, Any]]:
+    if args.style == "studio":
+        return "studio", {"mode": args.studio_mode, "transparent": args.transparent}
+    if args.style == "align":
+        if not args.object or not args.target:
+            raise ValueError("style align requires <mobile_object> --target <target_object>.")
+        return "style", {
+            "style": "align", "mobile": args.object, "target": args.target,
+            "align_method": args.align_method, "palette": args.palette, "transparent": args.transparent,
+        }
+    if not args.object:
+        raise ValueError(f"style {args.style} requires an object name.")
+    return "style", {
+        "style": args.style, "object": args.object, "palette": args.palette,
+        "transparent": args.transparent, "surface": args.surface, "cavity": args.cavity,
+        "ligand": args.ligand, "receptor": args.receptor, "binder": args.binder,
+        "cutoff": args.cutoff, "labels": args.labels, "plddt_scale": args.plddt_scale,
+        "color_by": args.color_by,
+    }
+
+
+def _camera_request(args: argparse.Namespace) -> tuple[str, dict[str, Any]]:
+    act = args.action
+    a = args.args
+    params: dict[str, Any] = {"action": act}
+    if act == "set":
+        raw = " ".join(a).replace(",", " ").split()
+        params["view"] = [float(x) for x in raw]
+    elif act in ("orient", "zoom"):
+        params["selection"] = a[0] if a else "all"
+        if act == "zoom" and len(a) >= 2:
+            params["buffer"] = float(a[1])
+    elif act == "turn":
+        if len(a) != 2:
+            raise ValueError("camera turn requires <x|y|z> <degrees>.")
+        params["axis"], params["angle"] = a[0], float(a[1])
+    elif act == "move":
+        if len(a) != 2:
+            raise ValueError("camera move requires <x|y|z> <distance>.")
+        params["axis"], params["distance"] = a[0], float(a[1])
+    elif act == "clip":
+        if len(a) != 2:
+            raise ValueError("camera clip requires <near|far|move|slab|atoms> <distance>.")
+        params["mode"], params["distance"] = a[0], float(a[1])
+    elif act == "scene":
+        if not a:
+            raise ValueError("camera scene requires <name> [store|recall|clear].")
+        params["name"] = a[0]
+        params["op"] = a[1] if len(a) >= 2 else "store"
+    return "camera", params
+
+
+_REQUESTS = {
+    "status": lambda a: ("ping", {}),
+    "load": lambda a: ("load", {
+        "path": a.path, "name": a.name, "member": a.member, "with_template": a.with_template,
+    }),
+    "inspect": lambda a: ("inspect", {"object": a.object}),
+    "cmd": lambda a: ("cmd", {"command": a.command}),
+    "py": lambda a: ("py", {"code": a.file.expanduser().read_text(encoding="utf-8") if a.file else a.code}),
+    "align": lambda a: ("align", {
+        "mobile": a.mobile, "target": a.target, "method": a.method, "selection": a.selection,
+    }),
+    "contacts": lambda a: ("contacts", {
+        "sel1": a.sel1, "sel2": a.sel2, "cutoff": a.cutoff, "polar_only": not a.all_contacts,
+        "show_name": a.show_name, "color": a.color,
+    }),
+    "pocket": lambda a: ("pocket", {
+        "ligand": a.ligand, "object": a.object, "cutoff": a.cutoff, "select_name": a.select_name,
+    }),
+    "interface": lambda a: ("interface", {"sel1": a.sel1, "sel2": a.sel2, "cutoff": a.cutoff}),
+    "sasa": lambda a: ("sasa", {"selection": a.selection, "solvent": not a.molecular}),
+    "style": _style_request,
+    "camera": _camera_request,
+    "render": lambda a: ("render", {
+        "out": a.out, "layout": a.layout, "width": a.width, "height": a.height,
+        "dpi": a.dpi, "transparent": a.transparent, "draft": a.draft,
+    }),
+    "save": lambda a: ("save", {"out": a.out, "selection": a.selection}),
+    "history": lambda a: ("history", {}),
+}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -475,101 +656,15 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_connect(args)
         if args.op == "stop":
             return cmd_stop(args)
-
-        if args.op == "status":
-            out = _rpc(session_file, "ping", {}, timeout=10)
-        elif args.op == "load":
-            out = _rpc(session_file, "load", {
-                "path": args.path, "name": args.name, "member": args.member, "with_template": args.with_template,
-            })
-        elif args.op == "inspect":
-            out = _rpc(session_file, "inspect", {"object": args.object})
-        elif args.op == "cmd":
-            out = _rpc(session_file, "cmd", {"command": args.command})
-        elif args.op == "py":
-            code = args.file.expanduser().read_text(encoding="utf-8") if args.file else args.code
-            out = _rpc(session_file, "py", {"code": code})
-        elif args.op == "align":
-            out = _rpc(session_file, "align", {
-                "mobile": args.mobile, "target": args.target, "method": args.method, "selection": args.selection,
-            })
-        elif args.op == "contacts":
-            out = _rpc(session_file, "contacts", {
-                "sel1": args.sel1, "sel2": args.sel2, "cutoff": args.cutoff,
-                "polar_only": not args.all_contacts, "show_name": args.show_name, "color": args.color,
-            })
-        elif args.op == "pocket":
-            out = _rpc(session_file, "pocket", {
-                "ligand": args.ligand, "object": args.object, "cutoff": args.cutoff, "select_name": args.select_name,
-            })
-        elif args.op == "interface":
-            out = _rpc(session_file, "interface", {"sel1": args.sel1, "sel2": args.sel2, "cutoff": args.cutoff})
-        elif args.op == "sasa":
-            out = _rpc(session_file, "sasa", {"selection": args.selection, "solvent": not args.molecular})
-        elif args.op == "style":
-            if args.style == "studio":
-                out = _rpc(session_file, "studio", {"mode": args.studio_mode, "transparent": args.transparent})
-            elif args.style == "align":
-                if not args.object or not args.target:
-                    raise ValueError("style align requires <mobile_object> --target <target_object>.")
-                out = _rpc(session_file, "style", {
-                    "style": "align", "mobile": args.object, "target": args.target,
-                    "align_method": args.align_method, "palette": args.palette, "transparent": args.transparent,
-                })
-            else:
-                if not args.object:
-                    raise ValueError(f"style {args.style} requires an object name.")
-                out = _rpc(session_file, "style", {
-                    "style": args.style, "object": args.object, "palette": args.palette,
-                    "transparent": args.transparent, "surface": args.surface, "cavity": args.cavity,
-                    "ligand": args.ligand, "receptor": args.receptor, "binder": args.binder,
-                    "cutoff": args.cutoff, "labels": args.labels, "plddt_scale": args.plddt_scale,
-                    "color_by": args.color_by,
-                })
-        elif args.op == "camera":
-            act = args.action
-            a = args.args
-            params: dict[str, Any] = {"action": act}
-            if act == "set":
-                raw = " ".join(a).replace(",", " ").split()
-                params["view"] = [float(x) for x in raw]
-            elif act == "orient":
-                params["selection"] = a[0] if a else "all"
-            elif act == "zoom":
-                params["selection"] = a[0] if a else "all"
-                if len(a) >= 2:
-                    params["buffer"] = float(a[1])
-            elif act == "turn":
-                if len(a) != 2:
-                    raise ValueError("camera turn requires <x|y|z> <degrees>.")
-                params["axis"], params["angle"] = a[0], float(a[1])
-            elif act == "move":
-                if len(a) != 2:
-                    raise ValueError("camera move requires <x|y|z> <distance>.")
-                params["axis"], params["distance"] = a[0], float(a[1])
-            elif act == "clip":
-                if len(a) != 2:
-                    raise ValueError("camera clip requires <near|far|move|slab|atoms> <distance>.")
-                params["mode"], params["distance"] = a[0], float(a[1])
-            elif act == "scene":
-                if not a:
-                    raise ValueError("camera scene requires <name> [store|recall|clear].")
-                params["name"] = a[0]
-                params["op"] = a[1] if len(a) >= 2 else "store"
-            out = _rpc(session_file, "camera", params)
-        elif args.op == "render":
-            out = _rpc(session_file, "render", {
-                "out": args.out, "layout": args.layout, "width": args.width, "height": args.height,
-                "dpi": args.dpi, "transparent": args.transparent, "draft": args.draft,
-            })
-        elif args.op == "save":
-            out = _rpc(session_file, "save", {"out": args.out, "selection": args.selection})
-        elif args.op == "history":
-            out = _rpc(session_file, "history", {})
-        else:
-            raise ValueError(f"Unknown operation: {args.op}")
+        method, params = _REQUESTS[args.op](args)
+        out = _rpc(session_file, method, params, timeout=PING_TIMEOUT if method == "ping" else DEFAULT_TIMEOUT)
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
+    except SessionError as exc:
+        print(f"pymol_ctl: {exc}", file=sys.stderr)
+        if exc.traceback:
+            print(exc.traceback.rstrip(), file=sys.stderr)
+        return 1
     except (OSError, ValueError) as exc:
         print(f"pymol_ctl: {exc}", file=sys.stderr)
         return 1
