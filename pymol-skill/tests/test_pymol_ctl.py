@@ -650,6 +650,62 @@ class ClientTransportTests(BridgeCase):
         self.assertIn("pymol_ctl: bad argument\n", err.getvalue())
         self.assertIn("TypeError: bad argument", err.getvalue())
 
+    def test_paths_reach_the_session_as_absolute_paths(self) -> None:
+        parser = pymol_ctl.build_parser()
+        base = ["--session", str(self.state_file)]
+        with mock.patch.object(os, "getcwd", return_value=str(self.work)):
+            for argv, key, expected in (("load model.cif", "path", "model.cif"), ("render figs/out.png", "out", "figs/out.png"),
+                                        ("save out.pdb", "out", "out.pdb")):
+                args = parser.parse_args(base + argv.split())
+                method, params = pymol_ctl._REQUESTS[args.op](args)
+                with self.subTest(command=argv):
+                    self.assertEqual(params[key], str(self.work / expected))
+
+
+class ParserTests(unittest.TestCase):
+    COMMANDS = ("doctor", "start", "connect", "stop", "status", "load", "inspect", "cmd", "py", "align", "contacts",
+                "pocket", "interface", "sasa", "style", "camera", "render", "save", "history")
+
+    def test_every_option_explains_itself(self) -> None:
+        parser = pymol_ctl.build_parser()
+        pending = [parser]
+        while pending:
+            for action in pending.pop()._actions:
+                if action.dest != "op":
+                    self.assertTrue(action.help, f"{action.dest} has no help text")
+                if action.dest == "op":
+                    self.assertEqual(tuple(action.choices), self.COMMANDS)
+                    pending.extend(action.choices.values())
+
+    def test_help_exits_with_zero_and_a_usage_error_with_two(self) -> None:
+        for argv in ([], ["--help"], *([command, "--help"] for command in self.COMMANDS)):
+            with self.subTest(argv=argv), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+                pymol_ctl.build_parser().parse_args(argv)
+            self.assertEqual(caught.exception.code, 0 if "--help" in argv else 2)
+
+    def test_every_command_builds_a_request(self) -> None:
+        samples = [
+            ["status"], ["load", "a.cif"], ["inspect"], ["cmd", "hide everything"], ["py", "result = 1"],
+            ["align", "a", "b"], ["contacts", "a", "b"], ["pocket", "resn LIG"], ["interface", "a", "b"],
+            ["sasa", "all"], ["style", "complex", "a"], ["style", "studio"], ["style", "align", "a", "--target", "b"],
+            ["camera", "get"], ["render", "out.png"], ["save", "out.pse"], ["history"],
+        ]
+        methods = set()
+        for argv in samples:
+            args = pymol_ctl.build_parser().parse_args(argv)
+            method, params = pymol_ctl._REQUESTS[args.op](args)
+            methods.add(method)
+            self.assertIsInstance(params, dict)
+        self.assertEqual(methods, {"ping", "load", "inspect", "cmd", "py", "align", "contacts", "pocket", "interface",
+                                   "sasa", "studio", "style", "camera", "render", "save", "history"})
+
+    def test_usage_rules_are_enforced_by_the_parser(self) -> None:
+        parser = pymol_ctl.build_parser()
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            parser.parse_args(["py"])
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            parser.parse_args(["camera", "fly"])
+
 
 @unittest.skipUnless(_pymol_runtime(), "set PYMOL_SKILL_TEST_PYTHON to the python of a pymol env")
 class RealPymolTests(unittest.TestCase):
@@ -742,6 +798,8 @@ class RealPymolTests(unittest.TestCase):
         pairs = [f"{c['atom1'].split('/')[-1]}-{c['atom2'].split('/')[-1]}" for c in polar["contacts"]]
         self.assertEqual((polar["count"], pairs), (1, ["O1-N"]))
         self.assertEqual(self.request("contacts", "resn LIG", "chain A", "--cutoff", "5.0", "--all")["count"], 3)
+        cut = self.request("contacts", "resn LIG", "chain A", "--cutoff", "5.0", "--all", "--limit", "2")
+        self.assertEqual((len(cut["contacts"]), cut["truncated"]), (2, True))
 
         self.request("style", "pocket", "pred")
         self.assertEqual(self.count_atoms("pocket"), "count_atoms: 1 atoms")
