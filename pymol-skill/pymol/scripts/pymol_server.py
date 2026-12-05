@@ -21,13 +21,10 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import pymol_ops
+from pymol_ops.common import object_names, resolve_state_file
 
 EXPECTED_ERRORS = (ValueError, RuntimeError, OSError)
-
-
-class Params(dict):
-    def __missing__(self, key: str) -> Any:
-        raise ValueError(f"Missing parameter '{key}'.")
+MAIN_THREAD_OPERATIONS = frozenset({"load"})
 
 
 class SessionRuntime:
@@ -67,8 +64,11 @@ class SessionRuntime:
         with self.lock:
             self.busy = True
             try:
-                result = self._execute(method, Params(params))
-                self.objects = list(self.cmd.get_object_list("all"))
+                if method in MAIN_THREAD_OPERATIONS:
+                    result = self.call_on_main(pymol_ops.invoke, method, self.cmd, params)
+                else:
+                    result = pymol_ops.invoke(method, self.cmd, params)
+                self.objects = object_names(self.cmd)
                 self.history.append({"method": method, "params": params})
                 return result
             finally:
@@ -85,112 +85,20 @@ class SessionRuntime:
             raise value
         return value
 
-    def _execute(self, method: str, params: Params) -> Any:
-        c = self.cmd
-        if method == "load":
-            path = params["path"]
-            options = {
-                "name": params.get("name"),
-                "member": params.get("member"),
-                "with_template": bool(params.get("with_template", False)),
-                "extract_root": self.extract_root,
-            }
-            if path.lower().endswith(".pse"):
-                return self.call_on_main(pymol_ops.load_input, c, path, **options)
-            return pymol_ops.load_input(c, path, **options)
-        if method == "inspect":
-            return pymol_ops.inspect_session(c, obj=params.get("object"))
-        if method == "cmd":
-            return pymol_ops.run_command(c, params["command"])
-        if method == "py":
-            return pymol_ops.run_python(c, params["code"])
-        if method == "align":
-            return pymol_ops.align_structures(
-                c,
-                params["mobile"],
-                params["target"],
-                method=params.get("method", "align"),
-                selection=params.get("selection", "polymer"),
-            )
-        if method == "contacts":
-            return pymol_ops.find_contacts(
-                c,
-                params["sel1"],
-                params["sel2"],
-                cutoff=float(params.get("cutoff", 3.5)),
-                polar_only=bool(params.get("polar_only", True)),
-                show_name=params.get("show_name"),
-                color=params.get("color", "0x36495E"),
-                limit=int(params.get("limit", pymol_ops.MAX_CONTACTS)),
-            )
-        if method == "pocket":
-            return pymol_ops.analyze_pocket(
-                c,
-                params["ligand"],
-                obj=params.get("object"),
-                cutoff=float(params.get("cutoff", 4.5)),
-                select_name=params.get("select_name"),
-            )
-        if method == "interface":
-            return pymol_ops.analyze_interface(
-                c,
-                params["sel1"],
-                params["sel2"],
-                cutoff=float(params.get("cutoff", 4.5)),
-            )
-        if method == "sasa":
-            return pymol_ops.compute_sasa(c, params["selection"], solvent=bool(params.get("solvent", True)))
-        if method == "studio":
-            return pymol_ops.apply_studio(
-                c,
-                mode=params.get("mode", "standard"),
-                transparent=bool(params.get("transparent", False)),
-            )
-        if method == "style":
-            style_name = params["style"]
-            if style_name == "align":
-                return pymol_ops.style_alignment(
-                    c,
-                    params["mobile"],
-                    params["target"],
-                    method=params.get("align_method", "align"),
-                    palette=params.get("palette", "nature"),
-                    transparent=bool(params.get("transparent", False)),
-                )
-            return pymol_ops.apply_style(
-                c,
-                style_name,
-                params["object"],
-                palette=params.get("palette", "nature"),
-                transparent=bool(params.get("transparent", False)),
-                surface=params.get("surface"),
-                cavity=bool(params.get("cavity", False)),
-                ligand=params.get("ligand"),
-                receptor=params.get("receptor"),
-                binder=params.get("binder"),
-                cutoff=float(params.get("cutoff", 4.5)),
-                labels=bool(params.get("labels", False)),
-                plddt_scale=params.get("plddt_scale", "auto"),
-                color_by=params.get("color_by", "chain"),
-            )
-        if method == "camera":
-            action = params["action"]
-            rest = {k: v for k, v in params.items() if k != "action"}
-            return pymol_ops.camera_action(c, action, **rest)
-        if method == "render":
-            return pymol_ops.render_image(
-                c,
-                params["out"],
-                layout=params.get("layout", "hd"),
-                width=params.get("width"),
-                height=params.get("height"),
-                dpi=params.get("dpi"),
-                transparent=params.get("transparent"),
-                draft=bool(params.get("draft", False)),
-            )
-        if method == "save":
-            return pymol_ops.save_output(c, params["out"], selection=params.get("selection", "all"))
-        raise ValueError(f"Unknown RPC method: {method}")
+    def pump(self) -> None:
+        self.main_thread_id = threading.get_ident()
+        try:
+            while not self.stop_event.is_set():
+                try:
+                    function, args, kwargs, outcome = self.main_queue.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                try:
+                    outcome.put((True, function(*args, **kwargs)))
+                except BaseException as exc:
+                    outcome.put((False, exc))
+        finally:
+            self.stop_event.set()
 
 
 def _error_body(exc: BaseException) -> dict[str, Any]:
@@ -305,7 +213,7 @@ def start_bridge_server(
 
 def _session_settings() -> tuple[Path, int, str | None, int]:
     return (
-        pymol_ops.resolve_state_file(),
+        resolve_state_file(),
         int(os.environ.get("PYMOL_CTL_PORT", "0")),
         os.environ.get("PYMOL_CTL_TOKEN") or None,
         int(os.environ.get("PYMOL_CTL_IDLE_TIMEOUT", "1800")),
@@ -313,17 +221,8 @@ def _session_settings() -> tuple[Path, int, str | None, int]:
 
 
 def serve(server: ThreadingHTTPServer, runtime: SessionRuntime) -> None:
-    runtime.main_thread_id = threading.get_ident()
     try:
-        while not runtime.stop_event.is_set():
-            try:
-                function, args, kwargs, outcome = runtime.main_queue.get(timeout=0.2)
-            except queue.Empty:
-                continue
-            try:
-                outcome.put((True, function(*args, **kwargs)))
-            except BaseException as exc:
-                outcome.put((False, exc))
+        runtime.pump()
     finally:
         server.shutdown()
         server.server_close()
