@@ -298,6 +298,10 @@ def load_input(
 CHAIN_SELECTION = "byres (polymer or (neighbor polymer))"
 
 
+def _chain_scope(obj: str) -> str:
+    return f"({obj}) and ({CHAIN_SELECTION})"
+
+
 def inspect_object(cmd: Any, obj: str) -> dict[str, Any]:
     model = cmd.get_model(obj)
     chain_res: dict[str, dict[tuple[str, str], str]] = {}
@@ -746,6 +750,7 @@ def apply_style(
     chain_count = len(pal["chains"])
 
     cmd.hide("everything", obj)
+    chain = _chain_scope(obj)
 
     if not info["chains"] and info["ligands"]:
         cmd.show("sticks", obj)
@@ -756,11 +761,11 @@ def apply_style(
         return {"style": style, "object": obj, "mode": "ligand_only"}
 
     if style in ("complex", "silhouette"):
-        cmd.show("cartoon", f"({obj}) and polymer")
+        cmd.show("cartoon", chain)
         for idx, ch in enumerate(info["chains"]):
-            cmd.color(f"pub_chain_{(idx % chain_count) + 1}", f"({obj}) and chain {ch['chain']} and polymer")
+            cmd.color(f"pub_chain_{(idx % chain_count) + 1}", f"{chain} and chain {ch['chain']}")
         if surface is not None:
-            cmd.show("surface", f"({obj}) and polymer")
+            cmd.show("surface", chain)
             cmd.set("transparency", float(surface), obj)
         if cmd.count_atoms(lig_sel) > 0:
             cmd.select("lig", lig_sel)
@@ -777,21 +782,21 @@ def apply_style(
     elif style == "pocket":
         if cmd.count_atoms(lig_sel) == 0:
             raise ValueError(f"Pocket style requires a ligand in '{obj}', but '{lig_sel}' matched 0 atoms.")
-        cmd.show("cartoon", f"({obj}) and polymer")
-        cmd.color("pub_receptor_muted", f"({obj}) and polymer")
-        cmd.set("cartoon_transparency", 0.62, f"({obj}) and polymer")
+        cmd.show("cartoon", chain)
+        cmd.color("pub_receptor_muted", chain)
+        cmd.set("cartoon_transparency", 0.62, chain)
         cmd.select("lig", lig_sel)
         cmd.show("sticks", "lig")
         cmd.set("stick_radius", 0.20, "lig")
         _color_elements(cmd, "lig", "pub_ligand_carbon")
-        cmd.select("pocket", f"byres (({obj}) and polymer within {cutoff:.2f} of lig)")
+        cmd.select("pocket", f"byres ({chain} within {cutoff:.2f} of lig)")
         cmd.show("sticks", "pocket")
         cmd.set("stick_radius", 0.15, "pocket")
         _color_elements(cmd, "pocket", "pub_pocket_carbon")
         contacts = find_contacts(cmd, "lig", "pocket", cutoff=3.5, polar_only=True, show_name="hbonds", color=pal["hbond"])
         if cavity:
             cmd.delete("pocket_surf")
-            cmd.create("pocket_surf", f"({obj}) and polymer")
+            cmd.create("pocket_surf", chain)
             cmd.hide("everything", "pocket_surf")
             cmd.show("surface", "pocket_surf")
             cmd.set("surface_cavity_mode", 2, "pocket_surf")
@@ -821,7 +826,7 @@ def apply_style(
             t90, t70, t50 = (0.90, 0.70, 0.50) if b_max <= 1.05 else (90.0, 70.0, 50.0)
         else:
             raise ValueError(f"Unsupported plddt_scale '{plddt_scale}'. Use auto, 0-1, or 0-100.")
-        cmd.show("cartoon", f"({obj}) and polymer")
+        cmd.show("cartoon", chain)
         cmd.color("plddt_vlow", obj)
         cmd.color("plddt_low", f"({obj}) and b > {t50}")
         cmd.color("plddt_conf", f"({obj}) and b > {t70}")
@@ -836,14 +841,14 @@ def apply_style(
 
     elif style == "peptide":
         rec, bnd = _resolve_receptor_binder(info, receptor, binder)
-        cmd.show("cartoon", f"({obj}) and polymer")
+        cmd.show("cartoon", chain)
         if rec:
-            cmd.select("receptor", f"({obj}) and chain {rec} and polymer")
+            cmd.select("receptor", f"{chain} and chain {rec}")
             cmd.color("pub_receptor_muted", "receptor")
             cmd.show("surface", "receptor")
             cmd.set("transparency", float(surface if surface is not None else 0.65), "receptor")
         if bnd:
-            cmd.select("peptide", f"({obj}) and chain {bnd} and polymer")
+            cmd.select("peptide", f"{chain} and chain {bnd}")
             cmd.color("pub_peptide_accent", "peptide")
             cmd.set("cartoon_tube_radius", 0.32, "peptide")
             cmd.show("sticks", "peptide and not (name C+O+N and not resn PRO)")
@@ -867,20 +872,20 @@ def apply_style(
             cmd.orient("peptide")
             cmd.zoom("peptide", 6)
         else:
-            cmd.color("pub_peptide_accent", f"({obj}) and polymer")
+            cmd.color("pub_peptide_accent", chain)
             cmd.orient(obj)
             cmd.zoom(obj, 4)
 
     elif style == "surface":
-        cmd.show("surface", f"({obj}) and polymer")
+        cmd.show("surface", chain)
         if color_by == "yrb":
-            cmd.color("white", f"({obj}) and polymer")
-            cmd.color("0xF2D16B", f"({obj}) and polymer and elem C and not (neighbor (elem N+O))")
-            cmd.color("pub_elem_o", f"({obj}) and polymer and ((resn ASP and name OD1+OD2) or (resn GLU and name OE1+OE2))")
-            cmd.color("pub_elem_n", f"({obj}) and polymer and ((resn ARG and name NH1+NH2+NE) or (resn LYS and name NZ))")
+            cmd.color("white", chain)
+            cmd.color("0xF2D16B", f"{chain} and elem C and not (neighbor (elem N+O))")
+            cmd.color("pub_elem_o", f"{chain} and ((resn ASP and name OD1+OD2) or (resn GLU and name OE1+OE2))")
+            cmd.color("pub_elem_n", f"{chain} and ((resn ARG and name NH1+NH2+NE) or (resn LYS and name NZ))")
         else:
             for idx, ch in enumerate(info["chains"]):
-                cmd.color(f"pub_chain_{(idx % chain_count) + 1}", f"({obj}) and chain {ch['chain']} and polymer")
+                cmd.color(f"pub_chain_{(idx % chain_count) + 1}", f"{chain} and chain {ch['chain']}")
         if surface is not None:
             cmd.set("transparency", float(surface), obj)
         if cmd.count_atoms(lig_sel) > 0:
@@ -913,11 +918,11 @@ def style_alignment(
         cmd.remove(f"({obj}) and hydro and (elem C extend 1)")
         cmd.dss(obj)
         cmd.hide("everything", obj)
-    cmd.show("cartoon", f"({target}) and polymer")
+    cmd.show("cartoon", _chain_scope(target))
     cmd.color("pub_ref_gray", target)
     cmd.set("cartoon_transparency", 0.35, target)
-    cmd.show("cartoon", f"({mobile}) and polymer")
-    cmd.color("pub_chain_1", f"({mobile}) and polymer")
+    cmd.show("cartoon", _chain_scope(mobile))
+    cmd.color("pub_chain_1", _chain_scope(mobile))
     info = inspect_object(cmd, mobile)
     lig_sel = _resolve_ligand_sel(info, mobile, None)
     if cmd.count_atoms(lig_sel) > 0:
