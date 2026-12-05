@@ -47,11 +47,11 @@ Science's single column is 55 mm (650 px) and Cell's is 85 mm (1004 px). Pass `-
 Render a draft, open it, change one thing, render again. Three draft cycles cost less than one wrong final render.
 
 ```bash
-python3 pymol_ctl.py style pocket complex --cavity --transparent
-python3 pymol_ctl.py render draft.png --draft
-python3 pymol_ctl.py camera turn y 20
-python3 pymol_ctl.py render draft.png --draft
-python3 pymol_ctl.py render fig2a.png --layout single --transparent
+python3 <skill>/scripts/pymol_ctl.py style pocket complex --cavity --transparent
+python3 <skill>/scripts/pymol_ctl.py render draft.png --draft
+python3 <skill>/scripts/pymol_ctl.py camera turn y 20
+python3 <skill>/scripts/pymol_ctl.py render draft.png --draft
+python3 <skill>/scripts/pymol_ctl.py render fig2a.png --layout single --transparent
 ```
 
 ## Deliverables

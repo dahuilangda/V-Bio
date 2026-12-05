@@ -8,7 +8,8 @@ An agent skill that installs PyMOL and operates it through a persistent local se
 
 - Python 3.9 or later on the machine that runs the agent.
 - conda or mamba to install PyMOL.
-- One of Codex, Claude Code or another assistant that reads `SKILL.md`.
+- One of Codex, Claude Code, WorkBuddy or another assistant that reads `SKILL.md`.
+- Permission for the assistant's commands to connect to 127.0.0.1.
 
 ## Install
 
@@ -18,6 +19,7 @@ Copy `pymol/` into the assistant's skill directory.
 | --- | --- | --- |
 | Codex | `.agents/skills/pymol/` | `~/.agents/skills/pymol/` |
 | Claude Code | `.claude/skills/pymol/` | `~/.claude/skills/pymol/` |
+| WorkBuddy | `.workbuddy/skills/pymol/` | `~/.workbuddy/skills/pymol/` |
 
 Install PyMOL and verify that the skill finds it:
 
@@ -26,7 +28,7 @@ mamba create -n pymol -c conda-forge -c schrodinger pymol-open-source -y
 python3 pymol/scripts/pymol_ctl.py doctor
 ```
 
-`doctor` prints the PyMOL version and exits with code 0 when a headless session can start.
+`doctor` prints the PyMOL version, checks that the client can reach the loopback address, and exits with code 0 when a headless session can start.
 
 ## Usage
 
@@ -53,7 +55,7 @@ python3 pymol/scripts/pymol_ctl.py stop
 | `render`, `save` | Write a PNG or a `.pse` session. |
 | `history` | List the operations run in the session. |
 
-Every command prints JSON. A failed command exits with code 1 and prints the PyMOL diagnostic.
+Every command prints JSON and lists its options with `--help`. Exit code `0` is success, `1` an error with its diagnostic on stderr, `2` invalid usage.
 
 ## Layout
 

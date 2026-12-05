@@ -8,7 +8,8 @@
 
 - 运行助手的机器上有 Python 3.9 或更高版本。
 - 有 conda 或 mamba，用于安装 PyMOL。
-- Codex、Claude Code 或其他能读取 `SKILL.md` 的助手。
+- Codex、Claude Code、WorkBuddy 或其他能读取 `SKILL.md` 的助手。
+- 助手执行的命令可以连接 127.0.0.1。
 
 ## 安装
 
@@ -18,6 +19,7 @@
 | --- | --- | --- |
 | Codex | `.agents/skills/pymol/` | `~/.agents/skills/pymol/` |
 | Claude Code | `.claude/skills/pymol/` | `~/.claude/skills/pymol/` |
+| WorkBuddy | `.workbuddy/skills/pymol/` | `~/.workbuddy/skills/pymol/` |
 
 安装 PyMOL 并确认技能能找到它：
 
@@ -26,7 +28,7 @@ mamba create -n pymol -c conda-forge -c schrodinger pymol-open-source -y
 python3 pymol/scripts/pymol_ctl.py doctor
 ```
 
-`doctor` 打印 PyMOL 版本；无头会话能启动时退出码为 0。
+`doctor` 打印 PyMOL 版本，检查客户端能否连接回环地址；无头会话能启动时退出码为 0。
 
 ## 使用
 
@@ -53,7 +55,7 @@ python3 pymol/scripts/pymol_ctl.py stop
 | `render`、`save` | 输出 PNG 或 `.pse` 会话。 |
 | `history` | 列出会话中执行过的操作。 |
 
-每条命令输出 JSON。命令失败时退出码为 1，并打印 PyMOL 的诊断信息。
+每条命令输出 JSON，`--help` 列出全部选项。退出码 `0` 表示成功，`1` 表示出错并在标准错误中给出诊断，`2` 表示用法错误。
 
 ## 目录结构
 

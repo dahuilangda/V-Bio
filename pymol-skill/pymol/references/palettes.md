@@ -57,5 +57,5 @@ The pLDDT bands match the AlphaFold Database: above 90 `#0053D6`, 70 to 90 `#65C
 `py` exposes `cmd.set_color`:
 
 ```bash
-python3 pymol_ctl.py py "cmd.set_color('lab_teal', [0.1, 0.55, 0.5]); cmd.color('lab_teal', 'chain B')"
+python3 <skill>/scripts/pymol_ctl.py py "cmd.set_color('lab_teal', [0.1, 0.55, 0.5]); cmd.color('lab_teal', 'chain B')"
 ```

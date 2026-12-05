@@ -707,6 +707,33 @@ class ParserTests(unittest.TestCase):
             parser.parse_args(["camera", "fly"])
 
 
+class DocumentedCommandTests(unittest.TestCase):
+    PREFIXES = ("python3 <skill>/scripts/pymol_ctl.py", "python3 pymol/scripts/pymol_ctl.py")
+
+    def docs(self) -> list[Path]:
+        return [SKILL_DIR / "SKILL.md", *sorted((SKILL_DIR / "references").glob("*.md")),
+                SKILL_DIR.parent / "README.md", SKILL_DIR.parent / "README_zh.md"]
+
+    def test_every_documented_command_parses(self) -> None:
+        lines = [(doc, number, line.strip()) for doc in self.docs()
+                 for number, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), start=1)
+                 if line.strip().startswith(self.PREFIXES)]
+        self.assertGreater(len(lines), 40)
+        parser = pymol_ctl.build_parser()
+        for doc, number, line in lines:
+            prefix = next(p for p in self.PREFIXES if line.startswith(p))
+            with self.subTest(doc=doc.name, line=number, command=line), redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+                try:
+                    parser.parse_args(shlex.split(line[len(prefix):]))
+                except SystemExit:
+                    self.fail(f"{doc.name}:{number}: {line}")
+
+    def test_the_client_is_always_shown_with_its_scripts_directory(self) -> None:
+        for doc in self.docs():
+            for number, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), start=1):
+                self.assertIsNone(re.search(r"(?<![\w/])pymol_ctl\.py", line), f"{doc.name}:{number}: {line}")
+
+
 @unittest.skipUnless(_pymol_runtime(), "set PYMOL_SKILL_TEST_PYTHON to the python of a pymol env")
 class RealPymolTests(unittest.TestCase):
     def setUp(self) -> None:
