@@ -254,5 +254,36 @@ class ContactTests(unittest.TestCase):
             pymol_ops.find_contacts(Empty(), "lig", "pocket")
 
 
+class SelectionGuardTests(unittest.TestCase):
+    class Empty(FakeCmd):
+        def count_atoms(self, selection: str) -> int:
+            return 0
+
+    class Loaded(FakeCmd):
+        def count_atoms(self, selection: str) -> int:
+            return 3
+
+        def get_view(self):
+            return [0.0] * 18
+
+        def save(self, path, selection=None):
+            self.calls.append(("save", (path, selection), {}))
+            Path(path).write_bytes(b"file")
+            return 1
+
+    def test_camera_and_save_refuse_empty_selections(self) -> None:
+        for operation in (lambda: pymol_ops.camera_action(self.Empty(), "zoom", selection="resn ZZZ"),
+                          lambda: pymol_ops.camera_action(self.Empty(), "orient", selection="resn ZZZ"),
+                          lambda: pymol_ops.save_output(self.Empty(), "out.pdb", selection="resn ZZZ")):
+            with self.assertRaisesRegex(ValueError, "matched 0 atoms"):
+                operation()
+
+    def test_a_camera_move_on_atoms_calls_pymol(self) -> None:
+        cmd = self.Loaded()
+        result = pymol_ops.camera_action(cmd, "zoom", selection="lig", buffer=2.0)
+        self.assertEqual(result["action"], "zoom")
+        self.assertIn(("zoom", ("lig", 2.0), {}), cmd.calls)
+
+
 if __name__ == "__main__":
     unittest.main()

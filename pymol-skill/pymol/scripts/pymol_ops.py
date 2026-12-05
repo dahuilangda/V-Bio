@@ -564,9 +564,13 @@ def analyze_pocket(
     }
 
 
-def compute_sasa(cmd: Any, selection: str, *, solvent: bool = True) -> dict[str, Any]:
+def _require_atoms(cmd: Any, selection: str) -> None:
     if cmd.count_atoms(selection) == 0:
         raise ValueError(f"Selection '{selection}' matched 0 atoms.")
+
+
+def compute_sasa(cmd: Any, selection: str, *, solvent: bool = True) -> dict[str, Any]:
+    _require_atoms(cmd, selection)
     prev = cmd.get("dot_solvent")
     try:
         cmd.set("dot_solvent", 1 if solvent else 0)
@@ -945,9 +949,13 @@ def camera_action(cmd: Any, action: str, **params: Any) -> dict[str, Any]:
             raise ValueError(f"set_view requires 18 floats, got {len(values)}.")
         cmd.set_view(tuple(float(v) for v in values))
     elif action == "orient":
-        cmd.orient(params.get("selection") or "all")
+        selection = params.get("selection") or "all"
+        _require_atoms(cmd, selection)
+        cmd.orient(selection)
     elif action == "zoom":
-        cmd.zoom(params.get("selection") or "all", float(params.get("buffer", 4.0)))
+        selection = params.get("selection") or "all"
+        _require_atoms(cmd, selection)
+        cmd.zoom(selection, float(params.get("buffer", 4.0)))
     elif action == "turn":
         axis = str(params["axis"]).strip().lower()
         if axis not in ("x", "y", "z"):
@@ -1020,6 +1028,7 @@ def render_image(
 
 
 def save_output(cmd: Any, out_path: str, *, selection: str = "all") -> dict[str, Any]:
+    _require_atoms(cmd, selection)
     dest = Path(out_path).expanduser().resolve()
     dest.parent.mkdir(parents=True, exist_ok=True)
     cmd.save(str(dest), selection)
