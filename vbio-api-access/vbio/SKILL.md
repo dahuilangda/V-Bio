@@ -1,7 +1,6 @@
 ---
 name: vbio
 description: Prepare, validate, submit and track V-Bio structure prediction, virtual screening and docking jobs (API name affinity) through API Access, download their results, and move them as .vbio workspace archives. Use when a user mentions V-Bio, the Command Builder, an API token, a project, a draft, a task ID or its status, a result ZIP, or a .vbio file. Not for rendering structures (use the pymol skill) or for submitting Peptide Design and Lead Optimization jobs (web app only).
-compatibility: Requires Python 3.8+, curl on PATH, network access to a V-Bio API Access gateway, and VBIO_API_BASE, VBIO_PROJECT_ID and VBIO_API_TOKEN.
 license: Apache-2.0
 metadata:
   version: "1.1.0"
@@ -9,7 +8,7 @@ metadata:
 
 # V-Bio API Access
 
-Run [the bundled client](scripts/vbio.py) from the user's working directory, on the machine that runs the assistant, by its path relative to this skill directory. The V-Bio web app provides the project settings and the gateway. A local copy of V-Bio is not needed.
+Run [the bundled client](scripts/vbio.py) from the user's working directory, on the machine that runs the assistant, by its path relative to this skill directory. The V-Bio web app provides the project settings and the gateway. A local copy of V-Bio is not needed. The client needs Python 3.8+, curl on PATH and network access to the gateway.
 
 ## Quick start
 
