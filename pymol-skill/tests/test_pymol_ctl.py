@@ -222,6 +222,54 @@ class AlignmentTests(unittest.TestCase):
             pymol_ops.align_structures(cmd, "mob", "ref", method="foldseek", selection="")
 
 
+class CommandTests(unittest.TestCase):
+    def test_command_errors_are_surfaced_with_the_pymol_diagnostic(self) -> None:
+        class Raising(FakeCmd):
+            def do(self, command, echo=0):
+                print("Error: Unknown color.")
+        with self.assertRaisesRegex(ValueError, "Error: Unknown color."):
+            pymol_ops.run_command(Raising(), "color nonexistent_color_xyz, pred")
+        plain = pymol_ops.run_command(FakeCmd(), "count_atoms pred")
+        self.assertEqual((plain["command"], plain["output"], plain["truncated"]), ("count_atoms pred", "", False))
+
+    def test_commands_that_pymol_only_reports_through_python_are_errors(self) -> None:
+        class Do(FakeCmd):
+            def do(self, command, echo=0):
+                print("NameError: name 'nosuchcommand' is not defined")
+                print("SyntaxError: invalid syntax")
+        with self.assertRaisesRegex(ValueError, "NameError"):
+            pymol_ops.run_command(Do(), "nosuchcommand")
+
+    def test_python_mode_and_quit_never_reach_pymol(self) -> None:
+        cmd = FakeCmd()
+        for command in ("python 1+1", "   python 1+1", "\npython 2+2", "count_atoms pred\npython 2+2", "PYTHON 1+1"):
+            with self.subTest(command=command), self.assertRaisesRegex(ValueError, "Use 'py' for Python"):
+                pymol_ops.run_command(cmd, command)
+        with self.assertRaisesRegex(ValueError, "Use 'stop' to end the session"):
+            pymol_ops.run_command(cmd, "quit")
+        pymol_ops.run_command(cmd, "set_name python_mode, pred")
+        self.assertEqual([c[0] for c in cmd.calls], ["do"])
+
+    def test_long_output_is_cut_and_flagged(self) -> None:
+        class Chatty(FakeCmd):
+            def do(self, command, echo=0):
+                print("line" * 10000)
+        result = pymol_ops.run_command(Chatty(), "iterate all, print(name)")
+        self.assertEqual(len(result["output"]), pymol_ops.MAX_COMMAND_OUTPUT)
+        self.assertTrue(result["truncated"])
+
+    def test_python_exit_and_syntax_errors_are_reported_as_errors(self) -> None:
+        with self.assertRaisesRegex(ValueError, r"SyntaxError: invalid syntax \(line 1\)"):
+            pymol_ops.run_python(FakeCmd(), "def (")
+        pymol = types.ModuleType("pymol")
+        pymol.stored, pymol.util = types.SimpleNamespace(), types.SimpleNamespace()
+        with mock.patch.dict(sys.modules, {"pymol": pymol}), self.assertRaisesRegex(ValueError, r"exit\(\) or sys.exit\(\)"):
+            pymol_ops.run_python(FakeCmd(), "raise SystemExit(3)")
+        with mock.patch.dict(sys.modules, {"pymol": pymol}):
+            result = pymol_ops.run_python(FakeCmd(), "print('hi'); result = 41 + 1")
+        self.assertEqual(result, {"stdout": "hi", "result": 42})
+
+
 class ContactTests(unittest.TestCase):
     def test_polar_contacts_keep_only_n_or_o_on_both_sides(self) -> None:
         polar = pymol_ops.find_contacts(PairCmd(), "lig", "pocket")

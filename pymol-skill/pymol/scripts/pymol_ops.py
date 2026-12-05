@@ -1047,21 +1047,44 @@ def save_output(cmd: Any, out_path: str, *, selection: str = "all") -> dict[str,
     return {"path": str(dest), "bytes": dest.stat().st_size}
 
 
+MAX_COMMAND_OUTPUT = 20000
+_PYTHON_MODE_RE = re.compile(r"(?im)^\s*python\b")
+_QUIT_RE = re.compile(r"(?im)^\s*quit\b")
+_COMMAND_ERROR_RE = re.compile(
+    r"(?m)^\s*(Error:|Selector-Error:|CmdException:|NameError:|SyntaxError:|Traceback \(most recent call last\))"
+)
+
+
 def run_command(cmd: Any, command_text: str) -> dict[str, Any]:
+    if _PYTHON_MODE_RE.search(command_text):
+        raise ValueError("The 'python' command leaves the PyMOL interpreter in Python mode for good. Use 'py' for Python.")
+    if _QUIT_RE.search(command_text):
+        raise ValueError("'quit' would end the PyMOL process without cleanup. Use 'stop' to end the session.")
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
         cmd.do(command_text, echo=0)
     output = buf.getvalue().strip()
-    if re.search(r"(^|\n)(Error:|Selector-Error:|CmdException:)", output):
-        raise ValueError(output)
-    return {"command": command_text, "output": output}
+    if _COMMAND_ERROR_RE.search(output):
+        raise ValueError(output[:MAX_COMMAND_OUTPUT])
+    return {
+        "command": command_text,
+        "output": output[:MAX_COMMAND_OUTPUT],
+        "truncated": len(output) > MAX_COMMAND_OUTPUT,
+    }
 
 
 def run_python(cmd: Any, code: str) -> dict[str, Any]:
+    try:
+        compiled = compile(code, "<pymol_py>", "exec")
+    except SyntaxError as exc:
+        raise ValueError(f"SyntaxError: {exc.msg} (line {exc.lineno})") from None
     from pymol import stored, util
 
     buf = io.StringIO()
     ns: dict[str, Any] = {"cmd": cmd, "util": util, "stored": stored, "result": None}
     with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
-        exec(compile(code, "<pymol_py>", "exec"), ns, ns)
+        try:
+            exec(compiled, ns, ns)
+        except SystemExit as exc:
+            raise ValueError("The code called exit() or sys.exit(). The session keeps running; use 'stop' to end it.") from None
     return {"stdout": buf.getvalue().strip(), "result": ns.get("result")}
