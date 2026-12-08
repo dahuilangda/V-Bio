@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from backend.runtime.protenix_adapter import ProtenixPreparation
 
 _PROTENIX_INPUT_CONTAINER_DIR = "/workspace/protenix_input"
+_CONSTRAINED_CHAIN_RESIDUES = 50
 
 
 def _attach_templates(
@@ -77,6 +78,19 @@ def stage_msa(
             f"Protenix external MSA assignment incomplete: assigned={assigned}, "
             f"required={len(required)}")
     return host_paths, bool(required)
+
+
+def _constrained_chain_letters(prep: ProtenixPreparation) -> list[str]:
+    """Auto chain letters of the protein chains short enough for chain constraints."""
+    letters, ordinal = [], 0
+    for entity in sorted(prep.entity_kinds):
+        copies = len(prep.entity_chain_ids[entity])
+        if prep.entity_kinds[entity] == "protein":
+            protein = prep.payload[0]["sequences"][prep.entity_seq_positions[entity]]["proteinChain"]
+            if len(protein["sequence"]) <= _CONSTRAINED_CHAIN_RESIDUES:
+                letters.extend(chr(ord("A") + ordinal + copy) for copy in range(copies))
+        ordinal += copies
+    return letters
 
 
 def _protenix_failure_hint(tail_text: str) -> str:
@@ -206,6 +220,7 @@ class ProtenixBackend(ProtenixEngineBackend):
         if not protein_entity_indices:
             raise RuntimeError("Protenix input does not contain protein entities.")
         has_pocket = bool(prep.payload[0].get("constraint"))
+        constrained_chains = [] if has_pocket else _constrained_chain_letters(prep)
 
         validate_amidated_terminal_constraints(yaml_content, custom_molecules)
         linker_codes = [c for c in detect_bicyclic_linker_codes(yaml_content)
@@ -292,9 +307,12 @@ class ProtenixBackend(ProtenixEngineBackend):
             container_checkpoint_path = f"{container_model_dir}/{checkpoint_filename}"
 
         docker_command.append(image)
+        inference_script = (
+            f"{docker_cmd.REPO_MOUNT_CONTAINER}/capabilities/protenix2dock/stock_inference.py"
+            if constrained_chains else f"{container_app_dir}/runner/inference.py")
         docker_command.extend([
             python_bin,
-            f"{container_app_dir}/runner/inference.py",
+            inference_script,
             "--model_name", model_name,
             "--load_checkpoint_dir", container_model_dir,
             "--load_checkpoint_path", container_checkpoint_path,
@@ -307,6 +325,8 @@ class ProtenixBackend(ProtenixEngineBackend):
             docker_command.extend(["--use_template", "True"])
         if seed is not None:
             docker_command.extend(["--seeds", str(int(seed))])
+        if constrained_chains:
+            docker_command.extend(["--constrained_chains", ",".join(constrained_chains)])
         if (linker_codes and os.environ.get("PROTENIX_DISABLE_TFG", "") != "1") or has_pocket:
             docker_command.extend(["--sample_diffusion.guidance.enable", "True"])
         docker_command.extend(infer_extra_args)

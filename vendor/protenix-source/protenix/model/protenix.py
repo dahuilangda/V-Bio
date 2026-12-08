@@ -135,9 +135,11 @@ def _apply_p2d_features(
             int(np.asarray(channels["pairwise_distance_is_angle"]).sum()),
         )
     if "pin" in p2d:
-        input_feature_dict["p2d_free"] = 1.0 - torch.from_numpy(p2d["pin"]).to(device)
         input_feature_dict["p2d_pin"] = torch.from_numpy(p2d["pin"]).to(device).bool()
         input_feature_dict["p2d_ref"] = torch.from_numpy(p2d["coords"]).to(device)
+    if "motion" in channels:
+        input_feature_dict["p2d_free"] = torch.from_numpy(
+            np.asarray(channels["motion"])).to(device).float()
     if "bond_index" in channels:
         input_feature_dict["p2d_bonds"] = torch.from_numpy(
             np.asarray(channels["bond_index"])).to(device).long()

@@ -207,3 +207,19 @@ def test_declared_bonds_resolve_staged_chains_and_take_element_rest_lengths():
     assert engine._declared_bonds(info, pairs, ["rec", "pep", "lnk"]) == [(0, 1, 1.47), (2, 3, 1.81)]
     with pytest.raises(SystemExit, match="outside the assembled table"):
         engine._declared_bonds(info, [(("pep", 9, "SG"), ("lnk", 1, "C1"))], ["rec", "pep", "lnk"])
+
+
+def test_stock_job_bonds_resolve_to_auto_chain_letters():
+    import core.peptide_engine as engine
+
+    job = {"sequences": [{"proteinChain": {"sequence": "AAA", "count": 2}},
+                         {"ligand": {"ligand": "ATP", "count": 1}},
+                         {"proteinChain": {"sequence": "AAAAAA", "count": 1}}],
+           "covalent_bonds": [
+               {"entity1": 1, "copy1": 2, "position1": 1, "atom1": "N",
+                "entity2": 3, "copy2": 1, "position2": 6, "atom2": "C"},
+               {"entity1": 2, "copy1": 1, "position1": 1, "atom1": "[CZ2]",
+                "entity2": 3, "copy2": 1, "position2": 3, "atom2": "SG"}]}
+
+    assert engine._job_bond_refs(job) == [(("B", 1, "N"), ("D", 6, "C")), (("C", 1, "CZ2"), ("D", 3, "SG"))]
+    assert engine._job_bond_refs({"sequences": [{"proteinChain": {"sequence": "A"}}]}) == []

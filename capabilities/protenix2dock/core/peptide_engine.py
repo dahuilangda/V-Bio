@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 
-from core.alignment import align_complex_init_coords, complete_reference_atoms
+from core.alignment import align_complex_init_coords, assemble_atom_table, complete_reference_atoms
 from core.constraints import (
     add_declared_bonds,
     compute_free_chain_tfg_constraints,
@@ -316,19 +316,11 @@ def write_engine_state(
              "the peptide is generated)", int(ref_mask.sum()), len(ref_mask))
 
     if "pairwise_distance_index" in constraints:
+        motion = ((mask > 0) & (ref_mask <= 0)).astype(np.float32)
         topology = free_atom_bonds(
             info, coords, mask, ref_mask,
             [(first, second) for first, second, _ in staged])
-        tfg_npz = work_dir / "tfg_constraints.npz"
-        np.savez(tfg_npz, **constraints, **(topology or {}), elements=elements,
-                 atom_names=np.asarray(info["atom_names"]).astype(str),
-                 res_id=np.asarray(info["res_id"]).astype(np.int64),
-                 asym=np.asarray(info["asym"]).astype(np.int64))
-        os.environ["PROTENIX_TFG_CONSTRAINTS_PATH"] = str(tfg_npz)
-        log.info("TFG constraints: %d bonds + %d angles, %d covalent bonds around the free atoms",
-                 int(constraints["pairwise_distance_is_bond"].sum()),
-                 int(constraints["pairwise_distance_is_angle"].sum()),
-                 len(topology["bond_rotatable"]) if topology else 0)
+        save_engine_channel(work_dir, info, constraints, topology, motion)
 
     return {
         "coords": coords,
@@ -338,6 +330,92 @@ def write_engine_state(
         "linker_entity": linker_entity,
         "entity_chain_names": entity_chain_names,
     }
+
+
+def save_engine_channel(
+    work_dir: Path,
+    info: dict[str, Any],
+    constraints: dict[str, np.ndarray],
+    topology: dict[str, np.ndarray] | None,
+    motion: np.ndarray,
+) -> None:
+    """Write the TFG channel of one job: distance rows, covalent graph and motion mask."""
+    tfg_npz = work_dir / "tfg_constraints.npz"
+    np.savez(tfg_npz, **constraints, **(topology or {}), motion=motion,
+             elements=np.char.upper(np.asarray(info["elements"]).astype(str)),
+             atom_names=np.asarray(info["atom_names"]).astype(str),
+             res_id=np.asarray(info["res_id"]).astype(np.int64),
+             asym=np.asarray(info["asym"]).astype(np.int64))
+    os.environ["PROTENIX_TFG_CONSTRAINTS_PATH"] = str(tfg_npz)
+    log.info("TFG constraints: %d bonds + %d angles, %d covalent bonds around the free atoms",
+             int(constraints["pairwise_distance_is_bond"].sum()),
+             int(constraints["pairwise_distance_is_angle"].sum()),
+             len(topology["bond_rotatable"]) if topology else 0)
+
+
+def _job_bond_refs(job: dict[str, Any]) -> list[tuple[BondRef, BondRef]]:
+    """``chain:residue:atom`` pairs of the covalent bonds of a stock job."""
+    starts, ordinal = [], 0
+    for sequence in job["sequences"]:
+        starts.append(ordinal)
+        ordinal += int(next(iter(sequence.values())).get("count") or 1)
+    pairs = []
+    for bond in job.get("covalent_bonds") or []:
+        ends = []
+        for side in (1, 2):
+            chain = chr(ord("A") + starts[int(bond[f"entity{side}"]) - 1] + int(bond[f"copy{side}"]) - 1)
+            ends.append((chain, int(bond[f"position{side}"]), str(bond[f"atom{side}"]).strip("[]")))
+        pairs.append((ends[0], ends[1]))
+    return pairs
+
+
+def write_chain_state(input_json: Path, work_dir: Path, chains: list[str]) -> bool:
+    """Write the TFG channel of a stock job for the chains in ``chains``; False without rows."""
+    job = json.loads(Path(input_json).read_text(encoding="utf-8"))[0]
+    info = assemble_atom_table(job)
+    mask = np.ones(len(info["asym"]), dtype=np.float32)
+    free_entities = {ord(chain) - ord("A") for chain in chains}
+    refs = _job_bond_refs(job)
+    bonded = True
+    while bonded:
+        bonded = False
+        for first, second in refs:
+            pair = {ord(first[0]) - ord("A"), ord(second[0]) - ord("A")}
+            if pair & free_entities and not pair <= free_entities:
+                free_entities |= pair
+                bonded = True
+    lengths = {entity: len(set(info["res_id"][info["entity_rows"][entity]])) for entity in free_entities}
+    closure = [
+        first[0] == second[0] and first[0] in chains
+        and {first[1], second[1]} == {1, lengths[ord(first[0]) - ord("A")]}
+        and {first[2], second[2]} == {"N", "C"}
+        for first, second in refs]
+    declared = [bond for bond, closes in zip(_declared_bonds(info, refs, []), closure) if not closes]
+    pairwise = compute_free_chain_tfg_constraints(
+        info, info["ref_pos"], mask, free_entities=free_entities,
+        cyclic_chains=any(closure), detect_disulfides=False)
+    binder_rows = np.concatenate([info["entity_rows"][entity] for entity in sorted(free_entities)])
+    vdw = compute_vdw_shell_constraints(
+        info, binder_rows,
+        interchain_bond_pairs=_interchain_bond_rows(info, job.get("covalent_bonds") or []) or None)
+    if vdw is not None:
+        pairwise = _concatenate(pairwise, vdw)
+        log.info("inter-chain VDW shell: %d lower-bound pairs (floor 3.1 A)",
+                 len(vdw["pairwise_distance_lower_bound"]))
+    stereo = compute_stereo_peptide_bonds(info, mask, free_entities=free_entities)
+    if stereo is not None:
+        os.environ["PROTENIX_TFG_STEREO"] = "1"
+    pairwise = add_declared_bonds(pairwise, info, declared)
+    constraints = {**(pairwise or {}), **(stereo or {})}
+    if "pairwise_distance_index" not in constraints:
+        return False
+    log.info("chain constraints: the projected channel keeps %d declared covalent pairs",
+             restrict_to_projected(constraints))
+    motion = np.isin(np.arange(len(mask)), binder_rows).astype(np.float32)
+    topology = free_atom_bonds(
+        info, None, mask, 1.0 - motion, [(first, second) for first, second, _ in declared])
+    save_engine_channel(work_dir, info, constraints, topology, motion)
+    return True
 
 
 def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:

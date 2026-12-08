@@ -13,7 +13,7 @@ _DISULFIDE = 2.15
 
 def free_atom_bonds(
     info: dict[str, Any],
-    coords: np.ndarray,
+    coords: np.ndarray | None,
     mask: np.ndarray,
     pin: np.ndarray,
     declared: list[tuple[int, int]],
@@ -43,7 +43,7 @@ def free_atom_bonds(
 
     sulfurs = []
     for (chain, residue), atoms in residues.items():
-        if "SG" in atoms and comp_ids[atoms["SG"]].upper() == "CYS":
+        if coords is not None and "SG" in atoms and comp_ids[atoms["SG"]].upper() == "CYS":
             sulfurs.append(atoms["SG"])
         if not any(free[row] for row in atoms.values()):
             continue

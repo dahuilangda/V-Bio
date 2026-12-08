@@ -172,10 +172,16 @@ per epoch on a single card).
      `protenix/tfg/potentials.py::PocketPotential`).
    - `PROTENIX_SCORE_ONLY=1`: bypasses diffusion; the confidence heads
      score the input coordinates (score mode).
-4. Inference (`core/runner.py`): the stock `InferenceRunner` with mode
+4. Stock inference (`stock_inference.py`): the Protenix backend runs it in
+   place of `runner/inference.py` for jobs with a protein chain of at most 50
+   residues (`--constrained_chains`). Nothing is pinned there: the short chains
+   and the chains covalently bound to them are the moving part, every other
+   chain is the fixed frame. The channel comes from the assembled atom table
+   and the job's `covalent_bonds`; then the stock runner is called.
+5. Inference (`core/runner.py`): the stock `InferenceRunner` with mode
    config overrides (`sample_diffusion.N_step/N_sample`,
    `inference_noise_scheduler.s_max`, `sample_diffusion.guidance.enable`).
-5. Outputs: per-sample mmCIF and summary confidences under
+6. Outputs: per-sample mmCIF and summary confidences under
    `<output>/<name>/seed_<seed>/predictions/`, plus
    `protenix2dock_summary.json` with all confidences and the best sample by
    `ranking_score`.

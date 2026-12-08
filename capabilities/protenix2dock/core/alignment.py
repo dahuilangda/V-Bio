@@ -168,6 +168,32 @@ def _complete_missing_atoms(
     return completed
 
 
+def assemble_atom_table(job: dict[str, Any]) -> dict[str, Any]:
+    """The assembled atom table and reference features of one job."""
+    from protenix.data.inference.json_to_feature import SampleDictToFeatures
+
+    feat, atom_array, _ = SampleDictToFeatures(
+        job, extract_features_for_tfg=False).get_feature_dict()
+    asym = np.asarray(atom_array.asym_id_int)
+    asym_to_entity: dict[int, int] = {}
+    for value in asym:
+        asym_to_entity.setdefault(int(value), len(asym_to_entity))
+    return {
+        "entity_rows": {
+            entity: np.array(
+                [i for i in range(len(asym)) if asym_to_entity[int(asym[i])] == entity],
+                dtype=np.int64)
+            for entity in range(len(asym_to_entity))},
+        "elements": np.asarray([str(e) for e in np.asarray(atom_array.element)]),
+        "comp_ids": np.asarray([str(cn) for cn in np.asarray(atom_array.res_name)]),
+        "asym": asym,
+        "res_id": np.asarray(atom_array.res_id),
+        "atom_names": np.asarray([str(a) for a in np.asarray(atom_array.atom_name)]),
+        "asym_to_entity": asym_to_entity,
+        "ref_pos": np.asarray(feat["ref_pos"].detach().cpu().float().numpy()),
+    }
+
+
 def align_complex_init_coords(
     input_json_path: Path,
     source_structure_path: Path,
@@ -175,27 +201,15 @@ def align_complex_init_coords(
     require_complete: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
     """Align the source complex's coordinates onto the assembled atom order."""
-    from protenix.data.inference.json_to_feature import SampleDictToFeatures
-
     with open(input_json_path, "r", encoding="utf-8") as fh:
         job = json.load(fh)[0]
-    sample2feat = SampleDictToFeatures(job, extract_features_for_tfg=False)
-    feat, atom_array, _ = sample2feat.get_feature_dict()
+    info = assemble_atom_table(job)
+    asym, res_id, atom_names = info["asym"], info["res_id"], info["atom_names"]
+    asym_to_entity = info["asym_to_entity"]
 
-    n = int(atom_array.array_length())
+    n = len(asym)
     coords = np.zeros((n, 3), dtype=np.float32)
     mask = np.zeros(n, dtype=np.float32)
-
-    asym = np.asarray(atom_array.asym_id_int)
-    res_id = np.asarray(atom_array.res_id)
-    atom_names = [str(a) for a in np.asarray(atom_array.atom_name)]
-
-    asym_to_entity: dict[int, int] = {}
-    for value in asym:
-        v = int(value)
-        if v not in asym_to_entity:
-            asym_to_entity[v] = len(asym_to_entity)
-
     lookup = _structure_atom_lookup(Path(source_structure_path))
 
     entity_ordinal: dict[tuple[int, int], int] = {}
@@ -238,30 +252,14 @@ def align_complex_init_coords(
             print(f"[Info] Rebuilt {completed} atom(s) from the CCD reference "
                   f"geometry.")
 
-    entity_rows: dict[int, np.ndarray] = {}
-    for entity in range(len(entity_chain_names)):
-        entity_rows[entity] = np.array(
-            [i for i in range(n) if asym_to_entity[int(asym[i])] == entity],
-            dtype=np.int64,
-        )
-
     print(
         f"[Info] Complex init coords aligned: {matched}/{n} atoms "
         f"({len(entity_chain_names)} entities)."
     )
-    return coords, mask, {
-        "entity_rows": entity_rows,
-        "elements": np.asarray(
-            [str(e) for e in np.asarray(atom_array.element)]),
-        "comp_ids": np.asarray(
-            [str(cn) for cn in np.asarray(atom_array.res_name)]),
-        "entity_chain_names": entity_chain_names,
-        "asym": asym,
-        "res_id": res_id,
-        "atom_names": np.asarray(atom_names),
-        "asym_to_entity": asym_to_entity,
-        "ref_pos": np.asarray(feat["ref_pos"].detach().cpu().float().numpy()),
-    }
+    info["entity_rows"] = {
+        entity: info["entity_rows"][entity] for entity in range(len(entity_chain_names))}
+    info["entity_chain_names"] = entity_chain_names
+    return coords, mask, info
 
 
 _BACKBONE = ("N", "CA", "C", "O")

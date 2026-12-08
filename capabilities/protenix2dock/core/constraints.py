@@ -59,6 +59,7 @@ def compute_free_chain_tfg_constraints(
     free_entities: set[int] | None = None,
     bond_band: float = 0.15,
     cyclic_chains: bool = False,
+    detect_disulfides: bool = True,
 ) -> dict[str, np.ndarray] | None:
     """Bond and angle constraints for the free chains in official TFG format."""
     asym = info["asym"]
@@ -161,7 +162,7 @@ def compute_free_chain_tfg_constraints(
             if c_last is not None and n_first is not None:
                 bond(c_last, n_first, rest=AMIDE, band=_BOND_BAND)
         sg_atoms = [(rid, atoms['SG']) for rid, comp, atoms in residues
-                    if comp == 'CYS' and 'SG' in atoms]
+                    if comp == 'CYS' and 'SG' in atoms] if detect_disulfides else []
         for x in range(len(sg_atoms)):
             for y in range(x + 1, len(sg_atoms)):
                 i, j = sg_atoms[x][1], sg_atoms[y][1]
