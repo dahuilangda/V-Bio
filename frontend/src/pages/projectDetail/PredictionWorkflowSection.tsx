@@ -42,7 +42,6 @@ export interface PredictionWorkflowSectionProps {
   onProteinTemplateResiduePick: (pick: MolstarResiduePick) => void;
   constraintsWorkspaceProps: Omit<PredictionConstraintsWorkspaceProps, 'isVisible'>;
   componentsSidebarProps: Omit<PredictionComponentsSidebarProps, 'isVisible'>;
-  /** Peptide design only: pocket state for the Binding target component. */
   peptideTargetPocket?: PeptideTargetPocketContext | null;
 }
 

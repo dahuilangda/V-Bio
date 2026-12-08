@@ -1,11 +1,3 @@
-/**
- * Chat composer: attachment tray, @-mention menu, plus-menu, ghost-completion
- * overlay, autogrow textarea, input history recall and the send/stop button.
- *
- * Owns the typing-domain state (draft store, mention caret/menu, inline
- * completions, keyboard state machine) so a keystroke re-renders only this
- * component. The modal reads and writes the draft imperatively via the store.
- */
 import {
   useCallback,
   useEffect,
@@ -33,26 +25,19 @@ import { useCopilotDraft } from './copilotDraftStore';
 import './CopilotComposer.css';
 
 export interface CopilotComposerDraftProps {
-  /** Single source of truth for the draft text (typed + programmatic edits). */
   store: CopilotDraftStore;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
-  /** Fires on every draft change: localStorage now, debounced DB write. */
   onDraftPersist: (value: string) => void;
-  /** Any manual edit exits history-recall mode — reset the nav cursor. */
   historyNavRef: MutableRefObject<InputHistoryNav | null>;
-  /** Sent-input history (read-only here; the modal appends on send). */
   inputHistoryRef: MutableRefObject<string[]>;
 }
 
 export interface CopilotComposerCompletionProps {
-  /** Backend inline-completion availability (one cheap GET per panel open). */
   completionEnabled: boolean;
   contextType: string;
   currentUserId: string;
   currentUsername: string;
-  /** Latest page context for the completer; a ref — identity is irrelevant. */
   contextPayloadRef: MutableRefObject<Record<string, unknown>>;
-  /** Latest conversation for the completer; a ref — identity is irrelevant. */
   conversationRef: MutableRefObject<ProjectCopilotMessage[]>;
 }
 
@@ -81,8 +66,6 @@ interface CopilotComposerProps {
   turn: CopilotComposerTurnProps;
 }
 
-// The completer is a real LLM round-trip: debounce it, require some content,
-// and cache exact-prefix hits.
 const COMPLETION_DEBOUNCE_MS = 900;
 const COMPLETION_MIN_DRAFT_CHARS = 2;
 
@@ -129,7 +112,6 @@ export function CopilotComposer({
   const onDraftPersistRef = useRef(onDraftPersist);
   onDraftPersistRef.current = onDraftPersist;
 
-  // localStorage immediately, DB via the modal's debounced callback; outside React state.
   useEffect(() => {
     return draftStore.subscribe((value) => onDraftPersistRef.current(value));
   }, [draftStore]);
@@ -146,7 +128,6 @@ export function CopilotComposer({
   const completionCacheRef = useRef(createCompletionCache());
   const isBusy = Boolean(isSending || applyingActionKey || bulkAction);
 
-  // Active @-mention computed from draft + caret; null when none.
   const attachmentMentionState = useMemo(() => {
     if (uploadedAttachments.length === 0) return null;
     if (mentionDismissedDraft === draft) return null;
@@ -162,7 +143,6 @@ export function CopilotComposer({
     if (/[\r\n\t]/.test(query)) return null;
     if (query.includes('  ')) return null;
     const normalizedQuery = query.trim().toLowerCase();
-    // cmdk-style fuzzy ranking; a bare @ with no query keeps upload order.
     const options = normalizedQuery
       ? fuzzyRank(uploadedAttachments, normalizedQuery, (attachment) => attachment.name).slice(0, 6)
       : uploadedAttachments.slice(0, 6);
@@ -185,7 +165,6 @@ export function CopilotComposer({
     setMentionCaret(textarea.selectionStart ?? textarea.value.length);
   }, [textareaRef]);
 
-  // The ghost suffix is the top-ranked prediction; the picker exposes the rest (top-10).
   const completion = completions[0] || '';
 
   const acceptCompletion = useCallback((suffix: string) => {
@@ -203,9 +182,6 @@ export function CopilotComposer({
     });
   }, [draftStore, historyNavRef, textareaRef]);
 
-  // Debounced, best-effort completion fetch: cancel anything in flight, clear the ghost,
-  // then fetch after a pause; stale or aborted results are dropped. Contexts are read via
-  // refs (parents pass inline objects) so unrelated parent re-renders don't clear the ghost.
   useEffect(() => {
     if (completionTimerRef.current !== null) {
       window.clearTimeout(completionTimerRef.current);
@@ -232,10 +208,6 @@ export function CopilotComposer({
       completionTimerRef.current = null;
       const controller = new AbortController();
       completionAbortRef.current = controller;
-      // Merge the recent conversation into the completer's context so it can predict follow-up
-      // intent (e.g. after "aspirin SMILES" the user typing "its target" should complete toward
-      // targets). The planner already gets this via copilot_conversation; the completer needs the
-      // same recency window to anticipate what the user is most likely to say next.
       const conversationContext = buildCopilotConversationContext(conversationRef.current);
       const enrichedPayload = { ...contextPayloadRef.current, copilot_conversation: conversationContext };
       void requestCopilotCompletions(
@@ -257,12 +229,10 @@ export function CopilotComposer({
     };
   }, [attachmentMentionState, completionEnabled, contextType, conversationRef, currentUserId, currentUsername, contextPayloadRef, draft, draftStore, isBusy]);
 
-  // Abort any in-flight completion when the composer unmounts.
   useEffect(() => () => {
     completionAbortRef.current?.abort();
   }, []);
 
-  // Autogrow the textarea with its content (capped by CSS / 220px).
   const resizeComposer = useCallback(() => {
     const textarea = textareaRef.current;
     if (!textarea) return;
@@ -274,7 +244,6 @@ export function CopilotComposer({
     resizeComposer();
   }, [draft, resizeComposer]);
 
-  // Mirror the textarea's scroll so the ghost suffix stays glued to the caret.
   const syncGhostScroll = useCallback(() => {
     const inner = ghostOverlayInnerRef.current;
     const textarea = textareaRef.current;
@@ -283,7 +252,6 @@ export function CopilotComposer({
     }
   }, [textareaRef]);
 
-  // Apply a recalled history value; caret parks at the end so the next ↑/↓ is one step.
   const applyHistoryValue = useCallback((value: string) => {
     draftStore.set(value);
     setMentionCaret(value.length);
@@ -330,7 +298,6 @@ export function CopilotComposer({
     });
   }, [draftStore, syncMentionCaretFromTextarea, textareaRef]);
 
-  // Keyboard state machine (mention menu → picker → history → send).
   const handleComposerKeyDown = useCopilotKeymap({
     mentionState: attachmentMentionState,
     mentionActiveIndex,
@@ -480,7 +447,6 @@ export function CopilotComposer({
               }
               onChange={(event) => {
                 setDraft(event.target.value);
-                // Any manual edit exits history-recall mode so the next ↑ starts from the newest.
                 historyNavRef.current = null;
                 setMentionDismissedDraft(null);
                 setMentionCaret(event.target.selectionStart ?? event.target.value.length);
@@ -503,8 +469,6 @@ export function CopilotComposer({
               }}
               onScroll={syncGhostScroll}
               placeholder="Type a message…"
-              // readOnly (not disabled): disabling dismisses the mobile soft keyboard
-              // ("keyboard flicker"); readOnly keeps focus while still blocking input.
               readOnly={Boolean(isSending || applyingActionKey || bulkAction)}
             />
           </div>
@@ -512,14 +476,12 @@ export function CopilotComposer({
             className={`copilot-send-btn${isSending ? ' is-sending' : ''}`}
             type="button"
             onClick={isSending ? onCancelSending : () => void sendMessageAction()}
-            // preventDefault keeps focus on the textarea so the mobile keyboard stays open.
             onMouseDown={(event) => event.preventDefault()}
             disabled={!isSending && Boolean(applyingActionKey || bulkAction || !draft.trim())}
             aria-label={isSending ? 'Stop' : 'Send'}
             title={isSending ? 'Stop' : 'Send'}
           >
             {isSending ? (
-              // Spinner while working; CSS swaps in a stop icon on hover to afford cancel.
               <>
                 <LoaderCircle size={15} className="spin copilot-send-spin" />
                 <Square size={13} className="copilot-send-stop" />

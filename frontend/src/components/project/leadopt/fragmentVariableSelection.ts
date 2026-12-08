@@ -75,7 +75,6 @@ function buildSyntheticMergedFragment(items: LigandFragmentItem[], atomIndices: 
   const plainDisplayQuery = String(anchor?.display_smiles || '').trim();
   return {
     fragment_id: fragmentId || `merged:${atomIndices.join(',')}`,
-    // Use non-attachment query text here; backend must derive true attachment query from atom_indices.
     smiles: plainDisplayQuery,
     display_smiles: plainDisplayQuery,
     atom_indices: atomIndices,

@@ -67,7 +67,6 @@ describe('buildCopilotConversationContext action resolutions', () => {
       recent_messages: unknown[];
       recent_action_resolutions: Array<Record<string, unknown>>;
     };
-    // the system receipt itself never enters the visible transcript
     expect(context.recent_messages).toHaveLength(2);
     const resolutions = context.recent_action_resolutions;
     expect(resolutions).toHaveLength(1);
@@ -104,7 +103,6 @@ describe('buildCopilotConversationContext action resolutions', () => {
     const resolutions = context.recent_action_resolutions;
     expect(resolutions.length).toBeLessThanOrEqual(12);
     const operationIds = resolutions.map((row) => row.operation_id);
-    // chronological: the oldest kept receipt precedes the newest
     expect(operationIds.indexOf('op14')).toBe(operationIds.length - 1);
     expect(operationIds).not.toContain('op0');
   });

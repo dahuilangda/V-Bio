@@ -378,8 +378,6 @@ export function useResultSnapshot(params: UseResultSnapshotParams): UseResultSna
       return viewerResultTask;
     }
     if (workflowKey !== 'lead_optimization') {
-      // Keep the results panel pinned to an explicitly selected task row.
-      // Status badges/polling may still follow the active runtime task separately.
       if (requestedStatusTaskRow?.id) {
         return requestedStatusTaskRow;
       }
@@ -619,9 +617,6 @@ export function useResultSnapshot(params: UseResultSnapshotParams): UseResultSna
     return normalizeComponentSequence(selectedResultLigandComponent.type, selectedResultLigandComponent.sequence || '');
   }, [selectedResultLigandComponent]);
 
-  // A designed binder enters the input as a short protein component next to a
-  // much longer target; surface it so the results aside can render its
-  // residue-circle preview even when the selected ligand is a CCD linker.
   const designedBinderComponent = useMemo(() => {
     const targetComponentId = resultChainInfoById.get(selectedResultTargetChainId || '')?.componentId
       || (resultOverviewActiveComponents.length > 0 ? resultOverviewActiveComponents[0].id : null);

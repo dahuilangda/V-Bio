@@ -501,7 +501,6 @@ export function ApiAccessPage() {
       }
       const label = newTokenName.trim() || shortUuidLike();
       const expiryDays = Number(newTokenExpiresDays);
-      // server-side mint: the plaintext is returned once, only the sha256 hash is stored
       const minted = await createApiTokenServer({
         name: label,
         project_id: selectedProjectId,
@@ -513,7 +512,6 @@ export function ApiAccessPage() {
           : {})
       });
       const plain = minted.token_plain;
-      // attach the plaintext to the in-memory row for this session only; a reload clears it
       const saved: ApiToken = { ...toApiToken(minted.token), token_plain: plain };
 
       setTokens((prev) => {
@@ -758,10 +756,7 @@ export function ApiAccessPage() {
 
   useEffect(() => {
     if (!isAffinityWorkflow) return;
-    // a task-scoped builder keeps its snapshot prefill; don't wipe it when the
-    // async workflow flag flips after the prefill lands
     if (isProjectScoped && scopedTaskRowId) return;
-    // reset on project identity only, so a late projects-list load can't wipe a prefill
     setBuilderAffinityMode('dock');
     setBuilderAffinitySeed(null);
     setBuilderAffinityConfidenceOnly(true);
@@ -873,8 +868,6 @@ export function ApiAccessPage() {
             );
             if (screeningInput.trim()) {
               setBuilderVirtualScreeningInput(screeningInput);
-              // inline library wins: a stale library path would silently drop the
-              // prefilled compounds and submit the wrong file channel
               setBuilderVsLibraryPath('');
             }
             const target = taskComponents.find((component) => component.type === 'protein');
@@ -889,15 +882,12 @@ export function ApiAccessPage() {
           });
         }
       } catch {
-        // ignore task prefill failures; manual builder setup is still available
       }
     };
     void loadTaskSnapshot();
     return () => {
       cancelled = true;
     };
-    // isAffinityWorkflow re-fires when the async projects list resolves, so the
-    // reset effect can't wipe a prefill that landed before the workflow was known
   }, [isProjectScoped, isVirtualScreeningWorkflow, isAffinityWorkflow, scopedProjectId, scopedTaskRowId]);
 
   const filteredTokens = useMemo(() => {
@@ -1248,8 +1238,6 @@ export function ApiAccessPage() {
       return isSamePredictionProperties(base, normalized) ? prev : normalized;
     });
   }, [isPredictionWorkflow, predictionTargetChainOptions, predictionChainOptions]);
-  // compounds_file mode: the library travels as its own part; the inline library
-  // and the file channel are mutually exclusive
   const vsLibraryFileMode = isVirtualScreeningWorkflow && Boolean(builderVsLibraryPath.trim());
   useEffect(() => {
     if (!isVirtualScreeningWorkflow) return;
@@ -1314,15 +1302,12 @@ export function ApiAccessPage() {
   const affinityTargetChain = String(builderAffinityTargetChain || '').trim();
   const affinityLigandChain = String(builderAffinityLigandChain || '').trim();
   const affinityLigandSmiles = String(builderAffinityLigandSmiles || '').trim();
-  // affinity-mode semantics only apply inside the affinity builder; the default
-  // 'dock' must not leak hints or flags into other workflows' commands
   const isDockAffinityMode = builderWorkflowKey === 'affinity' && isDockBuilderMode;
   const affinityCanEnableActivity =
     !builderAffinityConfidenceOnly &&
     Boolean(affinityTargetChain && affinityLigandChain && affinityLigandSmiles);
   const affinityActivityFlags = (effectiveAffinityBackend === 'boltz') && (affinityCanEnableActivity || (isDockAffinityMode && affinityLigandSmiles))
     ? (() => {
-        // dock mode always scores the docked pose; Confidence Only applies to score-mode
         const targetChain = affinityTargetChain || 'A';
         const ligandChain = affinityLigandChain || 'L';
         const affinitySmilesMap = escapeForDoubleQuotedShell(
@@ -1345,8 +1330,6 @@ export function ApiAccessPage() {
     sy: builderDockSizeY ? Number(builderDockSizeY) : 22,
     sz: builderDockSizeZ ? Number(builderDockSizeZ) : 22,
   };
-  // exactly one pocket method: center axes, pocket_residues, or pocket_ligand;
-  // size axes are optional extras for every method
   const pocketResiduesTrimmed = builderPocketResidues.trim();
   const pocketResiduesValid = /^[A-Za-z]+:\d+(\s*,\s*[A-Za-z]+:\d+)*$/.test(pocketResiduesTrimmed);
   const pocketLigandPath = builderPocketLigandPath.trim() || './reference_ligand.sdf';
@@ -1539,7 +1522,6 @@ ${submitTaskIdCapture}`;
     setRegistryScopeProjectId(isProjectScoped ? scopedProjectId : null);
   };
 
-  // dialog behaviour (Escape / focus / containment) for the three modal dialogs
   const yamlBuilderDialogProps = useModalDialog(yamlBuilderOpen, () => setYamlBuilderOpen(false));
   const projectTokenDialogProps = useModalDialog(
     projectTokenPanelProjectId !== null,

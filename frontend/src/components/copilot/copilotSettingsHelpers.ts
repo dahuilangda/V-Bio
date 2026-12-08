@@ -1,6 +1,3 @@
-/**
- * Copilot settings helpers — the minimal set extracted for CopilotSettingsPanel.
- */
 import type { CopilotTestSubResult } from '../../api/copilotApi';
 
 export interface SettingsFormValues {

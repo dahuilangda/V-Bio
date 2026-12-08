@@ -163,15 +163,12 @@ export function PeptideDesignResultsWorkspace({
   );
   const cardCandidates = pagedCandidates;
 
-  // Render-time adjustments (not effects): reset the viewer color mode on task
-  // change, keep the selection valid, clamp the page when the list shrinks.
   const [prevInitialViewerColorMode, setPrevInitialViewerColorMode] = useState(initialViewerColorMode);
   if (initialViewerColorMode !== prevInitialViewerColorMode) {
     setPrevInitialViewerColorMode(initialViewerColorMode);
     setViewerColorMode(initialViewerColorMode);
   }
 
-  // The selection must point at an existing candidate, or be empty only when the list is.
   if (!sortedCandidates.length) {
     if (selectedCandidateId !== '') setSelectedCandidateId('');
   } else if (!sortedCandidates.some((item) => item.id === selectedCandidateId)) {
@@ -231,8 +228,6 @@ export function PeptideDesignResultsWorkspace({
         : '',
     [cardMode, hasViewerRawStructureText, viewerRawStructureText, viewerStructureFormat, confidenceBackend, projectBackend]
   );
-  // Load the structure ONCE after the user opens the 3D card. The _ma_qa_metric confidence blocks
-  // are harmless for the element-symbol Std theme, so AF<->Std toggles don't reload the structure.
   const viewerStructureText = cardMode ? viewerConfidenceStructureText || viewerStandardStructureText : '';
   const canRequestStructure = runtimeContext.state === 'SUCCESS' && Boolean(onRequestStructure);
   const canRequestSelectedStructure = canRequestStructure && Boolean(selectedStructureName);

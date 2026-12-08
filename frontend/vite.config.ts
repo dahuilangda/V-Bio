@@ -27,23 +27,15 @@ export default defineConfig(({ mode }) => {
     normalizeProxyTarget(env.VITE_VBIO_MANAGEMENT_PROXY_TARGET) ||
     normalizeProxyTarget(env.VITE_VBIO_MANAGEMENT_API_BASE_URL) ||
     'http://127.0.0.1:5055';
-  // Runtime calls and project data both go through /vbio-api (the authenticated gateway).
   const proxy = { '/vbio-api': { target: managementTarget, changeOrigin: true } };
 
   return {
-    // Worker 默认 iife 不支持代码分割；jszip 会把 worker 拆成多 chunk。
     worker: {
       format: 'es'
     },
     plugins: [react()],
     build: {
       chunkSizeWarningLimit: 1000,
-      // No <link rel="modulepreload"> injection. WebKit (Safari) has a bug where
-      // dynamic import() of a modulepreload-ed but unused URL never settles: the
-      // route transition then freezes the previous view forever while the URL bar
-      // has already changed (observed on the components tab -> nav navigation).
-      // On-demand imports fetch reliably in every browser; the preloads were
-      // also flagged as wasted by Safari itself.
       modulePreload: false,
       rollupOptions: {
         output: {
@@ -58,8 +50,6 @@ export default defineConfig(({ mode }) => {
             ) {
               return 'vendor-react';
             }
-            // Markdown 渲染链（unified/micromark 全家桶）只有 copilot 用，
-            // 独立成桶避免抬进所有路由的首屏 vendor。
             const markdownMarkers = [
               '/node_modules/react-markdown/',
               '/node_modules/remark',

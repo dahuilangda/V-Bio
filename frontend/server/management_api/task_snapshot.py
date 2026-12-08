@@ -21,9 +21,7 @@ _RESIDUE_SPEC_PATTERN = re.compile(r"^([A-Za-z]+):(\d+)$")
 
 
 def _pocket_centroid_from_residues(protein_text: str, residue_specs: str) -> Optional[Tuple[float, float, float]]:
-    """Cα centroid of the specified residues — mirrors the capability's
-    extract_pocket_center_from_residues (first model, chain names upper-cased) so the
-    snapshot's pocket box matches what the run actually used."""
+    """Cα centroid of the specified residues — mirrors the capability's extract_pocket_center_from_residues (first model"""
     try:
         import gemmi
     except ImportError:
@@ -56,8 +54,6 @@ def _pocket_centroid_from_residues(protein_text: str, residue_specs: str) -> Opt
                             found.add(key)
                             break
         if not coords or found != specs:
-            # The capability hard-errors on missing residues, so a successful run always has
-            # them all; anything else here means the snapshot cannot mirror the run.
             return None
         count = len(coords)
         return tuple(round(sum(coord[axis] for coord in coords) / count, 3) for axis in range(3))  # type: ignore[return-value]
@@ -75,7 +71,6 @@ def _pocket_centroid_from_ligand(ligand_text: str, filename: str) -> Optional[Tu
     molecule = None
     try:
         if suffix in (".sdf", ".sd", ".mol"):
-            # First molecule block of the (possibly multi-record) SDF, like SDMolSupplier's first hit.
             molecule = Chem.MolFromMolBlock(ligand_text.split("$$$$")[0], removeHs=True)
         elif suffix == ".mol2":
             molecule = Chem.MolFromMol2Block(ligand_text, removeHs=True)
@@ -150,10 +145,6 @@ def _parse_prediction_properties(raw: Any) -> Dict[str, Any]:
         elif nested is True:
             affinity_requested = True
 
-        # V-Bio's YAML builder emits binder/ligand/target beside
-        # ``affinity: true``. Nesso inputs may also keep target metadata in a
-        # separate properties entry, so collect the first non-empty value
-        # across the complete list instead of returning at the nested entry.
         if binder is None:
             binder = str(entry.get("binder") or "").strip() or None
         if target is None:
@@ -364,15 +355,9 @@ def build_prediction_task_snapshot_from_yaml(request_obj: Any, logger: Any) -> D
     if not isinstance(sequences, list):
         sequences = []
 
-    # A library uploaded as compounds_file is merged into the runtime's YAML before the
-    # task runs; mirror that here so the snapshot reflects what was actually submitted.
-    # Both inline and file libraries are rejected by the runtime, so only one source
-    # ever reaches this merge.
     compounds_upload = getattr(request_obj, "files", {}).get("compounds_file")
     if compounds_upload is not None and str(compounds_upload.filename or "").strip():
         try:
-            # Strict UTF-8 like the runtime route (read_upload_text is lenient with
-            # replacement chars, which would fabricate compounds the runtime rejects).
             raw = compounds_upload.read()
             compounds_text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
             if isinstance(yaml_data.get("virtual_screening"), dict) and isinstance(
@@ -544,10 +529,6 @@ def build_affinity_task_snapshot(request_obj: Any, upstream_path: str) -> Dict[s
     mode = (request_obj.form.get("mode") or "dock").strip().lower()
     if mode not in {"dock", "score", "pose", "refine", "interface"}:
         mode = "dock"
-    # Dock pocket definition (center/size axes) rides along so an API-submitted dock task
-    # round-trips its pocket into the task snapshot instead of silently losing it. Each axis
-    # parses independently: the route accepts center-without-size (sizes default 22 Å), so a
-    # missing size axis must not discard a valid center.
     dock_pocket = None
     if mode == "dock":
         def _axis(name: str) -> Optional[float]:
@@ -579,8 +560,6 @@ def build_affinity_task_snapshot(request_obj: Any, upstream_path: str) -> Dict[s
         if all(c is not None and c == c for c in center):
             dock_pocket = _sized((center[0], center[1], center[2]), "manual")
         elif pocket_residues:
-            # Mirror the capability's Cα centroid so the UI shows (and a re-run submits) the
-            # same box the original residues definition produced.
             protein_upload = getattr(request_obj, "files", {}).get("protein_file")
             centroid = None
             if protein_upload is not None and str(getattr(protein_upload, "filename", "") or "").strip():
@@ -602,8 +581,6 @@ def build_affinity_task_snapshot(request_obj: Any, upstream_path: str) -> Dict[s
                 logger.warning(
                     "Could not mirror pocket_ligand into a numeric pocket box for the task snapshot"
                 )
-                # Mirror the residues-branch fallback: retain the input reference so a
-                # re-run from the snapshot keeps the ligand-defined pocket.
                 dock_pocket = {"pocketLigandName": pocket_ligand_name, "method": "ligand"}
     activity_enabled = bool(enable_affinity and target_chain and ligand_chain and ligand_smiles)
     properties: Dict[str, Any] = {

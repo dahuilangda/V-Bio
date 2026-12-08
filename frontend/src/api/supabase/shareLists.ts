@@ -4,9 +4,6 @@ import { ProjectShareRecord, ProjectTaskShareRecord } from '../../types/models';
 import { listProjectTaskMetaByIds, listUsersByIds, request } from './rest';
 
 
-
-// 收/发分享列表聚合查询。
-
 export async function listIncomingProjectShares(userId: string): Promise<ProjectShareRecord[]> {
   const normalizedUserId = String(userId || '').trim();
   if (!normalizedUserId) return [];
@@ -201,5 +198,4 @@ export async function listOutgoingTaskShares(userId: string): Promise<ProjectTas
   });
 }
 
-// api_tokens CRUD lives in api/authServerApi.ts; only usage-log reads remain here.
 

@@ -1,4 +1,3 @@
-// 领域拆分门面：历史导入路径保持不变，实现按领域拆分至 ./supabase/*。
 export * from './supabase/rest';
 export * from './supabase/shared';
 export * from './supabase/projects';

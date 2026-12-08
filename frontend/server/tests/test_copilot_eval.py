@@ -1,9 +1,4 @@
-"""Tests for the Copilot evaluation suite.
-
-Pins the suite as a regression gate: the archetypal registry must stay green, and the scorer must
-actually detect failures (not pass trivially). The registry itself is the contract; adding a case
-that regresses turns this suite red and the ``python -m management_api.copilot_eval`` CLI non-zero.
-"""
+"""Tests for the Copilot evaluation suite."""
 
 from __future__ import annotations
 
@@ -29,7 +24,7 @@ class CopilotEvalRegistryTests(unittest.TestCase):
         self.assertTrue(report.all_passed)
         self.assertEqual(report.passed_count, len(ARCHETYPAL_CASES))
         self.assertEqual(len(report.results), len(ARCHETYPAL_CASES))
-        self.assertGreater(len(ARCHETYPAL_CASES), 8)  # the registry covers the contract broadly
+        self.assertGreater(len(ARCHETYPAL_CASES), 8)
 
     def test_report_render_marks_each_case(self) -> None:
         report = run_eval()
@@ -50,7 +45,6 @@ class CopilotEvalScorerTests(unittest.TestCase):
         self.assertTrue(result.passed)
 
     def test_dirty_audit_scored_fail_when_rejection_not_expected(self) -> None:
-        # An unknown skill produces an audit issue; expecting it to pass must fail the dimension.
         candidate = {
             "message": "nope",
             "questions": [],
@@ -59,7 +53,6 @@ class CopilotEvalScorerTests(unittest.TestCase):
         audit = self.harness.audit_plan(candidate, self.definitions)
         result = score_audit(audit, EvalCase("bad", "dirty", candidate, expect_rejected=False))
         self.assertFalse(result.passed)
-        # ...and the same audit passes when rejection IS expected (the scorer tracks expectation, not just issues).
         accepted = score_audit(audit, EvalCase("bad-accepted", "dirty", candidate, expect_rejected=True))
         self.assertTrue(accepted.passed)
 
@@ -68,13 +61,11 @@ class CopilotEvalScorerTests(unittest.TestCase):
             {"id": "w1", "skill": "eval.write", "arguments": {"value": "x"}, "depends_on": []}
         ]}
         audit = self.harness.audit_plan(candidate, self.definitions)
-        # Actual state is await_confirmation; expecting complete must fail.
         result = score_audit(audit, EvalCase("state", "mismatch", candidate, expect_state="complete"))
         self.assertFalse(result.passed)
         self.assertTrue(any(d.name == "state" and not d.passed for d in result.dimensions))
 
     def test_tool_selection_dimension_detects_wrong_skill(self) -> None:
-        # The candidate selects eval.read, but the case asserts eval.write was expected.
         candidate = _candidate_with_read()
         audit = self.harness.audit_plan(candidate, self.definitions)
         result = score_audit(audit, EvalCase("ts", "wrong skill", candidate, expect_skills=("eval.write",)))
@@ -97,7 +88,6 @@ class CopilotTrajectoryEvalTests(unittest.TestCase):
         self.assertGreaterEqual(len(TRAJECTORY_CASES), 3)
 
     def test_score_trajectory_flags_missing_terminal(self) -> None:
-        # A trace with only a model request (no terminal/fallback) must fail reached_terminal when one is expected.
         steps = (PlannerTraceStep(round=0, event=TRACE_MODEL_REQUEST, detail={}),)
         case = TrajectoryCase("stuck", "no terminal", steps, expect_terminal=True)
         result = score_trajectory(case)

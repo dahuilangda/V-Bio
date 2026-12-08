@@ -16,13 +16,9 @@ import {
 import type { AffinityDockPocket } from '../../types/models';
 import { InfoTip } from '../../components/common/InfoTip';
 
-/** Pocket state wired into the Binding target component (peptide design only). */
 export interface PeptideTargetPocketContext {
-  /** The protein component Binding's Target refers to; null = no target yet. */
   componentId: string | null;
-  /** YAML chain id of the target (residue-token chain prefix). */
   chainId: string | null;
-  /** Target component sequence (drives the sequence-only picker). */
   sequence: string;
   pocketCenter: string;
   pocketResidues: string;
@@ -35,8 +31,6 @@ export interface PeptideTargetPocketContext {
   onDockPocketChange: (pocket: AffinityDockPocket | null) => void;
 }
 
-// Sequence-only target: the pocket is defined by naming amino acids on the
-// target sequence, constraint-style (dropdown adds, chips remove, rail clickable).
 function PeptidePocketSequencePicker({
   sequence,
   selectedPositions,
@@ -123,10 +117,6 @@ function PeptidePocketSequencePicker({
   );
 }
 
-// Peptide-design binding-pocket picker inside the target component's editor
-// block. With an uploaded structure it mirrors the docking module (box
-// wireframe, residue picks, Box panel). A sequence-only target names positions
-// on the sequence instead; engines fold the target and apply the pocket there.
 export function PeptidePocketPicker({
   isEditable,
   targetComponentId,
@@ -161,13 +151,9 @@ export function PeptidePocketPicker({
   const [picks, setPicks] = useState<MolstarResiduePick[]>([]);
   const [boxWireframe, setBoxWireframe] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
-  // Collapsed by default: the pocket stays a one-line summary until clicked.
   const [open, setOpen] = useState(false);
   const lastTargetSignatureRef = useRef('');
 
-  // pocket identity (see peptidePocketTargetSignature); a real change
-  // invalidates picks/box/fields — except a component gaining its structure,
-  // which is how restored tasks hydrate templates
   const targetSignature = peptidePocketTargetSignature({
     componentId: targetComponentId,
     hasStructure,
@@ -201,8 +187,6 @@ export function PeptidePocketPicker({
       onPocketFieldChange('peptidePocketResidues', null);
       return;
     }
-    // picks carry the template's author numbering; the token chain prefix is
-    // the YAML chain, resolved through the template alignment
     onPocketFieldChange('peptidePocketResidues', formatPocketResiduePicks(targetChainId, next));
     onPocketFieldChange('peptidePocketCenter', null);
   };
@@ -230,7 +214,6 @@ export function PeptidePocketPicker({
     if (picks.length > 0) {
       return picks.map((p) => ({ chainId: p.chainId, residue: p.residue }));
     }
-    // restored task: show persisted tokens on the template chain before the first re-pick
     const templateChain = String(targetTemplate?.chainId || '').trim();
     if (!templateChain) return undefined;
     const contacts = parsePocketResidueTokens(pocketResidues).chainContacts;

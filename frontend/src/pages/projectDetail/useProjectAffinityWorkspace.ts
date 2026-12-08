@@ -157,8 +157,6 @@ export function useProjectAffinityWorkspace({
   useEffect(() => {
     if (!isAffinityWorkflow || workspaceTab !== 'components') return;
     if (affinityWorkflow.uploadsHydrating) return;
-    // a file whose content is still being read must not be remembered as
-    // "no upload" — that would delete the previously saved snapshot
     if (affinityWorkflow.targetFile && !affinityWorkflow.persistedUploads.target) return;
     if (affinityWorkflow.ligandFile && !affinityWorkflow.persistedUploads.ligand) return;
     const storageTaskRowId = resolveAffinityUploadStorageTaskRowId(affinityUploadScopeTaskRowId);

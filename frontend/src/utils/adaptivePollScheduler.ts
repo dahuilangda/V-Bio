@@ -4,40 +4,25 @@ export interface AdaptivePollIntervals {
 }
 
 export interface AdaptivePollSchedulerOptions {
-  /**
-   * Evaluated before every delay computation so callers can derive intervals from the
-   * latest state (e.g. QUEUED vs RUNNING) without recreating the scheduler. Returning
-   * `null` pauses the chain until the next `start()` — the scheduler equivalent of
-   * TanStack Query's interval function returning `false`.
-   */
   resolveIntervals: () => AdaptivePollIntervals | null;
-  /** Consecutive unchanged ticks before the cadence drops from activeMs to idleMs. */
   idleAfterUnchangedTicks: number;
-  /** Delay multiplier while the document is hidden. */
   hiddenIntervalMultiplier: number;
-  /** Upper bound for any computed delay (before jitter). */
   maxIntervalMs: number;
-  /** Fire one tick immediately on `start()` (mount-time freshness), like a query's initial fetch. */
   tickOnStart?: boolean;
-  /** Return value contract: `true` when the tick observed a change (resets fast cadence + error backoff). */
   tick: () => Promise<boolean>;
 }
 
 export interface AdaptivePollScheduler {
-  /** Idempotent: starts the tick chain and the visibility listener. */
   start: () => void;
-  /** Cancels the pending timer and the visibility listener; safe to call twice. */
   stop: () => void;
 }
 
-/** Injectable clock + visibility so unit tests are deterministic without monkey-patching globals. */
 export interface AdaptivePollSchedulerEnv {
   now: () => number;
   setTimer: (handler: () => void, timeoutMs: number) => number;
   clearTimer: (handle: number) => void;
   isDocumentVisible: () => boolean;
   onVisibilityChange: (handler: () => void) => () => void;
-  /** Random source for jitter; injectable so tests can assert exact delays. */
   random: () => number;
 }
 
@@ -57,7 +42,6 @@ function createDefaultEnv(): AdaptivePollSchedulerEnv {
   };
 }
 
-/** AWS "equal jitter": keep half the computed delay, randomize the rest. */
 export function applyEqualJitter(delayMs: number, random: () => number): number {
   const half = delayMs / 2;
   return Math.round(half + random() * half);
@@ -77,7 +61,6 @@ export function createAdaptivePollScheduler(
   let consecutiveUnchanged = 0;
   let consecutiveErrors = 0;
   let lastTickCompletedAt = 0;
-  // One catch-up tick per visibility regain; reset when the tab hides again.
   let catchUpFiredForCurrentVisiblePeriod = false;
 
   const computeDelayMs = (): number | null => {
@@ -85,7 +68,6 @@ export function createAdaptivePollScheduler(
     if (!intervals) return null;
     const isQuiet = consecutiveUnchanged >= options.idleAfterUnchangedTicks;
     let baseMs = isQuiet ? intervals.idleMs : intervals.activeMs;
-    // Error backoff doubles the delay per consecutive failure; any change resets it.
     baseMs *= Math.pow(2, consecutiveErrors);
     if (!env.isDocumentVisible()) {
       baseMs *= options.hiddenIntervalMultiplier;
@@ -98,7 +80,6 @@ export function createAdaptivePollScheduler(
     if (stopped) return;
     const delayMs = computeDelayMs();
     if (delayMs === null) {
-      // Caller paused the chain (e.g. nothing left to poll); start() resumes it.
       chainScheduled = false;
       return;
     }
@@ -120,7 +101,6 @@ export function createAdaptivePollScheduler(
         consecutiveUnchanged += 1;
       }
     } catch {
-      // A failing endpoint is backed off, not hammered; state keeps the last known values.
       consecutiveUnchanged += 1;
       consecutiveErrors += 1;
     } finally {
@@ -137,7 +117,6 @@ export function createAdaptivePollScheduler(
       return;
     }
     if (catchUpFiredForCurrentVisiblePeriod || tickInFlight) return;
-    // Refetch-on-focus, throttled: skip when the last tick is still fresh.
     const intervals = options.resolveIntervals();
     if (!intervals) return;
     if (env.now() - lastTickCompletedAt < intervals.activeMs) return;

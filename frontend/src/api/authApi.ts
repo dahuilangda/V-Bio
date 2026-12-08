@@ -119,7 +119,6 @@ export async function register(input: AuthRegisterInput): Promise<Session> {
   if (!res.ok) {
     throw new Error(payload.error || `Registration failed with HTTP ${res.status}.`);
   }
-  // Log in immediately (the server issued no session at registration).
   return login({ identifier: input.username.trim().toLowerCase(), password: input.password });
 }
 
@@ -162,7 +161,6 @@ export async function completeJwtLogin(token: string): Promise<Session> {
 }
 
 export async function forgotPassword(identifier: string): Promise<void> {
-  // Anti-enumeration: the backend answers identically whether or not the account exists.
   const res = await requestManagement('/vbio-api/auth/forgot-password', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },

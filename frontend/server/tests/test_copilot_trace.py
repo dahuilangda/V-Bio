@@ -1,11 +1,4 @@
-"""Tests for the structured planner trace (agent observability).
-
-The trace is a passive recorder of the planner loop; these tests pin its contract:
-- unit behavior of PlannerTrace / compact_observations / compact_operations
-- the planner records the expected event sequence for read→terminal, audit→replan,
-  and malformed→retry trajectories
-- the trace is JSON-serializable and returned in the turn result
-"""
+"""Tests for the structured planner trace (agent observability)."""
 
 from __future__ import annotations
 
@@ -56,7 +49,6 @@ class StubSession:
         self.posts.append({"url": url, **kwargs})
         if not self.responses:
             if kwargs.get("json", {}).get("response_format") == {"type": "text"}:
-                # Unscripted phase-2 enrichment: empty free text falls back to the planner message.
                 return StubResponse(_choice(""))
             raise AssertionError("unexpected model request")
         return self.responses.pop(0)
@@ -89,7 +81,6 @@ class PlannerTraceUnitTests(unittest.TestCase):
         self.assertEqual([s["event"] for s in steps], [TRACE_MODEL_REQUEST, TRACE_SKILL_OBSERVATIONS, TRACE_TERMINAL])
         self.assertEqual(steps[0]["round"], 0)
         self.assertEqual(steps[0]["detail"], {"messages_chars": 42})
-        # Must be JSON-serializable for jsonify / frontend consumption.
         json.dumps(steps)
 
     def test_summary_counts_events_without_payload(self) -> None:
@@ -109,8 +100,6 @@ class PlannerTraceUnitTests(unittest.TestCase):
         self.assertIn("terminal=await_confirmation", summary)
 
     def test_writes_materialized_event_records(self) -> None:
-        # Deferred-materialization terminal: the harness surfaces write actions built from
-        # same-round reads — the event carries how many were materialized.
         trace = PlannerTrace()
         trace.record(1, TRACE_WRITES_MATERIALIZED, materialized=2)
         self.assertEqual(trace.steps()[0]["event"], "writes_materialized")
@@ -121,10 +110,8 @@ class PlannerTraceUnitTests(unittest.TestCase):
         trace = PlannerTrace(on_step=seen.append)
         trace.record(0, TRACE_MODEL_REQUEST, messages_chars=1)
         trace.record(1, TRACE_TERMINAL, state="complete")
-        # The observer mirrors exactly what is recorded, in order, as the serializable dict form.
         self.assertEqual([s["event"] for s in seen], [TRACE_MODEL_REQUEST, TRACE_TERMINAL])
         self.assertEqual(seen[0], {"round": 0, "event": TRACE_MODEL_REQUEST, "detail": {"messages_chars": 1}})
-        # No observer -> no side effect (default path unchanged).
         PlannerTrace().record(0, TRACE_MODEL_REQUEST)
 
 
@@ -149,7 +136,6 @@ class CompactHelpersTests(unittest.TestCase):
                 {"id": "bad", "skill": "x", "ok": False, "count": 1, "successCount": 0},
             ],
         )
-        # No record bodies or argument values leak into the trace detail.
         flat = json.dumps(compacted)
         self.assertNotIn("benzene", flat)
         self.assertNotIn("C1CC1", flat)
@@ -165,7 +151,6 @@ class CompactHelpersTests(unittest.TestCase):
         )
 
     def test_compact_usage_maps_to_genai_names_and_drops_non_integer(self) -> None:
-        # OpenAI-compatible usage → OTel GenAI token metric names; non-integer/absent fields dropped.
         self.assertEqual(
             compact_usage({"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150}),
             {"input_tokens": 120, "output_tokens": 30, "total_tokens": 150},
@@ -177,7 +162,6 @@ class CompactHelpersTests(unittest.TestCase):
 
 class PlannerTraceIntegrationTests(unittest.TestCase):
     def test_read_then_terminal_emits_expected_events(self) -> None:
-        # Round 0: run the registered read-only catalog skill; round 1: terminal answer.
         round0 = json.dumps(
             {
                 "message": "Looking up what the platform supports.",
@@ -213,9 +197,7 @@ class PlannerTraceIntegrationTests(unittest.TestCase):
         )
         terminal_step = result["trace"][-1]
         self.assertEqual(terminal_step["detail"]["state"], "complete")
-        # Two model requests (one per round).
         self.assertEqual(events.count(TRACE_MODEL_REQUEST), 2)
-        # Fully serializable.
         json.dumps(result["trace"])
 
     def test_audit_rejection_then_replan_is_traced(self) -> None:
@@ -240,7 +222,6 @@ class PlannerTraceIntegrationTests(unittest.TestCase):
         self.assertTrue(rejected_step["detail"]["issues"])
 
     def test_json_output_accepted(self) -> None:
-        # With grammar, the model outputs valid JSON. The planner parses it directly.
         session = StubSession([_choice(_turn("你好！我是 V-Bio Copilot。")), _choice("你好！我是 V-Bio Copilot。")])
         assistant = _assistant(session)
 
@@ -258,8 +239,6 @@ class PlannerTraceIntegrationTests(unittest.TestCase):
         self.assertIn("V-Bio", result["content"])
 
     def test_model_token_usage_is_captured_in_trace(self) -> None:
-        # When the model server returns a usage object, it is mapped to GenAI token metrics on the
-        # model_request step; absent usage degrades to an empty dict (never breaks the turn).
         payload = {
             "choices": [{"message": {"content": _turn("Done.")}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150},
@@ -282,8 +261,6 @@ class PlannerTraceIntegrationTests(unittest.TestCase):
         )
 
     def test_observer_streams_steps_live_and_in_order(self) -> None:
-        # The on_event observer mirrors the final trace exactly, firing live as each step records —
-        # this is the hook the SSE endpoint streams over.
         round0 = json.dumps(
             {
                 "message": "Looking up.",
@@ -328,11 +305,8 @@ class CopilotMemoryTests(unittest.TestCase):
         self.assertEqual(record["source"], "pubchem")
         self.assertEqual(record["cid"], "123")
         self.assertEqual(record["title"], "benzene ring")
-        # Long fields are dropped ENTIRELY (identity-only memory): a 60-char prefix would be
-        # a structurally invalid value one weak paste away from corrupting a write argument.
         self.assertNotIn("smiles", record)
         self.assertNotIn("sequence", record)
-        # Failed observations are skipped.
         self.assertNotIn("C" * 80, json.dumps(records))
 
     def test_compact_memory_records_caps_total_records(self) -> None:

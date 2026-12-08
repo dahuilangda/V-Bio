@@ -144,14 +144,7 @@ if __name__ == "__main__":
 
 
 class SubmitSnapshotIdempotencyTests(unittest.TestCase):
-    """One runtime task is exactly one task row — the doubled-submit regression.
-
-    The gateway's submit snapshot and the frontend's own draft-row patch both write a row
-    for the same task_id; whichever lands second used to INSERT a duplicate ("Task <id>"
-    rows users saw as doubled tasks). The unique partial index on task_id now enforces the
-    invariant, and the snapshot insert must YIELD on conflict (Prefer resolution=
-    ignore-duplicates) instead of erroring the submit.
-    """
+    """One runtime task is exactly one task row — the doubled-submit regression."""
 
     def test_insert_snapshot_uses_ignore_duplicates_prefer(self):
         from management_api.task_store import ProjectTaskStore

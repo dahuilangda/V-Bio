@@ -6,12 +6,6 @@ import {
   overlayRowsWithRuntimeStatus
 } from './projectRuntimeRowHelpers';
 
-/**
- * Behavior locks for the runtime-row merge/overlay helpers: a fresh status
- * payload must never regress a terminal row to a non-terminal state (except
- * the deliberate lead-opt scoring re-entry), and runtime status overlays only
- * touch rows whose task_id resolves.
- */
 
 describe('mergeTaskRuntimeFields', () => {
   it('keeps the terminal row when a stale payload arrives', () => {

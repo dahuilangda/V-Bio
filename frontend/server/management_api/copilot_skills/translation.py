@@ -1,12 +1,4 @@
-"""Translation as an atomic Copilot operation.
-
-The reference databases are English-indexed, so a non-English entity name must be converted to
-its English form before it is queried. The conversion itself uses the planner's own language
-ability — no dedicated model call, no external service. ``translate.to_english`` simply makes
-that conversion an explicit unit operation: the planner passes the name exactly as the user gave
-it plus its own English rendering, the harness records both as an observation, and the follow-up
-lookup consumes the recorded English form via ``$fromObservation``.
-"""
+"""Translation as an atomic Copilot operation."""
 
 from __future__ import annotations
 

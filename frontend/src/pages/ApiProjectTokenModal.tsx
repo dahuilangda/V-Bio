@@ -1,9 +1,3 @@
-/**
- * The per-project token panel of the API access page: lists a project's
- * tokens with use/revoke/delete actions and a jump into the token registry.
- * Pure presentation — all state and handlers stay in ApiAccessPage; rendered
- * only while a project is selected.
- */
 import type { Dispatch, SetStateAction } from 'react';
 import { KeyRound, LoaderCircle, ShieldOff, Trash2, X } from 'lucide-react';
 import type { ModalDialogProps } from '../components/ui/useModalDialog';

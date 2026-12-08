@@ -1,9 +1,3 @@
-/**
- * Observable store for the Copilot composer draft. The draft lives here (not in
- * modal state) because it changes on every keystroke and would re-render the
- * whole panel; only the composer subscribes, and the modal reads/writes the
- * draft imperatively.
- */
 import { useSyncExternalStore } from 'react';
 
 export interface CopilotDraftStore {
@@ -31,7 +25,6 @@ export function createCopilotDraftStore(initial: string = ''): CopilotDraftStore
   };
 }
 
-/** Subscribe a component to the draft value. */
 export function useCopilotDraft(store: CopilotDraftStore): string {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }

@@ -3,9 +3,6 @@ import { normalizeComponentSequence } from './projectInputs';
 import type { RDKitMol, RDKitModule } from './rdkit';
 
 
-// α-nitrogen accepts any valence (incl. protonated [NH3+] from JSME zwitterions) — mirrors the
-// backend _find_residue_backbone, which enumerates every N (atomicnum==7) regardless of
-// charge.
 export const AMINO_ACID_BACKBONE_SMARTS = '[N;!$(NC=O)]-[C;X4]-C(=O)[O,N]';
 export const AMINO_ACID_TERMINAL_BACKBONE_SMARTS = '[N]-[C;X4]-C(=O)[O,N]';
 
@@ -126,9 +123,6 @@ export function validateComponents(
       if (comp.inputMethod !== 'ccd' && !PRINTABLE_ASCII_REGEX.test(sequence)) {
         return `Component ${i + 1} (ligand): SMILES contains invalid characters.`;
       }
-      // Bare ions ([Fe], [Zn]) are valid: the backend adapter routes them
-      // to the ion entity type. Bondless multi-atom sets remain invalid;
-      // that check happens server-side where RDKit is available.
     }
   }
 

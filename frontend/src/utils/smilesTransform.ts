@@ -2,17 +2,8 @@ import type { RDKitModule, RDKitMol } from './rdkit';
 import { detectCustomResidueBackbone } from './constraintAtomOptions';
 import type { CustomResidueBackbone } from '../types/models';
 
-// V2000 atom block: element symbol occupies columns 32-34, i.e. string indices 31-33.
 const ATOM_SYMBOL_START = 31;
 
-// Toggle a custom-residue SMILES between -COOH and -CONH2 by rewriting the backbone's terminal
-// atom (OXT oxygen <-> NXT nitrogen). The atom is the one the backbone picker already recognizes
-// as the terminal slot — the user's OXT assignment if present, else the auto-detected terminal
-// under the pre-toggle chemistry — not an arbitrary terminal atom. Returns null when the terminal
-// can't be resolved, so the caller leaves the SMILES unchanged.
-//
-// The minimal RDKit WASM has no atom-editing API or reactions, so the symbol is rewritten in the
-// molblock and re-parsed.
 export function toggleTerminalAmide(
   rdkit: RDKitModule,
   smiles: string,

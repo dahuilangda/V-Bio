@@ -1,9 +1,3 @@
-/**
- * The token registry modal of the API access page: create-token form
- * (name/project/expiry/permission chips + plain-text reveal) and the paged
- * token table with select/revoke/delete actions. Pure presentation — all
- * state and handlers stay in ApiAccessPage.
- */
 import type { Dispatch, FormEvent, SetStateAction } from 'react';
 import { Check, ChevronLeft, ChevronRight, Copy, LoaderCircle, Plus, Search, ShieldCheck, ShieldOff, Trash2, X } from 'lucide-react';
 import { Field } from '../components/common/Field';

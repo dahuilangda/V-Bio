@@ -18,11 +18,8 @@ interface LeadOptReferencePanelProps {
   previewStructureFormat: 'cif' | 'pdb';
   previewOverlayStructureText: string;
   previewOverlayStructureFormat: 'cif' | 'pdb';
-  /** Docking-style pocket box wireframe; takes priority over the ligand overlay. */
   boxOverlayText?: string;
-  /** Toolbar (Box / Clear) rendered next to the status line once the reference is ready. */
   pocketToolbar?: ReactNode;
-  /** PocketBoxControls drawer rendered inside the viewer while open. */
   pocketControls?: ReactNode;
   ligandChain: string;
   highlightedLigandAtoms: MolstarAtomHighlight[];
@@ -75,8 +72,6 @@ export function LeadOptReferencePanel({
   );
 
   const hasStructure = Boolean(previewStructureText.trim());
-  // One overlay slot carries both the ligand and the box wireframe so the
-  // ligand stays visible once the box is drawn.
   const combinedOverlay = useMemo(() => {
     if (!hasStructure) return { text: '', format: 'pdb' as const };
     const ligandOverlay = previewOverlayStructureText.trim();

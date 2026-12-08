@@ -14,20 +14,8 @@ interface LeadOptPocketTarget {
   content: string;
 }
 
-// Mirror PocketBoxControls' slider clamp so the auto box matches what the
-// user can set by hand.
 const MAX_BOX_SIZE = 40;
 
-/**
- * Docking-style pocket box state for the lead-opt reference viewer. Once the
- * combined reference preview is ready the box is created automatically around
- * the REFERENCE LIGAND (coordinates parsed from the ligand overlay structure —
- * the main preview text is target-only). No dedicated pocket step; the user
- * adjusts the box from there (or clears it for blind docking). A box the user
- * moved (method != 'ligand') always wins. Remembered with the draft/task
- * snapshot via options.leadOptDockPocket; only a real target change invalidates
- * it.
- */
 export function useLeadOptPocketBox({
   targetStructure,
   referenceOverlayText,

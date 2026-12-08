@@ -4,8 +4,6 @@ import { buildStagedProgressText } from '../../components/project/peptideDesignR
 
 describe('findProgressPercent', () => {
   it('reads the worker payload shape info.progress.progress_percent', () => {
-    // What the gateway returns after _merge_tracker_payload: statusInfo IS
-    // response.info, so the worker's progress object sits at info.progress.
     const statusInfo = {
       progress: {
         progress_percent: 45.5,

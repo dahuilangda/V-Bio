@@ -28,8 +28,6 @@ const taskStatusCache = new Map<string, CachedTaskStatusEntry>();
 const pendingTaskStatusWaiters = new Map<string, PendingTaskStatusWaiter[]>();
 const pendingTaskStatusIds = new Set<string>();
 let taskStatusBatchTimer: ReturnType<typeof setTimeout> | null = null;
-// 增量轮询第一阶段：每任务的轻量状态指纹（服务端 /status/stubs）。
-// ver 未变化 → 直接复用上一份全量状态，不进批量拉取；map 有界防泄漏。
 const statusVerById = new Map<string, string>();
 const lastStatusById = new Map<string, TaskStatusResponse>();
 const STATUS_VER_MAP_MAX_ENTRIES = 20000;
@@ -213,11 +211,7 @@ export async function getTaskStatuses(taskIds: string[]): Promise<Record<string,
     uncachedIds.push(taskId);
   }
 
-  // 增量两阶段：先取轻量指纹，仅对 ver 变化（或本地无全量）的 id 发批量请求；
-  // 未变化 id 直接复用上一份全量。stub 不可用（旧后端/瞬时故障）则退回全量路径。
   let fullFetchIds = uncachedIds;
-  // 待拉取 id 在 stub 时刻的指纹：批量返回可能比 stub 更新，但契约以
-  // “ver 相同即视为状态未变”为准，存 stub 时刻的 ver 即可。
   const stubVerById = new Map<string, string>();
   if (fullFetchIds.length > 0) {
     try {
@@ -235,7 +229,6 @@ export async function getTaskStatuses(taskIds: string[]): Promise<Record<string,
       });
       trimStatusVerMap();
     } catch {
-      // 退回全量
     }
   }
 
@@ -251,7 +244,6 @@ export async function getTaskStatuses(taskIds: string[]): Promise<Record<string,
           }
         })
         .catch(() => {
-          // 批量失败不静默：记入 failedTaskIds 供日志说明列表为何陈旧。
           failedTaskIds.push(taskId);
         })
     );
@@ -354,14 +346,7 @@ export async function downloadResultBlob(
   }
   const url = apiUrl(params.size > 0 ? `${path}?${params.toString()}` : path);
   const res = await fetchWithTimeout(url, {
-    // Result archives are content-addressed by the server's ETag: repeat
-    // downloads of an unchanged archive revalidate (304, no transfer). A
-    // changed archive gets a new stat and therefore a new ETag — no stale
-    // window beyond the server's 60s max_age.
     cache: 'default',
-    // The runtime gateway authorizes task reads by X-API-Token (platform token) or an
-    // explicit project_id query — every other gateway call spreads API_HEADERS; a bare
-    // fetch here 403'd result downloads with "project_id query is required".
     headers: { ...API_HEADERS }
   });
   if (!res.ok) {

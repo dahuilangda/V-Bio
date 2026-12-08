@@ -6,14 +6,6 @@ import {
 import { isDraftTaskSnapshot } from './projectTaskSnapshot';
 import type { Project, ProjectTask } from '../../types/models';
 
-/**
- * Editing-isolation matrix for draft-save target resolution:
- *  - a DRAFT row is edited IN PLACE (never duplicated, never a new task);
- *  - a COMPLETED/ERRORED task being viewed is renamed IN PLACE by a
- *    metadata-only save (terminal tasks are renamed in place, never duplicated);
- *  - running rows never match either resolver, so a save while viewing one
- *    still falls through to the full-save INSERT.
- */
 
 function row(partial: Partial<ProjectTask> & { id: string }): ProjectTask {
   return {
@@ -53,8 +45,6 @@ describe('resolveEditableDraftTaskRowIdFromContext', () => {
   });
 
   it('falls back to the latest DRAFT row when the project has no runtime task', () => {
-    // projectTasks arrive sorted newest-first (submitted_at || created_at desc),
-    // matching what the load flow feeds into latestDraftTask
     const tasks = [
       draftRow('d-new', '2026-01-02T00:00:00Z'),
       draftRow('d-old', '2026-01-01T00:00:00Z')

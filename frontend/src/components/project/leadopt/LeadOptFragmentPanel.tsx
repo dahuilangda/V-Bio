@@ -11,11 +11,6 @@ interface LeadOptFragmentPanelProps {
   onClearFragmentSelection: () => void;
 }
 
-/**
- * Fragment selection on the reference ligand (click atoms / legend chips).
- * The picked fragments feed the halo run: fragment smiles → keep fragment,
- * atom indices → directed edit positions.
- */
 export function LeadOptFragmentPanel({
   sectionId,
   effectiveLigandSmiles,

@@ -1,9 +1,4 @@
-"""Cross-layer parity of the affinity/boltz2score mode enum.
-
-The mode list is declared independently in five Python layers and the TS type union; a drift
-between any two silently changes what runs (the worker now rejects unknown modes loudly, but
-the drift itself must be caught in tests before it reaches a task). This test binds them all.
-"""
+"""Cross-layer parity of the affinity/boltz2score mode enum."""
 
 from __future__ import annotations
 

@@ -41,18 +41,10 @@ interface UseLeadOptHaloRunArgs {
 }
 
 const POLL_INTERVAL_MS = 4000;
-// Hard ceiling on a single run's polling: without it a worker that dies
-// without a terminal status (celery PENDING forever after Ignore()) would
-// poll indefinitely and keep `running` latched, disabling the Run button.
 const RUN_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 const TERMINAL_OK = new Set(['success', 'succeeded', 'completed']);
 const TERMINAL_BAD = new Set(['failure', 'failed', 'revoked', 'rejected']);
 
-/**
- * One submission → backend multi-round RL loop. Streams peptide-style
- * per-round progress (round N/total, best affinity, top candidates) from the
- * halo status endpoint, then parses the result archive into candidates.
- */
 export function useLeadOptHaloRun({
   onTaskQueued,
   onTaskCompleted,
@@ -81,7 +73,6 @@ export function useLeadOptHaloRun({
   useEffect(() => {
     mountedRef.current = true;
     return () => {
-      // 清定时器不够：在途 poll() 返回后会续排，需 mounted 守卫中断链路。
       mountedRef.current = false;
       stopPolling();
     };

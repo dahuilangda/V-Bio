@@ -3,13 +3,6 @@ import { saveProjectDraftFromWorkspace, type SaveDraftDeps } from './projectDraf
 import type { CustomCcdMoleculeInput, Project, ProjectInputConfig, ProjectTask } from '../../types/models';
 import type { AffinityPersistedUploads } from '../../hooks/useAffinityWorkflow';
 
-/**
- * Regression: a metadata-only save (Basics name/summary edit) must rename
- * exactly one existing row and never insert another. While VIEWING a
- * completed or errored task (terminal tasks are renamed in place) the rename
- * patches that task in place — the old behavior fell through to the full-save
- * INSERT and silently created a NEW draft row.
- */
 
 function makeDeps(overrides?: Partial<SaveDraftDeps>): SaveDraftDeps {
   const project = { id: 'p1', task_type: 'prediction', task_id: '', use_msa: false } as unknown as Project;
@@ -49,7 +42,7 @@ function makeDeps(overrides?: Partial<SaveDraftDeps>): SaveDraftDeps {
     buildAffinityUploadSnapshotComponents: async (components) => components,
     addTemplatesToTaskSnapshotComponents: (components) => components,
     persistDraftTaskSnapshot: vi.fn(async () => ({ id: 'new-draft-row' }) as ProjectTask),
-    resolveEditableDraftTaskRowId: () => null, // viewing a finished task: no editable draft row
+    resolveEditableDraftTaskRowId: () => null,
     resolveTerminalTaskRowId: () => null,
     patch: vi.fn(async (payload: Partial<Project>) => ({ ...project, ...payload }) as Project),
     patchTask: vi.fn(async (_taskRowId: string, payload: Partial<ProjectTask>) => ({ id: 'x', ...payload }) as ProjectTask),

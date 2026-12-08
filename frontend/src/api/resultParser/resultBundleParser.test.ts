@@ -26,8 +26,6 @@ async function buildResultZip(files: Record<string, string>): Promise<Blob> {
   for (const [name, content] of Object.entries(files)) {
     zip.file(name, content);
   }
-  // JSZip in the node test environment cannot consume a Blob directly; hand it
-  // the ArrayBuffer (accepted at runtime, cast only for the Blob-typed API).
   const buffer = await zip.generateAsync({ type: 'arraybuffer' });
   return buffer as unknown as Blob;
 }
@@ -109,15 +107,12 @@ describe('parseResultBundle — boltz2score affinity/interactions flow', () => {
   });
 
   it('ignores per-record interactions files when only the alias is canonical', async () => {
-    // Old worker output style: interactions_<record>.json only, no alias yet.
     const blob = await buildResultZip({
       ...BASE_FILES,
       'rec1/interactions_rec1.json': JSON.stringify(INTERACTIONS_PAYLOAD)
     });
     const parsed = await parseResultBundle(blob);
     const affinity = parsed!.affinity as Record<string, unknown>;
-    // Current contract reads the best_interactions alias; per-record files alone
-    // are not merged (documented behavior, not a bug).
     expect(affinity.interactions).toBeUndefined();
   });
 });

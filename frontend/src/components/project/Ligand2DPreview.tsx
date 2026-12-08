@@ -42,8 +42,6 @@ function injectInteractiveSvgStyle(svg: string): string {
   return `${svg.slice(0, svgTagStart)}${patchedOpenTag}${style}${svg.slice(svgTagEnd + 1)}`;
 }
 
-// A class string like "atom-3" or "bond-0 atom-1 atom-2" yields the single atom index when the
-// element belongs to exactly one atom, else null (bond paths carry two and must be ignored).
 function singleAtomIndexFromClass(cls: string): number | null {
   const indices = Array.from(
     new Set(
@@ -55,11 +53,6 @@ function singleAtomIndexFromClass(cls: string): number | null {
   return indices.length === 1 ? indices[0] : null;
 }
 
-// Resolve a click to an atom index. Highlight circles (<ellipse>/<circle class="atom-N">) win
-// when present: interactive previews render a faint circle on EVERY atom (including implicit
-// carbons, which have no letter glyph), so each circle is an exact hit zone that finally makes
-// the backbone C and CA clickable. Without circles we fall back to the letter/path glyph scan,
-// which only covers atoms that draw a symbol (N, O, ...).
 function findNearestAtomIndex(host: HTMLElement, clientX: number, clientY: number): number | null {
   const circles = host.querySelectorAll("ellipse[class*='atom-'], circle[class*='atom-']");
   if (circles.length > 0) {
@@ -93,8 +86,6 @@ function findNearestAtomIndex(host: HTMLElement, clientX: number, clientY: numbe
   });
   if (candidates.length === 0) return null;
 
-  // Adaptive threshold from the median nearest-neighbour distance, clamped so a single
-  // residue (sparse) still gets a usable zone and a large ligand (dense) doesn't over-reach.
   const neighbourDistances = candidates.map((a) => {
     const others = candidates.filter((b) => b !== a).map((b) => Math.hypot(a.x - b.x, a.y - b.y));
     return others.length ? Math.min(...others) : Number.POSITIVE_INFINITY;

@@ -62,11 +62,9 @@ export function useProjectRuntimeEffects({
   setSelectedContactConstraintIds,
   constraintSelectionAnchorRef
 }: UseProjectRuntimeEffectsInput) {
-  // Latest refreshStatus without re-arming the poll loop (see the polling effect below).
   const refreshStatusRef = useRef(refreshStatus);
   refreshStatusRef.current = refreshStatus;
   useEffect(() => {
-    // 行轮询器活跃时本循环冗余，仅在其暂停（lead-opt）时补位
     if (isLeadOptimizationWorkflow || suppressStatusPolling) return;
     const pollingTaskId = String(statusContextTaskRow?.task_id || runtimeResultTask?.task_id || projectTaskId || '').trim();
     if (!pollingTaskId) return;
@@ -75,15 +73,7 @@ export function useProjectRuntimeEffects({
     ).toUpperCase();
     if (normalizedState !== 'QUEUED' && normalizedState !== 'RUNNING') return;
 
-    // The effect must restart only when the polling TARGET changes (task id or state).
-    // refreshStatus is identity-unstable (it closes over project/projectTasks, which the
-    // runtime overlays refresh on every poll) — depending on it directly re-armed this
-    // effect every poll and perpetually reset the 5s timer. The ref above always holds
-    // the latest refreshStatus.
 
-    // Adaptive cadence (see adaptivePollScheduler): fast while progress keeps changing,
-    // slower after three flat ticks, doubled while hidden, catch-up tick on tab return —
-    // the tick's `changed` return value drives the fast/slow switch.
     const scheduler = createAdaptivePollScheduler({
       resolveIntervals: () => {
         const activeMs = normalizedState === 'RUNNING' ? 5000 : 9000;
@@ -113,11 +103,6 @@ export function useProjectRuntimeEffects({
   useEffect(() => {
     if (isLeadOptimizationWorkflow) return;
     if (isPeptideDesignWorkflow) return;
-    // Results-tab only: this pull downloads and unzips the FULL result archive (often MBs on
-    // large complexes). It used to fire on any tab as soon as a SUCCESS task was focused, so
-    // merely opening a project (or landing on ?tab=basics) paid the download + parse. The
-    // effect re-runs when workspaceTab changes, so the fetch lands exactly when the user
-    // opens the results tab — and 'results' IS the default tab, so landing there is unchanged.
     if (workspaceTab !== 'results') return;
     const contextTask = statusContextTaskRow || runtimeResultTask;
     const contextTaskId = String(contextTask?.task_id || '').trim();

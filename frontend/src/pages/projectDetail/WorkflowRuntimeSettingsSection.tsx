@@ -37,7 +37,6 @@ import {
 type CysSlot = 'cys1' | 'cys2' | 'cys3';
 type BicyclicLinkerType = 'SEZ' | '29N' | 'ZBR';
 
-// Canonical CCD SMILES used for RDKit previews (matches backend bicyclic_linkers.LINKERS).
 const BICYCLIC_LINKERS: Array<{ type: BicyclicLinkerType; name: string; smiles: string }> = [
   { type: 'ZBR', name: 'TBMB (tris-bromomethylbenzene)', smiles: 'Brc1c(CBr)cc(CBr)cc1CBr' },
   { type: 'SEZ', name: '1,3,5-Trimethylbenzene core', smiles: 'Cc1cc(C)cc(C)c1' },
@@ -80,7 +79,6 @@ const CUSTOM_BACKBONE_SLOT_LABELS: Record<(typeof CUSTOM_BACKBONE_SLOTS)[number]
   o: 'O',
   oxt: 'OXT'
 };
-
 
 
 const PEPTIDE_AA_LETTERS = 'ACDEFGHIKLMNPQRSTVWY'.split('');
@@ -256,37 +254,27 @@ export function WorkflowRuntimeSettingsSection({
   const [customDraftBaseResidue, setCustomDraftBaseResidue] = useState('A');
   const [customDraftSmiles, setCustomDraftSmiles] = useState(CUSTOM_RESIDUE_SCAFFOLD_SMILES);
   const [customDraftValid, setCustomDraftValid] = useState(false);
-  // manual backbone atom slots (0-based indices); auto-prefilled from RDKit,
-  // corrected by clicking atoms in the 2D, saved on the residue as `backbone`
   const [customDraftBackbone, setCustomDraftBackbone] = useState<Partial<CustomResidueBackbone>>({});
   const [customDraftAmidated, setCustomDraftAmidated] = useState(false);
-  // 'failed': Auto found no backbone; keep the manual picks and show the reason
   const [customDraftAutoStatus, setCustomDraftAutoStatus] = useState<'idle' | 'failed'>('idle');
-  // per-slot errors for the manual override (empty = valid); blocks Save
   const [customDraftSlotErrors, setCustomDraftSlotErrors] = useState<BackboneSlotErrors>({});
   const [armedBackboneSlot, setArmedBackboneSlot] = useState<(typeof CUSTOM_BACKBONE_SLOTS)[number] | null>(null);
   const skipBackboneAutoDetectRef = useRef(false);
   const prevCustomDraftAmidatedRef = useRef(customDraftAmidated);
-  // true once the user clicked any atom: SMILES edits then validate the picks
-  // instead of auto-detecting over them; cleared by Auto and on open
   const manualOverrideBackboneRef = useRef(false);
   const customDraftBackboneRef = useRef(customDraftBackbone);
   customDraftBackboneRef.current = customDraftBackbone;
   const normalizedBackend = isAffinityWorkflow ? 'boltz' : normalizePredictionBackend(backend);
   const isRfd4Strategy = isPeptideDesignWorkflow && peptideProposerBackend === 'rfd4';
-  // D 肽可用性 = 提案引擎与打分引擎的手性声明（能力矩阵同源）
   const dChiralityAvailable =
     engineSupportsChirality(peptideProposerBackend, 'd') &&
     engineSupportsChirality(isRfd4Strategy ? peptideScorerBackend : normalizedBackend, 'd');
-  // 肽设计的打分引擎必须声明 score 角色；RFD4 策略下任务路由后端固定为
-  // rfd4（生成在 rfd4 队列），不符合的存量选择迁移到 protenix2dock。
   const peptideBackendAllowed = isRfd4Strategy || engineSupportsPeptideRole(normalizedBackend, 'score');
   useEffect(() => {
     if (isPeptideDesignWorkflow && !peptideBackendAllowed) {
       onBackendChange('protenix2dock');
     }
   }, [isPeptideDesignWorkflow, peptideBackendAllowed, onBackendChange]);
-  // local mirror for instant clicks; external value changes win
   const [backendMirror, setBackendMirror] = useState<string>(normalizedBackend);
   const [residuePoolOpen, setResiduePoolOpen] = useState(false);
   useEffect(() => {
@@ -300,7 +288,6 @@ export function WorkflowRuntimeSettingsSection({
   };
   const canEditRuntimeIdentity = isEditable || isPredictionWorkflow || isPeptideDesignWorkflow || isAffinityWorkflow;
   const isBicyclicMode = isPeptideDesignWorkflow && peptideDesignMode === 'bicyclic';
-  // constrained rings are Protenix-only; migrate stale selections before submit
   useEffect(() => {
     const supportsMode = engineSupportsDesignMode(normalizedBackend, peptideDesignMode as DesignMode);
     if (
@@ -333,10 +320,7 @@ export function WorkflowRuntimeSettingsSection({
     isDockingEngineAvailable, isRfd4Strategy, peptideScorerBackend, normalizedBackend, peptideChirality,
     peptideDesignMode, canEditRuntimeIdentity, onBackendChange, onPeptideScorerBackendChange
   ]);
-  // rail reference length: range max when set, else the legacy binder length
   const cysReferenceLength = Math.max(8, peptideLengthMax || peptideBinderLength || 20);
-  // preview length = the range the backend designs in: locked uses that exact
-  // length, open uses its max, fully unset falls back to the fixed binder length
   const lengthLocked = peptideLengthMin === peptideLengthMax;
   const effectiveDesignLength = lengthLocked
     ? peptideLengthMin
@@ -441,7 +425,6 @@ export function WorkflowRuntimeSettingsSection({
     let cancelled = false;
     const amidatedChanged = prevCustomDraftAmidatedRef.current !== customDraftAmidated;
     prevCustomDraftAmidatedRef.current = customDraftAmidated;
-    // debounce JSME drawing so rapid SMILES changes don't flicker the picks
     const timer = window.setTimeout(() => {
       const validate = async () => {
         const smiles = customDraftSmiles.trim();
@@ -454,7 +437,6 @@ export function WorkflowRuntimeSettingsSection({
           const valid = await molHasAminoAcidBackbone(smiles, true);
           if (cancelled) return;
           setCustomDraftValid(valid);
-          // amidation flips the terminal element; re-detect keeping the user's picks
           const latestBackbone = customDraftBackboneRef.current;
           if (amidatedChanged) {
             skipBackboneAutoDetectRef.current = false;
@@ -463,7 +445,6 @@ export function WorkflowRuntimeSettingsSection({
             if (cancelled) return;
             setCustomDraftAutoStatus('idle');
           } else if (manualOverrideBackboneRef.current) {
-            // user picked atoms: validate them, never auto-detect over them
             const kept = await validateBackboneSlots(smiles, latestBackbone, customDraftAmidated);
             if (cancelled) return;
             if (CUSTOM_BACKBONE_SLOTS.some((slot) => kept[slot] !== latestBackbone[slot])) {
@@ -472,7 +453,6 @@ export function WorkflowRuntimeSettingsSection({
           } else if (skipBackboneAutoDetectRef.current) {
             skipBackboneAutoDetectRef.current = false;
           } else if (valid) {
-            // fresh auto-detection as a starting suggestion
             setCustomDraftBackbone((await detectCustomResidueBackbone(smiles, {}, customDraftAmidated)) ?? {});
             if (cancelled) return;
             setCustomDraftAutoStatus('idle');
@@ -496,8 +476,6 @@ export function WorkflowRuntimeSettingsSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customDraftSmiles, customDraftAmidated]);
 
-  // recompute slot errors on change; complete-but-wrong blocks Save,
-  // incomplete is fine (backend auto-detects)
   useEffect(() => {
     let cancelled = false;
     const recompute = async () => {
@@ -511,7 +489,6 @@ export function WorkflowRuntimeSettingsSection({
         if (cancelled) return;
         if (!cancelled) setCustomDraftSlotErrors(errors);
       } catch {
-        // RDKit not warmed yet; keep the previous verdict
       }
     };
     const timer = window.setTimeout(() => { void recompute(); }, 150);
@@ -549,7 +526,6 @@ export function WorkflowRuntimeSettingsSection({
     setArmedBackboneSlot(null);
   };
 
-  // arm a slot, then click an atom to assign; the next unfilled slot arms automatically
   const handleBackboneAtomClick = (atomIndex: number) => {
     if (!armedBackboneSlot) return;
     manualOverrideBackboneRef.current = true;
@@ -570,19 +546,16 @@ export function WorkflowRuntimeSettingsSection({
 
   const resetBackboneToAuto = async () => {
     manualOverrideBackboneRef.current = false;
-    // re-detect with the current picks as anchors; only empty slots are filled
     const detected = await detectCustomResidueBackbone(customDraftSmiles.trim(), customDraftBackbone, customDraftAmidated);
     if (detected) {
       setCustomDraftBackbone(detected);
       setCustomDraftAutoStatus('idle');
     } else {
-      // keep the manual picks and explain, rather than wiping them
       setCustomDraftAutoStatus('failed');
     }
     setArmedBackboneSlot(null);
   };
 
-  // derived 2D display: highlight assigned atoms with their slot letters
   const assignedBackboneIndices = CUSTOM_BACKBONE_SLOTS
     .map((slot) => customDraftBackbone[slot])
     .filter((idx): idx is number => idx !== undefined);
@@ -622,8 +595,6 @@ export function WorkflowRuntimeSettingsSection({
     return buildCustomResidueCatalog([...poolSources, ...peptideCustomResidueLibrary]);
   }, [peptideResiduePool, peptideCustomResidueLibrary]);
 
-  // custom pool entries carry their own CCD SMILES so the definition
-  // persists with the selection and reaches the backends as a CCD
   const poolEntryFromCatalog = (
     entry: ResidueCatalogEntry,
     kind: PeptideResiduePoolSelection['kind']
@@ -642,8 +613,6 @@ export function WorkflowRuntimeSettingsSection({
     return { code: entry.ccd, kind };
   };
 
-  // backfill a drawn SMILES from the library onto pool entries lacking one,
-  // so the submit path only ever reads the pool entry
   const onPeptideResiduePoolChangeRef = useRef(onPeptideResiduePoolChange);
   onPeptideResiduePoolChangeRef.current = onPeptideResiduePoolChange;
   useEffect(() => {
@@ -794,12 +763,10 @@ export function WorkflowRuntimeSettingsSection({
     if (residuePoolControlsDisabled || !customDraftValid || firstBackboneSlotError(customDraftSlotErrors)) return;
     const smiles = customDraftSmiles.trim();
     if (!smiles) return;
-    // existing residues keep their code; new ones get a deterministic generated code
     const ccd = customEditingCcd || normalizeCustomResidueCode(generateCustomResidueCode(currentUserId, smiles));
     if (!ccd) return;
     const baseResidue = customDraftBaseResidue.trim().toUpperCase().slice(0, 1) || undefined;
     const label = customDraftName.trim() || 'Custom residue';
-    // save the backbone only when all 5 slots are set; else backend auto-detects
     const backbone: CustomResidueBackbone | undefined = CUSTOM_BACKBONE_SLOTS.every(
       (slot) => customDraftBackbone[slot] !== undefined
     )
@@ -816,7 +783,6 @@ export function WorkflowRuntimeSettingsSection({
     onCustomResidueLibraryChange(nextLibrary);
     const selectedKeys = new Set(selectedResidueKeySet);
     selectedKeys.add(`custom:${ccd}`);
-    // the fresh residue is the source of truth for its own SMILES
     const freshEntry: PeptideResiduePoolSelection = { code: ccd, kind: 'custom', smiles, baseResidue, label, backbone, cTerminalAmidated: customDraftAmidated || undefined };
     const ordered = residueCatalogSections
       .flatMap((section) =>
@@ -866,9 +832,6 @@ export function WorkflowRuntimeSettingsSection({
     onPeptideSequenceMaskChange(nextMask.join(''));
   };
 
-  // Stretch preview: free slots beyond the count the length minimum fills
-  // are used only by longer candidates (the backend stretches the mask's
-  // free segment to each candidate's actual length).
   const stretchVisual = useMemo(() => {
     const min = peptideLengthMin;
     const max = peptideLengthMax;
@@ -887,9 +850,6 @@ export function WorkflowRuntimeSettingsSection({
              fixedNote: `${mask.slice(0, prefixLen)}…${mask.slice(mask.length - suffixLen)}` };
   }, [normalizedSequenceMask, peptideLengthMin, peptideLengthMax]);
 
-  // Two-anchored mask (fixed head + free run + fixed tail) → zone strip.
-  // No-anchor layouts fall back to the flat rail. Pinned middle cells lock
-  // the layout: total length no longer stretches.
   const maskZones = useMemo(() => {
     const mask = normalizedSequenceMask;
     if (!mask || mask.length < 8) return null;
@@ -899,7 +859,6 @@ export function WorkflowRuntimeSettingsSection({
     while (suffixLen < mask.length - prefixLen && mask[mask.length - 1 - suffixLen] !== 'X') suffixLen += 1;
     const middle = mask.slice(prefixLen, mask.length - suffixLen);
     if (prefixLen + suffixLen === 0) return null;
-    // 中部固定格(用户钉的自由位)合法: 该掩码的 total length 随之锁定
     const middleFixed = /[^X]/.test(middle);
     const locked = peptideLengthMin === peptideLengthMax || middleFixed;
     const freeMax = (middle.match(/X/g) || []).length;
@@ -992,8 +951,6 @@ export function WorkflowRuntimeSettingsSection({
               value={peptideProposerBackend}
               onChange={(e) => {
                 const next = e.target.value === 'rfd4' ? 'rfd4' : 'esm3';
-                // 策略决定任务路由后端：RFD4 在 rfd4 队列生成；
-                // ESM3 回到当前所选打分引擎。
                 onBackendChange(next === 'rfd4' ? 'rfd4' : peptideScorerBackend);
                 onPeptideProposerBackendChange?.(next);
               }}
@@ -1171,7 +1128,7 @@ export function WorkflowRuntimeSettingsSection({
                       disabled={!isEditable}
                     />
                     <span>Seed from reference</span>
-                    {/* a plain span inside the label would toggle the checkbox */}
+                    {}
                     <span className="peptide-seed-info" onClick={(e) => e.preventDefault()}>
                       <InfoTip text="Use the reference sequence as the starting point for generation 1." align="start" />
                     </span>
@@ -1838,7 +1795,7 @@ export function WorkflowRuntimeSettingsSection({
                       </div>
                     )}
 
-                    {/* the spectrum only adds information across a multi-length range */}
+                    {}
                     {!cysPositionAuto && peptideLengthMin !== peptideLengthMax && (
                       <PeptideCysSpectrum
                         lengthMin={Math.min(peptideLengthMin, peptideLengthMax)}

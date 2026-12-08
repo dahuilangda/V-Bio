@@ -1,10 +1,3 @@
-/**
- * The command column of the API access builder: the copyable command cards
- * (environment, YAML preview, submit, status, result, screening, task
- * action) and the command history list. All command strings and workflow
- * labeling are computed by ApiAccessPage; props arrive as three named
- * groups — clipboard, commands, workflow.
- */
 import type { Dispatch, SetStateAction } from 'react';
 import { CommandItem } from './ApiCommandItem';
 import { CommandHistory } from './ApiCommandHistory';

@@ -1,11 +1,6 @@
-// Session-scoped Copilot UI state persisted to localStorage (and the
-// project-copilot-states table for the open flag). Deliberately dependency-
-// light: the three page shells read these synchronously during first render,
-// while the ProjectCopilotModal component itself is lazy-loaded.
 import { upsertProjectCopilotState } from '../../api/supabaseLite';
 import type { CopilotContextType } from '../../types/models';
 
-// Height of the sticky .top-nav; the panel must never slide underneath it.
 export const TOP_CHROME_PX = 64;
 
 export function copilotOpenStorageKey(): string {
@@ -87,7 +82,6 @@ export function readStoredCopilotOpen(input: {
       const parsed = JSON.parse(window.localStorage.getItem(copilotStateLocalStorageKey(userId, copilotOpenStateDbKey())) || 'null');
       if (parsed && typeof parsed === 'object' && typeof parsed.open === 'boolean') return parsed.open;
     } catch {
-      // Fall back to the legacy open key below.
     }
   }
   return window.localStorage.getItem(copilotOpenStorageKey()) === 'true';
@@ -103,7 +97,6 @@ export function writeStoredCopilotOpen(
   if (userId) {
     window.localStorage.setItem(copilotStateLocalStorageKey(userId, copilotOpenStateDbKey()), JSON.stringify({ open }));
     void upsertProjectCopilotState(userId, copilotOpenStateDbKey(), { open }).catch(() => {
-      // Non-blocking UI preference persistence.
     });
   }
 }

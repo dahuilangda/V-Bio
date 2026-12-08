@@ -158,8 +158,6 @@ export async function submitAffinityTaskFromDraft(deps: AffinitySubmitDeps): Pro
     return;
   }
   const activeAffinityBackend = normalizeAffinityBackend(draft.backend);
-  // protenix2dock ignores the boltz-only affinity head (enable_affinity), so
-  // the activity toggle only applies to the boltz backend.
   const backendSupportsActivity = activeAffinityBackend === 'boltz';
   const effectiveConfidenceOnly = backendSupportsActivity ? affinityConfidenceOnly : true;
   const affinityMode = ['score', 'pose', 'refine', 'interface', 'dock'].includes(draft.inputConfig.options.affinityMode || '')
@@ -181,7 +179,6 @@ export async function submitAffinityTaskFromDraft(deps: AffinitySubmitDeps): Pro
   if (affinityMode === 'dock' && !ligandSmiles) {
     const msg = 'Dock mode requires a ligand SMILES (draw or paste it in the editor).';
     setError(msg);
-    // throw so programmatic callers record a failed receipt, not a false queued one
     throw new Error(msg);
   }
   if (affinityMode === 'dock' && !dockPocket && !dockBlind) {
@@ -404,7 +401,6 @@ export async function submitAffinityTaskFromDraft(deps: AffinitySubmitDeps): Pro
     }
     setRunRedirectTaskId(null);
     setError(message);
-    // Re-throw so the Copilot execution chain can detect the failure and record it.
     throw err;
   } finally {
     submitInFlightRef.current = false;

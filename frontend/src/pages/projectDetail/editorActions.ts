@@ -42,8 +42,6 @@ function patchDraftOptions<TDraft extends DraftLike>(
 }
 
 function clampInteger(value: number, minValue: number, maxValue: number, fallback: number): number {
-  // `Number(value) || fallback` would treat a legitimate 0 as missing;
-  // the fallback is for non-numeric input only
   const numeric = Number(value);
   const floored = Number.isFinite(numeric) ? Math.floor(numeric) : fallback;
   return Math.max(minValue, Math.min(maxValue, floored));
@@ -53,8 +51,6 @@ function normalizeBicyclicPositions(options: NonNullable<DraftLike['inputConfig'
   NonNullable<DraftLike['inputConfig']['options']>,
   'peptideBicyclicCys1Pos' | 'peptideBicyclicCys2Pos' | 'peptideBicyclicCys3Pos'
 > {
-  // rail reference: the explicit length range's max when set, else the
-  // legacy single binder length
   const binderLength = Math.max(
     8,
     Math.floor(Number(options.peptideBinderLength ?? options.peptideLengthMax) || 15)
@@ -338,8 +334,6 @@ export function setAffinityComponentFromWorkspaceAction<TDraft extends DraftLike
               ...prev.inputConfig.properties,
               [field]: nextChain,
               binder: field === 'ligand' ? nextChain : prev.inputConfig.properties.binder,
-              // Boltz-2 affinity only accepts small-molecule binder chains, so a
-              // polymer/CCD binder selection must drop a previously checked head.
               affinity:
                 field === 'ligand' && nextOption && !nextOption.isSmallMolecule
                   ? false
@@ -380,9 +374,7 @@ export function handleRuntimeBackendChangeAction<TDraft extends DraftLike>(param
                 };
               })()
             : options;
-          // AlphaFold3 is GPU-only — never carry low-VRAM into it.
           const deviceOptions = nextBackend === 'alphafold3' ? { lowVram: false } : {};
-          // blind dock is protenix2dock-only; drop the stale flag when switching back
           const dockOptions =
             !isPeptideDesignWorkflow && options.affinityDockBlind && !['protenix', 'protenix2dock', 'p2d'].includes(nextBackend)
               ? { affinityDockBlind: false }
@@ -543,7 +535,6 @@ export function handleRuntimePeptideDesignModeChangeAction<TDraft extends DraftL
     const options = d.inputConfig.options ?? { seed: null };
     const minLength = peptideDesignMode === 'bicyclic' ? 8 : 5;
     const fallbackLength = peptideDesignMode === 'bicyclic' ? 15 : 20;
-    // adaptive mode keeps the length free across mode switches
     const currentLength = Number(options.peptideBinderLength);
     const nextOptions = {
       ...options,
@@ -601,7 +592,6 @@ export function handleRuntimePeptideLengthRangeAction<TDraft extends DraftLike>(
       peptideLengthMin: min,
       peptideLengthMax: max
     };
-    // min == max is a fixed length; keep the legacy single value in sync
     if (min === max) {
       next.peptideBinderLength = min;
       delete next.peptideLengthMin;
@@ -927,8 +917,6 @@ function readBicyclicLayoutParams(options: NonNullable<DraftLike['inputConfig'][
   };
 }
 
-/** Switch the Cys layout; anchors are re-expressed in the target mode so a
- * switch never discards user input. Ring topology requires the terminal Cys. */
 export function handleRuntimePeptideBicyclicCysLayoutChangeAction<TDraft extends DraftLike>(params: {
   peptideBicyclicCysLayout: CysLayoutMode;
   setDraft: Dispatch<SetStateAction<TDraft | null>>;
@@ -965,7 +953,6 @@ export function handleRuntimePeptideBicyclicCysLayoutChangeAction<TDraft extends
       peptideBicyclicRatio1: converted.ratio.pct1,
       peptideBicyclicRatio2: converted.ratio.pct2,
       peptideBicyclicRatio3: converted.ratio.pct3,
-      // keep the rail's derived positions in sync with the converted layout
       peptideBicyclicCys1Pos: Math.min(converted.absolute.cys1, referenceLength),
       peptideBicyclicCys2Pos: Math.min(converted.absolute.cys2, referenceLength),
       peptideBicyclicCys3Pos: Math.min(converted.absolute.cys3, referenceLength)
@@ -1033,7 +1020,6 @@ export function handleOpenTaskHistoryAction(params: {
   setRunRedirectTaskId: Dispatch<SetStateAction<string | null>>;
   navigate: (to: string) => void;
 }): void {
-  // SPA navigation only; if the target path is already current, do nothing
   const { event, taskHistoryPath, setRunRedirectTaskId, navigate } = params;
   event.preventDefault();
   setRunRedirectTaskId(null);

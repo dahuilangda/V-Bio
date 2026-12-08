@@ -1,7 +1,3 @@
-/**
- * Copilot panel header — title + actions + drag handle.
- * Drag handlers stay in the parent; it owns the position state.
- */
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { MessageSquarePlus, MessageSquareText, PanelLeft, Settings, X } from 'lucide-react';
 

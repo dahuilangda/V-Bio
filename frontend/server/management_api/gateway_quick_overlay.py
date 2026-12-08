@@ -17,7 +17,6 @@ def handle_lead_optimization_pocket_overlay(gateway: Any) -> Tuple[Response, int
             payload = {}
         project_id = str(payload.get("project_id") or request.args.get("project_id") or "").strip() or None
         call.project_id = project_id
-        # 不设 loopback 捷径：反代下 remote_addr 恒为 127.0.0.1，会构成跨项目越权。
         authorize_quick(gateway, call, project_id, require_submit=True)
 
         complex_structure_text = str(payload.get("complex_structure_text") or "").strip()

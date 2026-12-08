@@ -8,7 +8,6 @@ export type PeptideDesignMode = 'linear' | 'cyclic' | 'bicyclic';
 export type PeptideResiduePoolKind = 'natural' | 'preset' | 'custom';
 export type AffinityScoringMode = 'score' | 'pose' | 'refine' | 'interface' | 'dock';
 
-/** Serializable dock-mode pocket definition persisted in inputConfig.options. */
 export interface AffinityDockPocket {
   centerX: number;
   centerY: number;
@@ -17,11 +16,9 @@ export interface AffinityDockPocket {
   sizeY: number;
   sizeZ: number;
   method: 'residues' | 'manual' | 'ligand';
-  /** Author-numbered residue picks ("A:152,A:153"); the dock sampler conditions on them. */
   residues?: string;
 }
 
-// Manual backbone atoms as 0-based RDKit heavy-atom indices; overrides auto detection when present.
 export interface CustomResidueBackbone {
   n: number;
   ca: number;
@@ -33,12 +30,10 @@ export interface CustomResidueBackbone {
 export interface PeptideResiduePoolSelection {
   code: string;
   kind: PeptideResiduePoolKind;
-  // Custom residues carry their CCD source so the definition survives in the persisted config.
   smiles?: string;
   baseResidue?: string;
   label?: string;
   backbone?: CustomResidueBackbone;
-  // Amide C-terminus; the 5th backbone slot is the NXT nitrogen. C-terminal position only.
   cTerminalAmidated?: boolean;
 }
 
@@ -127,7 +122,6 @@ export interface PredictionProperties {
 export type VirtualScreeningStructureBackend = 'boltz' | 'protenix' | 'alphafold3';
 export type VirtualScreeningStructureState = 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILURE';
 
-// Durable metadata for a virtual-screening structure job; the structure loads lazily.
 export interface VirtualScreeningPredictionRecord {
   taskId: string;
   backend: VirtualScreeningStructureBackend;
@@ -139,7 +133,6 @@ export interface VirtualScreeningPredictionRecord {
   pairPae: number | null;
   error: string;
   updatedAt: number;
-  /** Hydrated lazily when a user opens a completed hit. */
   structureText?: string;
   structureFormat?: 'cif' | 'pdb';
   structureName?: string;
@@ -156,15 +149,11 @@ export interface PredictionOptions {
   virtualScreeningPredictions?: Record<string, VirtualScreeningPredictionRecord>;
   affinityMode?: AffinityScoringMode;
   affinityDockPocket?: AffinityDockPocket | null;
-  /** Dock mode: blind whole-surface search (no pocket conditioning). */
   affinityDockBlind?: boolean;
-  /** Optional completion-notification email for long-running submissions. */
   notifyEmail?: string | null;
   peptideDesignMode?: PeptideDesignMode;
   peptideChirality?: 'l' | 'd';
-  /** 肽设计提案器（设计引擎）：esm3 为世代循环默认；rfd4 走一次性生成+自动验证。 */
   peptideProposerBackend?: 'esm3' | 'rfd4';
-  /** RFD4 策略下候选验证所用的打分引擎（任务 backend 固定为 rfd4 路由）。 */
   peptideScorerBackend?: string;
   peptideStructureMode?: 'auto' | 'helix' | 'hairpin' | 'strand_loop';
   peptideBinderLength?: number;
@@ -189,12 +178,6 @@ export interface PredictionOptions {
     chainId: string;
   } | null;
   peptideBicyclicCysPositionMode?: 'auto' | 'manual';
-  /**
-   * How the three Cys anchors follow the (possibly ranged) peptide length:
-   * ring = pinned ring sizes with a rigid C-terminal block; ratio =
-   * percentage-scaled anchors; absolute = literal positions (fixed length
-   * only); auto = engine layout. Legacy `manual` mode maps to `absolute`.
-   */
   peptideBicyclicCysLayout?: 'auto' | 'ring' | 'ratio' | 'absolute';
   peptideBicyclicRing1?: number;
   peptideBicyclicRing2?: number;
@@ -210,9 +193,7 @@ export interface PredictionOptions {
   peptidePocketResidues?: string;
   peptidePocketBox?: number;
   peptideDockPocket?: AffinityDockPocket | null;
-  /** Lead optimization (HALO): interactive pocket box on the target upload. */
   leadOptDockPocket?: AffinityDockPocket | null;
-  /** Derived pocket center "x,y,z" submitted with the run (empty = blind). */
   leadOptPocketCenter?: string;
   leadOptMode?: 'denovo' | 'fragment' | 'scaffold_hop';
   leadOptBackend?: string;
@@ -223,7 +204,6 @@ export interface PredictionOptions {
   leadOptKeepFragmentSmiles?: string;
   leadOptEditAtomIndices?: string;
   lowVram?: boolean;
-  /** RFD4 motif 条件化 spec（仅 backend=rfd4 的 prediction 工作流）。 */
   rfd4Spec?: string;
 }
 
@@ -431,10 +411,6 @@ export interface ProjectCopilotState {
 
 export type CopilotOperationEffect = 'create' | 'update' | 'delete' | 'execute' | 'navigate';
 
-/**
- * Planner question that resolves an ambiguity (task type, backend, ...) before planning;
- * rendered as choice chips (choice), a yes/no pair (confirm), or a prompt (freeform).
- */
 export type CopilotQuestionKind = 'choice' | 'confirm' | 'freeform';
 
 export interface CopilotQuestionOption {
@@ -448,14 +424,9 @@ export interface CopilotPlannerQuestion {
   kind: CopilotQuestionKind;
   options?: CopilotQuestionOption[];
   defaultValue?: string;
-  /** False disables the free-text "Other ___" answer on choice questions. Default: enabled. */
   allowOther?: boolean;
 }
 
-/**
- * One observable step in the planner loop, returned as `trace[]` so the UI can show how
- * the planner reasoned (event names + compact detail, never payload bodies).
- */
 export interface CopilotTraceStep {
   round: number;
   event: string;
@@ -529,7 +500,6 @@ export interface PredictionSubmitInput {
   templateUploads?: PredictionTemplateUpload[];
   customCcdMolecules?: CustomCcdMoleculeInput[];
   lowVram?: boolean;
-  /** RFD4 专属：motif 条件化生成的 binder spec 文本（仅 backend=rfd4 时随表单透传）。 */
   rfd4Spec?: string;
 }
 
@@ -580,9 +550,7 @@ export interface AffinitySubmitInput {
   msaMode?: 'none' | 'uniref' | 'env';
   useTemplate?: boolean;
   dockPocket?: AffinityDockPocket | null;
-  /** Dock mode without any pocket — protenix2dock whole-surface blind search. */
   dockBlind?: boolean;
-  /** Optional completion-notification email. */
   notifyEmail?: string;
 }
 

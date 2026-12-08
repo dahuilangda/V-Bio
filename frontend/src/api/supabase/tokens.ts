@@ -2,9 +2,6 @@ import { ApiTokenUsage, ApiTokenUsageDaily } from '../../types/models';
 import { dataUrl, fetchData, request } from './rest';
 
 
-
-// API token 用量分页查询。
-
 function parseTotalFromContentRange(value: string | null): number {
   if (!value) return 0;
   const slashIdx = value.lastIndexOf('/');

@@ -169,7 +169,6 @@ export interface BuildPredictionComponentsSidebarParams {
   setAffinityComponentFromWorkspace: (role: 'target' | 'ligand', componentId: string | null) => void;
   affinityEnableDisabledReason: string;
   showAffinityComputeToggle?: boolean;
-  /** Peptide design: pocket summary under Binding's Target select; clicking jumps to the target component. */
   peptidePocket?: { summaryLabel: string; targetComponentId: string | null } | null;
 }
 
@@ -264,8 +263,5 @@ export function buildProjectResultsSectionProps(
     snapshotCards: params.snapshotCards
   };
 }
-
-
-
 
 

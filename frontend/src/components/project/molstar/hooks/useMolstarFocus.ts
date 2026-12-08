@@ -233,7 +233,6 @@ export function useMolstarFocus({
               fn.call(cameraManager, loci);
               break;
             } catch {
-              // try next focus API
             }
           }
         }

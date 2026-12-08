@@ -30,7 +30,6 @@ interface ComponentInputEditorProps {
   onCustomResidueLibraryChange?: (library: CustomCcdMoleculeInput[]) => void;
   onProteinTemplateChange?: (componentId: string, upload: ProteinTemplateUpload | null) => void;
   renderProteinTemplateViewer?: (args: { component: InputComponent; upload: ProteinTemplateUpload }) => ReactNode;
-  /** Peptide design: the component Binding's Target refers to gets the pocket panel. */
   targetPocketComponentId?: string | null;
   renderTargetPocketPanel?: (args: { component: InputComponent; upload: ProteinTemplateUpload | null }) => ReactNode;
   selectedComponentId?: string | null;
@@ -122,7 +121,6 @@ function summarizeText(value: string, limit = 42): string {
   if (text.length <= limit) return text;
   return `${text.slice(0, limit)}...`;
 }
-
 
 
 function modificationTone(index: number): string {
@@ -227,11 +225,8 @@ function CustomResiduePreview({
 }) {
   const [valid, setValid] = useState(false);
   const [armedSlot, setArmedSlot] = useState<(typeof CUSTOM_BACKBONE_SLOTS)[number] | null>(null);
-  // The five picks, kept local until complete; sent up via onBackboneChange once all five are set.
   const [slots, setSlots] = useState<Partial<CustomResidueBackbone>>(backbone ?? {});
-  // Surfaces why an explicit Auto run found nothing without wiping the manual picks.
   const [autoStatus, setAutoStatus] = useState<'idle' | 'failed'>('idle');
-  // Per-slot errors (empty = valid); surfaced inline and up to the parent so Save can block.
   const [slotErrors, setSlotErrors] = useState<BackboneSlotErrors>({});
 
   const allSet = (value: Partial<CustomResidueBackbone>) =>
@@ -241,15 +236,10 @@ function CustomResiduePreview({
   const slotsDiffer = (a: Partial<CustomResidueBackbone>, b: Partial<CustomResidueBackbone>) =>
     CUSTOM_BACKBONE_SLOTS.some((slot) => a[slot] !== b[slot]);
 
-  // Skip one detect after adopting a saved assignment so it is kept.
   const skipNextDetectRef = useRef(Boolean(backbone && allSet(backbone)));
-  // Toggling amidation re-detects the 5th slot (OXT <-> NXT), keeping the N/CA/C/O picks.
   const prevAmidatedRef = useRef(Boolean(isAmidated));
-  // True once the user has clicked any atom: SMILES edits then validate the picks against
-  // the new structure instead of auto-detecting over them. Cleared by the Auto button.
   const manualOverrideRef = useRef(false);
 
-  // Adopt a prop assignment only when it differs; a match is our own update coming back.
   useEffect(() => {
     if (backbone && allSet(backbone) && !samePicks(backbone, slots)) {
       setSlots(backbone);
@@ -262,7 +252,6 @@ function CustomResiduePreview({
     let cancelled = false;
     const amidatedChanged = prevAmidatedRef.current !== Boolean(isAmidated);
     prevAmidatedRef.current = Boolean(isAmidated);
-    // Debounce so drawing in JSME (many SMILES changes in a row) doesn't flicker the picks.
     const timer = window.setTimeout(() => {
       const run = async () => {
         const text = smiles.trim();
@@ -277,7 +266,6 @@ function CustomResiduePreview({
           setValid(hasBackbone);
           onValidityChange(hasBackbone);
 
-          // Amidation toggle: re-detect keeping the N/CA/C/O picks (OXT/NXT re-resolved by SMARTS).
           if (amidatedChanged) {
             skipNextDetectRef.current = false;
             const anchors = manualOverrideRef.current ? slots : {};
@@ -289,7 +277,6 @@ function CustomResiduePreview({
             return;
           }
 
-          // Manual picks are never auto-detected over; validate them against the new structure.
           if (manualOverrideRef.current) {
             const kept = await validateBackboneSlots(text, slots, Boolean(isAmidated));
             if (cancelled) return;
@@ -304,7 +291,6 @@ function CustomResiduePreview({
             skipNextDetectRef.current = false;
             return;
           }
-          // No manual intervention yet — offer a fresh auto-detection as the starting suggestion.
           const detected = hasBackbone ? (await detectCustomResidueBackbone(text, {}, isAmidated)) ?? undefined : undefined;
           if (cancelled) return;
           setSlots(detected ?? {});
@@ -326,8 +312,6 @@ function CustomResiduePreview({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [smiles, isAmidated]);
 
-  // Recompute slot errors on pick/structure change. A complete-but-wrong set is reported;
-  // an incomplete set means "no override yet" and yields no error.
   useEffect(() => {
     let cancelled = false;
     const recompute = async () => {
@@ -346,7 +330,6 @@ function CustomResiduePreview({
           onSlotErrorsChange?.(errors);
         }
       } catch {
-        // RDKit not warmed yet; leave the previous verdict rather than silently passing.
       }
     };
     const timer = window.setTimeout(() => { void recompute(); }, 150);
@@ -360,7 +343,6 @@ function CustomResiduePreview({
   const runAutoDetect = async () => {
     manualOverrideRef.current = false;
     const text = smiles.trim();
-    // Re-detect with the current picks as anchors; only empty slots are filled.
     const detected = text && (await molHasAminoAcidBackbone(text, true))
       ? (await detectCustomResidueBackbone(text, slots, isAmidated)) ?? undefined
       : undefined;
@@ -370,7 +352,6 @@ function CustomResiduePreview({
       onBackboneChange(detected);
       setAutoStatus('idle');
     } else {
-      // Keep the manual picks and explain, rather than silently wiping them.
       setAutoStatus('failed');
     }
   };
@@ -412,7 +393,6 @@ function CustomResiduePreview({
     setArmedSlot(nextUnset ?? null);
   };
 
-  // Wrongly-assigned atoms are painted red, matching the error text below.
   const errorAtomIndices = (CUSTOM_BACKBONE_SLOTS as readonly (keyof CustomResidueBackbone)[])
     .filter((slot) => Boolean(slotErrors[slot]))
     .map((slot) => slots[slot])
@@ -533,7 +513,6 @@ export function ComponentInputEditor({
     }
   }, [selectedComponentId]);
 
-  // Render-time adjustment (not an effect): prune stale collapse flags when the list changes.
   const [prevComponents, setPrevComponents] = useState(components);
   if (components !== prevComponents) {
     setPrevComponents(components);
@@ -592,7 +571,6 @@ export function ComponentInputEditor({
     const modifications = (component.modifications || []).map((mod) => {
       if (mod.id !== modificationId) return mod;
       const next = { ...mod, ...patch };
-      // An amidated residue can only occupy the last position; lock it to the C-terminus.
       if (next.cTerminalAmidated) {
         next.terminal = 'c_term';
         next.position = sequenceLength(component.sequence) || 1;
@@ -1161,7 +1139,6 @@ export function ComponentInputEditor({
                                         smiles: nextMethod === 'jsme' ? mod.smiles || CUSTOM_RESIDUE_SCAFFOLD_SMILES : undefined,
                                         label: nextMethod === 'jsme' ? 'Custom residue' : builtin.label,
                                         customEditorCollapsed: nextMethod === 'jsme' ? true : undefined,
-                                        // Backbone override only applies to a drawn (jsme) residue; reset on source switch.
                                         backbone: undefined
                                       });
                                     }}
@@ -1311,7 +1288,6 @@ export function ComponentInputEditor({
                                               onChange={async (e) => {
                                                 const nextAmidated = e.target.checked;
                                                 const currentSmiles = String(mod.smiles || '').trim() || CUSTOM_RESIDUE_SCAFFOLD_SMILES;
-                                                // Flip the terminal atom (OXT <-> NXT); if unresolvable, leave flag and SMILES unchanged.
                                                 const transformed = await toggleTerminalAmide(currentSmiles, mod.backbone, nextAmidated);
                                                 if (!transformed || transformed === currentSmiles) return;
                                                 patchProteinModification(comp.id, mod.id, { cTerminalAmidated: nextAmidated, smiles: transformed });

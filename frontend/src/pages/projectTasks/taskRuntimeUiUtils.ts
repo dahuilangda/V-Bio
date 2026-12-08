@@ -40,7 +40,6 @@ async function waitForRuntimeTaskToStop(taskId: string, timeoutMs = 12000, inter
         return mapped;
       }
     } catch {
-      // Status endpoint can be briefly unavailable while workers update state.
     }
     await new Promise<void>((resolve) => {
       window.setTimeout(() => resolve(), intervalMs);

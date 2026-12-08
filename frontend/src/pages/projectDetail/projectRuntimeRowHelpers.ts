@@ -14,8 +14,6 @@ import { normalizeAffinityMode } from '../../utils/projectInputs';
 
 export { normalizeAffinityMode };
 
-// 行签名按对象身份缓存：轮询 merge 在未变化时保留旧行引用（见 mergeTaskRuntimeFields），
-// 同一行对象不重复做 lead-opt properties 的深读取。
 const rowRuntimeSignatureCache = new WeakMap<object, string>();
 
 export function buildTaskRuntimeSignature(
@@ -81,8 +79,6 @@ export function buildRuntimePollingSignature(rows: Array<{
   properties?: unknown;
   confidence?: unknown;
 }>): string {
-  // identity + runtime state only; updated_at excluded so progress-text
-  // changes never re-arm the poller
   return rows
     .filter((row) => {
       const hasRuntimeTaskState = isRuntimeTaskState(row.task_state) && String(row.task_id || '').trim();
@@ -123,7 +119,6 @@ export type NormalizedProjectTaskDetailOptions = Required<ProjectTaskDetailOptio
 
 export type CachedProjectTaskDetail = {
   updatedAt: string;
-  /** 本地写入时间：非终态行在 TTL 内复用缓存，避免轮询期每 tick 重拉全量 detail。 */
   fetchedAt: number;
   options: NormalizedProjectTaskDetailOptions;
   task: ProjectTask;
@@ -369,10 +364,6 @@ export function mergeLeadOptProperties(nextValue: unknown, prevValue: unknown): 
   };
 }
 
-/**
- * 行级浅等判断（'' / null / undefined 视为等价，与 merge 的空值保留语义一致）。
- * 未变化时让 merge 返回 prev 引用，保住下游行级缓存与 memo 链。
- */
 export function isSameRowShallow(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
   const aKeys = Object.keys(a);
   const bKeys = Object.keys(b);
@@ -409,7 +400,6 @@ export function mergePayloadFields<T extends object, U extends object>(next: T, 
     }
     merged[key] = prevAny[key];
   };
-  // 保留键更多的一方（完整载荷优先于摘要）
   const richerOf = (nextValue: unknown, prevValue: unknown): unknown => {
     const nextKeys = nextValue && typeof nextValue === 'object' ? Object.keys(nextValue as object).length : 0;
     const prevKeys = prevValue && typeof prevValue === 'object' ? Object.keys(prevValue as object).length : 0;
@@ -473,8 +463,6 @@ export function mergeTaskRuntimeFields<
   const nextTaskId = String(next.task_id || '').trim();
   const prevTaskId = String(prev.task_id || '').trim();
   if (!nextTaskId || !prevTaskId || nextTaskId !== prevTaskId) return mergePayloadFields(next, prev);
-  // lead-opt scoring can start after the row is already SUCCESS; let QUEUED/RUNNING
-  // replace the stale terminal state
   if (hasLeadOptPredictionRuntime(next as unknown as any)) {
     const nextTaskState = String(next.task_state || '').trim().toUpperCase();
     const prevTaskState = String(prev.task_state || '').trim().toUpperCase();

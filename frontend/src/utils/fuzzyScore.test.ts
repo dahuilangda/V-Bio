@@ -16,7 +16,6 @@ describe('fuzzyScore (cmdk command-score port)', () => {
   });
 
   it('scores an adjacent transposition as a match with a penalty (cmdk contract)', () => {
-    // 'acb' against 'abc': the c-b swap is recognized mid-string, penalized but matched.
     expect(fuzzyScore('abc', 'acb')).toBeGreaterThan(0);
     expect(fuzzyScore('abc', 'acb')).toBeLessThan(fuzzyScore('abc', 'abc'));
   });
@@ -32,7 +31,6 @@ describe('fuzzyRank (mention-menu ranking)', () => {
   });
 
   it('ranks subsequence queries across separators (cmdk gap-jump behavior)', () => {
-    // 'dmc' hits dhodh-model.cif via the hyphen word jump; no other item matches.
     expect(fuzzyRank(items, 'dmc', (x) => x)).toEqual(['dhodh-model.cif']);
   });
 });

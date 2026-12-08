@@ -107,9 +107,6 @@ export function useWorkspaceAffinitySelection(
         }
       ];
     }
-    // Every component stays selectable so a polymer binder (protein/peptide
-    // task) can be designated for IPSAE and task-list display. Affinity
-    // compute remains gated separately by the option's isSmallMolecule flag.
     return workspaceAffinityOptions;
   }, [isPeptideDesignWorkflow, workspaceAffinityOptions]);
 

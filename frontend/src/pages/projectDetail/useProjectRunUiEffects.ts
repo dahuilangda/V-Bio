@@ -51,10 +51,6 @@ export function useProjectRunUiEffects({
     };
   }, [runRedirectTimerRef, runNoticeTimerRef]);
 
-  // Post-submit navigation was removed: jumping to the task list unmounted the whole
-  // workspace and remounted it (the "flash" on every submit). The inline queued toast
-  // (with its Tasks link) reports success in place; the workspace's runtime state updates
-  // in place via syncWorkspaceTaskRow/polling.
 
   useEffect(() => {
     if (!runMenuOpen) return;

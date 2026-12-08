@@ -4,10 +4,7 @@ import { submitPredictionTaskFromDraft } from './predictionSubmission';
 
 export interface WorkflowSubmitterContext {
   [key: string]: any;
-  /** Latest draft via ref so submit closures never read a stale capture
-   *  after a setDraft immediately followed by submit. */
   draftRef: MutableRefObject<unknown>;
-  /** Logged-in user's email (notification default). */
   sessionEmail?: string | null;
 }
 

@@ -79,7 +79,6 @@ describe('refreshTaskStatus DB write policy', () => {
     expect(params.patch).not.toHaveBeenCalled();
     expect(params.patchTask).not.toHaveBeenCalled();
     expect(params.pullResultForViewer).not.toHaveBeenCalled();
-    // Live state still advances in memory.
     expect(params.setProjectTasks).toHaveBeenCalled();
     expect(params.setProject).toHaveBeenCalled();
   });
@@ -97,7 +96,6 @@ describe('refreshTaskStatus DB write policy', () => {
 
     const changed = await refreshTaskStatus(params as never);
 
-    // Unchanged tick: no state writes, so downstream identities stay stable.
     expect(changed).toBe(false);
     expect(params.setProjectTasks).not.toHaveBeenCalled();
     expect(params.setProject).not.toHaveBeenCalled();

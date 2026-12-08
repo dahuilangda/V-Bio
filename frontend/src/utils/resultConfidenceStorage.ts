@@ -92,8 +92,6 @@ function asRecordArray(value: unknown): Array<Record<string, unknown>> {
 
 const PEPTIDE_CANDIDATE_ROW_COLLECTION_KEYS = ['best_sequences', 'current_best_sequences', 'candidates'] as const;
 
-// Field-level merge: preferred-structure pulls know fewer candidate structure names
-// than persisted rows, so never replace the collections wholesale.
 function mergeCandidateRowCollections(
   merged: Record<string, unknown>,
   base: Record<string, unknown>

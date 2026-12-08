@@ -23,8 +23,6 @@ interface ApplyStructureAppearancePipelineArgs {
   autoFocusLigand: boolean;
   focusLigandAnchor: (viewer: any) => boolean;
   isRequestCurrent: () => boolean;
-  // True when only the color mode changed since the last successful build (structure unchanged).
-  // Enables an in-place theme swap instead of clearing + rebuilding representations.
   recolorOnly?: boolean;
 }
 
@@ -55,7 +53,6 @@ function trySetElementSymbolStyle(viewer: any) {
   try {
     viewer.setStyle({ theme: 'element-symbol' });
   } catch {
-    // no-op
   }
 }
 
@@ -63,12 +60,10 @@ function clearMolstarFocusState(viewer: any) {
   try {
     viewer?.plugin?.managers?.structure?.focus?.clear?.();
   } catch {
-    // no-op
   }
   try {
     viewer?.plugin?.managers?.interactivity?.lociHighlights?.clearHighlights?.();
   } catch {
-    // no-op
   }
 }
 
@@ -92,8 +87,6 @@ export async function applyStructureAppearancePipeline({
     const isResultsVariant = leadOptStyleVariant === 'results';
     if (isResultsVariant) {
       if (recolorOnly) {
-        // AF<->Std toggle with an already-built structure: swap ONLY the color theme in place.
-        // No clear/reload/rebuild (which froze the tab on large structures).
         const recolored = await tryRecolorExistingRepresentations(viewer, resolvedColorMode);
         if (!isRequestCurrent()) return;
         if (recolored) return;
@@ -121,7 +114,6 @@ export async function applyStructureAppearancePipeline({
       if (autoFocusLigand && !suppressAutoFocus) {
         focusLigandAnchor(viewer);
         if (resolvedColorMode !== 'alphafold') {
-          // Focus selection can create transient interaction sticks; clear them in fragment mode.
           clearMolstarFocusState(viewer);
           await tryApplyElementSymbolThemeToCurrentScene(viewer);
           if (!isRequestCurrent()) return;

@@ -1,13 +1,4 @@
-"""Runtime settings persistence and live-apply for the Copilot.
-
-Users configure an outbound proxy, LLM server URL, API key, and model through the
-Copilot UI.  These are stored in a server-side JSON file (the API key is never
-fully exposed to the browser) and applied live to the running ``CopilotAssistant``
-/ ``CopilotCompleter`` singletons without a server restart.
-
-The settings are **global** (one configuration per deployment) because the LLM
-client and HTTP session are shared singletons.
-"""
+"""Runtime settings persistence and live-apply for the Copilot."""
 from __future__ import annotations
 
 import json
@@ -22,31 +13,23 @@ from urllib.parse import urlparse
 import requests
 
 try:
-    import fcntl  # POSIX only — used for cross-process file locking
+    import fcntl
 except ImportError:
     fcntl = None  # type: ignore[assignment]
 
 SETTINGS_FILE = os.environ.get("VBIO_COPILOT_SETTINGS_FILE", "frontend/.run/copilot_settings.json").strip()
 
-# A small, stable UniProt entry used purely for proxy connectivity checks.
 _UNIPROT_PROBE_URL = "https://rest.uniprot.org/uniprotkb/P12345.json"
 _TEST_TIMEOUT_SECONDS = 15.0
 
-# Thread-level lock for the read-modify-write cycle within one process.
 _settings_lock = threading.Lock()
 
-# Tracks the last-known mtime of the settings file so other gunicorn workers can detect
-# that a save happened and hot-reload without a restart.
 _settings_last_mtime: float = 0.0
 _settings_reload_lock = threading.Lock()
 
 _PROXY_SCHEMES = {"http", "https", "socks5", "socks5h", "socks4"}
 _URL_SCHEMES = {"http", "https"}
 
-
-# --------------------------------------------------------------------------- #
-#  Persistence                                                                #
-# --------------------------------------------------------------------------- #
 
 def load_saved_settings() -> Dict[str, Any]:
     """Load persisted settings from the JSON file, or ``{}`` when missing/invalid."""
@@ -57,9 +40,6 @@ def load_saved_settings() -> Dict[str, Any]:
     except FileNotFoundError:
         return {}
     except (json.JSONDecodeError, OSError) as exc:
-        # A corrupt settings file silently reverted proxy/API-key/model to env defaults
-        # with zero trace — the operator had no way to know why the config "stopped
-        # working". Degrade the same way, but say so on stderr.
         print(
             f"[copilot_settings] failed to load {SETTINGS_FILE} ({exc}); "
             "falling back to environment defaults",
@@ -86,10 +66,6 @@ def save_settings(data: Dict[str, Any]) -> None:
         raise
 
 
-# --------------------------------------------------------------------------- #
-#  Helpers                                                                     #
-# --------------------------------------------------------------------------- #
-
 def mask_key(key: str) -> str:
     """Mask an API key for browser display: show only the last 4 characters."""
     key = str(key or "")
@@ -101,12 +77,7 @@ def mask_key(key: str) -> str:
 
 
 def build_proxies(proxy_str: str) -> Optional[Dict[str, str]]:
-    """Convert a proxy URL string into a ``requests``-compatible proxies dict.
-
-    Returns ``None`` when the proxy string is empty.  The pooled session has
-    ``trust_env = False`` so ``None`` reliably means "direct connection" — no
-    environment-variable proxy can sneak in.
-    """
+    """Convert a proxy URL string into a ``requests``-compatible proxies dict."""
     proxy = str(proxy_str or "").strip()
     if not proxy:
         return None
@@ -114,15 +85,10 @@ def build_proxies(proxy_str: str) -> Optional[Dict[str, str]]:
 
 
 def validate_proxy_url(url: str) -> str:
-    """Validate a proxy URL scheme. Returns the cleaned URL, or raises ``ValueError``.
-
-    If the user entered just ``host:port`` without a scheme, ``http://`` is auto-prepended.
-    """
+    """Validate a proxy URL scheme."""
     url = str(url or "").strip()
     if not url:
         return ""
-    # Auto-prepend http:// when no scheme delimiter is present.  Checking for "://" is more
-    # reliable than urlparse, which mis-parses "hostname:port" as scheme="hostname".
     if "://" not in url:
         url = "http://" + url
     scheme = (urlparse(url).scheme or "").lower()
@@ -134,7 +100,7 @@ def validate_proxy_url(url: str) -> str:
 
 
 def validate_api_url(url: str) -> str:
-    """Validate an LLM API URL scheme. Returns the cleaned URL, or raises ``ValueError``."""
+    """Validate an LLM API URL scheme."""
     url = str(url or "").strip()
     if not url:
         return ""
@@ -147,13 +113,7 @@ def validate_api_url(url: str) -> str:
 
 
 def merge_and_save(updates: Dict[str, Any]) -> Dict[str, Any]:
-    """Atomically merge *updates* into the persisted settings file.
-
-    Uses a cross-process file lock (``fcntl.flock`` on a dedicated lock file) so that
-    concurrent saves from different gunicorn workers don't silently clobber each other.
-    ``proxy`` / ``api_url`` / ``model`` are replaced (empty string clears the override).
-    ``api_key`` is only updated when a non-empty value is supplied.
-    """
+    """Atomically merge *updates* into the persisted settings file."""
     with _settings_lock:
         lock_path = SETTINGS_FILE + ".lock"
         os.makedirs(os.path.dirname(lock_path) or ".", exist_ok=True)
@@ -177,12 +137,7 @@ def merge_and_save(updates: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def reload_settings_if_changed() -> Optional[Dict[str, Any]]:
-    """Check if the settings file changed on disk since the last load.
-
-    Returns the new settings dict if the file's mtime advanced, or ``None`` if unchanged.
-    Called by each gunicorn worker before handling a Copilot request, so a save in
-    worker A is picked up by worker B on its very next request — without a restart.
-    """
+    """Check if the settings file changed on disk since the last load."""
     global _settings_last_mtime
     try:
         mtime = os.path.getmtime(SETTINGS_FILE)
@@ -215,11 +170,7 @@ def public_view(settings: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def mark_settings_reloaded() -> None:
-    """Bump the mtime cache so the current worker doesn't redundantly re-apply on its next request.
-
-    Call this after an in-worker save+apply so that ``reload_settings_if_changed`` doesn't
-    detect the just-written file as "changed" and re-apply the same settings a second time.
-    """
+    """Bump the mtime cache so the current worker doesn't redundantly re-apply on its next request."""
     global _settings_last_mtime
     try:
         _settings_last_mtime = os.path.getmtime(SETTINGS_FILE)
@@ -227,18 +178,8 @@ def mark_settings_reloaded() -> None:
         pass
 
 
-# --------------------------------------------------------------------------- #
-#  Live apply                                                                  #
-# --------------------------------------------------------------------------- #
-
 def apply_runtime_overrides(assistant: Any, completer: Any, settings: Dict[str, Any]) -> None:
-    """Apply saved settings to the live Copilot singletons.
-
-    ``proxy`` is always applied (``None`` clears a previously-set proxy).
-    Empty ``api_url`` / ``api_key`` / ``model`` revert each singleton to its env-var
-    default (stored at ``__init__`` time), so clearing a field in the UI correctly
-    restores the original configuration.
-    """
+    """Apply saved settings to the live Copilot singletons."""
     proxies = build_proxies(str(settings.get("proxy") or ""))
     api_url = str(settings.get("api_url") or "").strip()
     api_key = str(settings.get("api_key") or "").strip()
@@ -254,10 +195,6 @@ def apply_runtime_overrides(assistant: Any, completer: Any, settings: Dict[str, 
         )
 
 
-# --------------------------------------------------------------------------- #
-#  Connectivity test                                                           #
-# --------------------------------------------------------------------------- #
-
 def test_connectivity(
     session: requests.Session,
     *,
@@ -266,10 +203,7 @@ def test_connectivity(
     api_key: str = "",
     model: str = "",
 ) -> Dict[str, Any]:
-    """Test proxy (UniProt reachability) and LLM endpoint connectivity.
-
-    Each sub-test is independent — one failure does not block the other.
-    """
+    """Test proxy (UniProt reachability) and LLM endpoint connectivity."""
     proxies = build_proxies(proxy)
     return {
         "proxy": _test_proxy(session, proxies),
@@ -303,9 +237,6 @@ def _test_llm(
     model: str,
     proxies: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    # Only test what is actually configured: an empty URL / key / model is reported
-    # as "skipped" (neutral) instead of firing a request that is guaranteed to fail —
-    # e.g. OpenAI returns 401 when no bearer key is sent and 400 for an unknown model.
     missing = [
         label
         for label, value in (
@@ -326,7 +257,6 @@ def _test_llm(
     }
     start = time.monotonic()
     try:
-        # Direct call — mirrors production: the chat endpoint never rides the database proxy.
         resp = session.post(api_url, headers=headers, json=body, timeout=_TEST_TIMEOUT_SECONDS)
         ms = int((time.monotonic() - start) * 1000)
         if resp.ok:

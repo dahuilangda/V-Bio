@@ -246,8 +246,6 @@ interface PairRow {
 
 function extractPairIptmRows(data: Record<string, unknown>, fallbackChainIds: string[]): PairRow[] {
   const rows: PairRow[] = [];
-  // Directional per-chain-pair ipSAE (server-computed, Dunbrack Eq. 14-16)
-  // takes precedence over the symmetric ipTM matrix.
   const pairIpsae = data.pair_ipsae;
   if (Array.isArray(pairIpsae)) {
     for (const item of pairIpsae) {
@@ -268,7 +266,6 @@ function extractPairIptmRows(data: Record<string, unknown>, fallbackChainIds: st
   }
   const pairMap = readByPath(data, 'pair_chains_iptm');
   if (pairMap && typeof pairMap === 'object' && !Array.isArray(pairMap)) {
-    // 引擎链对矩阵对称时每个链对一行（↔）；不对称的值按方向分行（→）
     const rows: PairRow[] = [];
     const byKey = new Map<string, PairRow>();
     const directionalRows: PairRow[] = [];
@@ -284,7 +281,6 @@ function extractPairIptmRows(data: Record<string, unknown>, fallbackChainIds: st
           byKey.set(key, { chainA: low, chainB: high, value, directional: false });
           continue;
         }
-        // 同一对第二方向：与已存值一致则丢弃，不一致则两个方向都出 → 行
         if (Math.abs(value - current.value) > 1e-6) {
           directionalRows.push({ chainA: high, chainB: low, value, directional: true });
         }
@@ -322,7 +318,6 @@ function extractPairIptmRows(data: Record<string, unknown>, fallbackChainIds: st
 }
 
 function renderHelp(label: string, description: string) {
-  // InfoTip 支持键盘聚焦与 role="tooltip"。
   return (
     <span className="metric-label">
       {label}
@@ -375,7 +370,6 @@ function ConfidencePanel({
   const preferredInterfaceMetricScale: 'probability' | 'iptm' =
     preferredInterfaceMetric.source === 'ipsae' ? 'probability' : 'iptm';
   const rankingScore = pickNumber(data, ['ranking_score']);
-  // 方向性 ipSAE：i→j 与 j→i 条件子集不同，值可能明显不同
   const p2lIpsae = readProbabilityMetric(data, ['protein_to_ligand_ipsae', 'proteinToLigandIpsae']);
   const l2pIpsae = readProbabilityMetric(data, ['ligand_to_protein_ipsae', 'ligandToProteinIpsae']);
   const msaRecord = data.msa && typeof data.msa === 'object' && !Array.isArray(data.msa)
@@ -388,7 +382,6 @@ function ConfidencePanel({
 
   const pairRows = useMemo(() => extractPairIptmRows(data, chainIds), [data, chainIds]);
 
-  // 模态判定：SMILES 配体为小分子；ipSAE 家族为多肽/蛋白配体验证；其余按蛋白-蛋白处理
   const modality: 'small_molecule' | 'peptide' | 'protein' =
     selectedLigandComponentType === 'ligand'
       ? 'small_molecule'

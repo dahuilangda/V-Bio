@@ -76,8 +76,6 @@ function summarizeProjectTaskStates(rows: Project[]): Record<string, number> {
   }, {});
 }
 
-// Count projects by a string field (task_type / backend), from the FULL set rather
-// than the visible window, so portfolio questions answer correctly.
 function countProjectsByField(rows: Project[], field: 'task_type' | 'backend'): Record<string, number> {
   return rows.reduce<Record<string, number>>((acc, project) => {
     const value = (project[field] || '').trim();
@@ -210,7 +208,6 @@ export function ProjectsPage() {
         }
       }
     } catch {
-      // ignore malformed storage
     }
 
     setSearch(nextSearch);
@@ -345,8 +342,6 @@ export function ProjectsPage() {
 
   const applyProjectCopilotAction = async (action: CopilotPlanAction) => {
     if (action.id === 'projects:create') {
-      // create from the plan and navigate to its task list; workflow falls back
-      // from the action arguments to the payload workflowKey, then prediction
       const argWorkflow = String(action.arguments?.workflow || '').trim();
       const payloadWorkflow = String(action.payload?.workflowKey || '').trim();
       const rawWorkflowKey = argWorkflow || payloadWorkflow;
@@ -484,9 +479,6 @@ export function ProjectsPage() {
     }
   };
 
-  // Render-time adjustment (not effects): reset to page 1 on filter change,
-  // clamp when the filtered total shrinks.
-  // https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes
   const filtersSignature = `${search}\u001f${typeFilter}\u001f${stateFilter}\u001f${sortBy}\u001f${pageSize}\u001f${backendFilter}\u001f${activityFilter}\u001f${updatedWithinDays}\u001f${minTaskCount}`;
   const [prevFiltersSignature, setPrevFiltersSignature] = useState(filtersSignature);
   if (filtersSignature !== prevFiltersSignature) {
@@ -526,7 +518,6 @@ export function ProjectsPage() {
     }
     let ticks = 0;
     const timer = window.setInterval(() => {
-      // hidden tabs skip the tick; the visibilitychange handler refreshes on return
       if (document.visibilityState === 'hidden') return;
       ticks += 1;
       if (ticks % 6 === 0) {
@@ -538,21 +529,17 @@ export function ProjectsPage() {
     return () => window.clearInterval(timer);
   }, [hasActiveRuntime, load]);
 
-  // announce the dialog to the overlay coordinator so the Copilot panel collapses
-  // out of the way. No-op when no provider is mounted.
   const registerOverlay = useOverlayHost();
   useEffect(() => {
     if (!showCreate) return;
     return registerOverlay('projects:create-dialog', 'dialog');
   }, [showCreate, registerOverlay]);
 
-  // WAI-ARIA dialog behaviour (Escape / focus management / containment).
   const createDialogProps = useModalDialog(showCreate, () => {
     setShowCreate(false);
     setCreateError(null);
   });
 
-  // ⌘K palette handoff: a one-shot sessionStorage flag opens the create dialog once
   useEffect(() => {
     try {
       if (window.sessionStorage.getItem('vbio:palette:open-create') !== '1') return;
@@ -566,7 +553,6 @@ export function ProjectsPage() {
 
   const openCreateModalRef = useRef<((workflowKey?: WorkflowKey) => void) | null>(null);
   const openCreateModal = (workflowKey?: WorkflowKey) => {
-    // default to prediction only when the caller implies no workflow
     setWorkflow(workflowKey ?? 'prediction');
     setCreateError(null);
     setShowCreate(true);
@@ -1110,7 +1096,7 @@ export function ProjectsPage() {
           </div>
         )}
 
-        {/* mobile card list; CSS toggles visibility */}
+        {}
         {!loading && pagedProjects.length > 0 ? (
           <div className="project-card-list" aria-label="Projects">
             {pagedProjects.map((project) => {

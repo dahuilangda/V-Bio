@@ -212,7 +212,6 @@ class LeadOptOverlayService:
                     if (chain_id, residue_number) not in residue_set:
                         continue
                     cloned = residue.clone()
-                    # Mark as non-polymer so Mol* keeps stick-like representation.
                     cloned.het_flag = "H"
                     selected_residues.append(cloned)
 

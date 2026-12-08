@@ -1,9 +1,4 @@
-"""状态批量读取路径的服务端终态对账。
-
-行状态的 QUEUED→SUCCESS 平台上由前端轮询回写; 页面没开着或任务经 API
-直提时行会停留。对账让任意一次 /status/batch 读取把已有运行时终态的行
-推进到终态, 仅推进非终态行, 失败不影响状态读取本身。
-"""
+"""状态批量读取路径的服务端终态对账。"""
 from __future__ import annotations
 
 import sys
@@ -42,7 +37,6 @@ def _make_store(rows: dict):
 
     pg = _StubPostgrest()
     store = TaskStore(pg)  # type: ignore[arg-type]
-    # 重绑 find_project_tasks 到桩(避免构造真实 client)
     stub = _StubStore(rows, pg)
     store.find_project_tasks = stub.find_project_tasks  # type: ignore[method-assign]
     return store, pg

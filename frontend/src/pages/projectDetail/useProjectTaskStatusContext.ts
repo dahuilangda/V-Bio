@@ -76,8 +76,6 @@ export function useProjectTaskStatusContext({
     return 0;
   }, [displayTaskState, statusInfo, statusContextTaskRow?.task_id, project?.task_id]);
 
-  // Elapsed time is not computed here — a ticking clock would re-render every
-  // consumer each second. The header's <ElapsedSecondsChip> computes it locally.
 
   const isActiveRuntime = useMemo(() => {
     return displayTaskState === 'QUEUED' || displayTaskState === 'RUNNING';

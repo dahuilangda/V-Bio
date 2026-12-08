@@ -1,17 +1,4 @@
-"""Structured planner trace — observability for the planner + skills + harness loop.
-
-The planner loop (one model-server call per round, harness audit, read-skill execution,
-replan) is the core of the Copilot. ``PlannerTrace`` captures its trajectory as a flat,
-serializable list of steps so a host UI can render the planner's "reasoning steps"
-(what it searched, what the harness audited and fixed, what it proposed) and so the
-server log gains a single condensation line per turn.
-
-Event names are domain-agnostic and detail stays compact — never raw payloads or
-message bodies.
-
-The trace is a passive recorder — it never influences planning decisions. The harness
-remains the single source of truth for audit and execution; this only observes it.
-"""
+"""Structured planner trace — observability for the planner + skills + harness loop."""
 
 from __future__ import annotations
 
@@ -19,16 +6,12 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Mapping
 
 
-# The lifecycle of one planner turn. Kept general: the same names describe any
-# model-server + audit-harness loop regardless of which skills are registered.
 TRACE_MODEL_REQUEST = "model_request"
 TRACE_MALFORMED_OUTPUT = "malformed_output"
 TRACE_AUDIT_REJECTED = "audit_rejected"
 TRACE_SKILL_OBSERVATIONS = "skill_observations"
 TRACE_TERMINAL = "terminal"
 TRACE_NO_CONVERGENCE = "no_convergence"
-# Hierarchical planning events: the planner emitted a goal_steps outline, and the harness drives
-# step-by-step concretization with progress tracking.
 TRACE_OUTLINE = "outline"
 TRACE_STEP_DONE = "step_done"
 TRACE_PROGRESS_NOTE = "progress_note"
@@ -48,19 +31,14 @@ class PlannerTraceStep:
 
 
 class PlannerTrace:
-    """Records the planner loop's reasoning/audit trajectory for observability.
-
-    An optional ``on_step`` observer is invoked synchronously for each recorded step, which lets a
-    host (e.g. an SSE endpoint) stream the planner's progress live as it happens. The trace itself
-    stays the source of truth; the observer only mirrors what is recorded.
-    """
+    """Records the planner loop's reasoning/audit trajectory for observability."""
 
     def __init__(self, on_step: Callable[[Dict[str, Any]], None] | None = None) -> None:
         self._steps: List[PlannerTraceStep] = []
         self._on_step = on_step
 
     def record(self, round_index: int, event: str, **detail: Any) -> None:
-        """Append one step. ``detail`` must be JSON-serializable and compact."""
+        """Append one step."""
         step = PlannerTraceStep(round=int(round_index), event=str(event), detail=dict(detail))
         self._steps.append(step)
         if self._on_step is not None:
@@ -98,11 +76,7 @@ class PlannerTrace:
 
 
 def compact_observations(observations: Mapping[str, Mapping[str, Any]]) -> List[Dict[str, Any]]:
-    """Reduce an observations mapping to one compact, serializable entry per observation.
-
-    Used for the ``skill_observations`` trace detail so the step stays small while still
-    showing what was looked up and whether it succeeded. Never copies record bodies.
-    """
+    """Reduce an observations mapping to one compact, serializable entry per observation."""
     compacted: List[Dict[str, Any]] = []
     for obs_id, observation in observations.items():
         if not isinstance(observation, Mapping):
@@ -131,8 +105,6 @@ def compact_operations(operations: Iterable[Any]) -> List[Dict[str, Any]]:
     return compacted
 
 
-# Map the OpenAI-compatible usage object to the OpenTelemetry GenAI semantic-convention names so
-# the trace speaks the same metric vocabulary as standard agent observability tooling.
 _USAGE_TOKEN_FIELDS = (
     ("prompt_tokens", "input_tokens"),
     ("completion_tokens", "output_tokens"),
@@ -141,16 +113,7 @@ _USAGE_TOKEN_FIELDS = (
 
 
 def usage_total_tokens(usage: Mapping[str, Any]) -> int:
-    """Total tokens consumed by one model call (prompt + completion + reasoning).
-
-    Providers disagree on shape: OpenAI/vLLM carry an ALREADY-AGGREGATED
-    total_tokens alongside prompt/completion parts, and DeepSeek-style servers add
-    prompt_cache_hit_tokens + prompt_cache_miss_tokens whose sum equals
-    prompt_tokens. Summing every numeric field therefore double- or triple-counts
-    those shapes. Rule: when total_tokens is present and sane it IS the answer;
-    otherwise sum the parts, excluding cache-breakdown duplicates (their sum is
-    already inside prompt_tokens).
-    """
+    """Total tokens consumed by one model call (prompt + completion + reasoning)."""
     if not isinstance(usage, Mapping):
         return 0
     explicit_total = usage.get("total_tokens")

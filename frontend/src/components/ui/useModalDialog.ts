@@ -26,7 +26,6 @@ export interface ModalDialogProps {
 
 export function useModalDialog(open: boolean, onClose: () => void): ModalDialogProps {
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  // Callback ref (stable identity): React 18's LegacyRef accepts it for spread.
   const setDialogNode = useCallback((node: HTMLDivElement | null) => {
     dialogRef.current = node;
   }, []);

@@ -108,7 +108,6 @@ function normalizeVisibleMetricColumns(value: unknown): TaskMetricColumnKey[] {
 
 const EMPTY_SEARCH_MATCHES: Record<string, boolean> = {};
 
-// 结构搜索的行集合签名：id 序列拼接；tick 引起的状态字段变化不改变签名
 const rowSetSignatureOf = (rows: TaskListRow[]): string => rows.map((row) => String(row.task.id || '')).join('|');
 
 export function useTaskListFiltering(
@@ -268,14 +267,11 @@ export function useTaskListFiltering(
         setPageSize(saved.pageSize);
       }
     } catch {
-      // ignore malformed storage
     } finally {
       setFiltersHydrated(true);
     }
   }, [taskFiltersStorageKey]);
 
-  // Render-time adjustment (not an effect) when the URL's page param changes:
-  // https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes
   const [prevInitialPage, setPrevInitialPage] = useState(initialPage);
   if (initialPage !== prevInitialPage) {
     setPrevInitialPage(initialPage);
@@ -297,7 +293,6 @@ export function useTaskListFiltering(
     setTaskSearch(value);
   }, []);
 
-  // 输入即时回显（taskSearchRaw），250ms 后才推进重过滤链
   const searchDebounceRef = useRef<number | undefined>(undefined);
   const debouncedSetTaskSearch = useCallback<Dispatch<SetStateAction<string>>>((value) => {
     setTaskSearchRaw(typeof value === 'string' ? value : value(taskSearchRaw));
@@ -397,12 +392,10 @@ export function useTaskListFiltering(
       visibleMetricColumns,
       pageSize
     };
-    // 300ms 防抖：搜索每个按键都会走到这里，避免高频同步序列化写盘
     const persistTimer = window.setTimeout(() => {
       try {
         window.localStorage.setItem(taskFiltersStorageKey, JSON.stringify(snapshot));
       } catch {
-        // ignore storage quota errors
       }
     }, 300);
     return () => window.clearTimeout(persistTimer);
@@ -484,7 +477,6 @@ export function useTaskListFiltering(
     return () => {
       cancelled = true;
     };
-    // 行集合签名：轮询 tick 常只更新状态字段，行数与 id 集不变时跳过重跑
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowSetSignatureOf(taskRows), structureSearchMode, structureSearchQuery]);
 
@@ -624,10 +616,6 @@ export function useTaskListFiltering(
     setSortDirection(defaultSortDirection(key));
   }, []);
 
-  // Read-through-refs: the click handler must always act on the LATEST
-  // sort state. A closure-captured sortKey here was observed to go stale in
-  // the peptide workspace (metric-column clicks became no-ops while
-  // `submitted` kept working), so the handler reads refs and stays stable.
   const sortKeyRef = useRef(sortKey);
   sortKeyRef.current = sortKey;
   const sortDirectionRef = useRef(sortDirection);

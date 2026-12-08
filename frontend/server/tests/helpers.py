@@ -26,13 +26,7 @@ class FakeResponse:
 
 
 def is_phase2_request(json_body: Any) -> bool:
-    """True when the request body is a phase-2 free-text answer generation call.
-
-    The planner loop's phase-2 enrichment is best-effort: when a scenario test's scripted
-    responses are exhausted by an unscripted phase-2 call, the mock returns empty content, which
-    makes the assistant fall back to the (already audited) planner message. Planner protocol
-    calls (json_schema response_format) keep the strict unexpected-request guard.
-    """
+    """True when the request body is a phase-2 free-text answer generation call."""
     return isinstance(json_body, dict) and json_body.get("response_format") == {"type": "text"}
 
 

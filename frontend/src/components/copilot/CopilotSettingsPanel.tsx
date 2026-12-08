@@ -1,6 +1,3 @@
-/**
- * Copilot settings panel (controlled). The parent owns the settings state.
- */
 import { LoaderCircle, Settings, X } from 'lucide-react';
 import type { CopilotTestResult } from '../../api/copilotApi';
 import { settingsTestState as testState, type SettingsFormValues } from './copilotSettingsHelpers';

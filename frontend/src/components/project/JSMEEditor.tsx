@@ -97,13 +97,11 @@ export function JSMEEditor({ smiles, onSmilesChange, height = 340 }: JSMEEditorP
             const next = applet.smiles();
             onSmilesChangeRef.current(next || '');
           } catch {
-            // ignore callback parse errors
           }
         };
 
         applet.setCallBack('AfterStructureModified', sync);
 
-        // Re-apply fit after initial paint to avoid transient overflow.
         if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
           window.requestAnimationFrame(() => {
             const host = hostRef.current;
@@ -119,7 +117,6 @@ export function JSMEEditor({ smiles, onSmilesChange, height = 340 }: JSMEEditorP
                 try {
                   applet.setSize('100%', '100%');
                 } catch {
-                  // Ignore unsupported signatures.
                 }
               }
             }
@@ -154,7 +151,6 @@ export function JSMEEditor({ smiles, onSmilesChange, height = 340 }: JSMEEditorP
           onSmilesChangeRef.current(parsed);
         }
       } catch {
-        // ignore malformed incoming smiles
       }
     }
   }, [smiles]);

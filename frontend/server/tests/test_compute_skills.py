@@ -1,9 +1,4 @@
-"""Tests for the compute/derivation skill category and the observation column-reference form.
-
-Covers: the aggregate handler (stats + non-numeric skipping + empty), the new ``$fromObservation``
-``all:true`` column extraction, and a full plan where ``compute.aggregate`` consumes
-a numeric column from a prior observation.
-"""
+"""Tests for the compute/derivation skill category and the observation column-reference form."""
 
 from __future__ import annotations
 
@@ -35,7 +30,6 @@ class ComputeAggregateHandlerTests(unittest.TestCase):
         self.assertEqual(result["results"], [])
 
     def test_rejects_nan_and_infinity(self) -> None:
-        # NaN/Infinity would silently corrupt stats (nan min/max/mean); they are dropped, not counted.
         import math
         result = aggregate({"values": [math.nan, math.inf, 2, 4]})["results"][0]
         self.assertEqual(result["count"], 2)
@@ -44,10 +38,7 @@ class ComputeAggregateHandlerTests(unittest.TestCase):
 
 
 class _NumericSkills:
-    """A read skill returning records with a numeric ``value`` field, plus the compute skill.
-
-    Mirrors OnlineDatabaseSkills' register/execute dispatch so register_compute_skills can target it.
-    """
+    """A read skill returning records with a numeric ``value`` field, plus the compute skill."""
 
     def __init__(self) -> None:
         self.definitions = []
@@ -106,7 +97,6 @@ class ComputeHarnessIntegrationTests(unittest.TestCase):
         }
         audit = self.harness.audit_plan(plan, self.definitions, observations=prior)
         self.assertEqual(audit.issues, ())
-        # The column reference materialized into the literal numeric list before execution.
         self.assertEqual(audit.operations[0].arguments, {"values": [10.0, 20.0, 30.0]})
         observations = self.harness.execute_operations(audit.operations)
         summary = observations["agg"]["values"][0]["results"][0]

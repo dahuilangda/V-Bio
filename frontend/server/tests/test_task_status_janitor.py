@@ -82,7 +82,6 @@ class SweepTests(unittest.TestCase):
             return_value=({"cel-1": outcome("SUCCESS"), "cel-2": outcome("RUNNING")}, []),
         ):
             janitor._sweep_once()
-        # RUNNING 不是终态：只推进 cel-1
         self.assertEqual(store.reconciled, [("p-1", {"cel-1": outcome("SUCCESS")})])
         self.assertEqual(postgrest.patches, [])
 

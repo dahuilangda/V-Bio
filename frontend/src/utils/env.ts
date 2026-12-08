@@ -47,7 +47,6 @@ const resolvedManagementApiBaseUrl =
     ? managementApiBase
     : '';
 
-// If frontend is opened from another machine, localhost in env points to the user's own browser host.
 
 export const ENV = {
   apiBaseUrl: resolvedApiBaseUrl,
@@ -73,9 +72,6 @@ export const ENV = {
 
 export const apiUrl = (path: string) => {
   if (!ENV.apiBaseUrl) {
-    // Gateway mode (default deployment): runtime calls go through the management gateway
-    // (/vbio-api proxy), which authenticates and scopes them — instead of a network-exposed
-    // runtime backend. Set VITE_API_BASE_URL only for standalone external runtimes.
     return `/vbio-api${path}`;
   }
   return `${ENV.apiBaseUrl.replace(/\/$/, '')}${path}`;

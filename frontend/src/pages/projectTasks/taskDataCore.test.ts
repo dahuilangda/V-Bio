@@ -27,7 +27,6 @@ function ligand(id: string, smiles: string): InputComponent {
 
 describe('resolveTaskSelectionContext binding ligand default', () => {
   it('falls back to the first non-target component when binder/ligand properties were never saved', () => {
-    // 对齐 Binding 面板默认：target = 第一个非配体组件，ligand = 剩余组件之首
     const task = taskWith(
       [protein('c1', 'FLYKVNEYV'), protein('c2', 'CREEECHWLANRRFSC')],
       { target: null, ligand: null, binder: null, affinity: false }

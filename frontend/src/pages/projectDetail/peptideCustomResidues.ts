@@ -1,6 +1,5 @@
 import type { CustomCcdMoleculeInput, CustomResidueBackbone, ProjectInputConfig } from '../../types/models';
 
-// Default drawing scaffold: the minimal natural amino-acid backbone (L-alanine).
 export const CUSTOM_RESIDUE_SCAFFOLD_SMILES = 'N[C@@H](C)C(=O)O';
 
 export interface NormalizedCustomResidueDefinition {
@@ -16,8 +15,6 @@ export function normalizeCustomResidueCode(value: unknown): string {
   return String(value || '').replace(/[^A-Za-z0-9_-]/g, '').toUpperCase().slice(0, 12);
 }
 
-// Validate a manual backbone override: exactly the 5 slots, each a non-negative integer.
-// Returns the cleaned override or null if malformed (callers then omit it → backend auto-detects).
 const BACKBONE_SLOTS = ['n', 'ca', 'c', 'o', 'oxt'] as const;
 export function normalizeCustomResidueBackbone(value: unknown): CustomResidueBackbone | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -31,8 +28,6 @@ export function normalizeCustomResidueBackbone(value: unknown): CustomResidueBac
   return backbone;
 }
 
-// Load-time migration: backfill a drawn SMILES from the residue library onto
-// selected pool entries missing one, so the submit path reads only the pool entry.
 export function enrichPeptideResiduePoolFromLibrary(
   options: ProjectInputConfig['options'],
   library: CustomCcdMoleculeInput[]
@@ -57,9 +52,6 @@ export function enrichPeptideResiduePoolFromLibrary(
   return { ...options, peptideResiduePool: nextPool };
 }
 
-// A selected custom residue's CCD comes only from its own pool entry (which
-// carries the drawn SMILES and persists with the config); a missing SMILES
-// yields no definition rather than a silent substitute.
 export function selectedCustomResidueDefinitions(
   options: ProjectInputConfig['options']
 ): NormalizedCustomResidueDefinition[] {

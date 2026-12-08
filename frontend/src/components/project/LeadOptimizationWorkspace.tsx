@@ -72,19 +72,12 @@ interface LeadOptimizationWorkspaceProps {
   onRegisterHeaderRunAction?: (action: (() => void | Promise<void>) | null) => void;
 }
 
-// Resizable split: 3D reference on the left, fragments + run parameters on the right.
 const LEFT_PANEL_MIN = 360;
 const RIGHT_PANEL_MIN = 300;
 const RESIZER_WIDTH = 10;
 const LEFT_PANEL_KEY_STEP = 24;
 const LEFT_PANEL_DEFAULT = 720;
 
-/**
- * HALO lead-optimization workspace.
- * Build tab — reference viewer (uploads + pocket box, remembered; clear = blind)
- * on the left, fragment selection + iteration params on the right.
- * Design tab — per-round progress + ranked candidates from the RL loop.
- */
 export function LeadOptimizationWorkspace({
   viewMode,
   canEdit,
@@ -177,8 +170,6 @@ export function LeadOptimizationWorkspace({
     ? selectedAtomIndices.join(',')
     : '');
 
-  // An explicit persisted leadOptMode (e.g. a restored scaffold_hop draft) wins;
-  // otherwise infer: reference ligand/fragments → fragment mode, none → de novo.
   const hasReference = Boolean(referenceSmiles || keepFragment);
   const inferredMode: LeadOptHaloMode = hasReference ? 'fragment' : 'denovo';
   const persistedMode = options.leadOptMode;

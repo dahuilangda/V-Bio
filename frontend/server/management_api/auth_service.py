@@ -38,7 +38,6 @@ class TokenContext:
         return self.token_id == "session"
 
 
-# A stand-in for a signed-in caller, for code that is tested without resolving a session.
 SESSION_TOKEN_CONTEXT = TokenContext(
     token_id="session",
     user_id="session",
@@ -211,9 +210,7 @@ class AuthService:
         return level
 
     def task_access(self, user_id: str, task_row: Optional[Dict[str, Any]], *, write: bool = False) -> Optional[str]:
-        """The user's standing on one task: through its project, or a share on the task itself.
-        A project viewer's read access is settled by the project; only a change to the task
-        consults a share on the task, and a share grants nothing once its project is deleted."""
+        """The user's standing on one task: through its project, or a share on the task itself."""
         if not task_row:
             return None
         project_id = str(task_row.get("project_id") or "").strip()

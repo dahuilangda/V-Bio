@@ -4,9 +4,6 @@ import { ProjectShareRecord, ProjectTaskShareRecord, ShareAccessLevel } from '..
 import { listUsersByIds, request } from './rest';
 
 
-
-// 项目与任务分享 CRUD。
-
 export async function listProjectShares(projectId: string): Promise<ProjectShareRecord[]> {
   const normalizedProjectId = String(projectId || '').trim();
   if (!normalizedProjectId) return [];

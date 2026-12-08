@@ -1,14 +1,4 @@
-"""Session-goal persistence for the Copilot (goal retention, product-grade).
-
-The goal object {goal_text, outline, plan_id, state} is written at
-needs_input/await_confirmation terminals and cleared at complete/failed so
-the ACTIVE GOAL survives the 6+12 message window (it used to leave the
-context entirely after ~18 messages and the planner drifted).
-
-Rows live in project_copilot_states: user_id + state_key =
-`copilot-goal:{session_id}`, data jsonb. The table (init.sql) has a unique
-(user_id, state_key) — upsert is a merge-duplicates PATCH-style POST.
-"""
+"""Session-goal persistence for the Copilot (goal retention, product-grade)."""
 from __future__ import annotations
 
 from typing import Any, Dict

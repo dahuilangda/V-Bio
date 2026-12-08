@@ -30,8 +30,6 @@ interface UseProjectTasksDataLoaderOptions {
   sessionUserId: string | null;
   workspaceView: 'tasks' | 'api';
   priorityTaskRowIds?: string[];
-  /** True while a structure (SMILES/SMARTS) search is active — matches ligand data derived
-   *  from row components, which lightweight tail rows lack, so they hydrate in the background. */
   structureSearchActive?: boolean;
 }
 
@@ -41,19 +39,12 @@ interface UseProjectTasksDataLoaderResult {
   loading: boolean;
   refreshing: boolean;
   error: string | null;
-  /** False while the paginated background load is still filling the list. */
   allTasksLoaded: boolean;
   setProject: Dispatch<SetStateAction<Project | null>>;
   setTasks: Dispatch<SetStateAction<ProjectTask[]>>;
   setError: Dispatch<SetStateAction<string | null>>;
   loadData: (options?: LoadTaskDataOptions) => Promise<void>;
-  /** Await the fully-loaded task list; reports merged row count per chunk. */
   ensureAllTasksLoaded: (onProgress?: (loaded: number) => void) => Promise<void>;
-  /**
-   * Record a server-confirmed task-row deletion. Writers that captured their
-   * rows before the deletion (in-flight list fetches, pagination chunks,
-   * runtime-status polls, result hydration) must never merge the row back in.
-   */
   removeTaskRow: (taskRowId: string) => void;
 }
 
@@ -79,7 +70,6 @@ interface TaskListRuntimeCacheEntry {
 
 const taskListRuntimeCache = new Map<string, TaskListRuntimeCacheEntry>();
 let legacyRuntimeCacheCleanupDone = false;
-
 
 
 function mergeLeadOptProperties(nextValue: unknown, prevValue: unknown): ProjectTask['properties'] | null {
@@ -181,9 +171,6 @@ function mergeTaskRuntimeFields(next: ProjectTask, prev: ProjectTask): ProjectTa
   return isSameRowShallow(merged as unknown as Record<string, unknown>, prev as unknown as Record<string, unknown>) ? prev : merged;
 }
 
-// Exported for the deletion-ledger regression test: the merge is add-only, so
-// without the ledger filter any writer holding a pre-deletion snapshot would
-// resurrect a deleted row (the exact bug the test pins down).
 export function mergeTaskRowPages(nextRows: ProjectTask[], prevRows: ProjectTask[]): ProjectTask[] {
   const mergedById = new Map<string, ProjectTask>();
   for (const row of sanitizeTaskRows(prevRows)) {
@@ -239,7 +226,6 @@ function removeLegacyRuntimeCacheEntries(): void {
     }
     staleKeys.forEach((key) => window.localStorage.removeItem(key));
   } catch {
-    // A storage policy must not prevent the task page from loading.
   }
 }
 
@@ -295,15 +281,10 @@ export function useProjectTasksDataLoader({
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Full-list load state: the task list pages in background chunks; consumers
-  // (e.g. the Excel export) must be able to distinguish "still loading" from
-  // "everything loaded" and to await completion.
   const [allTasksLoaded, setAllTasksLoaded] = useState(false);
   const allTasksLoadedRef = useRef(false);
   const fullLoadWaitersRef = useRef<Array<{ resolve: () => void; reject: (err: Error) => void }>>([]);
   const backgroundProgressListenersRef = useRef<Set<(loaded: number) => void>>(new Set());
-  // True while ANY paginated fetch loop (initial background chunks or the
-  // on-demand tail resume) is fetching — ensures waiting, never duplication.
   const backgroundLoadActiveRef = useRef(false);
 
   const loadSeqRef = useRef(0);
@@ -322,10 +303,6 @@ export function useProjectTasksDataLoader({
   const pendingForceRefetchRef = useRef(false);
   const loadDataRef = useRef<((options?: LoadTaskDataOptions) => Promise<void>) | null>(null);
 
-  // Deletion ledger — see TaskRowDeletionLedger. Every writer that merges rows
-  // captured before a deletion (in-flight list fetches, pagination chunks,
-  // runtime-status polls, result hydration) filters through it before touching
-  // state or the runtime cache.
   const taskRowDeletionsRef = useRef<TaskRowDeletionLedger>(new TaskRowDeletionLedger());
 
   const dropDeletedTaskRows = useCallback(
@@ -400,13 +377,6 @@ export function useProjectTasksDataLoader({
     return true;
   }, [dropDeletedTaskRows, taskListRuntimeCacheKey]);
 
-  /**
-   * Server-confirmed deletion of a task row. Runs synchronously after the
-   * DELETE resolves (single-threaded JS: no writer can interleave between the
-   * await and this bookkeeping), so every later writer sees the tombstone.
-   * Also splices the row out of the module-level runtime cache in place: a
-   * remount within the cache TTL must not restore the pre-deletion snapshot.
-   */
   const removeTaskRow = useCallback(
     (taskRowId: string) => {
       const rowId = String(taskRowId || '').trim();
@@ -423,10 +393,6 @@ export function useProjectTasksDataLoader({
     [taskListRuntimeCacheKey]
   );
 
-  // Read via ref inside syncRuntimeTasks so its identity (and therefore
-  // loadData's, which the mount auto-effect depends on) stays stable while the
-  // visible page's priority rows change — otherwise every filter/page change
-  // re-triggered a full list reload.
   const priorityTaskRowIdsRef = useRef<string[]>([]);
   priorityTaskRowIdsRef.current = priorityTaskRowIds || [];
 
@@ -456,8 +422,6 @@ export function useProjectTasksDataLoader({
           : collectPendingRuntimeTaskIds(cachedTasks);
 
       const synced = await syncRuntimeTasks(cachedProject, cachedTasks);
-      // The sync awaited several network calls; a deletion may have committed
-      // meanwhile. synced.taskRows still carries the pre-deletion snapshot.
       const syncedRows = dropDeletedTaskRows(sortProjectTasks(sanitizeTaskRows(synced.taskRows)));
       const nextPendingTaskIds = collectPendingRuntimeTaskIds(syncedRows);
       runtimeSnapshotTaskIdsRef.current = nextPendingTaskIds;
@@ -468,10 +432,6 @@ export function useProjectTasksDataLoader({
         pendingForceRefetchRef.current = true;
       }
       setProject(synced.project);
-      // Functional merge: rows fetched by a concurrent pagination loop during
-      // the sync's network awaits must survive this write. Signature gate:
-      // keep the prev reference when nothing substantively changed, breaking
-      // the self-sustaining per-tick full-relist recompute loop.
       const mergedRows = sanitizeTaskRows(mergeTaskRowPages(syncedRows, tasksRef.current));
       const mergedSig = mergedRows
         .map((row) => `${row.id}:${row.task_state}:${row.updated_at}:${row.status_text}`)
@@ -511,9 +471,6 @@ export function useProjectTasksDataLoader({
   const loadData = useCallback(
     async (options?: LoadTaskDataOptions) => {
       if (loadInFlightRef.current) return;
-      // A paginated load (initial background chunks or export tail-resume) owns
-      // the list right now; a silent refresh would re-download what it is
-      // already fetching.
       if (options?.silent && backgroundLoadActiveRef.current) return;
       const loadSeq = ++loadSeqRef.current;
       loadInFlightRef.current = true;
@@ -599,8 +556,6 @@ export function useProjectTasksDataLoader({
                 editable_task_ids: accessInfo.editableTaskIds
               };
         let nextProject = cachedProject ? mergeProjectRuntimeFields(accessibleProjectBase, cachedProject) : accessibleProjectBase;
-        // The fetch and cachedTasks were both captured before any deletion that
-        // landed during the awaits above — tombstoned rows must not re-enter.
         let nextRows = dropDeletedTaskRows(mergeTaskRowPages(sortedTaskRows, cachedTasks));
         runtimeSnapshotTaskIdsRef.current = collectPendingRuntimeTaskIds(nextRows);
 
@@ -612,18 +567,11 @@ export function useProjectTasksDataLoader({
         void (async () => {
           backgroundLoadActiveRef.current = true;
           try {
-            // Resume, never re-download: rows already in memory (e.g. from a
-            // previous completed load) are skipped, so a restart after a full
-            // load costs one empty-chunk probe instead of the whole list again.
             let offset = Math.max(TASK_LIST_INITIAL_FETCH_LIMIT, sanitizeTaskRows(nextRows).length);
             while (loadSeqRef.current === loadSeq) {
               if (TASK_LIST_BACKGROUND_FETCH_DELAY_MS > 0) {
                 await new Promise((resolve) => window.setTimeout(resolve, TASK_LIST_BACKGROUND_FETCH_DELAY_MS));
               }
-              // Tail chunks ship WITHOUT components: only the first screens' worth needs the
-              // ligand/target data eagerly — visible rows hydrate components on demand (see
-              // the visible-row hydration effect). For long projects this is the bulk of the
-              // background download, and merge preserves any components already in memory.
               const chunkRows = await listProjectTasksForList(projectId, {
                 ...baseTaskListOptions,
                 includeComponents: false,
@@ -635,15 +583,10 @@ export function useProjectTasksDataLoader({
                 markFullLoadComplete();
                 return;
               }
-              // The chunk was requested before any concurrent deletion could be
-              // observed server-side; tombstoned rows in it are stale.
               const sortedChunkRows = dropDeletedTaskRows(sortProjectTasks(sanitizeTaskRows(chunkRows)));
               const optimisticMerged = sanitizeTaskRows(mergeTaskRowPages(sortedChunkRows, tasksRef.current));
               const projectForChunk = projectRef.current || nextProject;
               runtimeSnapshotTaskIdsRef.current = collectPendingRuntimeTaskIds(optimisticMerged);
-              // Functional write: rows merged by a concurrent writer during the
-              // chunk fetch must not be clobbered (a clobbered chunk would be
-              // lost forever — offset has already advanced past it).
               setTasks((prev) => sanitizeTaskRows(mergeTaskRowPages(sortedChunkRows, prev)));
               persistRuntimeCache(projectForChunk, optimisticMerged);
               backgroundProgressListenersRef.current.forEach((listener) => listener(optimisticMerged.length));
@@ -657,8 +600,6 @@ export function useProjectTasksDataLoader({
             backgroundLoadActiveRef.current = false;
           }
         })().catch((err: unknown) => {
-          // Keep the visible rows, but waiters get the real error — a partial
-          // list must never masquerade as complete.
           rejectFullLoadWaiters(
             err instanceof Error ? err : new Error('Task list background load failed.')
           );
@@ -693,13 +634,10 @@ export function useProjectTasksDataLoader({
             }
           } catch (err) {
             console.error('Backend status sync failed; keeping runtime-synced rows.', err);
-            // Keep runtime-synced rows if backend status sync fails.
           }
         })();
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load task history.');
-        // A load that fails before its pagination loop spawns must unblock
-        // exporters waiting on completion — otherwise the export hangs forever.
         rejectFullLoadWaiters(
           err instanceof Error ? err : new Error('Failed to load task history.')
         );
@@ -728,9 +666,6 @@ export function useProjectTasksDataLoader({
 
   useEffect(() => {
     if (workspaceView !== 'tasks') return;
-    // focus/visibility refreshes run the lightweight sync, throttled to 8s:
-    // alt-tab no longer triggers a full forceRefetch (cache skip + double
-    // query + background chunk restart).
     let lastFocusRefresh = 0;
     const refreshIfStale = () => {
       const now = Date.now();
@@ -756,8 +691,6 @@ export function useProjectTasksDataLoader({
     if (workspaceView !== 'tasks') return;
     const projectRow = projectRef.current;
     if (!projectRow) return;
-    // peptide_design API rows also need structure_name/confidence backfill
-    // (API submissions have no browser session to hydrate them)
     if (!['prediction', 'peptide_design'].includes(normalizeWorkflowKey(projectRow.task_type))) return;
     const currentRows = sanitizeTaskRows(tasksRef.current);
     if (currentRows.length === 0) return;
@@ -771,12 +704,8 @@ export function useProjectTasksDataLoader({
           resultHydrationAttemptsRef
         });
         if (cancelled) return;
-        // currentRows was captured before the (slow) result-bundle downloads; a
-        // row deleted meanwhile must not ride the hydration write back in.
         const nextRows = dropDeletedTaskRows(sanitizeTaskRows(hydrated.taskRows));
         const nextProject = hydrated.project;
-        // 轻量签名比对（id:state:updated_at 拼接），避免每 tick 对含
-        // confidence 大对象的整表做 JSON.stringify
         const projectChanged = String(nextProject.updated_at || '') !== String(projectRef.current?.updated_at || '');
         const rowsChanged = nextRows.length !== tasksRef.current.length
             || nextRows.some((row, i) => {
@@ -786,13 +715,10 @@ export function useProjectTasksDataLoader({
             });
         if (!projectChanged && !rowsChanged) return;
         setProject(nextProject);
-        // Functional merge: concurrent pagination may have added rows while the
-        // hydration requests were in flight.
         setTasks((prev) => sanitizeTaskRows(mergeTaskRowPages(sortProjectTasks(nextRows), prev)));
         persistRuntimeCache(nextProject, nextRows);
       } catch (err) {
         console.error('Background result hydration failed; keeping lightweight rows.', err);
-        // Keep lightweight rows if background result hydration fails.
       }
     })();
 
@@ -843,14 +769,14 @@ export function useProjectTasksDataLoader({
         if (runtimePollState.hasQueued) {
           return { activeMs: 4000, idleMs: 12000 };
         }
-        return null; // pause the chain with no running/queued tasks
+        return null;
       },
       idleAfterUnchangedTicks: 3,
       hiddenIntervalMultiplier: 2,
       maxIntervalMs: 30000,
       tick: async () => {
         await syncCachedRuntimeState();
-        return true; // the scheduler backs off on its error path
+        return true;
       }
     });
     scheduler.start();
@@ -864,8 +790,6 @@ export function useProjectTasksDataLoader({
     const projectRow = projectRef.current;
     if (!projectRow) return;
     const workflowKey = normalizeWorkflowKey(projectRow.task_type);
-    // Prediction/peptide rows render ligand/target columns from components; the list's tail
-    // chunks ship without them, so visible rows hydrate on demand here.
     if (workflowKey !== 'prediction' && workflowKey !== 'peptide_design') return;
     const accessContext = taskListAccessContextRef.current;
     if (!accessContext) return;
@@ -887,9 +811,6 @@ export function useProjectTasksDataLoader({
       const hasConfidence = Boolean(row.confidence && typeof row.confidence === 'object' && !Array.isArray(row.confidence) && Object.keys(row.confidence as Record<string, unknown>).length > 0);
       const hasProperties = Boolean(row.properties && typeof row.properties === 'object' && !Array.isArray(row.properties) && Object.keys(asRecord(row.properties)).length > 0);
       if (!(hasConfidence && hasProperties)) return true;
-      // Tail rows arrive without components (see the background chunk loop). Only submitted
-      // rows hydrate them — a submitted row always carries its snapshot components, so the
-      // fetch lands non-empty and this trigger does not re-arm on later page changes.
       const missingComponents = !Array.isArray(row.components) && Boolean(String(row.task_id || '').trim());
       return missingComponents;
     });
@@ -926,7 +847,6 @@ export function useProjectTasksDataLoader({
         );
       } catch (err) {
         console.error('Visible-row detail hydration failed; keeping lightweight rows.', err);
-        // Keep lightweight rows if visible-row hydration fails.
       } finally {
         taskIdsToHydrate.forEach((taskRowId) => detailHydrationInFlightRef.current.delete(taskRowId));
       }
@@ -937,11 +857,6 @@ export function useProjectTasksDataLoader({
     };
   }, [priorityTaskRowIds, projectId, workspaceView]);
 
-  // Structure search (SMILES/SMARTS) matches ligand data derived from row components. The list's
-  // tail chunks ship without components, so unvisited tail rows would silently never match.
-  // While a structure search is active, backfill components for loaded rows in small chunks.
-  // Each row is attempted at most once per search session — a row that legitimately has none
-  // must not requeue forever.
   const componentBackfillAttemptedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!structureSearchActive) {
@@ -973,9 +888,6 @@ export function useProjectTasksDataLoader({
             .filter(Boolean)
             .slice(0, 48);
           if (pendingIds.length === 0) {
-            // Stay resident while the search is active: the background tail load may still be
-            // merging lightweight rows. The loop exits via `cancelled` on unmount or when the
-            // search flag drops (the effect re-runs its cleanup).
             await new Promise((resolve) => window.setTimeout(resolve, 500));
             continue;
           }
@@ -1025,12 +937,6 @@ export function useProjectTasksDataLoader({
     };
   }, [structureSearchActive, projectId, workspaceView]);
 
-  /**
-   * Continue pagination from the rows already in memory. Claims the loader
-   * (loadInFlight) so page refreshes cannot start a duplicate load, and bumps
-   * loadSeq to abort any stale background loop from a superseded page load.
-   * Progress is reported through backgroundProgressListenersRef only.
-   */
   const resumeTailLoad = useCallback(
     async () => {
       const projectRow = projectRef.current;
@@ -1058,8 +964,6 @@ export function useProjectTasksDataLoader({
       try {
         let offset = tasksRef.current.length;
         for (;;) {
-          // Same lightweight projection as the auto background tail (components hydrate on
-          // demand for rows the user actually looks at).
           const chunkRows = await listProjectTasksForList(projectId, {
             ...baseTaskListOptions,
             includeComponents: false,
@@ -1071,12 +975,9 @@ export function useProjectTasksDataLoader({
             markFullLoadComplete();
             return;
           }
-          // Same staleness rule as the auto background tail: a chunk requested
-          // before a concurrent deletion can still carry the deleted row.
           const sortedChunkRows = dropDeletedTaskRows(sortProjectTasks(sanitizeTaskRows(chunkRows)));
           const optimisticMerged = sanitizeTaskRows(mergeTaskRowPages(sortedChunkRows, tasksRef.current));
           runtimeSnapshotTaskIdsRef.current = collectPendingRuntimeTaskIds(optimisticMerged);
-          // Functional write: concurrent writers must not lose their rows.
           setTasks((prev) => sanitizeTaskRows(mergeTaskRowPages(sortedChunkRows, prev)));
           persistRuntimeCache(projectRef.current, optimisticMerged);
           backgroundProgressListenersRef.current.forEach((listener) => listener(optimisticMerged.length));
@@ -1104,13 +1005,6 @@ export function useProjectTasksDataLoader({
     resumeTailLoadRef.current = resumeTailLoad;
   }, [resumeTailLoad]);
 
-  /**
-   * Await the fully-loaded task list with minimal network cost:
-   * - a paginated load already running -> just wait for it (zero extra requests);
-   * - nothing running and the list partial -> fetch ONLY the missing tail rows,
-   *   each exactly once (no page restart, no duplicate full load).
-   * Failure propagates to the caller — a partial list is never reported complete.
-   */
   const ensureAllTasksLoaded = useCallback(
     async (onProgress?: (loaded: number) => void) => {
       if (allTasksLoadedRef.current) {

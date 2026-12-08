@@ -3,9 +3,6 @@ import { EffectiveAccessLevel, Project, ProjectAccessScope, ShareAccessLevel } f
 import { _requireSingleRow, buildInFilter, request } from './rest';
 
 
-
-// 项目 CRUD 与访问信息查询。
-
 interface ListProjectsOptions {
   userId?: string;
   includeDeleted?: boolean;

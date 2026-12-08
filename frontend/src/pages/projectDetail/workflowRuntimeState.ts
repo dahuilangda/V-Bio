@@ -23,9 +23,7 @@ export interface BuildRunUiStateParams {
   affinityPreviewError: string;
   affinityDockMode: boolean;
   affinityDockPocketPresent: boolean;
-  /** Dock mode with no pocket: blind whole-surface search (protenix2dock). */
   affinityDockBlind: boolean;
-  /** Unsaved draft edits exist (drives the Restore Saved / Run Current menu). */
   hasUnsavedChanges: boolean;
   affinityTargetChainCount: number;
   affinityLigandChainId: string;
@@ -84,8 +82,6 @@ export function buildRunUiState(params: BuildRunUiStateParams): RunUiStateResult
   const componentStepLabel = 'Components';
   const showQuickRunFab = showFloatingRunButton && !isRunRedirecting;
 
-  // protenix2dock ignores the boltz-only affinity head (enable_affinity), so
-  // the activity toggle is forced off / locked for that backend.
   const affinityBackendSupportsActivity = normalizeAffinityBackend(draftBackend) === 'boltz';
   const affinityConfidenceOnlyForced = !affinityBackendSupportsActivity;
   const affinityConfidenceOnlyUiValue = affinityConfidenceOnlyForced ? true : affinityConfidenceOnly;
@@ -105,8 +101,6 @@ export function buildRunUiState(params: BuildRunUiStateParams): RunUiStateResult
         : !affinityPreviewCurrent
           ? affinityPreviewError || 'Failed to prepare preview input from uploaded files.'
           : params.affinityDockMode && !params.affinityDockPocketPresent && !params.affinityDockBlind
-            // pocket-required dock: name the blocker so the copilot can resolve it;
-            // blind dock is deliberate and runs without one
             ? 'Set a docking pocket box before running — or enable Blind docking.'
             : affinityUseActivity && !affinityTargetChainCount
               ? 'No target chain could be inferred from target structure.'
@@ -186,8 +180,6 @@ export function buildRunUiState(params: BuildRunUiStateParams): RunUiStateResult
     affinityReadyReason,
     runBlockedReason,
     runDisabled,
-    // The unsaved-changes run choice (Restore Saved vs Run Current) is only
-    // meaningful when there ARE unsaved changes and the run is actionable.
     canOpenRunMenu: hasUnsavedChanges && !runDisabled
   };
 }

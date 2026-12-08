@@ -32,12 +32,10 @@ export interface TasksExcelExportStatusPayload {
   file_name: string;
   file_bytes: number;
   file_ready: boolean;
-  /** Server-side degradation notice, e.g. "ligand images skipped". */
   warning: string;
   error: string;
 }
 
-/** Large bodies legitimately take longer than the default backend timeout. */
 const CREATE_TIMEOUT_MS = 10 * 60 * 1000;
 const STATUS_TIMEOUT_MS = 20000;
 const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
@@ -78,12 +76,6 @@ export async function createTasksExcelExport(input: {
   };
 }
 
-/**
- * Revoke a running export server-side (terminates the Celery task so the
- * worker slot is freed immediately). Best-effort by design: local UI state is
- * already cancelled by the caller; a failed revoke must not resurface as an
- * error after the user asked to stop.
- */
 export async function cancelTasksExcelExport(exportId: string): Promise<void> {
   try {
     await fetchWithTimeout(
@@ -92,8 +84,6 @@ export async function cancelTasksExcelExport(exportId: string): Promise<void> {
       STATUS_TIMEOUT_MS
     );
   } catch {
-    // Server-side state converges anyway: a revoked/finished job reports
-    // failure via the status route's Celery reconciliation.
   }
 }
 
@@ -132,8 +122,6 @@ export async function downloadTasksExcelExport(
   exportId: string
 ): Promise<{ blob: Blob; fileName: string }> {
   const url = apiUrl(`/api/export/tasks_excel/${encodeURIComponent(exportId)}/download`);
-  // Own fetch (not requestBackend): the abort timer must stay armed through
-  // res.blob() — headers arriving is not the end of a large body transfer.
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);
   let res: Response;
@@ -163,7 +151,6 @@ export async function downloadTasksExcelExport(
   return { blob, fileName: parseContentDispositionFilename(res.headers.get('Content-Disposition'), exportId) };
 }
 
-/** Prefer the RFC 5987 filename* (keeps the full unicode project name). */
 function parseContentDispositionFilename(disposition: string | null, exportId: string): string {
   const starMatch = /filename\*=(?:utf-8'')?([^;]+)/i.exec(disposition || '');
   const plainMatch = /filename="([^";]+)"|filename=([^;"]+)/i.exec(disposition || '');
@@ -172,8 +159,6 @@ function parseContentDispositionFilename(disposition: string | null, exportId: s
   try {
     fileName = decodeURIComponent(fileName);
   } catch {
-    // A raw '%' in the header (proxy rewrite) must not kill an
-    // already-downloaded file — keep the undecoded capture instead.
   }
   return fileName;
 }

@@ -52,7 +52,7 @@ describe('parseCopilotTrace', () => {
 describe('parseOneTraceStep', () => {
   it('returns null for malformed steps', () => {
     expect(parseOneTraceStep(null)).toBeNull();
-    expect(parseOneTraceStep({ event: 'x' })).toBeNull(); // missing round
+    expect(parseOneTraceStep({ event: 'x' })).toBeNull();
     expect(parseOneTraceStep({ round: 0, event: '' })).toBeNull();
   });
   it('parses a valid step with detail', () => {
@@ -64,7 +64,6 @@ describe('parseOneTraceStep', () => {
 describe('parseSseFrame', () => {
   it('extracts event and data, ignoring comment lines', () => {
     expect(parseSseFrame('event: trace\ndata: {"round":0}')).toEqual({ event: 'trace', data: '{"round":0}' });
-    // multi-line data concatenation
     expect(parseSseFrame('event: result\ndata: {"a":\ndata: 1}')).toEqual({ event: 'result', data: '{"a":1}' });
   });
   it('returns null for frames without an event (e.g. keepalive comments)', () => {
@@ -89,8 +88,6 @@ describe('validateCopilotTurnPayload', () => {
   });
 
   it('accepts the honest failed terminal state', () => {
-    // A turn that exhausted the planning budget returns state=failed with a plain status message;
-    // it is a real result (rendered with its trace), not a thrown error.
     const result = validateCopilotTurnPayload(
       validPayload({ state: 'failed', content: 'I could not complete this request.' })
     );
@@ -99,10 +96,7 @@ describe('validateCopilotTurnPayload', () => {
   });
 
   it('throws on malformed actions and drops malformed questions defensively', () => {
-    // Malformed actions still fail the turn (integrity gate).
     expect(() => validateCopilotTurnPayload(validPayload({ actions: {} }))).toThrow();
-    // Malformed questions are dropped defensively (like the trace), never failing the turn: a bad
-    // question item becomes an empty list rather than rejecting the whole response.
     const result = validateCopilotTurnPayload(validPayload({ questions: [123] }));
     expect(result.questions).toEqual([]);
   });
@@ -129,8 +123,6 @@ describe('validateCopilotTurnPayload', () => {
   });
 
   it('carries the allowOther flag through and drops non-boolean values', () => {
-    // allowOther toggles the free-text "Other ___" answer on choice questions: an explicit false
-    // disables it, absence keeps the default (enabled), and a non-boolean is dropped defensively.
     const result = validateCopilotTurnPayload(
       validPayload({
         questions: [
@@ -156,15 +148,12 @@ describe('validateCopilotTurnPayload', () => {
   });
 
   it('throws when an action fails its integrity checks', () => {
-    // effect in payload disagrees with the declared effect
     expect(() => validateCopilotTurnPayload(validPayload({ actions: [validAction({ payload: { planId: 'plan1', operationId: 'w1', effect: 'delete', destructive: false }, effect: 'update' })] }))).toThrow();
-    // duplicate operation id within one turn
     const dup = validAction();
     expect(() => validateCopilotTurnPayload(validPayload({ actions: [validAction(), dup] }))).toThrow();
   });
 });
 
-/** A fake fetch Response whose body streams the given SSE frames. */
 function sseResponse(frames: string[]): Response {
   const encoder = new TextEncoder();
   const body = new ReadableStream<Uint8Array>({
@@ -215,7 +204,6 @@ describe('streamCopilotTurn', () => {
   });
 
   it('handles frames split across stream chunks', async () => {
-    // Two trace steps arrive in one chunk, then the result in a second — split mid-frame.
     const chunk1 = 'event: trace\ndata: {"round":0,"event":"a"}\n\nevent: trace\ndata: {"round":0,"even';
     const chunk2 = 't":"b"}\n\n';
     const resultFrame = `event: result\ndata: ${JSON.stringify(validPayload())}\n\n`;

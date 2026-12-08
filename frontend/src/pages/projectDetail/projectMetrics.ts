@@ -34,8 +34,6 @@ export function findProgressPercent(data: unknown): number | null {
   for (const key of directCandidates) {
     const value = obj[key];
     if (typeof value === 'number' && Number.isFinite(value)) {
-      // "percent"-named keys are always 0-100; bare progress/ratio may be 0-1
-      // fractions, which only the <= 1 heuristic can distinguish.
       const scaleAmbiguous = key === 'progress' || key === 'ratio';
       const normalized = scaleAmbiguous && value <= 1 ? value * 100 : value;
       if (normalized >= 0 && normalized <= 100) {
@@ -44,7 +42,6 @@ export function findProgressPercent(data: unknown): number | null {
     }
   }
 
-  // the worker publishes progress as a nested object; recurse into it too
   const nestedCandidates = ['tracker', 'meta', 'details', 'info', 'progress'];
   for (const key of nestedCandidates) {
     const nested = obj[key];

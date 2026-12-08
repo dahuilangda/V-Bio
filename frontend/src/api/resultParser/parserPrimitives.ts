@@ -1,8 +1,6 @@
 import { asRecordArray, asString } from '../../pages/projectTasks/recordReaders';
 import { readObjectPath } from '../../utils/recordReaders';
 
-// Structural primitives shared by the result-bundle parser and the
-// peptide-candidate storage helpers.
 
 export function getBaseName(path: string): string {
   const parts = path.split('/');

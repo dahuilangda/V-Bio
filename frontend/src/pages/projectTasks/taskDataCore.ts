@@ -118,8 +118,6 @@ function readTaskPrimaryLigand(
 ): { smiles: string; isSmiles: boolean } {
   const normalizedWorkflow = normalizeTaskLigandSourceWorkflow(workflow);
 
-  // Respect explicit ligand component selection first (e.g. binding ligand = Comp2).
-  // Ligand View must reflect the exact user-selected component.
   if (preferredComponentId) {
     const selected = components.find((item) => item.id === preferredComponentId);
     const selectedValue =
@@ -156,7 +154,6 @@ function readTaskPrimaryLigand(
   }
 
   if (strictPreferredLigand && preferredLigandChainId) {
-    // Strict mode means the binding ligand must resolve from component selection.
     return {
       smiles: '',
       isSmiles: false
@@ -479,8 +476,6 @@ function alignConfidenceSeriesToLength(
     return reduced;
   }
 
-  // Treat very short series as under-specified summaries (e.g. mean-only) rather than
-  // broadcasting one/few values across all residues.
   if (series.length < Math.min(sequenceLength, 4)) {
     return null;
   }
@@ -677,8 +672,6 @@ function resolveTaskSelectionContext(
     ...splitChainTokens(rawBinder),
     ...splitChainTokens(rawLigand)
   ];
-  // 编辑器在草稿未保存 target/ligand 时默认取第一个小分子（或第一个非 target
-  // 组件）；列表行沿用同一默认，Ligand View 才能与 Binding 面板显示一致。
   const targetComponentOption = targetChainId
     ? componentOptions.find((item) => item.chainId === targetChainId) || null
     : null;
@@ -691,8 +684,6 @@ function resolveTaskSelectionContext(
     if (useBindingPreference) {
       const typedLigandOptions = componentOptions.filter((item) => item.type === 'ligand' && item.chainId);
       if (typedLigandOptions.length > 0) {
-        // An explicit binder selection wins even when it is a polymer chain
-        // (protein/peptide binder tasks), mirroring the workspace dropdown.
         for (const candidate of predictionBindingCandidates) {
           const resolved = resolveComponentFromCandidate(candidate, { allowAnyType: true });
           if (resolved) return resolved;
@@ -706,8 +697,6 @@ function resolveTaskSelectionContext(
         );
       }
 
-      // Without a small-molecule component, an explicit binder may be any
-      // chain type (for example a protein/protein or peptide binding task).
       for (const candidate of predictionBindingCandidates) {
         const resolved = resolveComponentFromCandidate(candidate, { allowAnyType: true });
         if (resolved) return resolved;

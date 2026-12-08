@@ -1,13 +1,4 @@
-"""ENTITY IDENTITY contract — the "KLK" ambiguity regression.
-
-Production history: a user asking to dock "KLK" with ibuprofen never said WHICH kallikrein
-isoform or WHICH organism, yet the old contracts told the planner to "default the search to
-the human form" — a silent fallback that also swallowed the isoform dimension entirely (the
-search returned a mix of KLK4/KLK5 entries and even an unrelated BRD4 structure ranked
-first). Per the pi-agent principles the project follows (minimal prompt, contracts live on
-the skills, no silent fallbacks): an unstated identity dimension is an UNRESOLVED CHOICE the
-user must resolve, and every candidate offered must state its identity dimensions.
-"""
+"""ENTITY IDENTITY contract — the "KLK" ambiguity regression."""
 
 from __future__ import annotations
 
@@ -54,7 +45,7 @@ class SkillContractTests(unittest.TestCase):
 
     def test_rcsb_search_declares_identity_resolution_contract(self) -> None:
         description = self.descriptions["rcsb.search"]
-        self.assertIn("unresolved choice", description)  # never a default
+        self.assertIn("unresolved choice", description)
         self.assertIn("isoform", description)
         self.assertIn("organism", description)
         self.assertIn("Never assume an unstated organism", description)
@@ -98,9 +89,7 @@ class SystemPromptContractTests(unittest.TestCase):
 
 
 class KlkAmbiguityTurnTests(unittest.TestCase):
-    """Full loop: 'KLK' without isoform/organism → search without an invented dimension,
-    then a choice question whose options state identity dimensions. The loop must ACCEPT
-    that question turn (regression guard for the prompt/contract change)."""
+    """Full loop: 'KLK' without isoform/organism → search without an invented dimension, then a choice question whose options state identity dimensions."""
 
     def _klk_rcsb_skill(self) -> OnlineSkillDefinition:
         return OnlineSkillDefinition(
@@ -158,17 +147,12 @@ class KlkAmbiguityTurnTests(unittest.TestCase):
         self.assertEqual(result["state"], "needs_input")
         self.assertEqual(len(result["questions"]), 1)
         option_labels = " | ".join(opt["label"] for opt in result["questions"][0]["options"])
-        # Identity dimensions are stated per option: organism AND isoform.
         self.assertIn("Human Kallikrein 4", option_labels)
         self.assertIn("Mouse kallikrein 1", option_labels)
         self.assertIn("Human Kallikrein 5", option_labels)
 
     def test_silent_single_pick_across_isoforms_is_held_for_choice(self) -> None:
-        """The structural backstop behind the prompt rule: a write consuming ONE record of a
-        multi-isoform search, when the user named only the family, must be held and turned
-        into a question — the planner may not silently pick KLK4 when the user said KLK.
-        The docking skill is registered so the round-1 read actually EXECUTES (the question
-        audit requires cited ids to come from real observations)."""
+        """The structural backstop behind the prompt rule: a write consuming ONE record of a multi-isoform search, when the user named only the family"""
         from management_api.copilot_capabilities import CopilotSkillDefinition
 
         create_docking = CopilotSkillDefinition(
@@ -234,8 +218,6 @@ class KlkAmbiguityTurnTests(unittest.TestCase):
                 username="alice",
                 content="我想对接klk和布洛芬",
             )
-        # The silent pick never surfaced as an action; the turn ends asking the choice —
-        # and the question is grounded in the round's real observations.
         self.assertEqual(result["actions"], [])
         self.assertEqual(result["state"], "needs_input")
         self.assertEqual(len(result["questions"]), 1)
@@ -278,13 +260,10 @@ class CapabilityContractAlignmentTests(unittest.TestCase):
     def test_affinity_mode_description_matches_submit_exemptions(self) -> None:
         from management_api.copilot_capabilities import TASK_PARAMETER_SCHEMA
         description = TASK_PARAMETER_SCHEMA["affinityMode"]["description"]
-        # score is exempt from ligand files at submit — the description must say so.
         self.assertIn("score mode requires the uploaded target structure only", description)
         self.assertIn("pocket search box", description)
 
     def test_failure_copy_carries_no_scenario_walkthrough(self) -> None:
-        # The fabricated-rowId failure message must stay generic (no docking-specific
-        # "retrieve target structure and ligand" narration for non-docking requests).
         message = _no_convergence_failure_message(
             ["operations[0].arguments.taskRowId (task_001) is not a task row in the current context"],
             context_row_count=0,

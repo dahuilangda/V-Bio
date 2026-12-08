@@ -39,7 +39,6 @@ const TASK_PAGE_SIZE_OPTIONS = [8, 12, 20, 50] as const;
 const TASK_METRIC_COLUMN_OPTIONS = ['plddt', 'ipsae', 'iptm', 'pae'] as const;
 const WORKFLOW_FILTER_OPTIONS = ['all', 'prediction', 'virtual_screening', 'affinity', 'peptide_design', 'lead_optimization'] as const;
 
-// The error text doubles as planner guidance: plan recovery reads it on the next turn.
 const COPILOT_TASK_NOT_FOUND_ERROR =
   'Could not find the task Copilot referenced — it may have been deleted or is no longer in this list. ' +
   'Refresh the task list and pick again, or ask Copilot to create a new task.';
@@ -66,13 +65,9 @@ export function ProjectTasksPage() {
   const [exportingExcel, setExportingExcel] = useState(false);
   const [importingWorkspace, setImportingWorkspace] = useState(false);
   const [exportProgress, setExportProgress] = useState<ExportProgressInfo | null>(null);
-  // The route isn't keyed by projectId, so a project switch reuses this
-  // instance: compare the live project id against the click-time one so an
-  // in-flight export dies with its project.
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
   const exportCancelledRef = useRef(false);
-  // Export id of the in-flight server job (for real cancellation).
   const activeExportIdRef = useRef<string | null>(null);
   useEffect(() => {
     exportCancelledRef.current = false;
@@ -88,8 +83,6 @@ export function ProjectTasksPage() {
     writeStoredCopilotOpen({ contextType: 'task_list', projectId, userId: session?.userId || null }, copilotOpen);
   }, [copilotOpen, projectId, session?.userId]);
   const [priorityTaskRowIds, setPriorityTaskRowIds] = useState<string[]>([]);
-  // Mirrors the structure-search flag (owned by the filtering hook below) into
-  // the loader, which runs upstream of it.
   const [structureSearchActive, setStructureSearchActive] = useState(false);
   const initialPage = useMemo(() => {
     const parsed = Number(new URLSearchParams(location.search).get('page') || '');
@@ -197,17 +190,12 @@ export function ProjectTasksPage() {
     suspendPageNormalization: loading || !project
   });
 
-  // Render-time adjust instead of an effect (the loader consuming the flag is
-  // upstream of the hook owning the query, so plain derivation can't reach it):
-  // https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes
   const [prevStructureSearchQuery, setPrevStructureSearchQuery] = useState(structureSearchQuery);
   if (structureSearchQuery !== prevStructureSearchQuery) {
     setPrevStructureSearchQuery(structureSearchQuery);
     setStructureSearchActive(structureSearchQuery.trim().length > 0);
   }
 
-  // current filtered rows across renders; a click-time closure only holds the
-  // rows loaded so far
   const filteredRowsRef = useRef<TaskListRow[]>([]);
   filteredRowsRef.current = filteredRows;
 
@@ -280,7 +268,6 @@ export function ProjectTasksPage() {
     activeExportIdRef.current = null;
     setError(null);
     try {
-      // 1) precise total in one cheap request; the paginated list may still be loading
       const totalCount = await countProjectTasks(project.id, {
         taskRowIds: project.access_scope === 'task_share' ? project.accessible_task_ids || [] : undefined,
         accessScope: project.access_scope || 'owner',
@@ -289,8 +276,6 @@ export function ProjectTasksPage() {
       });
       if (exportAbandoned()) return;
 
-      // 2) load the full set under the current filters; this never duplicates
-      //    an in-flight load
       if (!allTasksLoaded) {
         setExportProgress({ phase: 'collecting', done: tasks.length, total: totalCount });
       }
@@ -300,7 +285,6 @@ export function ProjectTasksPage() {
       });
       if (exportAbandoned()) return;
 
-      // 3) Export the complete filtered set (ref = post-load value).
       const completeFilteredRows = filteredRowsRef.current;
       if (completeFilteredRows.length === 0) {
         setError('No tasks match the current filters.');
@@ -338,7 +322,6 @@ export function ProjectTasksPage() {
     }
   }, [project, filteredRows.length, tasks.length, allTasksLoaded, projectId, ensureAllTasksLoaded, setError]);
 
-  // stop the poll loop and revoke the server job
   const cancelExcelExport = useCallback(() => {
     exportCancelledRef.current = true;
     setExportingExcel(false);
@@ -364,7 +347,6 @@ export function ProjectTasksPage() {
     return 'API Access is available for Prediction, Virtual Screening, Peptide Design, and Docking.';
   }, [projectWorkflowKey]);
 
-  // clone & re-run: open the editor with this task's stored parameters
   const cloneTask = useCallback(async (task: ProjectTask) => {
     if (!project || !canEdit) return;
     const params = new URLSearchParams({ clone_task_row_id: task.id, tab: 'basics' });
@@ -547,8 +529,6 @@ export function ProjectTasksPage() {
     }
     if (action.id === 'tasks:create_docking') {
       if (!canEdit) throw new Error('This project is read-only for your account.');
-      // identifier-first: build the guaranteed-valid mmCIF URL from the entry id;
-      // a raw URL is only the explicit non-RCSB fallback
       const targetPdbId = String(action.payload?.targetPdbId || '').trim();
       const rawUrl = String(action.payload?.targetStructureUrl || '').trim();
       const targetStructureUrl = targetPdbId ? rcsbCifUrl(targetPdbId) : rawUrl;
@@ -586,8 +566,6 @@ export function ProjectTasksPage() {
       const targetPath = `/projects/${project.id}`;
       const targetSearch = `?${params.toString()}`;
       const targetUrl = `${targetPath}${targetSearch}`;
-      // SPA navigation only; react-router carries the params and the loader
-      // applies them on mount
       navigate(targetUrl);
       return;
     }
@@ -657,7 +635,6 @@ export function ProjectTasksPage() {
   ]);
 
   useEffect(() => {
-    // don't reset until the project resolves, or a ?view=api deep link dies mid-fetch
     if (!project) return;
     if (supportsApiAccess) return;
     if (workspaceView !== 'api') return;
@@ -738,7 +715,7 @@ export function ProjectTasksPage() {
         />
       )}
 
-      {/* 两个子视图共用错误横幅 */}
+      {}
       {error && <div className="alert error" role="alert">{error}</div>}
 
       {workspaceView === 'api' && supportsApiAccess ? (
@@ -845,8 +822,6 @@ export function ProjectTasksPage() {
           currentUserId={session.userId}
           currentUsername={session.username}
           contextPayload={{
-            // user-facing naming; without it the model addresses the workflow
-            // by its machine key in prose
             page: {
               contextType: 'task_list',
               workflowKey: projectWorkflowKey || project.task_type,

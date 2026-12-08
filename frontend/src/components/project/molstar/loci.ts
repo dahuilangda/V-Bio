@@ -6,14 +6,12 @@ export function readIndexedValue(source: any, index: number): any {
     try {
       return source.value(index);
     } catch {
-      // no-op
     }
   }
   if (typeof source.get === 'function') {
     try {
       return source.get(index);
     } catch {
-      // no-op
     }
   }
   if (Array.isArray(source) || ArrayBuffer.isView(source)) {
@@ -58,7 +56,6 @@ export function readFirstIndex(indices: any): number | null {
         }
       }
     } catch {
-      // fallback to generic index readers below
     }
   }
 
@@ -70,7 +67,6 @@ export function readFirstIndex(indices: any): number | null {
       const value = Number(indices.getAt(0));
       if (Number.isFinite(value)) return value;
     } catch {
-      // no-op
     }
   }
   if (typeof indices.value === 'function') {
@@ -78,7 +74,6 @@ export function readFirstIndex(indices: any): number | null {
       const value = Number(indices.value(0));
       if (Number.isFinite(value)) return value;
     } catch {
-      // no-op
     }
   }
   if (typeof indices[Symbol.iterator] === 'function') {
@@ -117,7 +112,6 @@ function createOrderedSet(indices: number[]): any {
       return orderedSet.ofSingleton(uniqueSorted[0]);
     }
   } catch {
-    // fallback below
   }
 
   return Int32Array.from(uniqueSorted);

@@ -97,9 +97,6 @@ function viridis(t: number): [number, number, number] {
   ];
 }
 
-// AlphaFold-DB-style ramp for PAE: light = confident (blends with the card),
-// deep blue = high error. Keeps a saturated high-error linker band readable
-// instead of glaring.
 const PAE_STOPS: Array<[number, number, number]> = [
   [247, 249, 251],
   [198, 219, 239],
@@ -156,14 +153,10 @@ function observeOnce(el: HTMLElement, paint: () => void): () => void {
 
 function PaeMatrixSection({ snapshotConfidence, taskId }: { snapshotConfidence: Record<string, unknown> | null; taskId: string }) {
   const conf = (snapshotConfidence || {}) as { pae_matrix?: number[][]; pae_chain_bounds?: PaeBounds[] };
-  // Memoized so a parent re-render cannot hand the paint effect a fresh
-  // matrix identity (which would tear down and re-arm the observer).
   const cachedEntry = useMemo(() => {
-    // 自带矩阵时跳过缓存读取
     if (Array.isArray(conf.pae_matrix) && conf.pae_matrix.length > 0) return null;
     try {
       const cached = JSON.parse(localStorage.getItem('vbio:pae:latest') || 'null');
-      // Only the task that captured this cache may render it.
       const cachedTaskId = String(cached?.task_id || '');
       const activeTaskId = String(taskId || '');
       if (
@@ -175,7 +168,6 @@ function PaeMatrixSection({ snapshotConfidence, taskId }: { snapshotConfidence: 
         return { matrix: cached.pae_matrix as number[][], bounds: cached.pae_chain_bounds as PaeBounds[] | undefined };
       }
     } catch {
-      // ignore
     }
     return null;
   }, [taskId, conf.pae_matrix]);
@@ -189,9 +181,6 @@ function PaeMatrixSection({ snapshotConfidence, taskId }: { snapshotConfidence: 
   }
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  // bounds are in original-token space; the matrix is downsampled to n rows.
-  // Everything that indexes the matrix (boundary lines, track, hover) works
-  // in matrix space via this rescale.
   const n = Array.isArray(matrix) ? matrix.length : 0;
   const scaledBounds = useMemo<PaeBounds[] | null>(() => {
     if (!Array.isArray(bounds) || bounds.length === 0 || !n) return null;
@@ -248,7 +237,6 @@ function PaeMatrixSection({ snapshotConfidence, taskId }: { snapshotConfidence: 
           ctx.stroke();
         });
       }
-      // Chain track under the matrix: hue per chain, letter when wide enough.
       const trackY = size + 6;
       ctx.fillStyle = '#eef3ef';
       ctx.fillRect(0, trackY, size, trackH - 6);
@@ -274,7 +262,6 @@ function PaeMatrixSection({ snapshotConfidence, taskId }: { snapshotConfidence: 
     if (!canvas || !wrap) return;
     const rect = canvas.getBoundingClientRect();
     const n = matrix.length;
-    // The canvas is matrix (n rows) + chain track; cut at the track boundary.
     const matrixFrac = 600 / 640;
     const fracY = (event.clientY - rect.top) / rect.height;
     const fracX = (event.clientX - rect.left) / rect.width;
@@ -415,8 +402,6 @@ export const ProjectResultsSection = memo(function ProjectResultsSection({
     initialPredictionColorMode
   );
 
-  // Render-time adjustment (no effect pass): the viewer reverts to the task's
-  // default color mode whenever the opened task or its default changes.
   const [prevPredictionColorModeKey, setPrevPredictionColorModeKey] = useState({
     initialPredictionColorMode,
     projectTaskId

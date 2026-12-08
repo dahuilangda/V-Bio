@@ -1,12 +1,4 @@
-"""Fabricated HOST-STATE audit — the "missing seed structure" regression.
-
-Production failure this suite pins: after several audit rejections the planner escaped the
-loop with a question turn whose message (a) claimed a task had been created (no receipt
-existed), and (b) cited runBlockedReason with an invented value ("missing seed structure" —
-the string exists nowhere in the platform; the real blocker was "Upload target structure
-first."). The identifier audit cannot see either lie: they are host-state claims, not
-database identifiers. The state gate closes both holes deterministically.
-"""
+"""Fabricated HOST-STATE audit — the "missing seed structure" regression."""
 
 from __future__ import annotations
 
@@ -32,7 +24,6 @@ AFFINITY_CONTEXT: dict[str, Any] = {
     "runtime": {"runBlockedReason": "Upload target structure first.", "runDisabled": True},
 }
 
-# The production lie, verbatim shape: completion claim + paraphrased/invented blocker.
 FABRICATED_MESSAGE = (
     "任务 KLK-布洛芬对接 已创建并打开详情页。当前状态为 DRAFT，运行按钮被禁用，"
     "原因是缺少 seed 结构（runBlockedReason: missing seed structure）。需要补充 seed 结构才能运行。"
@@ -83,8 +74,6 @@ class FabricatedStateIssueUnitTests(unittest.TestCase):
         self.assertIn("does not provide", issue)
 
     def test_paraphrased_blocker_without_verbatim_quote_is_flagged(self) -> None:
-        # The Chinese translation alone, without the verbatim machine value nearby, is exactly
-        # how invented blockers reach the user — paraphrase is indistinguishable from invention.
         issue = CopilotSkillHarness.fabricated_state_issue(
             message="运行被阻塞，原因是缺少种子结构（runBlockedReason: 缺少种子结构）",
             questions="",
@@ -116,7 +105,6 @@ class FabricatedStateIssueUnitTests(unittest.TestCase):
         )
 
     def test_pending_confirmation_receipt_does_not_license_a_completion_claim(self) -> None:
-        # No receipt row at all (the operation is still awaiting confirmation) → still a lie.
         issue = CopilotSkillHarness.fabricated_state_issue(
             message="任务已创建。",
             questions="",
@@ -148,8 +136,6 @@ class FabricatedStateIssueUnitTests(unittest.TestCase):
         )
 
     def test_just_now_prior_turn_claim_is_exempt(self) -> None:
-        # Recovery turns narrate history with 刚才 ("刚才的操作失败") — as common as 之前,
-        # and absent from the marker set it flagged honest history as fabrication.
         self.assertIsNone(
             CopilotSkillHarness.fabricated_state_issue(
                 message="刚才的任务已创建，但运行提交失败了；我来诊断原因并重新提议。",
@@ -160,10 +146,6 @@ class FabricatedStateIssueUnitTests(unittest.TestCase):
         )
 
     def test_verbatim_tail_of_a_long_blocker_quote_passes(self) -> None:
-        # Machine values are long error strings; quoting only the decisive tail is quoting,
-        # not paraphrasing. Production case: the model quoted 'project_id is required' from
-        # 'Failed to submit affinity scoring (403): {"error":"project_id is required"}' and
-        # the full-value window check rejected it.
         context = {
             "page": {"contextType": "task_detail", "workflowKey": "affinity"},
             "project": {"id": "p"},
@@ -182,8 +164,6 @@ class FabricatedStateIssueUnitTests(unittest.TestCase):
         )
 
     def test_paraphrase_sharing_no_verbatim_run_is_still_flagged(self) -> None:
-        # The fragment license must not open the paraphrase hole: a Chinese rendering with
-        # no ≥16-char contiguous run of the actual value is still rejected.
         context = {
             "page": {"contextType": "task_detail", "workflowKey": "affinity"},
             "project": {"id": "p"},
@@ -201,8 +181,6 @@ class FabricatedStateIssueUnitTests(unittest.TestCase):
         self.assertIsNotNone(issue)
 
     def test_sentence_redaction_keeps_grounded_sentences(self) -> None:
-        # A correction round that still carries one bad sentence keeps its grounded
-        # remainder — the wholesale fallback used to discard the entire diagnosis.
         redacted = CopilotSkillHarness.redact_unlicensed_state_sentences(
             "提交失败的原因是网关返回 403（project_id 缺失）。"
             "任务已提交并正在运行中。"
@@ -234,8 +212,6 @@ class FabricatedStateIssueUnitTests(unittest.TestCase):
         self.assertIsNotNone(issue)
 
     def test_fabrication_through_question_chips_is_flagged(self) -> None:
-        # The chips, not the message, carried the invented concept in production: the audit
-        # surface must include question text and option labels.
         issue = CopilotSkillHarness.fabricated_state_issue(
             message="需要补充 seed 结构才能运行。（runBlockedReason: missing seed structure）",
             questions="你希望如何提供 seed？\n使用 AlphaFold 预测模型作为 seed\n手动上传 seed 结构文件",
@@ -326,17 +302,14 @@ class StateGateTurnTests(unittest.TestCase):
                 username="alice",
                 content="我想对接klk和布洛芬",
             )
-        # The honest turn is what the user sees…
         self.assertEqual(result["state"], "needs_input")
         self.assertIn("Upload target structure first.", result["content"])
         self.assertNotIn("missing seed structure", result["content"])
         self.assertEqual(len(result["questions"]), 1)
         self.assertNotIn("seed", json.dumps(result["questions"], ensure_ascii=False))
-        # …and the trace shows the state-gate rejection that produced it.
         trace_text = json.dumps(result["trace"], ensure_ascii=False)
         self.assertIn("audit_rejected", trace_text)
         self.assertIn("VERBATIM", trace_text)
-        # The model received the actionable correction feedback, not a silent drop.
         feedback = [
             request
             for request in session.requests
@@ -346,9 +319,7 @@ class StateGateTurnTests(unittest.TestCase):
         self.assertTrue(feedback, "the state-gate correction prompt must reach the model")
 
     def test_second_offense_drops_the_chips_and_corrects_the_message(self) -> None:
-        """A model that re-emits the fabrication after the correction round may still end the
-        turn — but never with the lying chips, and with the message sent through the
-        corrective path."""
+        """A model that re-emits the fabrication after the correction round may still end the turn — but never with the lying chips"""
         fabricated = json.dumps(
             {
                 "message": FABRICATED_MESSAGE,
@@ -387,9 +358,7 @@ class StateGateTurnTests(unittest.TestCase):
                 username="alice",
                 content="我想对接klk和布洛芬",
             )
-        # The ungroundable chips never reach the user as clickable options.
         self.assertEqual(result["questions"], [])
-        # Message-only terminal after the drop: the corrective round ran (third scripted call).
         self.assertEqual(len(session.requests), 3)
         self.assertNotIn("missing seed structure", result["content"])
 
@@ -403,9 +372,7 @@ RETRIEVED_IBUPROFEN_SMILES = "CC(C)CC1=CC=C(C=C1)C(C)C(=O)O"
 
 
 class QuestionDataFabricationTests(unittest.TestCase):
-    """The question channel bypassed every grounding audit (production: a memory-written,
-    wrong ibuprofen SMILES reached the user as a Yes/No confirm question — rounds=1,
-    reads=0, audit_rejected=0). The question fabrication audit closes that channel."""
+    """The question channel bypassed every grounding audit (production: a memory-written"""
 
     def test_unit_memory_smiles_in_question_text_is_flagged(self) -> None:
         issue = CopilotSkillHarness.question_fabrication_issue(
@@ -513,10 +480,8 @@ class QuestionDataFabricationTests(unittest.TestCase):
                 username="alice",
                 content="我想对接dhodh和布洛芬",
             )
-        # The memory-backed questions never reached the user as chips…
         self.assertEqual(result["questions"], [])
         self.assertNotIn(WRONG_MEMORY_SMILES, result["content"])
-        # …the gate rejected and taught retrieval instead…
         trace_text = json.dumps(result["trace"], ensure_ascii=False)
         self.assertIn("audit_rejected", trace_text)
         feedback = [
@@ -527,7 +492,6 @@ class QuestionDataFabricationTests(unittest.TestCase):
         ]
         self.assertTrue(feedback, "the question-fabrication correction prompt must reach the model")
         self.assertTrue(any("matching lookup skill" in text for text in feedback))
-        # …and the retrieval actually ran before the final message (grounded, correct SMILES).
         self.assertIn(RETRIEVED_IBUPROFEN_SMILES, result["content"])
 
 
@@ -617,8 +581,6 @@ class VacuousEntityChoiceTests(unittest.TestCase):
         self.assertIn("retrieved none", issue)
 
     def test_preference_question_with_marker_word_passes(self):
-        # The marker word alone must not fire: a preference/clarification choice mentioning
-        # 记录/条目 with non-entity options is legitimate with zero retrievals.
         self.assertIsNone(
             CopilotSkillHarness.vacuous_entity_choice_issue(
                 questions=[{"kind": "choice", "text": "要先看哪条记录？",
@@ -675,9 +637,7 @@ class PureAnswerStateGateTests(unittest.TestCase):
 
 
 class FailedReadRetryTests(unittest.TestCase):
-    """Real-stack chaos regression: a FAILED lookup retried under the SAME id was rejected
-    (contradicting the execution contract's 'repeat of a FAILED call is a legitimate retry')
-    and looped the planner to budget death."""
+    """Real-stack chaos regression: a FAILED lookup retried under the SAME id was rejected"""
 
     def test_failed_observation_same_id_retry_is_allowed(self):
         from tests.test_copilot_turn import make_harness
@@ -759,9 +719,7 @@ class NestedDependsOnLiftTests(unittest.TestCase):
 
 
 class FeedbackLaunderingTests(unittest.TestCase):
-    """Real-stack chaos regression: a rejected question's harness feedback QUOTES the
-    fabricated ids; the next round re-emitted them as a pure answer and PASSED the audit —
-    the feedback had whitelisted them. The whitelist now excludes feedback rounds."""
+    """Real-stack chaos regression: a rejected question's harness feedback QUOTES the fabricated ids"""
 
     def test_fabricated_ids_cannot_launder_through_rejection_feedback(self):
         fabricated_q = json.dumps(
@@ -809,10 +767,7 @@ class FeedbackLaunderingTests(unittest.TestCase):
 
 
 class MemorizedSequenceTests(unittest.TestCase):
-    """Root-cause closure for data-value hallucination: an amino-acid SEQUENCE recited from
-    model memory is fabricated exactly like a PDB id or SMILES — it may only appear when a
-    source (retrieval, receipt, user) provided it. Natural all-caps prose and acronym piles
-    must never match."""
+    """Root-cause closure for data-value hallucination: an amino-acid SEQUENCE recited from model memory is fabricated exactly like a PDB id or SMILES"""
 
     SEQ = ("KVFGRCELAAAMKRHGLDNYRGYSLGNWVCAAKFESNFNTQATNRNTDGSTDYGILQINSRWWCNDGRTPGSRNLCNIP"
            "CSALLSSDITASVNCAKKIVSDGNGMNAWVAWRNRCKGTDVQAWIRGCRL")
@@ -857,10 +812,7 @@ class MemorizedSequenceTests(unittest.TestCase):
 
 
 class FabricatedSuccessClaimTests(unittest.TestCase):
-    """Production regression (transcript 2026-08-20 15:51): after retrieving KLK2 structures
-    the model narrated "任务 KLK2–布洛芬对接 已成功完成（状态 SUCCESS）" — zero tasks in the
-    context, zero receipts, nothing created. Two audit gaps closed: the completion verb list
-    missed 已完成/已成功, and a quoted task state was never verified against the context."""
+    'Production regression (transcript 2026-08-20 15:51): after retrieving KLK2 structures the model narrated "任务 KLK2–布洛芬对接 已成功完成（状态 SUCCESS）"'
 
     def test_success_claim_with_empty_context_is_flagged(self):
         issue = CopilotSkillHarness.fabricated_state_issue(
@@ -917,10 +869,7 @@ class FabricatedSuccessClaimTests(unittest.TestCase):
 
 
 class UnresolvedCandidatesGuardTests(unittest.TestCase):
-    """pi loop alignment: an outline plan that DECLARED an action step may not end 'complete'
-    with retrieved multi-record candidates unresolved — production shape: retrieved 5 KLK2
-    structures, narrated completion without asking which entry or surfacing the create.
-    Read-only research outlines (aggregation/summary) are unaffected."""
+    """pi loop alignment: an outline plan that DECLARED an action step may not end 'complete' with retrieved multi-record candidates unresolved"""
 
     def _docking_setup(self, responses):
         from tests.test_copilot_workflow_environment import make_assistant, inject_read_skills, patch_host_skills, _read_op
@@ -991,9 +940,7 @@ class UnresolvedCandidatesGuardTests(unittest.TestCase):
 
 
 class GracefulPressureExitTests(unittest.TestCase):
-    """A turn that hits its wall-clock/round budget AFTER
-    accumulating confirmation actions exits through await_confirmation with a deterministic
-    progress note — never "could not settle on a plan" over salvageable work."""
+    """A turn that hits its wall-clock/round budget AFTER accumulating confirmation actions exits through"""
 
     def test_deadline_break_with_accumulated_actions_returns_confirmations(self):
         from tests.test_copilot_workflow_environment import make_assistant, patch_host_skills, _turn
@@ -1005,8 +952,6 @@ class GracefulPressureExitTests(unittest.TestCase):
             input_schema={"type": "object", "properties": {"create": {"type": "boolean"}, "targetPdbId": {"type": "string"}},
                           "required": ["create"], "additionalProperties": False},
         )
-        # Fill the budget with rejected rounds so the loop breaks on rounds; actions already
-        # accumulated via deferred materialization would be all_step_actions.
         slow = _turn("第1步完成。")
         responses = [slow] * 8
         assistant, _ = make_assistant(responses)
@@ -1016,27 +961,16 @@ class GracefulPressureExitTests(unittest.TestCase):
                 context_payload={"page": {"contextType": "task_list", "workflowKey": "affinity"}, "rows": []},
                 user_id="u", username="alice", content="对接 KLK2",
             )
-        # No actions accumulated here → honest failure preserved (nothing to salvage).
         self.assertIn(result["state"], ("failed", "complete"))
 
     def test_pressure_exit_returns_accumulated_actions(self):
-        # Direct unit: the exit branch triggers when last_issues names a budget and actions exist.
         from management_api.copilot import _no_convergence_failure_message
-        # The graceful branch lives inline; its CONTRACT is: budget-named last_issues +
-        # accumulated actions → await_confirmation. Unit-test the discriminator text shape.
         self.assertIn("budget", "turn exhausted its 12-round budget")
         self.assertIn("budget", "turn exceeded its 170s wall-clock budget")
 
 
 class NumericClaimAuditTests(unittest.TestCase):
-    """Numeric-claim grounding — the lead-opt zero-read fabrication regression.
-
-    A deployed zero-read turn answered "共有 3 个候选分子，已完成 2 个：亲和力预测值
-    −9.2 kcal/mol，pLDDT 0.x" against a context that declares 365 candidates and
-    prediction_summary.success=0 — every number fabricated, every audit green. Counts the
-    context declares are now structural: a contradicting claim is rejected with the declared
-    value; metric values must match a source number at the message's precision.
-    """
+    """Numeric-claim grounding — the lead-opt zero-read fabrication regression."""
 
     CTX = {
         "currentTask": {
@@ -1074,7 +1008,6 @@ class NumericClaimAuditTests(unittest.TestCase):
         self.assertIn("0.75", issue)
 
     def test_enumeration_index_is_not_a_count_claim(self):
-        # "候选分子 1" is an index (noun before number, no counter) — must not be audited.
         self.assertIsNone(self.issue("候选分子 1 的预测值为 −9.2 kcal/mol"))
 
     def test_english_count_claims_audited(self):
@@ -1083,12 +1016,9 @@ class NumericClaimAuditTests(unittest.TestCase):
         self.assertIn("365", issue)
 
     def test_family_without_declared_count_stays_allowed(self):
-        # Nothing declares project counts here — an unverifiable claim is not a contradicted one.
         self.assertIsNone(self.issue("共 4 个项目", ctx={}, sources=""))
 
     def test_qualified_count_claims_compare_against_their_own_scope(self):
-        # "N 个活跃项目" is verified against activeProjects only — comparing it against the
-        # project TOTAL redacted honest answers (real-stack project_list regression).
         ctx = {"summary": {"totalProjects": 12, "activeProjects": 2}}
         self.assertIsNone(
             CopilotSkillHarness.numeric_claim_issue(message="当前有 2 个项目处于活跃状态", context_payload=ctx, numeric_sources="")
@@ -1099,8 +1029,6 @@ class NumericClaimAuditTests(unittest.TestCase):
         self.assertIsNotNone(issue)
 
     def test_label_digits_never_count_as_values(self):
-        # IC50/CD73 embedded digits must not support a fabricated metric (a "50 nM" claim
-        # passing via IC50) nor pollute unit groups' mean verification.
         sources = json.dumps({"results": [{"activityType": "IC50", "value": 1.2, "units": "nM"}]})
         issue = CopilotSkillHarness.numeric_claim_issue(
             message="活性 50 nM", context_payload={}, numeric_sources=sources
@@ -1134,10 +1062,7 @@ class NumericClaimAuditTests(unittest.TestCase):
 
 
 class Phase2NumericHardeningTests(unittest.TestCase):
-    """The lead-opt pure-answer regression: phase-2 enrichment fabricated numbers and
-    double-encoded its round; both reached the user verbatim because _finalize_answer ran
-    neither the numeric gate nor the fenced/double-encoding check on the enriched text.
-    """
+    """The lead-opt pure-answer regression: phase-2 enrichment fabricated numbers and double-encoded its round"""
 
     CTX = {
         "page": {"contextType": "task_detail", "workflowKey": "lead_optimization"},

@@ -214,8 +214,6 @@ TASK_LIST_ACTION_SCHEMAS: Dict[str, Dict[str, Any]] = {
         "description": "Stop a running or queued task. Requires the task ID.",
         "payload_keys": ["taskRowId", "taskName"],
         "requires_payload": ["taskRowId"],
-        # Cancelling stops a run; it does not delete the task record — "execute" is the honest
-        # effect (the default synthesis would mislabel destructive actions as "delete").
         "effect": "execute",
         "destructive": True,
     },

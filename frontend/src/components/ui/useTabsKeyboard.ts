@@ -15,7 +15,6 @@ export function useTabsKeyboard<T extends string>(
   order: readonly T[]
 ): TabsKeyboard {
   const listRef = useRef<HTMLDivElement | null>(null);
-  // Callback ref (stable identity): React 18's LegacyRef accepts it for spread.
   const setListNode = useCallback((node: HTMLDivElement | null) => {
     listRef.current = node;
   }, []);
@@ -33,7 +32,6 @@ export function useTabsKeyboard<T extends string>(
     if (next === null) return;
     event.preventDefault();
     const tab = listRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next];
-    // A disabled tab cannot be clicked either — keyboard selection must match.
     if (!tab || tab.disabled) return;
     setValue(order[next]);
     tab.focus();

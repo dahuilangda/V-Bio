@@ -1,25 +1,15 @@
-// Pure command-palette logic: command registry shape, grouping, filtering. Kept free of
-// React/DOM so the filtering and ordering contracts are unit-testable (the palette
-// component is a thin keyboard/ARIA shell over these).
 
 import { fuzzyScore } from './fuzzyScore';
 
 export interface PaletteCommand {
-  /** Stable identity (cmdk lesson: selection tracks VALUE, never index — safe across
-   * filtering re-renders and Strict Mode double-mounts). */
   id: string;
   label: string;
-  /** Secondary match text (subtitle, keywords) folded into the fuzzy score. */
   hint?: string;
   group: string;
-  /** Fuzzy score tie-break: lower runs first (cmdk keeps consumer render order). */
   order: number;
   run: () => void;
 }
 
-/** Filter + rank a command list for a query: non-matches drop, matches sort by fuzzy score
- * (label; hint rides as alias text) descending, then by declared order. Empty query keeps
- * the full list in declared order — the palette's default surface. */
 export function filterCommands(commands: PaletteCommand[], query: string): PaletteCommand[] {
   const trimmed = query.trim();
   if (!trimmed) {
@@ -36,8 +26,6 @@ export function filterCommands(commands: PaletteCommand[], query: string): Palet
     .map((entry) => entry.command);
 }
 
-/** Group a filtered list preserving relative order (fuzzy rank within the group wins —
- * cmdk keeps DOM order; we keep score order, which is the palette's purpose). */
 export function groupCommands(commands: PaletteCommand[]): Array<{ group: string; commands: PaletteCommand[] }> {
   const groups: Array<{ group: string; commands: PaletteCommand[] }> = [];
   const byGroup = new Map<string, { group: string; commands: PaletteCommand[] }>();
@@ -53,8 +41,6 @@ export function groupCommands(commands: PaletteCommand[]): Array<{ group: string
   return groups;
 }
 
-/** Next index under the palette's keyboard model: arrows loop (cmdk `loop` default true),
- * Home/End jump to the extremes, PageUp/Down move in pages. Pure so it is testable. */
 export function nextPaletteIndex(
   count: number,
   current: number,
@@ -78,8 +64,6 @@ export function nextPaletteIndex(
   }
 }
 
-/** The ⌘K/K keyboard chord, checked at the window level. Works while focused in inputs
- * (palette convention); ignored while an IME composition is in progress. */
 export function isPaletteToggleEvent(event: KeyboardEvent): boolean {
   if (event.key !== 'k' && event.key !== 'K') return false;
   return event.metaKey || event.ctrlKey;

@@ -4,10 +4,6 @@ import { PEPTIDE_TASK_PREVIEW_KEY } from '../../utils/peptideTaskPreview';
 import { asObjectRecord, buildInFilter, compactObjectRecord, dataUrl, fetchData, parseBooleanToken, request } from './rest';
 
 
-
-// 任务列表批量查询（分页与行合并）。
-
-
 interface ProjectTaskAccessOptions {
   taskRowIds?: string[];
   accessScope?: ProjectAccessScope;
@@ -15,8 +11,6 @@ interface ProjectTaskAccessOptions {
   editableTaskIds?: string[];
 }
 
-// Exact task-row count in one request (Prefer: count=exact + limit=1 → Content-Range);
-// throws on failure rather than letting callers substitute an estimate.
 export async function countProjectTasks(
   projectId: string,
   options?: ProjectTaskAccessOptions
@@ -139,7 +133,6 @@ export async function listProjectTasksForList(
     'backend',
     'seed',
     'ligand_smiles',
-    // small scalar jsonb; the Excel export reads it from loaded rows without opening archives
     'affinity',
     ...(includePropertiesSummary
       ? [
@@ -287,7 +280,6 @@ export async function listProjectTasksForList(
     order: 'created_at.desc',
     ...paginationQuery
   } as const;
-  // 两个独立查询并行，降低列表首屏延迟。
   const [rows, detailRows] = await Promise.all([
     request<Array<Partial<ProjectTask>>>('/project_tasks_list', undefined, rowsQuery),
     includeComponents

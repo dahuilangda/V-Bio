@@ -102,9 +102,6 @@ function resolveComponentIdByChainId(components: InputComponent[], chainId: stri
   return null;
 }
 
-// Reject constraints referencing a chain not present in the components; a stale
-// reference is silently mis-resolved downstream and crashes the predictor. No
-// auto-fix: the user must correct or remove the broken constraint.
 function findInvalidConstraintChainReference(
   config: ProjectInputConfig,
   components: InputComponent[]
@@ -227,10 +224,6 @@ function buildPredictionSubmissionConfig(
   };
 }
 
-// Validate drawn custom residues with the same RDKit SMARTS the editor and the backend use, so a
-// missing backbone or a wrong manual assignment fails at submit with a precise message instead of
-// wasting a GPU run. Covers protein modifications (all workflows) and the peptide-design pool
-// (workflow-gated).
 async function validateAllCustomResidueBackbones(
   components: InputComponent[],
   options: ProjectInputConfig['options'],
@@ -312,7 +305,6 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
     sortProjectTasks,
     saveProjectInputConfig
   } = deps;
-  // in-flight guard before any await; try/finally releases it on every early return
   if (submitInFlightRef.current) return;
   submitInFlightRef.current = true;
   setSubmitting(true);
@@ -378,8 +370,6 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
 
     const activeComponents = submissionConfig.components;
     if (isPeptideDesignWorkflow) {
-      // serialize the pocket against the actual target: a structure carries
-      // chain-prefixed picks, a sequence-only target plain positions
       const targetHasStructure = activeComponents.some(
         (component) => component.type === 'protein'
           && Boolean(proteinTemplates[component.id]?.content?.trim())
@@ -424,7 +414,6 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
           smiles: component.sequence,
           sourceIndex: index + 1
         }));
-      // 化合物与上下文配体合并校验一次
       const offset = parsedScreening.compounds.length;
       const combinedValidation = await validateVirtualScreeningSmiles([
         ...parsedScreening.compounds,
@@ -451,7 +440,6 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
       return;
     }
 
-    // block wrong backbone assignments at submit instead of wasting a GPU run
     const backboneError = await validateAllCustomResidueBackbones(activeComponents, submissionConfig.options, isPeptideDesignWorkflow);
     if (backboneError) {
       setWorkspaceTab('components');
@@ -487,7 +475,6 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
     try {
       const { proteinSequence, ligandSmiles } = extractPrimaryProteinAndLigand(submissionConfig);
       const hasMsa = isVirtualScreeningWorkflow ? false : computeUseMsaFlag(activeComponents, draft.use_msa);
-      // Derive msa_mode from the first protein component's setting (or project default)
       const firstProtein = activeComponents.find(c => c.type === 'protein');
       const msaMode: 'none' | 'uniref' | 'env' = isVirtualScreeningWorkflow
         ? 'none'

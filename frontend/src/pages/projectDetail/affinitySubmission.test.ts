@@ -133,8 +133,6 @@ describe('submitAffinityTaskFromDraft — dock mode validation', () => {
 
   it('rejects dock without a ligand SMILES', async () => {
     const deps = buildDeps({ affinityLigandSmiles: '  ' });
-    // Validation gates now THROW (not silent-return): programmatic callers (Copilot submit)
-    // get an honest rejection instead of a false "queued" resolution.
     await expect(submitAffinityTaskFromDraft(deps)).rejects.toThrow('Dock mode requires a ligand SMILES');
     expect((deps as any).__errors[0]).toContain('Dock mode requires a ligand SMILES');
     expect(fetchCalls).toHaveLength(0);
@@ -154,7 +152,6 @@ describe('submitAffinityTaskFromDraft — dock mode validation', () => {
     const submitCall = fetchCalls.find((c) => c.url.includes('/api/boltz2score'));
     expect(submitCall).toBeDefined();
     const form = submitCall!.body!;
-    // The management gateway rejects submits without a form project_id (403) — pin it.
     expect(form.get('project_id')).toBe('p1');
     expect(form.get('mode')).toBe('dock');
     expect(form.get('ligand_smiles')).toBe('CCO');
@@ -177,10 +174,8 @@ describe('submitAffinityTaskFromDraft — dock mode validation', () => {
   it('falls back to dock mode for unknown persisted modes', async () => {
     const deps = buildDeps({ draft: buildDraft('nonsense', null) });
     await submitAffinityTaskFromDraft(deps);
-    // Falls back to dock (the new default); dock requires SMILES + pocket,
-    // so the submission is rejected with a clear error.
     const submitCall = fetchCalls.find((c) => c.url.includes('/api/boltz2score'));
-    expect(submitCall).toBeUndefined();  // blocked by validation
+    expect(submitCall).toBeUndefined();
     expect((deps as any).__errors[0]).toContain('Dock mode requires');
   });
 });

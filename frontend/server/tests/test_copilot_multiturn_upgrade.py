@@ -1,23 +1,4 @@
-"""Complex multi-turn simulation suite — the upgrade's exposed-problem regression tests.
-
-These encode the structural gaps a simulated gemma4-strength planner exposed when driving the
-FULL loop (model call → audit → skill execution → replan → final-answer verification) through
-realistic complex conversations. The model's JSON turns are scripted to be CORRECT planner
-behavior; each test pins that the harness/planner machinery lets a competent plan complete:
-  - OutlineBudgetScalingTests: a correctly-planned 6-step outline needs ~13 rounds — the fixed
-    8-round budget used to kill it. The budget now scales with the outline.
-  - DataAnswerEnrichmentTests: lookup answers used to leave the grammar-constrained short
-    message; they now get phase-2 free-text enrichment, grounded on the observations.
-  - GroundedFinalAnswerTests: hallucinated multi-record answers used to pass; small record sets
-    are now audited, with one correction round and enrichment re-verification.
-  - ContextCompactionTests: a 15-step plan with 4000-char sequences used to blow the 64k
-    message cap and crash the turn; older feedback rounds are elided (ledger preserves data).
-  - RedundantCallAuditTests: repeating a succeeded lookup is rejected; retries of failures and
-    $fromObservation consumption are not.
-  - OutlineMidroundGroundingTests: mid-outline transition messages are not user answers and are
-    exempt from the grounding audit (the final message is verified at completion instead).
-  - ComputeSkillUpgradeTests: the new local unit operations (unit conversion, sequence stats).
-"""
+"""Complex multi-turn simulation suite — the upgrade's exposed-problem regression tests."""
 
 from __future__ import annotations
 
@@ -88,17 +69,10 @@ def inject_read_skill(
             "required": ["q"], "additionalProperties": False,
         },
     )
-    # Registry is the single source of truth: one register() makes the skill executable
-    # AND auditable (the harness derives its catalog live).
     assistant.skill_harness.skills.register(definition, handler)
 
 
 SIMPLE_CTX = {"project": {"id": "p1"}}
-
-
-# --------------------------------------------------------------------------- #
-# 1. Outline round-budget scaling
-# --------------------------------------------------------------------------- #
 
 
 class OutlineBudgetScalingTests(unittest.TestCase):
@@ -151,14 +125,12 @@ class OutlineBudgetScalingTests(unittest.TestCase):
     def test_six_step_outline_completes_beyond_simple_budget(self):
         result, session = self._run_research_plan()
         self.assertEqual(result["state"], "complete")
-        # 13 planner rounds exceed the configured budget of 8 — the outline scaled it.
         self.assertGreater(len(session.requests), 8)
         self.assertIn("Q02127", result["content"])
 
     def test_step_drive_messages_carry_progress_and_ledger(self):
         result, session = self._run_research_plan()
         self.assertEqual(result["state"], "complete")
-        # Some later request must contain the completed-steps recap and the observation ledger.
         saw_progress = saw_ledger = False
         for request in session.requests:
             messages = request["json"]["messages"]
@@ -170,11 +142,6 @@ class OutlineBudgetScalingTests(unittest.TestCase):
                     saw_ledger = True
         self.assertTrue(saw_progress, "step rounds should carry the completed-steps recap")
         self.assertTrue(saw_ledger, "step rounds should carry the observation ledger")
-
-
-# --------------------------------------------------------------------------- #
-# 2. Data-answer phase-2 enrichment
-# --------------------------------------------------------------------------- #
 
 
 class DataAnswerEnrichmentTests(unittest.TestCase):
@@ -193,7 +160,6 @@ class DataAnswerEnrichmentTests(unittest.TestCase):
             user_id="u", username="alice", content="查 DHODH 的 ChEMBL 活性并给我完整总结")
         self.assertEqual(result["state"], "complete")
         self.assertIn("均值 5.4 nM", result["content"])
-        # The phase-2 request is free-text (response_format text) and carries the data context.
         phase2 = session.requests[-1]["json"]
         self.assertEqual(phase2["response_format"], {"type": "text"})
         joined = "".join(str(m.get("content") or "") for m in phase2["messages"])
@@ -203,7 +169,7 @@ class DataAnswerEnrichmentTests(unittest.TestCase):
         assistant, session = make_assistant([
             turn("查询完成。", operations=[rop("a1", "chembl.bioactivity", {"q": "DHODH"})]),
             turn("查到 DHODH 活性 IC50 5.0 nM。"),
-            "",  # phase-2 returns empty -> fall back to the audited planner message
+            "",
         ])
         inject_read_skill(assistant, "chembl.bioactivity", lambda a: {
             "source": "chembl", "results": [{"target": "DHODH", "activityType": "IC50", "value": 5.0, "units": "nM"}]})
@@ -214,8 +180,6 @@ class DataAnswerEnrichmentTests(unittest.TestCase):
         self.assertEqual(result["content"], "查到 DHODH 活性 IC50 5.0 nM。")
 
     def test_phase2_planner_json_envelope_is_not_shown_to_user(self):
-        # A quirky model returns the planner JSON envelope to the free-text request: the raw
-        # object must not become the user-facing answer; the inner message (or the planner's) is.
         assistant, session = make_assistant([
             turn("查询完成。", operations=[rop("a1", "chembl.bioactivity", {"q": "DHODH"})]),
             turn("查到 DHODH 活性 IC50 5.0 nM。"),
@@ -230,11 +194,6 @@ class DataAnswerEnrichmentTests(unittest.TestCase):
         self.assertFalse(result["content"].lstrip().startswith("{"))
 
 
-# --------------------------------------------------------------------------- #
-# 3. Grounded final answers (multi-record audit + correction + enrichment re-check)
-# --------------------------------------------------------------------------- #
-
-
 class GroundedFinalAnswerTests(unittest.TestCase):
     def _two_record_obs(self) -> Any:
         return lambda a: {
@@ -245,8 +204,8 @@ class GroundedFinalAnswerTests(unittest.TestCase):
     def test_hallucinated_multirecord_answer_is_corrected(self):
         assistant, session = make_assistant([
             turn("查询完成。", operations=[rop("c1", "chembl.bioactivity", {"q": "aspirin"})]),
-            turn("找到了 BRD4 和 CDK6 两个靶点的强效抑制剂。"),  # names NOTHING retrieved
-            turn("找到了 COX1 和 COX2 两个靶点的活性记录。"),  # correction round
+            turn("找到了 BRD4 和 CDK6 两个靶点的强效抑制剂。"),
+            turn("找到了 COX1 和 COX2 两个靶点的活性记录。"),
             "完整总结:aspirin 靶点 COX1 (IC50 5.0 nM) 与 COX2 (IC50 8.0 nM)。",
         ])
         inject_read_skill(assistant, "chembl.bioactivity", self._two_record_obs())
@@ -258,12 +217,10 @@ class GroundedFinalAnswerTests(unittest.TestCase):
         self.assertNotIn("BRD4", result["content"])
 
     def test_enrichment_that_loses_grounding_falls_back(self):
-        # The planner message is grounded; the phase-2 rewrite drops the anchors — the rewrite
-        # is refused and the audited planner message is returned instead.
         assistant, session = make_assistant([
             turn("查询完成。", operations=[rop("c1", "chembl.bioactivity", {"q": "aspirin"})]),
             turn("COX1 IC50 5.0 nM,COX2 IC50 8.0 nM。"),
-            "阿司匹林的靶点活性非常强,是很好的研究起点。",  # no anchor from the records
+            "阿司匹林的靶点活性非常强,是很好的研究起点。",
         ])
         inject_read_skill(assistant, "chembl.bioactivity", self._two_record_obs())
         result = assistant.plan_turn(
@@ -272,15 +229,13 @@ class GroundedFinalAnswerTests(unittest.TestCase):
         self.assertEqual(result["content"], "COX1 IC50 5.0 nM,COX2 IC50 8.0 nM。")
 
     def test_outline_final_message_is_verified_after_all_steps(self):
-        # The outline path's final message is not seen by audit_plan's grounding check — the
-        # loop verifies it at completion and runs one correction round when it fails.
         steps = [{"description": "查 aspirin 活性"}, {"description": "总结靶点"}]
         assistant, session = make_assistant([
             turn("计划。", goal_steps=steps),
             turn("检索。", operations=[rop("c1", "chembl.bioactivity", {"q": "aspirin"})]),
             turn("数据已返回。"),
-            turn("找到了 BRD4 和 CDK6。"),  # final outline message, ungrounded
-            turn("找到了 COX1 和 COX2。"),  # correction
+            turn("找到了 BRD4 和 CDK6。"),
+            turn("找到了 COX1 和 COX2。"),
             "完整总结:aspirin 靶点 COX1 (IC50 5.0 nM) 与 COX2 (IC50 8.0 nM)。",
         ])
         inject_read_skill(assistant, "chembl.bioactivity", self._two_record_obs())
@@ -289,11 +244,6 @@ class GroundedFinalAnswerTests(unittest.TestCase):
             user_id="u", username="alice", content="aspirin 活性调研并总结")
         self.assertEqual(result["state"], "complete")
         self.assertNotIn("BRD4", result["content"])
-
-
-# --------------------------------------------------------------------------- #
-# 4. Context compaction on long plans
-# --------------------------------------------------------------------------- #
 
 
 class ContextCompactionTests(unittest.TestCase):
@@ -314,7 +264,6 @@ class ContextCompactionTests(unittest.TestCase):
         result = assistant.plan_turn(
             context_type="task_detail", context_payload=dict(SIMPLE_CTX),
             user_id="u", username="alice", content="15 步大调研")
-        # Before compaction this raised ValueError("Copilot context is too large ... 65k chars").
         self.assertEqual(result["state"], "complete")
         self.assertEqual(result["content"], "15 步调研全部完成,共解析 15 条序列。")
 
@@ -339,7 +288,6 @@ class ContextCompactionTests(unittest.TestCase):
             self.assertLessEqual(total, MAX_MODEL_MESSAGE_CHARS, "every outbound request must fit the hard context cap")
 
     def test_compaction_elides_history_but_keeps_ledger(self):
-        # 压缩触发后旧 feedback 替换为指针，最近一份保留账本；尺寸相对软上限构造，常量漂移后仍可触发。
         from management_api.copilot import CONTEXT_SOFT_LIMIT_CHARS
         feedback_body = "F" * 150_000
         messages = [{"role": "system", "content": "P" * 20000}] + [
@@ -350,7 +298,6 @@ class ContextCompactionTests(unittest.TestCase):
         total = sum(len(str(m.get("content") or "")) for m in compacted)
         self.assertLess(total, CONTEXT_SOFT_LIMIT_CHARS)
         self.assertTrue(any("elided" in str(m.get("content")) for m in compacted))
-        # 开场 prompt 原样保留，最近 feedback 受单条上限约束。
         self.assertEqual(compacted[0]["content"], "P" * 20000)
         self.assertTrue(any(str(m.get("content")).startswith("feedback 3") for m in compacted))
 
@@ -365,14 +312,8 @@ class ContextCompactionTests(unittest.TestCase):
         self.assertIn("a1", ledger)
         self.assertIn("target=COX1", ledger)
         self.assertIn("accession=P00533", ledger)
-        # 单条记录渲染有 400 字符硬预算，超长字段只保留头部。
         self.assertNotIn("M" * 401, ledger)
         self.assertLess(len(ledger), 1200)
-
-
-# --------------------------------------------------------------------------- #
-# 5. Redundant-call audit
-# --------------------------------------------------------------------------- #
 
 
 class RedundantCallAuditTests(unittest.TestCase):
@@ -430,20 +371,13 @@ class RedundantCallAuditTests(unittest.TestCase):
         self.assertEqual(audit.state, "continue")
 
 
-# --------------------------------------------------------------------------- #
-# 6. Outline mid-round grounding exemption
-# --------------------------------------------------------------------------- #
-
-
 class OutlineMidroundGroundingTests(unittest.TestCase):
     def test_mid_outline_transition_message_is_not_grounding_rejected(self):
-        # Exactly one record retrieved; the step's transition message names nothing. Mid-outline
-        # this used to be rejected (the model burned rounds re-emitting) — now it advances.
         steps = [{"description": "查蛋白"}, {"description": "总结"}]
         assistant, session = make_assistant([
             turn("计划。", goal_steps=steps),
             turn("检索。", operations=[rop("r1", "uniprot.resolve", {"q": "P00533"})]),
-            turn("数据已返回。"),  # transition, 1 record, names nothing
+            turn("数据已返回。"),
             turn("已解析 EGFR (P00533),序列 300 aa。"),
             "完整总结:EGFR (P00533) 已解析。",
         ])
@@ -455,11 +389,6 @@ class OutlineMidroundGroundingTests(unittest.TestCase):
         self.assertEqual(result["state"], "complete")
         events = [step["event"] for step in result["trace"]]
         self.assertNotIn("audit_rejected", events)
-
-
-# --------------------------------------------------------------------------- #
-# 7. New compute unit operations
-# --------------------------------------------------------------------------- #
 
 
 class ComputeSkillUpgradeTests(unittest.TestCase):
@@ -484,7 +413,6 @@ class ComputeSkillUpgradeTests(unittest.TestCase):
         self.assertEqual(record["length"], 100)
         self.assertGreater(record["molecularWeightKDa"], 15.0)
         self.assertIn("W(", record["mostCommonResidues"])
-        # W is aromatic: 50%.
         self.assertAlmostEqual(record["aromaticPercent"], 50.0, places=1)
 
     def test_sequence_stats_rejects_short_or_nonprotein(self):
@@ -508,8 +436,6 @@ class ComputeSkillUpgradeTests(unittest.TestCase):
         inject_read_skill(assistant, "uniprot.resolve", lambda a: {
             "source": "uniprot", "accession": "P00533", "sequence": "M" * 300})
         from management_api.copilot_skills.compute_skills import register_compute_skills
-        # Registry is the single source of truth: registering on it is enough for both
-        # execution and audit (the catalog is derived live).
         register_compute_skills(assistant.skill_harness.skills)
         result = assistant.plan_turn(
             context_type="task_detail", context_payload=dict(SIMPLE_CTX),

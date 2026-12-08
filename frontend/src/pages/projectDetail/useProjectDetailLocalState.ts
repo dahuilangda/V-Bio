@@ -44,9 +44,6 @@ export function useProjectDetailLocalState() {
   const [selectedContactConstraintIds, setSelectedContactConstraintIds] = useState<string[]>([]);
   const [selectedConstraintTemplateComponentId, setSelectedConstraintTemplateComponentId] = useState<string | null>(null);
   const constraintPickSlotRef = useRef<Record<string, 'first' | 'second'>>({});
-  // State mirror of constraintPickSlotRef so the active endpoint (Atom 1 / Atom 2) can
-  // render reactively. The ref stays the source of truth for imperative pick logic
-  // (avoids stale closures); updateConstraintPickSlot keeps both in sync.
   const [constraintPickSlot, setConstraintPickSlotState] = useState<Record<string, 'first' | 'second'>>({});
   const updateConstraintPickSlot = useCallback(
     (updater: (prev: Record<string, 'first' | 'second'>) => Record<string, 'first' | 'second'>) => {

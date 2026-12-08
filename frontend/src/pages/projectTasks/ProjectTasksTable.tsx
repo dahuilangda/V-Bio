@@ -24,7 +24,6 @@ export interface ProjectTasksTableProps {
   sortKey: SortKey;
   sortMark: (key: SortKey) => string;
   onSort: (key: SortKey) => void;
-  /** Resets sortKey to 'submitted' when the current sort column isn't renderable. */
   onNormalizeSortKey: (key: SortKey) => void;
   pagedRows: TaskListRow[];
   editingTaskNameId: string | null;
@@ -164,8 +163,6 @@ export function ProjectTasksTable({
 }: ProjectTasksTableProps) {
   const isLeadOptMode = tableMode === 'lead_opt';
   const isPeptideMode = tableMode === 'peptide';
-  // Metric columns collapse in dedicated modes; keep sortKey pointing at a
-  // column that still exists.
   const compactMetricsView = tableMode !== 'default';
 
   useEffect(() => {
@@ -311,8 +308,6 @@ export function ProjectTasksTable({
                   visibleMetricColumns={visibleMetricColumns}
                   isShareManagementAllowed={isShareManagementAllowed}
                   editingTaskNameId={editingTaskNameId}
-                  // only the edited row consumes the draft value; a live value per row
-                  // would invalidate every memoized row on each keystroke
                   editingTaskNameValue={editingTaskNameId === row.task.id ? editingTaskNameValue : ''}
                   savingTaskNameId={savingTaskNameId}
                   openingTaskId={openingTaskId}

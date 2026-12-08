@@ -8,7 +8,6 @@ export type { ExportProgressInfo };
 function ExportProgressRing({ percent }: { percent: number | null }) {
   const radius = 6;
   const circumference = 2 * Math.PI * radius;
-  // null = indeterminate (submitting): a short arc that spins via the .spin class.
   const shownPercent = percent === null ? 30 : Math.max(0, Math.min(100, percent));
   return (
     <svg
@@ -75,7 +74,7 @@ export function ProjectTasksHeader({
     exportProgress === null
       ? null
       : exportProgress.phase === 'submitting'
-        ? null // indeterminate until the server job starts reporting
+        ? null
         : exportProgress.phase === 'downloading'
           ? 100
           : exportProgress.total > 0

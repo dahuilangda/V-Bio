@@ -156,7 +156,6 @@ function buildTriageComponents(components: InputComponent[], candidateSmiles: st
     .map((component) => component.type === 'protein'
       ? {
           ...component,
-          // Preserve the target's MSA choice for per-hit structure prediction.
           useMsa: component.useMsa !== false,
           cyclic: false,
           modifications: []
@@ -312,12 +311,9 @@ export function useVirtualScreeningPredictions({
           return;
         }
       } catch {
-        // A transient status error should not turn a queued prediction into a failure.
       }
       if (cancelled) return;
       const hasRunning = pending.some(([, record]) => record.state === 'RUNNING');
-      // A hidden tab doubles the delay instead of stopping entirely — progress resumes
-      // promptly on return while a backgrounded tab halves its request rate.
       const hidden = document.visibilityState === 'hidden';
       const delay = hasRunning ? 4000 : 6500;
       timer = window.setTimeout(() => void poll(), hidden ? delay * 2 : delay);

@@ -34,7 +34,7 @@ describe('ProjectTasksHeader export progress UI', () => {
   it('renders no progress popover when idle', () => {
     const html = renderHeader(headerProps());
     expect(html).not.toContain('task-export-popover');
-    expect(html).toContain('task-export-anchor'); // button wrapper is always present
+    expect(html).toContain('task-export-anchor');
     expect(html).toContain('title="Export tasks to Excel"');
     expect(html).not.toContain('task-export-cancel-icon');
   });
@@ -47,7 +47,6 @@ describe('ProjectTasksHeader export progress UI', () => {
     expect(html).toContain('aria-label="Cancel export"');
     expect(html).toContain('task-export-cancel-icon');
     expect(html).toContain('task-export-progress-ring');
-    // exporting keeps the button clickable (not disabled)
     expect(html).not.toContain('disabled=""');
   });
 

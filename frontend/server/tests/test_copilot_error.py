@@ -1,9 +1,4 @@
-"""Outbound-error sanitizer — internal topology must never reach the client.
-
-Production gap this suite pins: safe_error_message compiled host/IP redaction regexes but
-never applied them, so requests' exception text ("HTTPSConnectionPool(host='10.x.x.x',
-port=8080)…") shipped verbatim in SSE error frames.
-"""
+"""Outbound-error sanitizer — internal topology must never reach the client."""
 
 from __future__ import annotations
 

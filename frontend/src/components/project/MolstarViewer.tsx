@@ -131,9 +131,6 @@ export const MolstarViewer = memo(function MolstarViewer({
   useEffect(() => {
     if (!ready || !viewerRef.current || !structureText.trim()) return;
     if (scenePreset !== 'lead_opt' || isAutoFocusSuppressed) return;
-    // Deferred ligand focus after the appearance pipeline settles. Color themes are
-    // NOT re-applied here — that is the pipeline's job (rebuilding styles on every
-    // AF<->Std toggle freezes large structures).
     let cancelled = false;
     const timer = window.setTimeout(() => {
       if (cancelled || !viewerRef.current) return;

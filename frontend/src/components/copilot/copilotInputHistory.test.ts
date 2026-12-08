@@ -32,7 +32,7 @@ describe('appendInputHistory', () => {
     const result = appendInputHistory(many, 'new');
     expect(result).toHaveLength(INPUT_HISTORY_LIMIT);
     expect(result[result.length - 1]).toBe('new');
-    expect(result[0]).toBe('m1'); // m0 dropped
+    expect(result[0]).toBe('m1');
   });
 });
 
@@ -75,17 +75,13 @@ describe('nextInputHistoryNav', () => {
 describe('shouldNavigateHistory', () => {
   it('↑ navigates only on the first line', () => {
     expect(shouldNavigateHistory('up', 'one line', 8)).toBe(true);
-    // caret on second line (newline before caret)
     expect(shouldNavigateHistory('up', 'one\ntwo', 7)).toBe(false);
-    // caret still on first line of a multi-line value
     expect(shouldNavigateHistory('up', 'one\ntwo', 2)).toBe(true);
   });
 
   it('↓ navigates only on the last line', () => {
     expect(shouldNavigateHistory('down', 'one line', 0)).toBe(true);
-    // caret on first line of a multi-line value (newline after caret)
     expect(shouldNavigateHistory('down', 'one\ntwo', 2)).toBe(false);
-    // caret on the last line
     expect(shouldNavigateHistory('down', 'one\ntwo', 7)).toBe(true);
   });
 

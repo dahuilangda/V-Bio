@@ -3,7 +3,6 @@ import type { AppUser } from '../../types/models';
 
 const DATA_TIMEOUT_MS = 15000;
 
-// 项目数据经网关访问：登录会话标识用户，数据库的行级安全限定可见的行。
 function dataUrl(path: string, query?: Record<string, string | undefined>): string {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   const queryString = buildQueryString(query);
@@ -45,7 +44,6 @@ async function request<T>(
   if (res.status === 204) {
     return [] as T;
   }
-  // A write asked not to return its rows answers with an empty body.
   const text = await res.text();
   if (!text || !text.trim()) {
     return [] as T;
@@ -53,7 +51,6 @@ async function request<T>(
   return JSON.parse(text) as T;
 }
 
-// A representation write must return the row; empty means nothing matched or the row is out of reach.
 function asObjectRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
@@ -114,8 +111,6 @@ function _requireSingleRow<T>(rows: T[]): T {
 async function listUsersByIds(userIds: string[]): Promise<AppUser[]> {
   const idFilter = buildInFilter(userIds);
   if (!idFilter) return [];
-  // No deleted_at filter: the RLS policy enforces deleted_at IS NULL server-side, and
-  // anonymous callers have no SELECT grant on that column.
   return request<AppUser[]>('/app_users', undefined, {
     select: 'id,username,name,avatar_url,created_at,last_login_at',
     id: idFilter

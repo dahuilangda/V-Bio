@@ -103,8 +103,6 @@ export function SettingsPage() {
         throw new Error('New password confirmation does not match.');
       }
 
-      // Server verifies the current password (scrypt) and writes the new hash — the
-      // browser no longer touches password hashes at all.
       const updated = toAppUser(await updateProfile({ password: newPassword, current_password: currentPassword }));
       setUser(updated);
       setCurrentPassword('');

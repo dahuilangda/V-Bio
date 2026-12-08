@@ -41,7 +41,6 @@ describe('buildSnapshotCards — pIC50 card', () => {
     expect(pic50).toBeDefined();
     expect(pic50!.value).toBe('6.42');
     expect(pic50!.detail).toContain('6.71');
-    // ordering: plddt, interface, pic50, ic50, binding
     expect(cards.map((c) => c.key)).toEqual(['plddt', 'ipsae', 'pic50', 'ic50', 'binding']);
   });
 
@@ -54,11 +53,6 @@ describe('buildSnapshotCards — pIC50 card', () => {
   });
 });
 
-// The D-peptide design loop reports its refined interface score through the
-// unified interface_metric channel (interface_metric + interface_metric_label
-// 'ipSAE'); the legacy ligand_ipsae_max / ipsae_dom keys stay absent. The
-// detail/metrics resolvers must surface it as IPSAE instead of degrading to
-// ipTM (regression: 2026-09-04 demo run showed ipTM where ipSAE belonged).
 describe('interface_metric channel — ipSAE display', () => {
   const DPEPTIDE_CONFIDENCE = {
     iptm: 0.6547,

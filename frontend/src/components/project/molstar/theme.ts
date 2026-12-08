@@ -56,7 +56,6 @@ export async function clearStructureComponents(viewer: any): Promise<void> {
       await manager.clear();
       return;
     } catch {
-      // fallback to explicit remove
     }
   }
 
@@ -64,7 +63,6 @@ export async function clearStructureComponents(viewer: any): Promise<void> {
     try {
       await manager.remove(components);
     } catch {
-      // no-op
     }
   }
 }
@@ -114,7 +112,6 @@ async function tryCreateThemeComponentsFromStructures(viewer: any): Promise<void
         try {
           await tryCreateComponentStatic(target, kind);
         } catch {
-          // try next kind/target
         }
       }
     }
@@ -175,7 +172,6 @@ export async function tryBuildRepresentationsFromStructures(
                 created = true;
                 break;
               } catch {
-                // try next param variant
               }
             }
             if (created) {
@@ -230,7 +226,6 @@ async function updateRepresentationAlpha(components: any[], manager: any, alpha:
         await fn.call(manager, components, payload);
         return true;
       } catch {
-        // try next
       }
     }
   }
@@ -260,7 +255,6 @@ async function updateRepresentationTypeParams(
         await fn.call(manager, components, payload);
         return true;
       } catch {
-        // try next payload
       }
     }
   }
@@ -287,7 +281,6 @@ export async function tryApplyLeadOptSceneStyle(
   const pocketStickRatio = Number.isFinite(Number(options?.pocketStickRatio)) ? Number(options?.pocketStickRatio) : 0.8;
   if (proteinComponents.length > 0) {
     await updateRepresentationAlpha(proteinComponents, manager, polymerAlpha);
-    // Keep pocket/protein sticks slimmer so ligand remains visually primary.
     await updateRepresentationTypeParams(proteinComponents, manager, {
       sizeFactor: pocketStickScale,
       sizeAspectRatio: pocketStickRatio
@@ -313,7 +306,6 @@ export async function tryApplyLeadOptSceneStyle(
         }
       });
     } catch {
-      // no-op
     }
   }
 }
@@ -385,7 +377,6 @@ export async function tryApplyLeadOptResultsInteractionTheme(viewer: any): Promi
     );
   }
 
-  // Deterministic fragment mode: always rebuild as element-symbol.
   await clearStructureComponents(viewer);
   await tryBuildRepresentationsFromStructures(
     viewer,
@@ -403,7 +394,6 @@ export async function tryApplyLeadOptResultsInteractionTheme(viewer: any): Promi
     try {
       viewer.setStyle({ theme: 'element-symbol' });
     } catch {
-      // no-op
     }
   }
 
@@ -414,7 +404,6 @@ export async function tryApplyLeadOptResultsInteractionTheme(viewer: any): Promi
     );
   }
 
-  // Force element-symbol first so AF confidence colors are always cleared.
   await updateThemeTargetsWithVariants(manager, components, structures, buildBaseElementSymbolThemeVariants());
 }
 
@@ -431,7 +420,6 @@ export async function tryApplyStandardElementSymbolRepresentations(
     try {
       viewer.setStyle({ theme: 'element-symbol' });
     } catch {
-      // no-op
     }
   }
 
@@ -467,7 +455,6 @@ export async function tryApplyElementSymbolThemeToCurrentScene(viewer: any): Pro
     try {
       viewer.setStyle({ theme: 'element-symbol' });
     } catch {
-      // no-op
     }
   }
 
@@ -507,9 +494,6 @@ export async function tryApplyElementSymbolThemeToCurrentScene(viewer: any): Pro
   if (lastError) throw lastError;
 }
 
-// Swap the color theme of already-built representations in place — NO structure reload, NO
-// representation rebuild, NO viewer.setStyle (which rebuilds in the standalone viewer). Used for
-// cheap AF<->Std recolor toggles. Returns true when existing targets were recolored.
 export async function tryRecolorExistingRepresentations(
   viewer: any,
   colorMode: 'alphafold' | 'default'
@@ -588,7 +572,6 @@ export async function tryApplyAlphaFoldTheme(
           await manager.updateRepresentationsTheme(structures, { color: primaryTheme });
           return;
         } catch {
-          // keep strict failure with diagnostics
         }
       }
       throw new Error(
@@ -632,7 +615,6 @@ export async function tryApplyCartoonPreset(viewer: any, structures?: any[]): Pr
           anyApplied = true;
           break;
         } catch {
-          // try next preset id
         }
       }
     }
@@ -645,7 +627,6 @@ export async function tryApplyCartoonPreset(viewer: any, structures?: any[]): Pr
           anyApplied = true;
           break;
         } catch {
-          // try next preset id
         }
       }
     }

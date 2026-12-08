@@ -1,10 +1,6 @@
 import { EffectiveAccessLevel, Project, ProjectAccessScope, ProjectTask, ShareAccessLevel } from '../../types/models';
 
 
-
-// 项目/任务访问级别与行归一化辅助。
-
-
 function normalizeProjectAccessScope(value: unknown): ProjectAccessScope {
   const token = String(value || '').trim().toLowerCase();
   if (token === 'project_share') return 'project_share';
@@ -124,7 +120,5 @@ export function sanitizeProjectForTaskShare(project: Project, tasks: ProjectTask
   };
 }
 
-// app_users: anon SELECT covers display columns only; user management beyond
-// listUsersByIds lives in api/authServerApi.ts.
 
 export { normalizeProjectAccessScope, normalizeShareAccessLevel, normalizeEffectiveAccessLevel, toEffectiveAccessLevel, buildEditableTaskIdSet, resolveTaskAccessLevel, normalizeProjectRow, applyTaskAccess };

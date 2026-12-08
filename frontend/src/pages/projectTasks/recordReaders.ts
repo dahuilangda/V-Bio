@@ -41,10 +41,6 @@ export function readFiniteNumberArray(value: unknown): number[] {
     .filter((item): item is number => item !== null);
 }
 
-/**
- * Scan multiple payloads for the first finite number found at any of the given dotted paths.
- * Identical in logic to `readFirstFinite` (useResultSnapshot) and `firstFiniteMetric` (peptideTaskPreview).
- */
 export function readFirstFinite(payloads: Record<string, unknown>[], paths: string[]): number | null {
   for (const payload of payloads) {
     for (const path of paths) {
@@ -55,10 +51,6 @@ export function readFirstFinite(payloads: Record<string, unknown>[], paths: stri
   return null;
 }
 
-/**
- * Scan multiple payloads for the first non-empty text found at any of the given dotted paths.
- * Identical in logic to `readFirstText` (useResultSnapshot) and `firstTextMetric` (peptideTaskPreview).
- */
 export function readFirstText(payloads: Record<string, unknown>[], paths: string[]): string {
   for (const payload of payloads) {
     for (const path of paths) {
@@ -69,23 +61,11 @@ export function readFirstText(payloads: Record<string, unknown>[], paths: string
   return '';
 }
 
-/**
- * Coerce any non-null value to its string form WITHOUT trimming — the semantic
- * shared by the result-parsing copies in resultBundleParser,
- * PeptideDesignResultsWorkspace, leadOptPredictionHelpers,
- * useLeadOptReferenceFragment and projectLoadFlow. (recordReaders' `readText`
- * trims; the two must not be conflated.)
- */
 export function asString(value: unknown): string {
   if (value === null || value === undefined) return '';
   return String(value);
 }
 
-/**
- * Strict numeric coercion: numbers pass through only if finite; strings are NOT
- * parsed. Identical to the local copies in resultBundleParser, projectMetrics
- * and taskDataConfidence. (String inputs go through `readFiniteNumber` instead.)
- */
 export function toFiniteNumber(value: unknown): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value)) return null;
   return value;

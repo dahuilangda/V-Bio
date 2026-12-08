@@ -163,7 +163,6 @@ interface UseProjectWorkflowSectionPropsInput {
   peptideLengthMax: number;
   peptideUseInitialSequence: boolean;
   peptideInitialSequence: string;
-  /** Initial peptide structure for D-peptide mode anchoring (optional). */
   peptideStructureUpload?: {
     fileName: string;
     format: 'pdb' | 'cif';
@@ -182,9 +181,7 @@ interface UseProjectWorkflowSectionPropsInput {
   peptideExcludedAAs?: string[];
   onPeptideExcludedAAsChange?: (next: string[]) => void;
   peptideIterations: number;
-  /** Peptide design: the Binding target component hosting the pocket picker. */
   peptideTargetComponentId?: string | null;
-  /** YAML chain id of the target component (pocket token chain prefix). */
   peptideTargetChainId?: string | null;
   peptideTargetSequence?: string;
   peptidePocketCenter?: string;
@@ -627,7 +624,6 @@ export function useProjectWorkflowSectionProps({
                 onDockPocketChange:
                   onPeptideDockPocketChange ||
                   (() => {
-                    /* pocket persistence is optional */
                   })
               }
             : null,

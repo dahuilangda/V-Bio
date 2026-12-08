@@ -1,18 +1,10 @@
-/**
- * Clipboard + command-history hook — extracted from ApiAccessPage.
- * Owns: copiedActionId highlight state, commandHistory (localStorage-backed),
- * rememberCommandHistory, copyText (navigator.clipboard with fallback).
- * Page-level error/success toasts stay injected via callbacks.
- */
 import { useCallback, useRef, useState } from 'react';
 import { COMMAND_HISTORY_LIMIT, COMMAND_HISTORY_STORAGE_KEY, fallbackCopyText, readCommandHistoryFromStorage, type CommandHistoryEntry } from './apiAccessHelpers';
-
 
 
 interface UseCommandClipboardOptions {
   onError?: (message: string) => void;
   onSuccess?: (message: string) => void;
-  /** Enriches history entries with page context (workflow/backend/project/token). */
   buildEntryContext?: () => Partial<CommandHistoryEntry>;
 }
 
@@ -20,7 +12,6 @@ export function useCommandClipboard(options: UseCommandClipboardOptions = {}) {
   const [copiedActionId, setCopiedActionId] = useState('');
   const [commandHistory, setCommandHistory] = useState<CommandHistoryEntry[]>(readCommandHistoryFromStorage);
   const copiedResetTimerRef = useRef<number | null>(null);
-  // 经 ref 读取最新 options：空依赖闭包会把首帧上下文写进所有历史条目。
   const optionsRef = useRef(options);
   optionsRef.current = options;
 
@@ -43,7 +34,7 @@ export function useCommandClipboard(options: UseCommandClipboardOptions = {}) {
       const next = [entry, ...prev.filter((item) => !(item.label === label && item.command === command))].slice(0, COMMAND_HISTORY_LIMIT);
       try {
         window.localStorage.setItem(COMMAND_HISTORY_STORAGE_KEY, JSON.stringify(next));
-      } catch { /* quota errors are non-fatal */ }
+      } catch { }
       return next;
     });
   }, []);
@@ -76,7 +67,7 @@ export function useCommandClipboard(options: UseCommandClipboardOptions = {}) {
 
   const clearHistory = useCallback(() => {
     setCommandHistory([]);
-    try { window.localStorage.removeItem(COMMAND_HISTORY_STORAGE_KEY); } catch { /* ignore */ }
+    try { window.localStorage.removeItem(COMMAND_HISTORY_STORAGE_KEY); } catch { }
   }, []);
 
   return { copiedActionId, commandHistory, copyText, rememberCommandHistory, clearHistory, setCommandHistory };

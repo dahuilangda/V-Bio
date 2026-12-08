@@ -1,24 +1,4 @@
-"""Copilot planner-loop tests on 50+ real user scenarios.
-
-These tests drive the FULL planner loop (model call → audit → skill execution → replan) against
-REAL user questions (Chinese prompts the production Copilot receives) and the REAL host skills and
-read skills, scripting only the model's JSON responses. They pin the behavior a user sees for the
-highest-frequency request patterns and guard the regressions that motivated the refactor.
-
-Categories:
-  - TaskDetailAnalysisScenario: analyze/explain the current task from context (all states)
-  - ParameterPatchScenario: per-workflow parameter patches + run chains (prediction/affinity/peptide/virtual_screening)
-  - TaskDetailActionScenario: submit/cancel/delete/save/metadata/attachments/template/affinity skills
-  - TaskListFilterScenario: filter/sort/search the task list
-  - ProjectListScenario: create/open/rename/delete/filter projects
-  - ReadSkillScenario: each read skill's realistic question + correct routing
-  - AmbiguousEntityScenario: disambiguation before searching
-  - FailedSourceScenario: source-unavailable honest reporting (three-state audit)
-  - NoMatchScenario: authoritative empty results, honest reporting
-  - MultiStepScenario: search → resolve → action chains, outline plans
-  - CrossPageScenario: project_list → task_list → task_detail progression
-  - ConversationFollowUpScenario: MULTI-TURN sequences where turn 2 references turn 1
-"""
+"""Copilot planner-loop tests on 50+ real user scenarios."""
 
 from __future__ import annotations
 
@@ -37,11 +17,6 @@ from management_api.copilot_skills.online_databases import OnlineSkillDefinition
 from tests.helpers import FakeResponse, NullLogger, is_phase2_request
 
 
-# --------------------------------------------------------------------------- #
-# Test infrastructure
-# --------------------------------------------------------------------------- #
-
-
 class SequenceModelSession:
     def __init__(self, responses: List[str]) -> None:
         self.responses = list(responses)
@@ -51,16 +26,12 @@ class SequenceModelSession:
         self.requests.append({"url": url, "headers": headers, "json": json, "timeout": timeout})
         if not self.responses:
             if is_phase2_request(json):
-                # Phase-2 enrichment is best-effort: an unscripted free-text call returns empty
-                # content so the assistant falls back to the audited planner message.
                 return FakeResponse("")
             raise AssertionError("Unexpected model request.")
         return FakeResponse(self.responses.pop(0))
 
 
 def make_assistant(responses: List[Any]) -> Tuple[CopilotAssistant, SequenceModelSession]:
-    # Dict responses are the JSON planner turns; plain-string responses are phase-2 free-text
-    # answers (kept verbatim, NOT JSON-wrapped — json.dumps would add quotes/escapes).
     session = SequenceModelSession([r if isinstance(r, str) else json.dumps(r) for r in responses])
     assistant = CopilotAssistant(
         chat_api_url="http://model.invalid/v1/chat/completions",
@@ -108,12 +79,7 @@ def patch_host_skills(*skills: CopilotSkillDefinition):
 
 
 def inject_read_skills(assistant: CopilotAssistant, skill_map: Dict[str, Tuple[OnlineSkillDefinition, Any]]) -> None:
-    """Register stub read skills through the PUBLIC registry API only.
-
-    The harness derives its read-skill catalog live from the registry (no construction-time
-    snapshot), so one register() call makes the skill both executable and auditable — the
-    registry is the single source of truth.
-    """
+    """Register stub read skills through the PUBLIC registry API only."""
     for name, (definition, handler) in skill_map.items():
         assistant.skill_harness.skills.register(definition, handler)
 def conv_context(*pairs: Tuple[str, str]) -> Dict[str, Any]:
@@ -138,11 +104,6 @@ def task_detail_payload(workflow: str = "prediction", **task_overrides: Any) -> 
     }
 
 
-# --------------------------------------------------------------------------- #
-# 1. Task analysis — answer from context (10 scenarios)
-# --------------------------------------------------------------------------- #
-
-
 class TaskDetailAnalysisScenarioTests(unittest.TestCase):
     def test_analyze_successful_prediction_quotes_plddt_iptm(self):
         responses = [_turn("任务成功完成,平均 pLDDT 82.0、ipTM 0.68,置信度良好,蛋白 300 残基,boltz 后端。"),
@@ -155,9 +116,6 @@ class TaskDetailAnalysisScenarioTests(unittest.TestCase):
         self.assertIn("82.0", result["content"])
 
     def test_title_only_answer_accepted_immediately(self):
-        # The harness does NOT audit message text. A title-only answer is the model's output —
-        # the harness trusts it. The system prompt guides the model to write complete answers;
-        # the harness only audits structure. This means the model's first response is accepted.
         responses = [_turn("当前任务分析如下："),
         "当前任务分析如下：任务成功完成，平均 pLDDT 82.0、ipTM 0.68，置信度良好。",
     ]
@@ -252,11 +210,6 @@ class TaskDetailAnalysisScenarioTests(unittest.TestCase):
         self.assertIn("250", result["content"])
 
 
-# --------------------------------------------------------------------------- #
-# 2. Parameter patch + run (8 scenarios across workflows)
-# --------------------------------------------------------------------------- #
-
-
 class ParameterPatchScenarioTests(unittest.TestCase):
     def _patch_skill(self, workflow: str) -> CopilotSkillDefinition:
         from management_api.copilot_capabilities import build_task_detail_skill_definitions
@@ -349,11 +302,6 @@ class ParameterPatchScenarioTests(unittest.TestCase):
         self.assertEqual(result["state"], "complete")
 
 
-# --------------------------------------------------------------------------- #
-# 3. Task-detail action skills (8 scenarios)
-# --------------------------------------------------------------------------- #
-
-
 class TaskDetailActionScenarioTests(unittest.TestCase):
     def _skills(self, workflow: str, *names: str) -> List[CopilotSkillDefinition]:
         from management_api.copilot_capabilities import build_task_detail_skill_definitions
@@ -428,11 +376,6 @@ class TaskDetailActionScenarioTests(unittest.TestCase):
         self.assertEqual(result["actions"][0]["arguments"]["structureUrl"], "https://files.rcsb.org/download/1XYZ.pdb")
 
 
-# --------------------------------------------------------------------------- #
-# 4. Task-list filter/sort (6 scenarios)
-# --------------------------------------------------------------------------- #
-
-
 class TaskListFilterScenarioTests(unittest.TestCase):
     def _skills(self) -> List[CopilotSkillDefinition]:
         from management_api.copilot_skills.context_actions import build_context_skill_definitions
@@ -487,11 +430,6 @@ class TaskListFilterScenarioTests(unittest.TestCase):
         self.assertEqual(result["state"], "await_confirmation")
 
 
-# --------------------------------------------------------------------------- #
-# 5. Project-list actions (5 scenarios)
-# --------------------------------------------------------------------------- #
-
-
 class ProjectListScenarioTests(unittest.TestCase):
     def _skills(self) -> List[CopilotSkillDefinition]:
         from management_api.copilot_skills.context_actions import build_context_skill_definitions
@@ -536,11 +474,6 @@ class ProjectListScenarioTests(unittest.TestCase):
         with patch_host_skills(d):
             result = assistant.plan_turn(context_type="project_list", context_payload={}, user_id="u", username="alice", content="活跃的项目")
         self.assertEqual(result["actions"][0]["arguments"]["activityFilter"], "active")
-
-
-# --------------------------------------------------------------------------- #
-# 6. Read-skill routing (8 scenarios)
-# --------------------------------------------------------------------------- #
 
 
 class ReadSkillScenarioTests(unittest.TestCase):
@@ -652,15 +585,8 @@ class ReadSkillScenarioTests(unittest.TestCase):
         self.assertIn("EGFR", result["content"])
 
 
-# --------------------------------------------------------------------------- #
-# 7. Ambiguous entity disambiguation (3 scenarios)
-# --------------------------------------------------------------------------- #
-
-
 class AmbiguousEntityScenarioTests(unittest.TestCase):
     def test_protein_family_asks_which_member(self):
-        # The identity contract: candidates come from RETRIEVAL, never memory — the choice
-        # question's identifier options must be backed by an observation this turn.
         def handler(args): return {"source": "uniprot", "query": args.get("query", ""), "count": 2, "results": [
             {"accession": "P00533", "gene": "EGFR", "organism": "Homo sapiens"},
             {"accession": "P04626", "gene": "ERBB2", "organism": "Homo sapiens"}]}
@@ -688,11 +614,6 @@ class AmbiguousEntityScenarioTests(unittest.TestCase):
         result = assistant.plan_turn(context_type="task_detail", context_payload={}, user_id="u", username="alice", content="帮我查抑制剂")
         self.assertEqual(result["state"], "needs_input")
         self.assertEqual(result["questions"][0]["kind"], "freeform")
-
-
-# --------------------------------------------------------------------------- #
-# 8. Multi-step lookup → action (3 scenarios)
-# --------------------------------------------------------------------------- #
 
 
 class MultiStepScenarioTests(unittest.TestCase):
@@ -747,16 +668,10 @@ class MultiStepScenarioTests(unittest.TestCase):
         self.assertIn("20", result["content"])
 
 
-# --------------------------------------------------------------------------- #
-# 9. MULTI-TURN conversational follow-ups (8 scenarios)
-# --------------------------------------------------------------------------- #
-
-
 class ConversationFollowUpScenarioTests(unittest.TestCase):
     """Turn 2 references data from turn 1 via copilot_conversation.recent_messages."""
 
     def test_followup_asks_about_previous_compound(self):
-        # Turn 1 established "aspirin SMILES CCO"; turn 2 asks about its targets without re-stating.
         ctx = conv_context(("user", "aspirin 的 SMILES"), ("assistant", "Aspirin 的 SMILES 是 CCO。"))
         def handler(args): return {"source": "chembl", "query": args.get("query", ""), "count": 1, "results": [{"target": "COX1", "activityType": "IC50", "value": 5.0}]}
         d = OnlineSkillDefinition(name="chembl.bioactivity", description="Bioactivity.",
@@ -767,12 +682,10 @@ class ConversationFollowUpScenarioTests(unittest.TestCase):
         inject_read_skills(assistant, {"chembl.bioactivity": (d, handler)})
         result = assistant.plan_turn(context_type="task_detail", context_payload=ctx, user_id="u", username="alice", content="它有哪些靶标")
         self.assertEqual(result["state"], "complete")
-        # The conversation context (aspirin) must reach the planner's system message.
         sys_msg = str(session.requests[0]["json"]["messages"][0].get("content") or "")
         self.assertIn("aspirin", sys_msg.lower())
 
     def test_followup_runs_previous_lookup_result(self):
-        # Turn 1 retrieved sequence "MSEQ"; turn 2 says "用这个建任务" (use THIS to create a task).
         ctx = conv_context(("user", "查 DHODH"), ("assistant", "DHODH Q02127 序列:MSEQ"))
         cd = CopilotSkillDefinition(name="tasks:create_with_sequence", label="New task", description="Create.",
             input_schema={"type": "object", "properties": {"create": {"type": "boolean"}, "components": {"type": "array", "minItems": 1}}, "required": ["create", "components"], "additionalProperties": False},
@@ -784,7 +697,6 @@ class ConversationFollowUpScenarioTests(unittest.TestCase):
         self.assertEqual(result["state"], "await_confirmation")
 
     def test_followup_change_seed_referenced_earlier(self):
-        # Turn 1: "分析任务" → assistant said pLDDT 45 low confidence. Turn 2: "改 seed 重跑".
         ctx = conv_context(("user", "分析现在的任务"), ("assistant", "pLDDT 45.0 偏低,建议重跑。"))
         from management_api.copilot_capabilities import build_task_detail_skill_definitions
         d = next(s for s in build_task_detail_skill_definitions("prediction") if s.name == "task_detail:apply_parameter_patch")
@@ -795,7 +707,6 @@ class ConversationFollowUpScenarioTests(unittest.TestCase):
         self.assertEqual(result["actions"][0]["arguments"]["parameterPatch"]["seed"], 99)
 
     def test_followup_clarify_which_target_from_previous_question(self):
-        # Turn 1: model asked which EGFR member. Turn 2: user answers "ERBB1". The model now resolves.
         ctx = conv_context(("user", "EGFR 的序列"), ("assistant", "EGFR 家族多个成员,你要哪个?"))
         def handler(args): return {"source": "uniprot", "accession": "P00533", "sequence": "MSEQ"}
         d = OnlineSkillDefinition(name="uniprot.resolve", description="Resolve.",
@@ -809,7 +720,6 @@ class ConversationFollowUpScenarioTests(unittest.TestCase):
         self.assertIn("P00533", result["content"])
 
     def test_followup_filter_then_analyze_visible_task(self):
-        # Turn 1: filtered to failed tasks. Turn 2: "第一个为什么失败" (why did the first one fail).
         ctx = conv_context(("user", "哪些失败了"), ("assistant", "已筛选失败任务,共 2 个。"))
         responses = [_turn("第一个任务因 CUDA out of memory 失败,建议减少组件或换 boltz 重试。"),
         "第一个任务因 CUDA out of memory 失败，建议减少组件或换 boltz 重试。",
@@ -821,7 +731,6 @@ class ConversationFollowUpScenarioTests(unittest.TestCase):
         self.assertIn("CUDA", result["content"])
 
     def test_followup_compare_two_compounds(self):
-        # Turn 1: aspirin SMILES. Turn 2: "和 ibuprofen 比呢" (compare with ibuprofen).
         ctx = conv_context(("user", "aspirin 的 SMILES"), ("assistant", "Aspirin SMILES: CC(=O)Oc1ccccc1C(=O)O"))
         def handler(args): return {"source": "pubchem", "query": args.get("identifier", ""), "count": 1, "results": [{"cid": "3672", "title": "Ibuprofen", "smiles": "CC(C)CC1=CC=C(C=C1)C(C)C(=O)O"}]}
         d = OnlineSkillDefinition(name="pubchem.search", description="Search PubChem.",
@@ -834,12 +743,9 @@ class ConversationFollowUpScenarioTests(unittest.TestCase):
         self.assertEqual(result["state"], "complete")
 
     def test_followup_analyze_then_modify_parameter(self):
-        # Turn 1: analyze → low confidence. Turn 2: "加大迭代次数" (increase iterations for peptide).
         ctx = conv_context(("user", "分析任务"), ("assistant", "肽段设计置信度偏低,建议增加迭代。"))
         from management_api.copilot_capabilities import build_task_detail_skill_definitions
         d = next(s for s in build_task_detail_skill_definitions("peptide_design") if s.name == "task_detail:apply_parameter_patch")
-        # iterations are capped at 200 by the schema (backend clamps too);
-        # an out-of-range ask would be audit-rejected before dispatch
         responses = [_turn("增加迭代。", operations=[_write_op("p", "task_detail:apply_parameter_patch", {"parameterPatch": {"peptideIterations": 40}})])]
         assistant, _ = make_assistant(responses)
         with patch_host_skills(d):
@@ -847,7 +753,6 @@ class ConversationFollowUpScenarioTests(unittest.TestCase):
         self.assertEqual(result["actions"][0]["arguments"]["parameterPatch"]["peptideIterations"], 40)
 
     def test_followup_reject_then_user_rephrases(self):
-        # Turn 1: model returned a placeholder (rejected). Turn 2: user rephrases more specifically.
         ctx = conv_context(("user", "分析"), ("assistant", "请补充信息。"))
         responses = [_turn("任务 SUCCESS,pLDDT 82.0、ipTM 0.68,300 残基,置信度良好。"),
         "任务 SUCCESS，pLDDT 82.0、ipTM 0.68，300 残基，置信度良好。",
@@ -858,16 +763,10 @@ class ConversationFollowUpScenarioTests(unittest.TestCase):
         self.assertIn("82.0", result["content"])
 
 
-# --------------------------------------------------------------------------- #
-# 9b. Deep consecutive-question chains (3-4 turns, each building on the prior)
-# --------------------------------------------------------------------------- #
-
-
 class DeepConversationChainScenarioTests(unittest.TestCase):
     """Multi-turn chains where turn 3/4 references data established in turn 1/2."""
 
     def test_lookup_then_targets_then_compare_activity(self):
-        # Turn1: aspirin SMILES. Turn2: its targets. Turn3: compare activity across targets.
         ctx = conv_context(
             ("user", "aspirin 的 SMILES"), ("assistant", "Aspirin SMILES: CC(=O)Oc1ccccc1C(=O)O"),
             ("user", "它的靶标"), ("assistant", "Aspirin 的靶标:COX1 (IC50 5 nM), COX2 (IC50 1 nM)"),
@@ -885,7 +784,6 @@ class DeepConversationChainScenarioTests(unittest.TestCase):
         self.assertIn("COX2", result["content"])
 
     def test_analyze_then_rerun_then_analyze_again(self):
-        # Turn1: analyze (low pLDDT). Turn2: rerun with new seed. Turn3: analyze new result.
         ctx = conv_context(
             ("user", "分析现在的任务"), ("assistant", "pLDDT 45 偏低,建议重跑。"),
             ("user", "换个 seed 重跑"), ("assistant", "已用 seed 99 重新提交。"),
@@ -900,7 +798,6 @@ class DeepConversationChainScenarioTests(unittest.TestCase):
         self.assertIn("78.0", result["content"])
 
     def test_lookup_compound_then_lookup_target_then_create(self):
-        # Turn1: compound SMILES. Turn2: its protein target's sequence. Turn3: create task from it.
         ctx = conv_context(
             ("user", "aspirin SMILES"), ("assistant", "CC(=O)Oc1ccccc1C(=O)O"),
             ("user", "COX1 的序列"), ("assistant", "COX1 (P23219) 序列:MSEQ..."),
@@ -915,7 +812,6 @@ class DeepConversationChainScenarioTests(unittest.TestCase):
         self.assertEqual(result["state"], "await_confirmation")
 
     def test_filter_failures_then_analyze_one_then_rerun(self):
-        # Turn1: filter failures. Turn2: why did it fail. Turn3: rerun with fix.
         ctx = conv_context(
             ("user", "哪些失败了"), ("assistant", "筛选出 2 个失败任务。"),
             ("user", "第一个为什么失败"), ("assistant", "CUDA out of memory,boltz 显存不足。"),
@@ -929,7 +825,6 @@ class DeepConversationChainScenarioTests(unittest.TestCase):
         self.assertEqual(result["actions"][0]["arguments"]["parameterPatch"]["backend"], "alphafold3")
 
     def test_disambiguate_then_resolve_then_analyze_structure(self):
-        # Turn1: EGFR ambiguous. Turn2: user picks ERBB1. Turn3: analyze its AlphaFold structure.
         ctx = conv_context(
             ("user", "EGFR 的序列"), ("assistant", "EGFR 家族多个成员。"),
             ("user", "ERBB1"), ("assistant", "ERBB1 (P00533) 序列:MSEQ..."),
@@ -946,7 +841,6 @@ class DeepConversationChainScenarioTests(unittest.TestCase):
         self.assertIn("92.1", result["content"])
 
     def test_analyze_then_explain_metric_then_suggest_action(self):
-        # Turn1: analyze. Turn2: explain ipTM. Turn3: what should I do.
         ctx = conv_context(
             ("user", "分析任务"), ("assistant", "ipTM 0.4 偏低。"),
             ("user", "ipTM 是什么"), ("assistant", "ipTM 衡量界面预测可信度,>0.75 较好。"),
@@ -960,7 +854,6 @@ class DeepConversationChainScenarioTests(unittest.TestCase):
         self.assertIn(result["state"], ("await_confirmation", "complete"))
 
     def test_lookup_paper_then_lookup_compound_from_paper(self):
-        # Turn1: find EGFR paper. Turn2: what compound does it study.
         ctx = conv_context(("user", "EGFR 文献"), ("assistant", "找到 'EGFR inhibitor X in cancer' (Nature 2023)。"))
         def handler(args): return {"source": "pubchem", "query": args.get("identifier", ""), "count": 1,
             "results": [{"cid": "1", "title": "Inhibitor X", "smiles": "CCO"}]}
@@ -974,7 +867,6 @@ class DeepConversationChainScenarioTests(unittest.TestCase):
         self.assertIn("Inhibitor X", result["content"])
 
     def test_compare_two_tasks_then_modify_loser(self):
-        # Turn1: analyze task A (good). Turn2: analyze task B (bad). Turn3: improve B.
         ctx = conv_context(
             ("user", "分析任务 A"), ("assistant", "任务 A pLDDT 85,很好。"),
             ("user", "分析任务 B"), ("assistant", "任务 B pLDDT 50,偏低。"),
@@ -988,7 +880,6 @@ class DeepConversationChainScenarioTests(unittest.TestCase):
         self.assertIn(result["state"], ("await_confirmation", "complete"))
 
     def test_four_turn_drug_investigation_chain(self):
-        # Deep 4-turn chain: drug → targets → best target → clinical trials for it.
         ctx = conv_context(
             ("user", "aspirin 的靶标"), ("assistant", "COX1, COX2"),
             ("user", "哪个最强"), ("assistant", "COX2 IC50 1 nM 最强。"),
@@ -1005,7 +896,6 @@ class DeepConversationChainScenarioTests(unittest.TestCase):
         self.assertIn("NCT123", result["content"])
 
     def test_recover_from_rejection_then_continue_chain(self):
-        # Turn1: bad param (rejected). Turn2: user corrects. Turn3: analyze result.
         ctx = conv_context(
             ("user", "seed 设为 -5"), ("assistant", "seed 不能为负,已用默认值。"),
         )
@@ -1018,19 +908,10 @@ class DeepConversationChainScenarioTests(unittest.TestCase):
         self.assertEqual(result["actions"][0]["arguments"]["parameterPatch"]["seed"], 42)
 
 
-# --------------------------------------------------------------------------- #
-# 9c. Capability/greeting questions — must answer concisely without truncation
-# --------------------------------------------------------------------------- #
-
-
 class CapabilityQuestionScenarioTests(unittest.TestCase):
     """'你会做什么' / '比如什么功能' — the model must answer concisely inline, not truncate."""
 
     def test_capability_question_answers_concisely_without_truncation(self):
-        # The production bug: the model wrote a long preamble ending with a colon promising a list,
-        # then ran out of tokens before the list → truncated → dangling-promise rejected 3× →
-        # gave up. The fix: raise max_tokens + prompt tells the model to be concise and lead with
-        # content. This test verifies a concise inline capability answer completes cleanly.
         responses = [_turn(
             "我可以帮你:查找蛋白序列/化合物 SMILES/实验结构,分析任务结果(pLDDT/ipTM/亲和力),"
             "创建和运行预测/亲和力/虚拟筛选任务,筛选任务和项目列表,查找靶标抑制剂和生物活性数据。"
@@ -1044,13 +925,10 @@ class CapabilityQuestionScenarioTests(unittest.TestCase):
             user_id="u", username="alice", content="你会做什么？",
         )
         self.assertEqual(result["state"], "complete")
-        # The answer lists concrete capabilities, not a truncated preamble.
         self.assertNotIn("以下是我能帮你做的具体功能：", result["content"])
         self.assertTrue(len(result["content"]) > 40, "answer should be substantive")
 
     def test_truncated_preamble_accepted_immediately(self):
-        # The harness does not audit message text — a colon-ending preamble is accepted as-is.
-        # The model's first response is the final answer.
         responses = [_turn("你好！我是 V-Bio 生物计算助手，专注于生物计算和结构生物学。以下是我能帮你做的具体功能："),
         "你好！我是 V-Bio 生物计算助手，专注于生物计算和结构生物学。以下是我能帮你做的具体功能：任务分析、数据库检索、参数修改与运行提交。",
     ]
@@ -1064,7 +942,6 @@ class CapabilityQuestionScenarioTests(unittest.TestCase):
         self.assertGreaterEqual(len(session.requests), 1)
 
     def test_greeting_answered_without_tools(self):
-        # A simple greeting should complete cleanly — no tools, no rejection.
         responses = [_turn("你好！我是 V-Bio 生物计算助手。当前你在查看 MTGase 项目,有 10 个预测任务。需要什么帮助？"),
         "你好！我是 V-Bio 生物计算助手。当前你在查看 MTGase 项目，有 10 个预测任务。需要什么帮助？",
     ]
@@ -1078,7 +955,6 @@ class CapabilityQuestionScenarioTests(unittest.TestCase):
         self.assertIn("V-Bio", result["content"])
 
     def test_repeated_truncated_capability_preamble_accepted(self):
-        # Harness does not audit message text — the colon-ending preamble is accepted on round 0.
         truncated = _turn("我是 V-Bio 生物计算助手，专注于生物计算和结构生物学。以下是我能帮你做的具体功能：")
         responses = [truncated, truncated["message"]]
         assistant, _ = make_assistant(responses)
@@ -1090,7 +966,6 @@ class CapabilityQuestionScenarioTests(unittest.TestCase):
         self.assertEqual(result["state"], "complete")
 
     def test_repeated_truncated_data_analysis_accepted(self):
-        # Harness does not audit message text — accepted on round 0.
         truncated = _turn("当前任务分析如下：")
         responses = [truncated, truncated["message"]]
         payload = task_detail_payload(confidenceSummary={"avgPlddt": 82.0, "iptm": 0.68})
@@ -1103,10 +978,6 @@ class CapabilityQuestionScenarioTests(unittest.TestCase):
 
 
     def test_capability_question_calls_catalog_then_summarizes(self):
-        # The CORRECT planner+harness flow for '你会做什么': the model calls platform.capability_catalog
-        # to get the registered capabilities, then writes a SHORT inline summary from the observation.
-        # This is NOT a fallback — the catalog is a real tool, and the model reads its output to write
-        # the answer. The prompt explicitly instructs this flow.
         responses = [
             _turn("Looking up capabilities.", operations=[_read_op("cat", "platform.capability_catalog", {})]),
             _turn("我可以帮你查找蛋白序列、化合物和结构,分析任务结果(pLDDT/ipTM/亲和力),创建和运行预测/亲和力任务,筛选和管理项目列表。"),
@@ -1120,11 +991,6 @@ class CapabilityQuestionScenarioTests(unittest.TestCase):
         self.assertEqual(result["state"], "complete")
         self.assertIn("查找蛋白", result["content"])
         self.assertIn("pLDDT", result["content"])
-
-
-# --------------------------------------------------------------------------- #
-# 10. Edge cases & contract enforcement (6 scenarios)
-# --------------------------------------------------------------------------- #
 
 
 class EdgeCaseScenarioTests(unittest.TestCase):
@@ -1176,7 +1042,6 @@ class EdgeCaseScenarioTests(unittest.TestCase):
         self.assertEqual(result["state"], "needs_input")
 
     def test_json_output_accepted_directly(self):
-        # With grammar, the model outputs valid JSON. The planner parses it directly.
         assistant, session = make_assistant([])
         session.responses = [json.dumps(_turn("你好！我是 V-Bio Copilot，很高兴为您服务。")),
         "你好！我是 V-Bio Copilot，很高兴为您服务。",
@@ -1201,11 +1066,6 @@ class EdgeCaseScenarioTests(unittest.TestCase):
         self.assertTrue(_has_feedback(session, 1, "outline is fixed"))
 
 
-# --------------------------------------------------------------------------- #
-# 11. Cross-page progression (2 scenarios)
-# --------------------------------------------------------------------------- #
-
-
 class CrossPageScenarioTests(unittest.TestCase):
     def test_project_list_create_then_navigate_to_task_list(self):
         from management_api.copilot_skills.context_actions import build_context_skill_definitions
@@ -1219,8 +1079,6 @@ class CrossPageScenarioTests(unittest.TestCase):
 
     def test_task_list_open_navigates_to_task_detail(self):
         from management_api.copilot_skills.context_actions import build_context_skill_definitions
-        # The referenced row must be visible in the task list context — the audit grounds
-        # taskRowId against context rows.
         payload = {"project": {"id": "p1"}, "rows": [{"id": "row-5", "name": "Task 5"}]}
         d = next(s for s in build_context_skill_definitions("task_list", payload) if s.name == "tasks:open")
         responses = [_turn("打开任务。", operations=[_write_op("o", "tasks:open", {"taskRowId": "row-5"})])]
@@ -1231,14 +1089,9 @@ class CrossPageScenarioTests(unittest.TestCase):
 
 
 class GracefulDegradationScenarioTests(unittest.TestCase):
-    """When the planner can't fix a rejected output after a retry, the turn fails honestly —
-    state="failed" with a clean user message. No salvage, no soft-guidance bypass, no fallback
-    content injection. The planner+harness loop either produces a correct answer or reports failure.
-    """
+    """When the planner can't fix a rejected output after a retry, the turn fails honestly — state="failed" with a clean user message."""
 
     def test_colon_ending_message_accepted_immediately(self):
-        # The harness does not audit message text. A colon-ending message is accepted on round 0 —
-        # the model's content is trusted. Only structure is audited.
         body = "我可以帮你搜索生物数据库、管理项目、规划计算任务、分析结果"
         responses = [
             _turn(body + "："),
@@ -1252,7 +1105,6 @@ class GracefulDegradationScenarioTests(unittest.TestCase):
         self.assertEqual(len(result["content"]), len(body + "："))
 
     def test_empty_output_exhausts_budget(self):
-        # Empty model responses exhaust the retry budget — the turn fails honestly.
         session = SequenceModelSession([json.dumps({"choices": [{"message": {"content": ""}, "finish_reason": "stop"}]}), json.dumps({"choices": [{"message": {"content": ""}, "finish_reason": "stop"}]}), json.dumps({"choices": [{"message": {"content": ""}, "finish_reason": "stop"}]}), json.dumps({"choices": [{"message": {"content": ""}, "finish_reason": "stop"}]})])
         assistant = CopilotAssistant(
             chat_api_url="http://model.invalid/v1/chat/completions",
@@ -1266,7 +1118,6 @@ class GracefulDegradationScenarioTests(unittest.TestCase):
         self.assertEqual(result["state"], "failed")
 
     def test_lead_in_message_accepted_immediately(self):
-        # The harness does not audit message text. A lead-in without body is accepted on round 0.
         body = "你好！我是 V-Bio 生物计算助手，专注于生物计算与结构生物学。以下是我可以帮你做的几件事"
         responses = [_turn(body), body]
         assistant, _ = make_assistant(responses)
@@ -1276,13 +1127,6 @@ class GracefulDegradationScenarioTests(unittest.TestCase):
         self.assertEqual(result["state"], "complete")
 
     def test_ungrounded_answer_repeated_completes_with_records_footer(self):
-        # ANTI-HALLUCINATION: the grounding guard fires when the model retrieved one record but its
-        # answer ignores it — the first rejection still coaches the model to cite the record.
-        # This guard IS structural (the model ignored retrieved data), not a message-text check.
-        # But a model that CANNOT comply after one corrective round used to burn the whole budget
-        # into "I could not complete this request" (the production KLK failure). The harness now
-        # completes the turn itself: the model's answer is accepted WITH a deterministic footer
-        # of the real retrieved identities, so the user always sees what was actually retrieved.
         def handler(args):
             return {"source": "uniprot", "query": args.get("identifier", ""), "accession": "P12345",
                     "sequence": "MKTAYIA", "name": "TestProtein"}
@@ -1291,8 +1135,8 @@ class GracefulDegradationScenarioTests(unittest.TestCase):
                           "required": ["identifier"], "additionalProperties": False})
         responses = [
             _turn("Looking it up.", operations=[_read_op("r1", "uniprot.resolve", {"identifier": "P12345"})]),
-            _turn("It is a protein."),               # round 1: ungrounded → grounding guard rejects
-            _turn("It is a protein of interest."),   # round 2: still ungrounded → harness completes
+            _turn("It is a protein."),
+            _turn("It is a protein of interest."),
         ]
         assistant, _ = make_assistant(responses)
         inject_read_skills(assistant, {"uniprot.resolve": (d, handler)})
@@ -1301,16 +1145,12 @@ class GracefulDegradationScenarioTests(unittest.TestCase):
             user_id="u", username="alice", content="查一下 P12345",
         )
         self.assertEqual(result["state"], "complete")
-        # The real retrieved identity is appended by the harness — never fabricated, never lost.
         self.assertIn("P12345", result["content"])
         self.assertIn("TestProtein", result["content"])
 
 
 class DockingTaskCreationScenarioTests(unittest.TestCase):
-    """The docking task-list flow: search structures → ask the user to pick → (next turn, after
-    the pick) re-resolve the chosen entry under a NEW operation id and create the docking task
-    with the target STRUCTURE url. Pins the regression where the planner referenced a stale
-    cross-turn operation id and burned its whole round budget ('Could not settle on a plan')."""
+    """The docking task-list flow: search structures → ask the user to pick → (next turn"""
 
     DOCKING_LIST_PAYLOAD: Dict[str, Any] = {"project": {"id": "p1", "task_type": "docking"}, "rows": []}
 
@@ -1355,10 +1195,6 @@ class DockingTaskCreationScenarioTests(unittest.TestCase):
         return definition, handler
 
     def test_workflow_input_contract_rides_in_round0_context(self):
-        # The field-type facts of the current workflow are part of the ENVIRONMENT the planner
-        # reads in round 0 — before any source choice — not something the model must infer from
-        # skill descriptions mid-round. Pinned because a weak planner read "DHODH" and went to
-        # uniprot (sequence) for a docking (structure) target.
         responses = [
             _turn("Looking it up.", operations=[
                 _read_op("s1", "rcsb.search", {"text": "dihydroorotate dehydrogenase human", "size": 5})
@@ -1385,8 +1221,6 @@ class DockingTaskCreationScenarioTests(unittest.TestCase):
         )
         self.assertIn("workflow: affinity", system_round0)
         self.assertIn('"target":"3D structure file', system_round0)
-        # The affinity ligand contract is mode-complete (dock=SMILES+pocket; pose/refine/
-        # interface=uploaded file; score=none) — matches what submit actually enforces.
         self.assertIn('"ligand":"mode-dependent', system_round0)
 
     def test_search_then_ask_user_to_pick_entry(self):
@@ -1414,8 +1248,6 @@ class DockingTaskCreationScenarioTests(unittest.TestCase):
         self.assertEqual(result["actions"], [])
 
     def test_after_user_pick_create_docking_task_with_resolved_structure(self):
-        # Next turn: the pick arrived; memory carries the pdbId but NOT its URL, so the planner
-        # re-resolves 1D3G under a NEW id this turn, then creates the task referencing THAT op.
         payload: Dict[str, Any] = dict(self.DOCKING_LIST_PAYLOAD)
         payload["copilot_memory"] = [{"source": "rcsb", "pdbId": "1D3G", "title": "Human DHODH", "organism": "Homo sapiens"}]
         payload["copilot_conversation"] = {"recent_messages": [
@@ -1450,8 +1282,6 @@ class DockingTaskCreationScenarioTests(unittest.TestCase):
         self.assertEqual(action["payload"]["contextType"], "task_list")
 
     def test_create_docking_task_with_target_and_ligand_together(self):
-        # The complete-setup path: a docking run needs a target AND a ligand, so one create
-        # action carries both — each resolved this turn under its own operation id.
         payload: Dict[str, Any] = dict(self.DOCKING_LIST_PAYLOAD)
         payload["copilot_memory"] = [{"source": "rcsb", "pdbId": "1D3G", "title": "Human DHODH", "organism": "Homo sapiens"}]
         payload["copilot_conversation"] = {"recent_messages": [
@@ -1510,20 +1340,8 @@ class DockingTaskCreationScenarioTests(unittest.TestCase):
         return definition, handler
 
 
-# --------------------------------------------------------------------------- #
-# Same-round read→write dataflow: deferred materialization (one-round plans)
-# --------------------------------------------------------------------------- #
-
-
 class DeferredMaterializationScenarioTests(unittest.TestCase):
-    """The planner's natural "fetch → apply the fetched value" pattern completes in ONE round.
-
-    A confirmation operation whose arguments reference a same-round read via $fromObservation is
-    a declared dataflow, not an error: the harness executes the reads, materializes the deferred
-    references from the fresh observations, and surfaces the confirmation actions immediately —
-    instead of rejecting the round as an unknown reference (which weaker planners could not
-    recover from within the round budget).
-    """
+    """The planner's natural "fetch → apply the fetched value" pattern completes in ONE round."""
 
     APPLY_LIGAND = CopilotSkillDefinition(
         name="task_detail:apply_docking_ligand_smiles",
@@ -1589,17 +1407,12 @@ class DeferredMaterializationScenarioTests(unittest.TestCase):
                                          user_id="u", username="alice", content="配体用 brequinar")
         self.assertEqual(result["state"], "await_confirmation")
         self.assertEqual(len(result["actions"]), 1)
-        # The action carries the CONCRETE retrieved value, not the $fromObservation reference.
         self.assertEqual(result["actions"][0]["arguments"]["smiles"], "CCOc1ccccc1")
-        # Converged in ONE planner round — no re-emission of the deferred write.
         planner_requests = [r for r in session.requests if not is_phase2_request(r["json"])]
         self.assertEqual(len(planner_requests), 1)
         self.assertTrue(any(step.get("event") == "writes_materialized" for step in result["trace"]))
 
     def test_deferred_write_held_with_reason_when_read_fails(self):
-        # The read the write consumes FAILS → materialization is impossible: the write is held
-        # with the concrete reason instead of surfacing a broken action, and the completion
-        # guard forces the planner to resolve the debt before the turn may end.
         responses = [
             _turn("正在查询配体。", operations=[
                 _read_op("c1", "compound.lookup", {"name": "brequinar"}),
@@ -1621,10 +1434,6 @@ class DeferredMaterializationScenarioTests(unittest.TestCase):
         self.assertTrue(_has_feedback(session, 1, "w1"))
 
     def test_multi_record_silent_pick_is_held_for_user_choice(self):
-        # The deferred write consumes ONE record of a multi-record search: that is a silent pick
-        # on the user's behalf. The harness holds the write with explicit guidance (ask a choice
-        # question / fan out over every record / paste the value if the user already chose)
-        # instead of surfacing an action the user never agreed to.
         two_results = [
             {"smiles": "CCOc1ccccc1", "cid": "5354"},
             {"smiles": "CC(=O)Nc1ccc(F)cc1", "cid": "8888"},
@@ -1653,8 +1462,6 @@ class DeferredMaterializationScenarioTests(unittest.TestCase):
         self.assertTrue(_has_feedback(session, 1, "2 records"))
 
     def test_full_fan_out_over_all_records_materializes(self):
-        # Fan-out: one write per record of the multi-record search, covering every index — the
-        # collective consumption is complete, so both actions materialize in the same round.
         two_results = [
             {"smiles": "CCOc1ccccc1", "cid": "5354"},
             {"smiles": "CC(=O)Nc1ccc(F)cc1", "cid": "8888"},
@@ -1676,10 +1483,6 @@ class DeferredMaterializationScenarioTests(unittest.TestCase):
         self.assertEqual(result["actions"][1]["arguments"]["smiles"], "CC(=O)Nc1ccc(F)cc1")
 
     def test_pasted_value_silent_pick_intercepted_once(self):
-        # The PASTED form of a silent pick: round 1 searches (2 records), round 2 applies one
-        # record's value directly. The value guard intercepts it once and demands the user's
-        # choice; a re-emission after that instruction is treated as resolved (one-shot latch,
-        # same philosophy as the completion guard — never a hard filter, never a deadlock).
         two_results = [
             {"smiles": "CCOc1ccccc1", "cid": "5354"},
             {"smiles": "CC(=O)Nc1ccc(F)cc1", "cid": "8888"},
@@ -1705,11 +1508,6 @@ class DeferredMaterializationScenarioTests(unittest.TestCase):
         self.assertTrue(_has_feedback(session, 2, "CANDIDATE CHOICE"))
 
     def test_repeated_silent_pick_synthesizes_choice_question(self):
-        # After ONE explicit ask-the-user instruction the planner still re-emits a single-entry
-        # write: instead of repeating the same rejection until the budget dies (the production
-        # KLK/ibuprofen failure), the harness asks the choice question ITSELF — options are the
-        # real retrieved records, so the turn completes as needs_input with chips the user can
-        # click. The model decides direction; the harness ensures completion.
         two_results = [
             {"smiles": "CCOc1ccccc1", "cid": "5354"},
             {"smiles": "CC(=O)Nc1ccc(F)cc1", "cid": "8888"},
@@ -1737,16 +1535,11 @@ class DeferredMaterializationScenarioTests(unittest.TestCase):
         self.assertTrue(question["allowOther"])
         self.assertEqual({opt["value"] for opt in question["options"]}, {"5354", "8888"})
         self.assertIn("选择", result["content"])
-        # The first interception still coached the model; only the second one took over.
         self.assertTrue(_has_feedback(session, 2, "CANDIDATE CHOICE"))
         terminals = [s for s in result["trace"] if s["event"] == "terminal"]
         self.assertEqual(terminals[-1]["detail"].get("synthesized"), "candidate_choice")
 
     def test_user_named_record_exempts_next_turn_silent_pick(self):
-        # Cross-turn closure: the user answers a choice question by NAMING the record's
-        # identity (「用 8888」 — the CID, not the consumed SMILES). Re-searching and pasting
-        # that record's field is then an explicit choice, not a silent pick: the guard
-        # exempts it and the write materializes into its confirmation card.
         two_results = [
             {"smiles": "CCOc1ccccc1", "cid": "5354"},
             {"smiles": "CC(=O)Nc1ccc(F)cc1", "cid": "8888"},
@@ -1769,11 +1562,6 @@ class DeferredMaterializationScenarioTests(unittest.TestCase):
         self.assertEqual(result["actions"][0]["arguments"]["smiles"], "CC(=O)Nc1ccc(F)cc1")
 
     def test_grounding_rejection_capped_with_records_footer(self):
-        # A message-only round that cites no retrieved record is rejected ONCE with a corrective
-        # note; if the model still cannot comply, the harness accepts the turn and appends a
-        # deterministic footer of the real retrieved identities instead of burning the budget on
-        # identical rejections (the coaching note promises "a message-only round is always
-        # valid" — the audit must honor that promise after one corrective round).
         two_results = [
             {"smiles": "CCOc1ccccc1", "cid": "5354"},
             {"smiles": "CC(=O)Nc1ccc(F)cc1", "cid": "8888"},
@@ -1797,10 +1585,6 @@ class DeferredMaterializationScenarioTests(unittest.TestCase):
         self.assertEqual(terminals[-1]["detail"].get("synthesized"), "grounding_footer")
 
     def test_failure_branch_synthesizes_choice_question(self):
-        # Budget exhaustion with an unresolved candidate choice must not end in "please try
-        # rephrasing": the disambiguation question is derivable from the held write and the
-        # observations, so the failure branch asks it — the user's answer unblocks the next
-        # turn instead of the whole request being lost.
         two_results = [
             {"smiles": "CCOc1ccccc1", "cid": "5354"},
             {"smiles": "CC(=O)Nc1ccc(F)cc1", "cid": "8888"},
@@ -1829,10 +1613,6 @@ class DeferredMaterializationScenarioTests(unittest.TestCase):
 
 
     def test_gated_operation_chains_after_the_operation_that_unblocks_it(self):
-        # "帮我完成" must plan THROUGH to the gated goal: while runDisabled names a precondition
-        # (missing ligand) that an earlier operation in the SAME plan resolves, the gated
-        # submit is legal chained after it via depends_on — the frontend reveals the actions
-        # one at a time, so the run starts without the user having to re-prompt.
         apply_ligand = CopilotSkillDefinition(
             name="task_detail:apply_docking_ligand_smiles",
             label="Set docking ligand (SMILES)",
@@ -1867,15 +1647,10 @@ class DeferredMaterializationScenarioTests(unittest.TestCase):
         self.assertEqual(result["state"], "await_confirmation")
         self.assertEqual([a["id"] for a in result["actions"]],
                          ["task_detail:apply_docking_ligand_smiles", "task_detail:submit_current"])
-        # Declaration order preserved (sequence), and the chain is declared on the payload.
         self.assertEqual(result["actions"][0]["sequence"], 0)
         self.assertEqual(result["actions"][1]["payload"]["dependsOn"], ["lig"])
 
     def test_blocked_run_without_resolving_operation_still_not_proposed(self):
-        # The chaining permission is narrow: a gated submit with NO earlier operation resolving
-        # the blocker (the sequence is simply missing) stays the model's judgment call — the
-        # harness does not force it; this pins that the audit imposes no new gating of its own
-        # (runtime legality is the planner's contract, enforced by the prompt, not the audit).
         submit = CopilotSkillDefinition(
             name="task_detail:submit_current",
             label="Start run",
@@ -1893,8 +1668,6 @@ class DeferredMaterializationScenarioTests(unittest.TestCase):
         with patch_host_skills(submit):
             result = assistant.plan_turn(context_type="task_detail", context_payload=payload,
                                          user_id="u", username="alice", content="开始运行")
-        # The harness surfaces what the planner proposed — the runtime gate is the planner's
-        # contract; this test pins the audit does not silently drop writes.
         self.assertEqual(result["state"], "await_confirmation")
         self.assertEqual([a["id"] for a in result["actions"]], ["task_detail:submit_current"])
 
@@ -1904,11 +1677,7 @@ if __name__ == "__main__":
 
 
 class IdentifierFirstStructureTests(unittest.TestCase):
-    """pi/MCP rule: pass IDENTIFIERS, not derived URLs — the host builds the guaranteed-valid
-    mmCIF URL from the entry id itself. A record's sourceUrl is the human entry page (no file
-    extension) and .pdb-format files exist only for some entries; hand-copying URLs was the
-    root cause of both dead downloads and 'must point to a .pdb/.cif file' errors.
-    """
+    """pi/MCP rule: pass IDENTIFIERS, not derived URLs — the host builds the guaranteed-valid mmCIF URL from the entry id itself."""
 
     def test_create_docking_with_pdbid_only_passes_audit(self):
         from management_api.copilot_skills.context_actions import build_context_skill_definitions

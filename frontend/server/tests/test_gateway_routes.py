@@ -1,5 +1,4 @@
-"""The gateway's route surface, frozen. A route added, moved or removed changes the manifest
-on purpose, and every route scoped to a task is exercised by the session-access tests."""
+"""The gateway's route surface, frozen."""
 
 from __future__ import annotations
 

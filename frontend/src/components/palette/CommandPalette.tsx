@@ -11,14 +11,6 @@ import {
   type PaletteCommand,
 } from '../../utils/commandRegistry';
 
-// Global ⌘K command palette. Built on the absorbed-cmdk model (fuzzy command-score filter,
-// value-based selection, the full ARIA combobox pattern, loop/Home/End/Page navigation)
-// WITHOUT the cmdk dependency: this palette is an app-level overlay, not an embeddable
-// combobox primitive, and every dependency must earn its place.
-//
-// Commands are REAL host actions (navigation over live project data, host dialogs) —
-// nothing placeholder. Recent projects load lazily on first open and cache for the
-// session's tab lifetime.
 
 const RECENT_CACHE_KEY = 'vbio:palette:recent-projects:v1';
 const RECENT_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -45,7 +37,6 @@ function writeCachedRecent(projects: Array<{ id: string; name: string; task_type
   try {
     window.sessionStorage.setItem(RECENT_CACHE_KEY, JSON.stringify({ at: Date.now(), projects } satisfies CachedRecent));
   } catch {
-    // quota errors lose only the cache; the palette still lists static commands
   }
 }
 
@@ -61,8 +52,6 @@ export function CommandPalette({ initialOpen = false }: { initialOpen?: boolean 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  // Global toggle: ⌘K / Ctrl+K anywhere (the palette convention — also from inputs). The
-  // Escape key closes only while open; IME composition never triggers the toggle.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing) return;
@@ -80,15 +69,12 @@ export function CommandPalette({ initialOpen = false }: { initialOpen?: boolean 
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open]);
 
-  // Reset per-open state: fresh query, first command active.
   useEffect(() => {
     if (!open) return;
     setQuery('');
     window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
   }, [open]);
 
-  // Lazy recent-projects hydration on first open (session-tab cache, 5-minute TTL — the
-  // list is a navigation aid, not authoritative data).
   useEffect(() => {
     if (!open || recent.length > 0 || !session?.userId) return;
     let cancelled = false;
@@ -103,7 +89,6 @@ export function CommandPalette({ initialOpen = false }: { initialOpen?: boolean 
         writeCachedRecent(top);
       })
       .catch(() => {
-        // A failed listing only means the palette shows static commands this open.
       });
     return () => {
       cancelled = true;
@@ -146,7 +131,6 @@ export function CommandPalette({ initialOpen = false }: { initialOpen?: boolean 
           try {
             window.sessionStorage.setItem('vbio:palette:open-create', '1');
           } catch {
-            // The dialog simply won't pre-open; navigation still lands on the list.
           }
           navigate('/projects');
         },
@@ -181,8 +165,6 @@ export function CommandPalette({ initialOpen = false }: { initialOpen?: boolean 
   );
   const activeCommand = filtered[activeIndex];
 
-  // Keep the active item visible while navigating with keys (cmdk scrolls the selected
-  // option into view).
   useEffect(() => {
     if (!open || !activeCommand) return;
     listRef.current

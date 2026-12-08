@@ -63,10 +63,8 @@ export interface CopilotAttachmentApplication {
   role: 'target' | 'ligand' | 'template';
 }
 
-// Re-exported from copilotConversationContext.ts; shared with the composer's completer.
 export { buildCopilotConversationContext };
 
-// localStorage is immediate; this debounce only bounds the cross-device DB write.
 const COPILOT_DRAFT_DB_DEBOUNCE_MS = 1500;
 
 function createSessionId(): string {
@@ -150,7 +148,6 @@ function copilotActiveSessionStorageKey(userId: string): string {
 }
 
 
-
 function copilotDraftStorageKey(input: {
   userId: string;
 }): string {
@@ -197,7 +194,6 @@ function readStoredCopilotActiveSessionLocal(userId: string): string {
   }
 }
 
-// Settings form persistence (proxy / LLM URL / model — NOT api_key).
 
 const COPILOT_SETTINGS_FORM_KEY = 'vbio:copilot-settings-form:v1';
 
@@ -210,11 +206,9 @@ function readStoredSettingsForm(): SettingsFormValues {
     const raw = window.localStorage.getItem(COPILOT_SETTINGS_FORM_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<SettingsFormValues>;
-      // Never restore api_key from localStorage — it's a secret.
       return { proxy: parsed.proxy || '', api_url: parsed.api_url || '', api_key: '', model: parsed.model || '' };
     }
   } catch {
-    // ignore parse errors
   }
   return { proxy: '', api_url: '', api_key: '', model: '' };
 }
@@ -227,7 +221,6 @@ function writeStoredSettingsForm(form: SettingsFormValues): void {
       JSON.stringify({ proxy: form.proxy, api_url: form.api_url, model: form.model })
     );
   } catch {
-    // ignore quota errors
   }
 }
 
@@ -254,14 +247,9 @@ function clearStoredCopilotActiveSession(userId: string): void {
   void deleteProjectCopilotState(userId, copilotActiveSessionStateDbKey());
 }
 
-// Auto-continuation handoff across page navigation: an apply that navigates unmounts
-// this page before the continuation effect fires, so the armed entry is ALSO written
-// to sessionStorage (dies with the tab, TTL-bounded) for the next page's modal to
-// pick up on mount.
 
 interface CopilotContinuation {
   planId: string;
-  /** The arming action's operation id — the receipt the continuation continues from. */
   operationId: string;
   sessionId: string;
   outcome: 'applied' | 'failed';
@@ -270,11 +258,8 @@ interface CopilotContinuation {
 
 const COPILOT_CONTINUATION_STORAGE_PREFIX = 'vbio:copilot-continuation:';
 const COPILOT_CONTINUATION_TTL_MS = 120_000;
-// Hard cap per mounted panel so a runaway planner loop hands control back to the user.
 const AUTO_CONTINUATION_CAP = 5;
 
-// Synthetic user turns that resume the agent loop: applied → continue,
-// failed → diagnose-and-recover, never claim success on a failed receipt.
 const COPILOT_CONTINUATION_MESSAGE_APPLIED =
   'The confirmed actions were applied (see the receipt); do not repeat them. Continue the plan. If the goal is met, summarize honestly from the receipt and stop.';
 const COPILOT_CONTINUATION_MESSAGE_FAILED =
@@ -311,7 +296,6 @@ function writeStoredCopilotContinuation(userId: string, continuation: CopilotCon
   try {
     window.sessionStorage.setItem(copilotContinuationStorageKey(userId), JSON.stringify(continuation));
   } catch {
-    // quota errors lose only the cross-page handoff, never the current page's continuation
   }
 }
 
@@ -320,7 +304,6 @@ function clearStoredCopilotContinuation(userId: string): void {
   try {
     window.sessionStorage.removeItem(copilotContinuationStorageKey(userId));
   } catch {
-    // ignore
   }
 }
 
@@ -343,16 +326,11 @@ function writeStoredCopilotPanelState(userId: string, patch: CopilotPanelState):
   void upsertProjectCopilotState(userId, copilotPanelStateDbKey(), next as Record<string, unknown>).catch(() => {});
 }
 
-// Copilot open-flag / task-prefill persistence lives in copilotSessionState.ts:
-// the page shells read it synchronously at first render while this modal is
-// lazy-loaded.
 
 function clampPanelPosition(
   pos: { x: number; y: number },
   size?: { width: number; height: number } | null
 ): { x: number; y: number } {
-  // 钳制到完整可见：右/下边缘不超出视口（按 CSS max 上限后的有效尺寸计算），
-  // y 下限保证头部在顶栏之下、关闭按钮始终可达。
   if (typeof window === 'undefined') return pos;
   const vw = window.innerWidth;
   const vh = window.innerHeight;
@@ -400,13 +378,10 @@ function currentContextMetadata(input: {
 }
 
 function actionMatchesContext(action: CopilotPlanAction, contextType: CopilotContextType): boolean {
-  // A plan spans several host pages: a page renders only the actions whose source
-  // contextType matches it, so an unrelated page's pending action never leaks here.
   const actionContext = String(action.payload?.contextType || '').trim();
   if (actionContext) {
     return actionContext === contextType;
   }
-  // Legacy actions carry no contextType; show them only on project_list so they don't leak.
   return contextType === 'project_list';
 }
 
@@ -425,10 +400,8 @@ export function ProjectCopilotModal({
   onOpen,
   onClose
 }: ProjectCopilotModalProps) {
-  // Collapse to a dock chip while a host-page modal overlay is open; null without a provider.
   const overlayPresence = useOverlayPresence();
   const suppressedByOverlay = Boolean(overlayPresence?.hasOpenOverlay);
-  // Mobile-width flag: suppresses the persisted desktop size/position inline styles.
   const [isMobileViewport, setIsMobileViewport] = useState(
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
@@ -440,12 +413,9 @@ export function ProjectCopilotModal({
     setIsMobileViewport(mql.matches);
     return () => mql.removeEventListener('change', handler);
   }, []);
-  // Soft-keyboard handling via visualViewport (dvh alone is unreliable): bind the
-  // panel's height/top to the visible region so the composer sits above the keyboard.
   const [visualViewportHeight, setVisualViewportHeight] = useState<number | null>(null);
   const [visualViewportTop, setVisualViewportTop] = useState(0);
   useEffect(() => {
-    // Mobile-only: visualViewport events fire on desktop scroll/pinch for nothing; reset when leaving mobile.
     if (typeof window === 'undefined' || !isMobileViewport) {
       setVisualViewportHeight(null);
       setVisualViewportTop(0);
@@ -454,7 +424,6 @@ export function ProjectCopilotModal({
     const vv = window.visualViewport;
     if (!vv) return;
     let pending = false;
-    // Coalesce rapid resize frames into one update per rAF.
     const update = () => {
       if (pending) return;
       pending = true;
@@ -479,7 +448,6 @@ export function ProjectCopilotModal({
   );
   const messageScope = useMemo(() => globalCopilotMessageScope(currentUserId), [currentUserId]);
   const { session: authSession, ensureManagementSession } = useAuth();
-  // Messages hydrate lazily inside loadMessages; parsing the cache at mount would freeze navigation.
   const [messages, setMessages] = useState<ProjectCopilotMessage[]>([]);
   const [activeSessionId, setActiveSessionId] = useState(() => readStoredCopilotActiveSessionLocal(currentUserId) || createSessionId());
   const [historyOpen, setHistoryOpen] = useState(Boolean(storedPanelState.historyOpen));
@@ -492,8 +460,6 @@ export function ProjectCopilotModal({
   const [settingsTestResult, setSettingsTestResult] = useState<CopilotTestResult | null>(null);
   const [settingsError, setSettingsError] = useState('');
   const [settingsSaved, setSettingsSaved] = useState(false);
-  // The draft lives in the store (copilotDraftStore.ts), not modal state; a keystroke
-  // must not re-render this panel.
   const [draftStore] = useState(() => createCopilotDraftStore(readStoredCopilotDraftLocal(draftScope)));
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -501,7 +467,6 @@ export function ProjectCopilotModal({
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const plusMenuRef = useRef<HTMLDivElement | null>(null);
   const [liveTrace, setLiveTrace] = useState<CopilotTraceStep[]>([]);
-  // Stable timestamp so the meta header doesn't pop in when the live bubble is replaced.
   const [streamStartedAt, setStreamStartedAt] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [pendingActions, setPendingActions] = useState<CopilotPlanAction[]>([]);
@@ -509,7 +474,6 @@ export function ProjectCopilotModal({
   const [bulkAction, setBulkAction] = useState<'apply' | 'cancel' | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  // Auto-scroll only when already near the bottom, so reading history isn't yanked away.
   const stickToBottomRef = useRef(true);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -533,14 +497,11 @@ export function ProjectCopilotModal({
     return Number.isFinite(width) && Number.isFinite(height) ? { width, height } : null;
   });
   const [uploadedAttachments, setUploadedAttachments] = useState<CopilotUploadedAttachment[]>([]);
-  // ↑/↓ sent-input history + navigation cursor; the composer drives the interaction.
   const inputHistoryRef = useRef<string[]>([]);
   const historyNavRef = useRef<InputHistoryNav | null>(null);
-  // In-flight turn identity + steering texts.
   const activeTurnKeyRef = useRef<string | null>(null);
   const [steeredTurnTexts, setSteeredTurnTexts] = useState<string[]>([]);
   const [completionEnabled, setCompletionEnabled] = useState(false);
-  // 空态能力提示：来自 /copilot/config 的能力目录与边界摘要。
   const [capabilityHints, setCapabilityHints] = useState<{
     capabilities: CopilotCapabilityHint[];
     boundaries: string[];
@@ -557,8 +518,6 @@ export function ProjectCopilotModal({
     [activeSessionId, messages]
   );
 
-  // Render only the newest slice; older messages load in chunks (markdown re-parse
-  // on remount is expensive on a long session).
   const MESSAGE_WINDOW = 200;
   const [visibleMessageCount, setVisibleMessageCount] = useState(MESSAGE_WINDOW);
   useEffect(() => {
@@ -570,7 +529,6 @@ export function ProjectCopilotModal({
   }, [sessionMessages, visibleMessageCount]);
 
   const chatSessions = useMemo(() => {
-    // Single pass over the chronological transcript.
     const sessions = new Map<string, { firstUserContent: string; updatedAt: string }>();
     for (const message of messages) {
       const sessionId = readSessionId(message);
@@ -633,18 +591,12 @@ export function ProjectCopilotModal({
     };
   }, []);
 
-  // Set on startNewChat/selectSession so loadMessages doesn't override the user's choice.
   const sessionSwitchRef = useRef(false);
-  // Why a send was aborted: only 'user' restores the draft; the others would leak
-  // it into a different session.
   const abortReasonRef = useRef<'user' | 'session-switch' | 'close' | 'unmount'>('user');
 
-  // Read the session id through a ref so loadMessages stays stable and loads once per open.
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
 
-  // Goal retention: the session's persisted goal (goal_text/outline/plan_id),
-  // loaded from project_copilot_states and injected into every turn's context.
   const [activeGoal, setActiveGoal] = useState<CopilotActiveGoal | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -674,7 +626,6 @@ export function ProjectCopilotModal({
       }
     })();
     return () => { cancelled = true; };
-    // messages.length 为刻意保留：服务端在终端态持久化 goal，回合后需重读。
   }, [currentUserId, activeSessionId, messages.length]);
   const activeGoalRef = useRef<CopilotActiveGoal | null>(activeGoal);
   activeGoalRef.current = activeGoal;
@@ -682,8 +633,6 @@ export function ProjectCopilotModal({
   const loadMessages = useCallback(async () => {
     if (!isOpen) return;
     const activeSessionIdNow = activeSessionIdRef.current;
-    // Hydrate from the cache first, then refresh from the server; the cache is an
-    // accelerator, not a source of truth.
     let cached: ProjectCopilotMessage[] = [];
     try {
       cached = await readCachedProjectCopilotMessages(messageScope);
@@ -700,14 +649,12 @@ export function ProjectCopilotModal({
     try {
       const loaded = await listProjectCopilotMessages(messageScope);
       setMessages(loaded);
-      // A just-switched session wins; don't override it back to an old one.
       if (sessionSwitchRef.current) {
         sessionSwitchRef.current = false;
         restoreSessionActions(loaded, activeSessionIdRef.current);
         return;
       }
       const storedActiveSessionId = await readStoredCopilotActiveSession(currentUserId);
-      // Resolve the session id OUTSIDE the setState updater.
       const sessionIds = Array.from(new Set(loaded.map(readSessionId)));
       const latestLoadedSessionId = loaded.length > 0 ? readSessionId(loaded[loaded.length - 1]) : '';
       const currentSessionId = activeSessionIdNow;
@@ -736,7 +683,6 @@ export function ProjectCopilotModal({
   useEffect(() => {
     if (!currentUserId) return;
     void upsertProjectCopilotState(currentUserId, copilotOpenStateDbKey(), { open: isOpen }).catch(() => {
-      // Non-blocking UI preference persistence.
     });
   }, [currentUserId, isOpen]);
 
@@ -767,15 +713,12 @@ export function ProjectCopilotModal({
         }
       })
       .catch(() => {
-        // Local cache is enough for smooth first paint.
       });
     return () => {
       cancelled = true;
     };
   }, [currentUserId]);
 
-  // Pin to the newest content unless the user scrolled up; rAF-coalesced to avoid
-  // forced layouts per trace step.
   const scrollRafRef = useRef<number | null>(null);
   const scheduleStickToBottom = useCallback(() => {
     if (scrollRafRef.current !== null) return;
@@ -795,7 +738,6 @@ export function ProjectCopilotModal({
     scheduleStickToBottom();
   }, [sessionMessages.length, liveTrace.length, sending, isOpen, scheduleStickToBottom]);
 
-  // Re-pin when the keyboard shrinks the panel so the composer doesn't cover the newest message.
   useEffect(() => {
     if (!isOpen || visualViewportHeight == null) return;
     scheduleStickToBottom();
@@ -816,7 +758,6 @@ export function ProjectCopilotModal({
 
   useEffect(() => {
     if (!isOpen || sending || applyingActionKey || bulkAction) return;
-    // Desktop-only: programmatic focus on mobile would re-open the soft keyboard.
     if (isMobileViewport) return;
     focusComposer();
   }, [applyingActionKey, bulkAction, focusComposer, isMobileViewport, isOpen, sending]);
@@ -836,16 +777,12 @@ export function ProjectCopilotModal({
         }
       })
       .catch(() => {
-        // Local draft cache is enough when database state is unavailable.
       });
     return () => {
       cancelled = true;
     };
   }, [currentUserId, draftScope, draftStore]);
 
-  // Draft persistence outside React state: localStorage immediately, DB debounced
-  // (an emptied draft deletes the row). Build the request inside the timer so the
-  // POST waits out the debounce.
   const draftPersistPendingRef = useRef<{ timer: number | null; value: string | null }>({ timer: null, value: null });
   const flushDraftToDb = useCallback((value: string) => {
     if (!currentUserId) return;
@@ -861,7 +798,6 @@ export function ProjectCopilotModal({
         ? upsertProjectCopilotState(currentUserId, copilotDraftDbKey(), { draft: v })
         : deleteProjectCopilotState(currentUserId, copilotDraftDbKey())
       ).catch(() => {
-        // Draft persistence should never block typing.
       });
     }, COPILOT_DRAFT_DB_DEBOUNCE_MS);
   }, [currentUserId]);
@@ -869,9 +805,7 @@ export function ProjectCopilotModal({
     writeStoredCopilotDraftLocal(draftScope, value);
     flushDraftToDb(value);
   }, [draftScope, flushDraftToDb]);
-  // 不在此处订阅 draftStore：CopilotComposer 已订阅并回调，重复订阅导致按键双写。
   useEffect(() => () => {
-    // Flush the pending write on unmount so a stale DB draft can't resurrect.
     const pending = draftPersistPendingRef.current;
     if (pending.timer !== null) {
       window.clearTimeout(pending.timer);
@@ -884,23 +818,18 @@ export function ProjectCopilotModal({
       ? upsertProjectCopilotState(currentUserId, copilotDraftDbKey(), { draft: v })
       : deleteProjectCopilotState(currentUserId, copilotDraftDbKey())
     ).catch(() => {
-      // best-effort
     });
   }, [currentUserId]);
 
-  // Persist settings form (minus api_key) to localStorage.
   useEffect(() => {
     writeStoredSettingsForm(settingsForm);
   }, [settingsForm]);
 
-  // Load this user's sent-input history once the user is known; reset any navigation cursor.
   useEffect(() => {
     inputHistoryRef.current = readStoredInputHistory(currentUserId);
     historyNavRef.current = null;
   }, [currentUserId, draftScope]);
 
-  // Discover whether inline completion is enabled on the backend (one cheap GET per open);
-  // the same response carries the capability/boundary hints for the empty state.
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
@@ -911,18 +840,15 @@ export function ProjectCopilotModal({
         setCapabilityHints({ capabilities: config.capabilities, boundaries: config.boundaries });
       })
       .catch(() => {
-        // Completion is optional; absence is indistinguishable from disabled.
       });
     return () => {
       cancelled = true;
     };
   }, [isOpen]);
 
-  // Read via ref so an unrelated message-list change doesn't clear the ghost or re-fire the fetch.
   const completionConversationRef = useRef(sessionMessages);
   completionConversationRef.current = sessionMessages;
 
-  // Keep the contextPayload ref current (parents pass an inline object, so this is frequent + cheap).
   useEffect(() => {
     contextPayloadRef.current = contextPayload;
   }, [contextPayload]);
@@ -944,7 +870,6 @@ export function ProjectCopilotModal({
     writeStoredCopilotPanelState(currentUserId, { historyOpen });
   }, [currentUserId, historyOpen, isOpen]);
 
-  // ⌘K palette handoff: open the panel on whichever page the user is on.
   useEffect(() => {
     const onPaletteOpen = () => onOpen();
     window.addEventListener('vbio:open-copilot', onPaletteOpen);
@@ -989,11 +914,9 @@ export function ProjectCopilotModal({
   }, [currentUserId, isOpen]);
 
   const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-    // On mobile (full-screen mode), dragging is disabled — the panel is pinned to the viewport.
     if (isMobileViewport) return;
     const target = event.target as HTMLElement;
     if (target.closest('button, textarea, input, select, a')) return;
-    // Primary pointer only, so drag doesn't block touch clicks on header buttons.
     if (event.button !== 0 && event.pointerType === 'mouse') return;
     const current = position || { x: Math.max(12, window.innerWidth - 560 - 24), y: Math.max(12, window.innerHeight - 680 - 24) };
     const rect = panelRef.current?.getBoundingClientRect();
@@ -1031,19 +954,14 @@ export function ProjectCopilotModal({
 
   const sendMessage = async (overrideContent?: string) => {
     const isChipAnswer = typeof overrideContent === 'string';
-    // Read at send time so typing never re-renders the modal.
     const draft = draftStore.get();
     const content = (isChipAnswer ? overrideContent! : draft).trim();
-    // Re-entrancy guard: a send while sending cancels the in-flight turn instead of orphaning it.
     if (!content || applyingActionKey || bulkAction) return;
-    // A user-typed turn supersedes any armed auto-continuation.
     if (!isChipAnswer) {
       continuationArmedRef.current = null;
       clearStoredCopilotContinuation(currentUserId);
     }
     if (sending) {
-      // Steering: an interjection queues to the in-flight stream instead of cancelling it.
-      // Chip answers still cancel; a failed steer POST falls back to a fresh turn.
       if (!isChipAnswer && activeTurnKeyRef.current) {
         const steered = content;
         draftStore.set('');
@@ -1052,7 +970,6 @@ export function ProjectCopilotModal({
         if (queued) return;
         setSteeredTurnTexts((prev) => prev.filter((item) => item !== steered));
         draftStore.set(steered);
-        // fall through: the turn ended between the check and the POST — send as a new turn.
       } else {
         cancelSending();
         return;
@@ -1069,19 +986,16 @@ export function ProjectCopilotModal({
     const conversationContext = buildCopilotConversationContext(sessionMessages, activeGoalRef.current);
     const copilotMemory = collectCopilotMemory(sessionMessages, activeSessionId);
     setSending(true);
-    // Local controller: abortRef may be nulled during the await below; re-reading it would orphan the stream.
     const controller = new AbortController();
     abortRef.current = controller;
     abortReasonRef.current = 'user';
     setStreamStartedAt(new Date().toISOString());
     setError(null);
     setLiveTrace([]);
-    // Only a typed send clears the draft; a chip answer must not wipe what the user is composing.
     if (!isChipAnswer) {
       draftStore.set('');
       void deleteProjectCopilotState(currentUserId, copilotDraftDbKey());
     }
-    // Record the sent input for ↑/↓ recall and exit any history navigation.
     inputHistoryRef.current = appendInputHistory(inputHistoryRef.current, content);
     writeStoredInputHistory(currentUserId, inputHistoryRef.current);
     historyNavRef.current = null;
@@ -1089,8 +1003,7 @@ export function ProjectCopilotModal({
       if (pendingActions.length > 0) {
         await persistActionResolutions([...pendingActions].sort(comparePlanActions), 'cancelled');
       }
-      if (controller.signal.aborted) return; // session switched mid-await — drop this turn
-      // Dedupe: a chip turn aborted by navigation already inserted its user row; reuse it.
+      if (controller.signal.aborted) return;
       const orphanedSynthetic = isChipAnswer
         ? sessionMessages[sessionMessages.length - 1]
         : undefined;
@@ -1129,11 +1042,10 @@ export function ProjectCopilotModal({
         (step) => setLiveTrace((prev) => [...prev, step]),
         controller.signal,
         (signedTurnKey) => {
-          // Control frame: the server signed this turn's key — Stop/steer now target it.
           activeTurnKeyRef.current = signedTurnKey;
         }
       );
-      if (controller.signal.aborted) return; // switched mid-stream — do not touch the new session
+      if (controller.signal.aborted) return;
       const planActions = turn.actions;
       let assistantMessage: ProjectCopilotMessage;
       try {
@@ -1156,7 +1068,6 @@ export function ProjectCopilotModal({
           }
         });
       } catch {
-        // Receipt-DB failure must not discard a streamed turn; fall back to a local-only row.
         const nowIso = new Date().toISOString();
         assistantMessage = {
           id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -1182,16 +1093,12 @@ export function ProjectCopilotModal({
         };
       }
       setMessages((prev) => [...prev, assistantMessage]);
-      // Same context filter as the restore path; a no-op turn must not wipe actions
-      // restored by a mid-stream session load.
       setPendingActions((prev) => {
         const next = planActions.filter((action) => actionMatchesContext(action, contextType));
         return next.length > 0 ? next : prev;
       });
-      // Desktop-only: re-focus on mobile would re-open the dismissed keyboard.
       if (!isMobileViewport) focusComposer();
     } catch (err) {
-      // Restore the draft only on user Stop; navigation aborts must not leak it into a new session.
       if (err instanceof DOMException && err.name === 'AbortError') {
         if (abortReasonRef.current === 'user' && !isChipAnswer) draftStore.set(content);
         if (!isMobileViewport) focusComposer();
@@ -1203,7 +1110,6 @@ export function ProjectCopilotModal({
       }
       if (!isMobileViewport) focusComposer();
     } finally {
-      // Identity-guarded: a newer turn's controller must not be clobbered.
       if (abortRef.current === controller) {
         abortRef.current = null;
       }
@@ -1216,14 +1122,12 @@ export function ProjectCopilotModal({
       }
     }
   };
-  // Latest sendMessage via ref keeps the memoized answerQuestion callback stable.
   const sendMessageRef = useRef(sendMessage);
   sendMessageRef.current = sendMessage;
   const answerQuestion = useCallback((answer: string) => {
     void sendMessageRef.current(answer);
   }, []);
 
-  // Lazy per-message trace hydration; only that item re-renders.
   const loadMessageTrace = useCallback((messageId: string) => {
     void fetchProjectCopilotMessageTrace(messageId)
       .catch(() => [] as unknown)
@@ -1238,17 +1142,10 @@ export function ProjectCopilotModal({
       });
   }, []);
 
-  // AUTO-CONTINUATION: confirming an action is the "tool result" the agent loop resumes
-  // on. Armed with the applied action's own plan id, fired once per plan id under a hard
-  // cap, guarded by the busy states above; sessionStorage carries the arm across page
-  // navigation, and FAILED receipts arm too — with the recovery prompt.
   const continuationArmedRef = useRef<CopilotContinuation | null>(null);
   const continuedPlansRef = useRef<Set<string>>(new Set());
-  // An in-flight continuation unmounts to the next mount instead of dying with the request.
   const continuationInFlightRef = useRef<CopilotContinuation | null>(null);
-  // Plans with at least one failed receipt.
   const failedPlansRef = useRef<Set<string>>(new Set());
-  // Nudge the effect while waiting for the receipt to land; storage writes don't notify React.
   const continuationPollTimerRef = useRef<number | null>(null);
   const [continuationNudge, setContinuationNudge] = useState(0);
   useEffect(() => {
@@ -1261,19 +1158,15 @@ export function ProjectCopilotModal({
       })();
     if (!armed) return;
     continuationArmedRef.current = null;
-    // Session and TTL checks apply to both arms; a stale arm must not resurrect a dead plan.
     if (armed.sessionId !== activeSessionId || Date.now() - armed.at > COPILOT_CONTINUATION_TTL_MS) {
       clearStoredCopilotContinuation(currentUserId);
       return;
     }
-    // Wait until the arming receipt is visible before firing; the TTL bounds the wait.
     const receiptVisible = sessionMessages.some((message) =>
       readActionResolutions(message).some((row) => row.plan_id === armed.planId && row.operation_id === armed.operationId)
     );
     if (!receiptVisible) {
-      // Re-arm in memory so a later effect run picks this up.
       continuationArmedRef.current = armed;
-      // The load may already be done; nothing re-runs this effect on its own — poll briefly.
       if (continuationPollTimerRef.current === null) {
         continuationPollTimerRef.current = window.setTimeout(() => {
           continuationPollTimerRef.current = null;
@@ -1304,10 +1197,6 @@ export function ProjectCopilotModal({
 
   const cancelSending = useCallback(() => {
     abortReasonRef.current = 'user';
-    // Server-side stop first: the signed turn key lets the runtime abort the
-    // in-flight round so the turn lands on the graceful "stopped by user"
-    // terminal (with any already-retrieved data salvaged) instead of the raw
-    // client-abort path. Local abort remains the fallback for dead servers.
     const turnKey = activeTurnKeyRef.current;
     if (turnKey) {
       void requestCopilotStop({ turnKey }).catch(() => undefined);
@@ -1315,7 +1204,6 @@ export function ProjectCopilotModal({
     abortRef.current?.abort();
   }, []);
 
-  // Hand an in-flight continuation to the next mount; refresh the timestamp for the TTL.
   const rearmInFlightContinuation = () => {
     const inFlight = continuationInFlightRef.current;
     if (!inFlight) return;
@@ -1323,8 +1211,6 @@ export function ProjectCopilotModal({
     writeStoredCopilotContinuation(currentUserId, { ...inFlight, at: Date.now() });
   };
 
-  // Abort the in-flight turn on close so it can't resolve into a stale session.
-  // Closing isn't cancelling the plan: an aborted continuation is re-armed.
   useEffect(() => {
     if (isOpen) return;
     abortReasonRef.current = 'close';
@@ -1336,7 +1222,6 @@ export function ProjectCopilotModal({
     rearmInFlightContinuation();
   }, [isOpen]);
 
-  // Re-clamp on viewport shrink so a persisted position/size never strands the panel.
   useEffect(() => {
     if (!isOpen || isMobileViewport) return;
     const onResize = () => {
@@ -1360,14 +1245,13 @@ export function ProjectCopilotModal({
     return () => window.removeEventListener('resize', onResize);
   }, [isOpen, isMobileViewport, panelSize]);
 
-  // Escape closes the panel — the last-resort exit when the close button is hard to reach.
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       const target = event.target as HTMLElement | null;
       if (target && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' || target.isContentEditable)) {
-        return; // let composers handle Escape first
+        return;
       }
       onClose();
     };
@@ -1375,7 +1259,6 @@ export function ProjectCopilotModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
-  // Cancel the fetch on unmount; an aborted continuation is re-armed for the next page.
   useEffect(() => () => {
     abortReasonRef.current = 'unmount';
     abortRef.current?.abort();
@@ -1433,7 +1316,6 @@ export function ProjectCopilotModal({
       continuedPlansRef.current = new Set();
       failedPlansRef.current = new Set();
       clearStoredCopilotContinuation(currentUserId);
-    // Abort the in-flight turn before swapping sessions so it can't land in the new one.
     abortReasonRef.current = 'session-switch';
     abortRef.current?.abort();
     abortRef.current = null;
@@ -1457,7 +1339,6 @@ export function ProjectCopilotModal({
       continuedPlansRef.current = new Set();
       failedPlansRef.current = new Set();
       clearStoredCopilotContinuation(currentUserId);
-    // Same stream-abort as startNewChat.
     abortReasonRef.current = 'session-switch';
     abortRef.current?.abort();
     abortRef.current = null;
@@ -1492,9 +1373,7 @@ export function ProjectCopilotModal({
     }
   };
 
-  // Copilot runtime settings (proxy / LLM server / API key)
 
-  // Swallow token errors and return null so handlers treat "no usable token" uniformly.
   const getSettingsToken = useCallback(async (): Promise<string | null> => {
     try {
       return await ensureManagementSession();
@@ -1599,7 +1478,6 @@ export function ProjectCopilotModal({
         status,
         ...(detailMessage ? { detail: detailMessage } : {}),
         ...(errorMessage ? { error: errorMessage } : {}),
-        // Arguments ride along so later recovery/summary turns can cite what was applied.
         arguments:
           action.arguments && typeof action.arguments === 'object' && !Array.isArray(action.arguments)
             ? (action.arguments as Record<string, unknown>)
@@ -1626,9 +1504,6 @@ export function ProjectCopilotModal({
         action_resolutions: resolutions
       }
     });
-    // Record the plan as failed so arming speaks the failed outcome even when the last
-    // action applies — but only after the receipt persisted, so a throwing insert
-    // can't poison the retry.
     if (status === 'failed') {
       for (const resolution of resolutions) {
         if (resolution.plan_id) failedPlansRef.current.add(resolution.plan_id);
@@ -1676,7 +1551,6 @@ export function ProjectCopilotModal({
   };
 
   const applyAction = async (action: CopilotPlanAction): Promise<boolean> => {
-    // Entry mutex: no concurrent apply, bulk cancel, or streaming turn.
     if (applyingActionKey || bulkAction || sending) return false;
     const actionKey = planActionKey(action);
     setApplyingActionKey(actionKey);
@@ -1684,13 +1558,6 @@ export function ProjectCopilotModal({
     const armedPlanId = String(action.plan_id || '').trim() || null;
     const armedOperationId = String(action.operation_id || '').trim();
     const isTerminalEffect = action.effect === 'execute' || action.payload?.destructive === true;
-    // Arm the auto-continuation when this was the plan's LAST action (see the continuation
-    // effect). A cleanly applied terminal effect (execute/destructive) ends the goal; any
-    // failure arms the loop with the failed outcome.
-    // Uses the closure's pendingActions — a navigating apply unmounts this page mid-await,
-    // and React drops an unmounted component's state updater — and arms BEFORE awaiting
-    // the receipt insert, so the sessionStorage handoff is on disk before the next page
-    // mounts. The consuming effect still waits for the receipt to become visible.
     const armPlanContinuation = (appliedCleanly: boolean) => {
       if (!armedPlanId || !armedOperationId) return;
       const remaining = pendingActions.filter((item) => planActionKey(item) !== actionKey);
@@ -1705,7 +1572,6 @@ export function ProjectCopilotModal({
         at: Date.now()
       };
       continuationArmedRef.current = armed;
-      // sessionStorage carries the handoff if this apply navigates away.
       writeStoredCopilotContinuation(currentUserId, armed);
     };
     try {
@@ -1714,7 +1580,6 @@ export function ProjectCopilotModal({
       try {
         await persistActionResolutions([action], 'applied', detailMessage);
       } catch (persistErr) {
-        // The host change already happened; keep the action pending and surface the persist error.
         setError(persistErr instanceof Error ? persistErr.message : 'Applied, but saving the receipt failed. The operation stays listed — you can retry to record it.');
         return false;
       }
@@ -1722,7 +1587,6 @@ export function ProjectCopilotModal({
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Failed to apply Copilot action.';
       armPlanContinuation(false);
-      // The failure surfaces in the receipt; the banner only appears if persisting it fails.
       try {
         await persistActionResolutions([action], 'failed', null, errorMsg);
       } catch {
@@ -1738,7 +1602,6 @@ export function ProjectCopilotModal({
     if (pendingActions.length === 0 || applyingActionKey || bulkAction) return;
     setBulkAction('cancel');
     setError(null);
-    // The user killed the plan; don't let an armed continuation revive it.
     continuationArmedRef.current = null;
     clearStoredCopilotContinuation(currentUserId);
     try {

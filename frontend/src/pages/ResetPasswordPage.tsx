@@ -11,7 +11,6 @@ export function ResetPasswordPage() {
   const [token] = useState(() => {
     const raw = searchParams.get('token')?.trim() || '';
     if (raw) {
-      // one-time token: read once, then remove from history/address bar
       window.history.replaceState(null, '', '/reset-password');
     }
     return raw;

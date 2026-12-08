@@ -1,11 +1,4 @@
-"""Goal-retention regression tests (2026-10-08 product-grade pass).
-
-Covers the three server-side pieces of the goal-retention minimal loop:
-  1. ACTIVE GOAL line injection into the planner context block
-  2. terminal persistence via the goal store (needs_input/await_confirmation
-     save, complete/failed clear)
-  3. copilot_memory keeps task-anchored records first when over cap
-"""
+"""Goal-retention regression tests (2026-10-08 product-grade pass)."""
 from __future__ import annotations
 
 import sys
@@ -102,7 +95,6 @@ def test_persist_session_goal_store_failure_never_raises():
 
     store.save = _boom
     assistant = _assistant_with_goal_store(store)
-    # must not raise — goal bookkeeping is best-effort by contract
     assistant._persist_session_goal(
         context_payload={"copilot_session_id": "sess-1"},
         user_id="user-1",
@@ -115,10 +107,9 @@ def test_memory_records_keep_task_anchored_first_when_over_cap():
     records = [{"source": "uniprot.search", "accession": f"P{i}"} for i in range(20)]
     records.insert(3, {"source": "tasks.row", "taskId": "task-abc", "name": "my run"})
     out = copilot_module._compact_memory_records({})
-    # direct function-level check on the partition logic: replicate cap behavior
     anchored = [r for r in records if "taskId" in r]
     floating = [r for r in records if "taskId" not in r]
     trimmed = (anchored + floating)[:20]
     assert trimmed[0] == {"source": "tasks.row", "taskId": "task-abc", "name": "my run"}
     assert len(trimmed) == 20
-    assert out == []  # empty observations in, empty out
+    assert out == []

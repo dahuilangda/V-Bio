@@ -17,7 +17,6 @@ def _now_iso() -> str:
 
 
 class UsageTracker:
-    # 信号量限制积压：PostgREST 变慢时丢弃用量记录（best-effort）并计数，不无限增长。
     _QUEUE_MAX_ENTRIES = 2048
 
     def __init__(self, postgrest: PostgrestClient, logger: Any) -> None:
@@ -61,7 +60,6 @@ class UsageTracker:
         project_id: Optional[str],
         task_id: Optional[str],
     ) -> None:
-        # 用量按 API 令牌记账，登录会话没有对应的令牌行。
         if token is None or token.is_session:
             return
         duration_ms = int(max(0.0, (time.perf_counter() - started_at) * 1000.0))

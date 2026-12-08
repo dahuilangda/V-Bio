@@ -1,7 +1,3 @@
-/**
- * Recent command history — extracted from ApiAccessPage CommandPanel.
- * Shares clipboard state via useCommandClipboard (parent hook).
- */
 import { Check, Copy } from 'lucide-react';
 import { formatIso } from './apiAccessHelpers';
 import type { CommandHistoryEntry } from './apiAccessHelpers';

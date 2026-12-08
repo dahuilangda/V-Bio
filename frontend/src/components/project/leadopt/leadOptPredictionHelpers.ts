@@ -113,7 +113,6 @@ export function parseLeadOptPredictionRecordKey(keyInput: unknown): { backend: s
 }
 
 
-
 function mapPredictionRuntimeState(raw: unknown): PredictionState | null {
   const token = String(raw || '').trim().toUpperCase();
   if (!token) return null;
@@ -190,13 +189,6 @@ function readRecordUpdatedAt(value: unknown): number {
   return Number.isFinite(numeric) ? numeric : 0;
 }
 
-/**
- * Merge two prediction-record maps keyed by `backend::smiles`, keeping the newer
- * record per key (updatedAt/updated_at wins; ties keep the incoming record).
- * Single shared implementation replacing the byte-identical local copies that
- * used to live in taskRowSync, useProjectTasksDataLoader and
- * useProjectDetailRuntimeContext.
- */
 export function mergeLeadOptPredictionMapsByKey(nextValue: unknown, prevValue: unknown): Record<string, unknown> {
   const next = asRecordStrict(nextValue);
   const prev = asRecordStrict(prevValue);
@@ -214,12 +206,6 @@ export function mergeLeadOptPredictionMapsByKey(nextValue: unknown, prevValue: u
   }
   return merged;
 }
-
-
-
-
-
-
 
 
 function extractPredictionMetricsFromStatusInfo(
@@ -288,14 +274,6 @@ function extractPredictionMetricsFromStatusInfo(
     hasMetrics
   };
 }
-
-
-
-
-
-
-
-
 
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -633,8 +611,6 @@ function findPairIptm(confidence: Record<string, unknown>, targetChain: string, 
       }
     }
   }
-  // Pair-only fallback: when confidence only exposes a 2x2 numeric pair map and
-  // chain labels are unavailable/mismatched, infer the off-diagonal pair directly.
   if (pairMapRaw && typeof pairMapRaw === 'object' && !Array.isArray(pairMapRaw)) {
     const keys = Object.keys(pairMapRaw).map((item) => String(item || '').trim()).filter(Boolean);
     if (keys.length === 2 && keys.every((item) => isNumericToken(item))) {

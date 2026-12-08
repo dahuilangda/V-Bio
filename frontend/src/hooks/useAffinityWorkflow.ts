@@ -88,10 +88,6 @@ export function useAffinityWorkflow(options: UseAffinityWorkflowOptions): Affini
   const hydratedPersistedSmilesKeyRef = useRef('');
   const targetUploadReadSeqRef = useRef(0);
   const ligandUploadReadSeqRef = useRef(0);
-  // True once a file lands in memory for the current scope (user upload or copilot
-  // apply). Persisted-upload hydration must never clobber it — without this, an
-  // apply done while the workflow is disabled (other tab) gets silently replaced
-  // by the previously saved snapshot the moment the Components tab enables.
   const hasInMemoryUploadsRef = useRef(false);
 
   const currentPairKey = useMemo(() => buildPairKey(targetFile, ligandFile), [targetFile, ligandFile]);
@@ -152,8 +148,6 @@ export function useAffinityWorkflow(options: UseAffinityWorkflowOptions): Affini
   useEffect(() => {
     if (!enabled) return;
     if (hasInMemoryUploadsRef.current) {
-      // In-memory uploads (user or copilot applied during this scope) win over
-      // the persisted snapshot; hydration is only an initial restore.
       setUploadsHydrating(false);
       return;
     }
@@ -171,9 +165,6 @@ export function useAffinityWorkflow(options: UseAffinityWorkflowOptions): Affini
     targetUploadReadSeqRef.current += 1;
     ligandUploadReadSeqRef.current += 1;
     hydratedUploadKeyRef.current = persistedUploadKey;
-    // Self-heal legacy drafts: a snapshot saved before the name-extension policy may carry an
-    // extension-less fileName ("KLK1") whose content is a valid structure — restoring it
-    // verbatim would re-raise the target-format error on every page load, forever.
     const restoredTargetName = normalizeStructureFileName(targetName, targetContent);
     const restoredTarget = new File([targetContent], restoredTargetName, { type: 'text/plain' });
     const ligandName = String(persistedUploads?.ligand?.fileName || '').trim();
@@ -201,7 +192,6 @@ export function useAffinityWorkflow(options: UseAffinityWorkflowOptions): Affini
       ligandUploadReadSeqRef.current += 1;
       hasInMemoryUploadsRef.current = true;
       setTargetFile(file);
-      // Re-uploading target should reset ligand-dependent preview state.
       setLigandFile(null);
       setLigandSmiles('');
       setPreviewError(null);
@@ -211,7 +201,6 @@ export function useAffinityWorkflow(options: UseAffinityWorkflowOptions): Affini
       confidenceOnlyTouchedRef.current = false;
       setPreview(null);
       setPreviewVersion((prev) => prev + 1);
-      // Force overwrite semantics: clear previous cached uploads immediately.
       setPersistedTargetUpload(null);
       setPersistedLigandUpload(null);
       if (!file) {
@@ -221,9 +210,6 @@ export function useAffinityWorkflow(options: UseAffinityWorkflowOptions): Affini
         .text()
         .then((content) => {
           if (targetUploadReadSeqRef.current !== targetReadSeq) return;
-          // Same name-extension policy as the restore path: a file whose name carries no
-          // recognized extension gets the content-sniffed format stamped on BEFORE the
-          // preview gate sees it — whatever source produced the File.
           const normalized = normalizeStructureFileName(file.name, content);
           if (normalized !== file.name) {
             const healed = new File([content], normalized, { type: file.type || 'text/plain' });
@@ -255,7 +241,6 @@ export function useAffinityWorkflow(options: UseAffinityWorkflowOptions): Affini
       confidenceOnlyTouchedRef.current = false;
       setPreview(null);
       setPreviewVersion((prev) => prev + 1);
-      // Clear stale ligand upload content before applying new upload result.
       setPersistedLigandUpload(null);
       if (!file) {
         return;
@@ -288,9 +273,6 @@ export function useAffinityWorkflow(options: UseAffinityWorkflowOptions): Affini
       try {
         let nextPreview: AffinityPreviewPayload;
         if (!ligandFile) {
-          // Name first, content sniff second (shared policy): a file applied without a
-          // recognizable extension (e.g. a copilot-applied "KLK1") must still parse
-          // instead of blocking the preview.
           const targetText = await targetFile.text();
           const targetFormat = resolveStructureFormat(targetFile.name, targetText);
           if (!targetFormat) {
@@ -329,7 +311,6 @@ export function useAffinityWorkflow(options: UseAffinityWorkflowOptions): Affini
         setLigandChainId(nextPreview.ligandChainId || '');
         setLigandSmiles((prev) => {
           const nextSmiles = String(nextPreview.ligandSmiles || '').trim();
-          // When ligand file changes, preview is the source of truth.
           if (ligandFile) return nextSmiles;
           if (!nextSmiles) return prev;
           return prev.trim() ? prev : nextSmiles;

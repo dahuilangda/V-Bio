@@ -446,14 +446,11 @@ function hasNessoAffinitySummary(task: ProjectTask): boolean {
 }
 
 function hasTaskSummaryMetrics(task: ProjectTask): boolean {
-  // Nesso is affinity-only, so structural confidence metrics are intentionally absent.
   if (hasNessoAffinitySummary(task)) return true;
   const context = resolveTaskSelectionContext(task);
   const metrics = readTaskConfidenceMetrics(task, context);
   const hasAnyMetric = metrics.plddt !== null || metrics.ipsae !== null || metrics.iptm !== null || metrics.pae !== null;
   if (!hasAnyMetric) return false;
-  // Prediction/affinity result bundles now provide IPSAE across supported backends.
-  // If other summary metrics exist but IPSAE is still missing, keep this row eligible for the shared result hydration path.
   if (metrics.ipsae === null && (metrics.plddt !== null || metrics.iptm !== null || metrics.pae !== null)) {
     return false;
   }
@@ -486,11 +483,6 @@ export {
   hasTaskSummaryMetrics
 };
 
-/**
- * Normalize a pLDDT expressed on the 0-1 scale to the 0-100 convention; values
- * already on the 0-100 scale pass through. Identical to the local copies that
- * used to live in MetricsPanel and PeptideDesignResultsWorkspace.
- */
 export function normalizePlddt(value: number | null): number | null {
   if (value === null) return null;
   if (value >= 0 && value <= 1) return value * 100;

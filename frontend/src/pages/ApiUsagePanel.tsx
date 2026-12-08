@@ -1,7 +1,3 @@
-/**
- * API usage analytics panel — extracted from ApiAccessPage.
- * All 20 external references parameterized (values/callbacks/derived).
- */
 import { BarChart3, ChevronLeft, ChevronRight, KeyRound, Plus } from 'lucide-react';
 import { formatIso, type UsageSummary } from './apiAccessHelpers';
 import type { ApiToken, ApiTokenUsage, ApiTokenUsageDaily } from '../types/models';

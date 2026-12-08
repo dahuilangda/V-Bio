@@ -4,12 +4,6 @@ import {
   type PeptideCandidateSummarySource
 } from './resultBundleParser';
 
-/**
- * Direct tests for the candidate-source selection: a canonical results_summary
- * `top_results` array (curated, rank-sorted) must outrank the longer
- * design_results dump of every evaluated candidate in completion order, while
- * legacy archives without top_results keep the longest-source fallback.
- */
 
 const source = (path: string, payload: unknown): PeptideCandidateSummarySource => ({
   path,

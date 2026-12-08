@@ -51,7 +51,6 @@ async function updateRepresentationAlpha(manager: any, components: any[], alpha:
         await fn.call(manager, components, payload);
         return true;
       } catch {
-        // try next variant
       }
     }
   }
@@ -82,7 +81,6 @@ export async function applyLigandSpotlight(viewer: any, enabled: boolean, dimAlp
           marking: baseMarking
         });
       } catch {
-        // no-op
       }
     }
     if (allComponents.length > 0) {
@@ -92,7 +90,6 @@ export async function applyLigandSpotlight(viewer: any, enabled: boolean, dimAlp
       try {
         lociHighlights.clearHighlights();
       } catch {
-        // no-op
       }
     }
     return;
@@ -113,7 +110,6 @@ export async function applyLigandSpotlight(viewer: any, enabled: boolean, dimAlp
         }
       });
     } catch {
-      // no-op
     }
   }
 }

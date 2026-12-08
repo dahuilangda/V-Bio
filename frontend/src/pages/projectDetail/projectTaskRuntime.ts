@@ -269,18 +269,8 @@ function mergeRowsPreferRicher(
   return merged;
 }
 
-// Runtime candidate rows accumulate across GA generations. Without a bound the merged
-// blob grows every poll and each poll's merge/stringify cost grows with it (this blob
-// is compared, re-merged and re-rendered every cycle — the growth is what eventually
-// froze the page). The terminal result always comes from the result bundle, not from
-// this accumulator, so keeping the newest PEPTIDE_RUNTIME_CANDIDATE_ROW_CAP rows is a
-// bound on scratch state, not data loss.
 const PEPTIDE_RUNTIME_CANDIDATE_ROW_CAP = 200;
 
-// Preview structure text per candidate can be hundreds of KB per row in the runtime
-// status payload. No runtime consumer reads it from the accumulator (the result bundle
-// downloaded on SUCCESS is the structure source of truth), and keeping it makes every
-// subsequent merge and equality check pay for it.
 const PEPTIDE_CANDIDATE_ROW_BULK_KEYS = [
   'structure_text',
   'structureText',
@@ -444,8 +434,6 @@ function isSuperset(rich: unknown, poor: unknown): boolean {
   return false;
 }
 
-// LRU over downloaded view archives so revisiting a candidate skips the
-// ~300 KB refetch. Bounded: memory stays flat in long sessions.
 const VIEW_BLOB_CACHE_MAX = 3;
 const viewBlobCache = new Map<string, Blob>();
 
@@ -535,8 +523,6 @@ export async function pullResultForViewerTask(params: {
     const baseTaskInputOptions = baseTaskProperties && hasStoredTaskInputOptions({ properties: baseTaskProperties })
       ? readTaskInputOptions({ properties: baseTaskProperties } as unknown as ProjectTask)
       : {};
-    // PAE matrix stays out of the DB (server-side compact merge strips it
-    // too); cache per task for the heatmap, scoped by task_id on read.
     try {
       const paeMatrix = asRecord(parsedConfidence).pae_matrix;
       const chainBounds = asRecord(parsedConfidence).pae_chain_bounds;
@@ -546,13 +532,11 @@ export async function pullResultForViewerTask(params: {
           pae_matrix: paeMatrix,
           pae_chain_bounds: Array.isArray(chainBounds) ? chainBounds : []
         });
-        // 超过 2MB 放弃缓存
         if (payload.length <= 2 * 1024 * 1024) {
           const write = () => {
             try {
               localStorage.setItem('vbio:pae:latest', payload);
             } catch {
-              // quota errors are non-fatal
             }
           };
           if (typeof requestIdleCallback === 'function') {
@@ -563,7 +547,6 @@ export async function pullResultForViewerTask(params: {
         }
       }
     } catch {
-      // quota/serialization errors are non-fatal
     }
     const persistedConfidence = derivePersistedResultConfidences({
       parsedConfidenceValue: parsedConfidence,
@@ -573,12 +556,6 @@ export async function pullResultForViewerTask(params: {
     });
     const persistedProjectConfidence = persistedConfidence.projectConfidence;
     const persistedTaskConfidenceBase = persistedConfidence.taskConfidence;
-    // Server-side sync writes interface_sc / msa.chains / the PAE matrix into
-    // the row; the parse cannot produce all of them, and PATCH overwrites the
-    // whole confidence column. So for non-peptide results the browser does not
-    // write confidence at all -- the row keeps its server-written values and
-    // the heatmap reads straight from it. Peptide design keeps its legacy
-    // candidate persistence (union-preserved with the row).
     const hasPeptideConfidencePayload =
       'peptide_design' in persistedTaskConfidenceBase || 'candidates' in persistedTaskConfidenceBase;
     let persistedTaskConfidence = persistedTaskConfidenceBase;
@@ -603,7 +580,6 @@ export async function pullResultForViewerTask(params: {
         }
         persistedTaskConfidence = merged;
       } catch {
-        // Read-only session or row vanished: persist the parsed subset as-is.
       }
     }
 
@@ -646,7 +622,6 @@ export async function pullResultForViewerTask(params: {
           structure_name: parsed.structureName,
         });
       } catch {
-        // 只读会话持久化被拒：结构已解析显示，静默跳过
       }
     }
     if (options?.taskRowId) {
@@ -661,7 +636,6 @@ export async function pullResultForViewerTask(params: {
           ...(propertiesPatch ? { properties: propertiesPatch as unknown as ProjectTask['properties'] } : {})
         });
       } catch {
-        // 同上
       }
     }
   } catch (err) {
@@ -754,8 +728,6 @@ export async function refreshTaskStatus(params: {
         ...incoming,
         __task_id: activeTaskId
       };
-      // 内容不变则保留原对象：statusInfo 是结果区 props 成员，
-      // 每 tick 新身份会击穿 Results 区的 memo 边界。
       if (
         previous !== null &&
         previous.__task_id === activeTaskId &&
@@ -789,15 +761,6 @@ export async function refreshTaskStatus(params: {
           })()
         : null;
 
-    // Runtime progress (status text, elapsed-derived fields, peptide candidate rows)
-    // changes on every poll. It is applied to IN-MEMORY state only: polling must never
-    // PATCH the DB per tick, because each PATCH bumps updated_at, which in turn
-    // invalidates the polling signatures, the task-detail cache and the snapshot
-    // markers — the feedback loop that multiplied requests and froze the page. The DB
-    // is written only when the task STATE itself transitions (plus terminal backfill);
-    // final result payloads are persisted separately by pullResultForViewer on SUCCESS.
-    // Merged ONCE: the project patch intentionally derives from the task row's confidence
-    // when it exists (same base as the task patch), so one merge feeds both state writes.
     const peptideConfidencePatch = isPeptideDesignWorkflow
       ? mergePeptideRuntimeStatusIntoConfidence(
           runtimeTask?.confidence && typeof runtimeTask.confidence === 'object'
@@ -811,10 +774,6 @@ export async function refreshTaskStatus(params: {
         ? mergePeptidePreviewIntoProperties(runtimeTask.properties, peptideConfidencePatch || runtimeTask.confidence)
         : null;
 
-    // Change signal for the adaptive poll cadence: true when this tick observed anything
-    // new (status text, state, terminal fields, peptide progress). Computed from the same
-    // snapshot the state updaters below compare against, so the poller learns the answer
-    // synchronously without depending on when React flushes the updaters.
     const nextProjectCompletedAt = taskState === 'SUCCESS' ? completedAt : project.completed_at;
     const nextProjectDurationSeconds = taskState === 'SUCCESS' ? durationSeconds : project.duration_seconds;
     const projectChanged =
@@ -840,11 +799,8 @@ export async function refreshTaskStatus(params: {
     );
     const hasObservedChanges = projectChanged || taskChanged;
 
-    // Identity stability comes from the gating itself: when nothing changed we never
-    // touch state, so downstream `project`/`projectTasks` identities stay stable.
     if (isProjectActiveTask && projectChanged) {
       setProject((prev) => {
-        // Stale-write guard: the active task may have switched while this poll ran.
         if (!prev || String(prev.task_id || '').trim() !== activeTaskId) return prev;
         return {
           ...prev,

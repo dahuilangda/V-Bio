@@ -1,4 +1,3 @@
-/** Shared payload readers for Copilot-filter parsing (used by multiple pages). */
 
 export function readCopilotText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';

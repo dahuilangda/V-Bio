@@ -43,8 +43,6 @@ export function useMolstarStructureTheme({
   const styleRequestIdRef = useRef(0);
   const loadedPrimarySignatureRef = useRef('');
   const loadedOverlaySignatureRef = useRef('');
-  // Track what the appearance pipeline last applied, so a pure AF<->Std color toggle can skip the
-  // heavy clear + representation rebuild (which froze the tab) and just swap the color theme.
   const lastAppliedStructureVersionRef = useRef(0);
   const lastAppliedColorModeRef = useRef<string | null>(null);
 
@@ -105,18 +103,14 @@ export function useMolstarStructureTheme({
           }
         } else if (overlayChanged) {
           if (!overlayText) {
-            // Overlay removed — delete only the overlay component
             await removeOverlayOnly(viewer);
             loadedOverlaySignatureRef.current = '';
           } else if (!previousOverlaySignature) {
-            // First overlay — add on top of existing primary
             beginOverlayLoad(viewer);
             await loadStructure(viewer, overlayText, resolvedOverlayFormat, { clearBefore: false });
             endOverlayLoad(viewer);
             loadedOverlaySignatureRef.current = nextOverlaySignature;
           } else {
-            // Overlay swap — remove ONLY the old overlay component, keep primary.
-            // This preserves the protein's representations and camera orientation.
             await removeOverlayOnly(viewer);
             if (requestId !== structureRequestIdRef.current) return;
             beginOverlayLoad(viewer);
@@ -125,9 +119,6 @@ export function useMolstarStructureTheme({
             loadedOverlaySignatureRef.current = nextOverlaySignature;
           }
           if (requestId !== structureRequestIdRef.current) return;
-          // Overlay-only changes do NOT bump structureContentVersion —
-          // the appearance pipeline (camera, colors, representations) is not
-          // rebuilt, so user zoom/pan/orientation is preserved.
           return;
         }
 
@@ -171,10 +162,6 @@ export function useMolstarStructureTheme({
         const structureChanged = lastAppliedStructureVersionRef.current !== structureContentVersion;
         const colorChanged =
           lastAppliedColorModeRef.current !== null && lastAppliedColorModeRef.current !== colorMode;
-        // Only (re)build when the structure content OR color mode actually changed since the last
-        // successful apply. This effect also re-runs on prop churn (focusLigandAnchor identity, etc.)
-        // that doesn't change the result; without this guard each re-run re-executed the full heavy
-        // pipeline and froze the browser.
         if (!structureChanged && !colorChanged) return;
         const recolorOnly = !structureChanged && colorChanged;
         await applyStructureAppearancePipeline({

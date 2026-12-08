@@ -1,7 +1,3 @@
-/**
- * Candidate presentation views (table row + card) for the peptide design
- * results workspace. Pure memo components; all data arrives via props.
- */
 import { memo, useCallback, useMemo, type KeyboardEvent, type MouseEvent } from 'react';
 import {
   buildPeptideLigandViewTokens,
@@ -124,7 +120,6 @@ interface PeptideCandidateCardProps {
   isSelected: boolean;
   scoreMin: number | null;
   scoreMax: number | null;
-  /** Whether any candidate carries an ipSAE value; the pill hides on runs with none. */
   isIpsaeVisible: boolean;
   onSelect: (candidateId: string) => void;
 }

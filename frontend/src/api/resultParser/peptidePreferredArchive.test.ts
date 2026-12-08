@@ -3,14 +3,6 @@ import JSZip from 'jszip';
 import { parseResultBundle } from './resultBundleParser';
 import { derivePersistedResultConfidences } from '../../utils/resultConfidenceStorage';
 
-/**
- * Regression: clicking a second peptide-design candidate downloads a
- * preferred-structure view archive containing only that candidate's structure
- * file. The fresh parse then knows fewer candidate structure names than the
- * persisted rows; wholesale replacement of persisted rows erased the other
- * candidates' names, so switching candidates stopped loading structures until
- * a page reload.
- */
 
 function pdbText(): string {
   return [
@@ -97,26 +89,15 @@ describe('peptide preferred-structure archive keeps persisted candidate names', 
     const mergedRows = (((taskConfidence.peptide_design as Record<string, unknown>)?.best_sequences ?? []) as Array<Record<string, unknown>>);
     expect(mergedRows.length).toBe(3);
     expect(NAMED(mergedRows)).toBe(3);
-    // The viewed candidate keeps its freshly requested name.
     expect(String(mergedRows.find((r) => Number(r.rank) === 2)?.structure_name)).toBe('rank_02.pdb');
   });
 });
 
-/**
- * Regression (v11 L/D bicyclic runs): the archive carries BOTH the curated
- * `results_summary.json` top_results (rank-sorted, structure-linked) and a
- * LONGER `design_results.json` dump of every evaluated candidate in completion
- * order. Length-based selection preferred the dump, so the candidate list
- * opened on generation-1 rows with fabricated ranks and the promoted task
- * iptm/plddt described the first-evaluated candidate instead of the best one.
- */
 describe('curated top_results outrank the longer design_results dump', () => {
   const completionOrderDump = {
     candidates: [
-      // First-evaluated generation-1 candidate: worst score, no rank, no structure.
       { generation: 1, sequence: 'GEN1WORSTAA', score: 0.31, iptm: 0.31, plddt: 61.2 },
       { generation: 1, sequence: 'GEN1SECONDAA', score: 0.44, iptm: 0.44, plddt: 66 },
-      // Curated elites appear mid-dump without the mirror fields.
       { generation: 6, sequence: 'BESTCANDIDATE', score: 0.96, iptm: 0.96, plddt: 96 },
       { generation: 5, sequence: 'RUNNERUPAAAAA', score: 0.91, iptm: 0.91, plddt: 93 }
     ]
@@ -161,7 +142,6 @@ describe('curated top_results outrank the longer design_results dump', () => {
     expect(rows.map((r) => String(r.sequence))).toEqual(['BESTCANDIDATE', 'RUNNERUPAAAAA']);
     expect(rows.map((r) => Number(r.rank))).toEqual([1, 2]);
     expect(rows.map((r) => String(r.structure_name))).toEqual(['rank_01.pdb', 'rank_02.pdb']);
-    // Task-level metrics promote the rank-1 candidate, not the dump's head.
     expect(confidence.iptm).toBeCloseTo(0.96, 5);
     expect(confidence.plddt).toBeCloseTo(96, 5);
   });

@@ -1,8 +1,3 @@
-// Persistence-side helpers for peptide candidate rows: identity, richness
-// scoring, non-regressive merging and confidence compaction. Imported by the
-// result-bundle parser AND directly by storage code (taskRowSync /
-// resultConfidenceStorage) — deliberately free of jszip so eager modules do
-// not pull the parser bundle.
 import { asRecordArray, asString } from '../../pages/projectTasks/recordReaders';
 import { readFiniteNumber, readObjectPath } from '../../utils/recordReaders';
 import { hasStorageValue, isPlainRecord } from './resultBundleHelpers';
@@ -125,17 +120,6 @@ export function hasMeaningfulCandidateValue(value: unknown): boolean {
   return true;
 }
 
-/**
- * Merge persisted candidate rows into freshly parsed rows, field by field.
- *
- * Preferred-structure archives carry only the requested structure file, so a
- * fresh parse legitimately knows FEWER structure names than the rows already
- * persisted from a full parse. Replacing the persisted collection wholesale
- * (the old copyMissingFields behavior — a non-empty parsed list always wins)
- * erased those names and broke every subsequent candidate switch. The merged
- * row is the incoming row with empty slots backfilled from its persisted twin;
- * persisted rows with no incoming counterpart are kept.
- */
 export function mergePeptideCandidateRowsPreferRicher(
   incomingRows: Array<Record<string, unknown>>,
   existingRows: Array<Record<string, unknown>>
@@ -206,12 +190,9 @@ export function compactConfidenceForStorage(
   const next = { ...input };
   const preservePeptideCandidateStructureText = Boolean(options?.preservePeptideCandidateStructureText);
   const pae = next.pae;
-  // Full token-level PAE dominates payload size; scalar summaries remain in confidence.
   if (Array.isArray(pae) || (pae && typeof pae === 'object')) {
     delete next.pae;
   }
-  // pae_matrix (downsampled) / pae_chain_bounds / msa stay: the results view
-  // renders the PAE heatmap and MSA depth straight from the task row.
 
   const compactCandidateRows = compactPeptideCandidateRows(
     collectPeptideCandidateRows(input),

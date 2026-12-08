@@ -40,19 +40,13 @@ class SequenceModelSession:
         )
         if not self.responses:
             if is_phase2_request(json):
-                # Phase-2 enrichment is best-effort: an unscripted free-text call returns empty
-                # content so the assistant falls back to the audited planner message.
                 return FakeResponse("")
             raise AssertionError("Unexpected model request.")
         return FakeResponse(self.responses.pop(0))
 
 
 class UsageSequenceSession(SequenceModelSession):
-    """Scripted model session that reports a fixed token usage per call.
-
-    Used by the aggregate-token-budget tests: every planner call claims `usage_per_call`
-    tokens, so a handful of rounds crosses MAX_TURN_TOTAL_TOKENS deterministically.
-    """
+    """Scripted model session that reports a fixed token usage per call."""
 
     def __init__(self, responses: list[str], usage_per_call: dict[str, int]) -> None:
         super().__init__(responses)
@@ -218,7 +212,6 @@ class CopilotPlannerLoopTests(unittest.TestCase):
             username="user",
             content="fold it",
         )
-        # prior-turn content from the conversation context reaches the planner's system block
         system_block = session.requests[0]["json"]["messages"][0]["content"]
         self.assertIn("the target is EGFR P00533", system_block)
         self.assertEqual(result["state"], "complete")
@@ -273,8 +266,6 @@ class CopilotPlannerLoopTests(unittest.TestCase):
         )
 
         self.assertEqual(calls, [{"key": "requested"}])
-        # Two planner rounds (read, then complete) plus one phase-2 enrichment call for the
-        # data answer — its unscripted empty response falls back to the planner message.
         self.assertEqual(len(session.requests), 3)
         observation_prompt = _feedback_content(session.requests[1], "Data retrieved")
         self.assertIn('resolved', observation_prompt)
@@ -332,8 +323,6 @@ class CopilotHarnessTests(unittest.TestCase):
         self.assertEqual(actions[1]["payload"]["dependsOn"], ["operation-0"])
 
     def test_task_row_reference_must_match_visible_rows(self) -> None:
-        # A taskRowId the host cannot resolve becomes a user-clicked confirmation that fails with
-        # "Could not find the task referenced by Copilot" — the audit must reject it at plan time.
         harness = make_harness()
         definitions = harness.definitions(
             build_context_skill_definitions(
@@ -362,14 +351,10 @@ class CopilotHarnessTests(unittest.TestCase):
         self.assertEqual(valid_audit.issues, ())
         self.assertEqual(len(valid_audit.operations), 1)
 
-        # Without grounding ids (other host pages) the reference check stays out of the way.
         ungrounded = harness.audit_plan(valid_candidate, definitions)
         self.assertEqual(ungrounded.issues, ())
 
     def test_stale_cross_turn_dependency_is_rejected_with_scope_fact(self) -> None:
-        # An operation id from an EARLIER turn is not addressable (observations are turn-scoped;
-        # earlier turns survive only as compact memory records). The rejection states the scope
-        # contract — the recovery itself is the model's to derive.
         harness = make_harness()
         definitions = harness.definitions(
             build_context_skill_definitions(
@@ -394,7 +379,6 @@ class CopilotHarnessTests(unittest.TestCase):
         audit = harness.audit_plan(candidate, definitions)
         self.assertTrue(audit.issues)
         self.assertTrue(any("scoped to the current turn" in issue for issue in audit.issues))
-        # A dependency on an operation emitted earlier in the SAME round is legal.
         same_round = json.loads(json.dumps(candidate))
         same_round["operations"][0]["depends_on"] = []
         same_round["operations"].insert(
@@ -469,9 +453,7 @@ class CopilotHarnessTests(unittest.TestCase):
         self.assertIn("required observation failed", observations["dependent"]["errors"][0]["error"])
 
     def test_re_emitted_successful_read_is_idempotent(self) -> None:
-        """A SUCCESSFUL read re-emission is idempotent: dropped without re-execution or a
-        rejection (real-stack regression: weaker planners re-anchor by repeating a successful
-        lookup, and the rejection looped to budget death)."""
+        """A SUCCESSFUL read re-emission is idempotent: dropped without re-execution or a rejection (real-stack regression"""
         harness = make_harness()
         definitions = harness.definitions()
         candidate = {
@@ -495,16 +477,10 @@ class CopilotHarnessTests(unittest.TestCase):
                                        "values": [{"value": "resolved"}]}},
         )
 
-        # A SUCCESSFUL re-read of the IDENTICAL call is idempotently dropped (no re-execution,
-        # no rejection); the observation stays addressable for this turn's consumers.
         self.assertEqual(audit.issues, ())
         self.assertEqual(audit.operations, ())
 
     def test_context_anchor_guard_skips_unrelated_greeting(self) -> None:
-        # Regression: a greeting on a context-rich task_detail page must NOT trip the anchor guard.
-        # The user cited no payload token, so the question is not about the page's data, and a reply
-        # that doesn't quote a metric is correct there. Previously this was rejected until the round
-        # budget ran out, yielding "could not complete this request within the planning budget".
         harness = make_harness()
         definitions = harness.definitions()
         candidate = {
@@ -520,9 +496,6 @@ class CopilotHarnessTests(unittest.TestCase):
         self.assertEqual(audit.state, "complete")
 
     def test_message_text_not_audited_by_harness(self) -> None:
-        # The harness does NOT audit message text. A title-only or colon-ending message is the
-        # model's free-text output — the harness trusts it. Only structure (operations, schema,
-        # dependencies, grounding when records retrieved) is audited.
         harness = make_harness()
         definitions = harness.definitions()
         candidate = {
@@ -546,9 +519,6 @@ class CopilotHarnessTests(unittest.TestCase):
         self.assertEqual(CopilotSkillHarness.classify_observation(success), "SUCCESS")
         self.assertEqual(CopilotSkillHarness.classify_observation(no_match), "NO_MATCH")
         self.assertEqual(CopilotSkillHarness.classify_observation(failed), "FAILED")
-        # An empty resolve-shaped record {} is NOT a successful retrieval — it must classify as
-        # NO_MATCH, otherwise the planner is told data was retrieved when it wasn't (the three-state
-        # audit's whole purpose is to prevent that).
         empty_resolve = {"ok": True, "values": [{}]}
         self.assertEqual(CopilotSkillHarness.classify_observation(empty_resolve), "NO_MATCH")
         resolve_record = {"ok": True, "values": [{"accession": "P12345", "sequence": "MKT"}]}
@@ -556,13 +526,10 @@ class CopilotHarnessTests(unittest.TestCase):
 
 
 class ObservationSummaryTests(unittest.TestCase):
-    """Regression for the "give me the sequence" bug: authoritative long fields (sequence, SMILES)
-    must reach the planner in FULL, not as a 50-char preview — otherwise the model is told to quote a
-    sequence verbatim it has never seen, and the answer comes back empty.
-    """
+    """Regression for the "give me the sequence" bug: authoritative long fields (sequence, SMILES) must reach the planner in FULL"""
 
     def test_full_sequence_is_passed_through_not_truncated(self) -> None:
-        sequence = "M" + "A" * 400  # 401 aa, far past the old 50-char cap
+        sequence = "M" + "A" * 400
         observations = {
             "uniprot.resolve:0": {
                 "ok": True,
@@ -572,7 +539,6 @@ class ObservationSummaryTests(unittest.TestCase):
         }
         summary = CopilotAssistant._summarize_observations(observations)
         self.assertIn(sequence, summary)
-        # the old bug truncated to 50 chars with a literal "..."; ensure that shape is gone
         self.assertNotIn("sequence=MAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA...", summary)
 
     def test_full_smiles_is_passed_through(self) -> None:
@@ -588,7 +554,6 @@ class ObservationSummaryTests(unittest.TestCase):
         self.assertIn(smiles, summary)
 
     def test_pathologically_long_field_is_bounded_not_dropped(self) -> None:
-        # A giant field is capped (context safety) but still substantial — never reduced to a 50-char preview.
         from management_api.copilot import MAX_OBSERVATION_LONG_CHARS
 
         sequence = "M" * (MAX_OBSERVATION_LONG_CHARS + 2000)
@@ -600,15 +565,11 @@ class ObservationSummaryTests(unittest.TestCase):
             }
         }
         summary = CopilotAssistant._summarize_observations(observations)
-        # pi/Anthropic truncation rule: the marker must not just report size — it must STEER
-        # the planner to the sanctioned way of using the full value ($fromObservation).
         self.assertIn(f"[truncated at {MAX_OBSERVATION_LONG_CHARS} of {len(sequence)} chars", summary)
         self.assertIn("consume it via $fromObservation", summary)
         self.assertGreater(summary.count("M"), 1000)
 
     def test_long_field_below_cap_is_rendered_in_full(self) -> None:
-        # Below MAX_OBSERVATION_LONG_CHARS the authoritative field is passed through untruncated —
-        # the cap only guards against pathological sizes.
         sequence = "M" * 6000
         observations = {
             "uniprot.resolve:0": {
@@ -627,13 +588,7 @@ if __name__ == "__main__":
 
 
 class TokenLimitTruncationTests(unittest.TestCase):
-    """A length-truncated response is NEVER trusted, even when its JSON parses.
-
-    A response cut by the output token limit can yield tool arguments that parse but are
-    silently incomplete mid-value — executing them is the worst outcome. The harness fails the
-    response before parsing and retries with actionable guidance (be concise, reference values
-    via $fromObservation instead of retyping them).
-    """
+    """A length-truncated response is NEVER trusted, even when its JSON parses."""
 
     def test_length_truncated_response_is_retried_not_executed(self):
         import json as _json
@@ -676,12 +631,10 @@ class TokenLimitTruncationTests(unittest.TestCase):
             result = assistant.plan_turn(context_type="task_detail", context_payload=payload,
                                          user_id="u", username="alice", content="查 DHODH")
         self.assertEqual(result["state"], "complete")
-        # The retry guidance names the limit and the sanctioned way to fit (reference, not retype).
         second_request_messages = session.requests[1]["json"]["messages"]
         joined = "\n".join(str(m.get("content")) for m in second_request_messages)
         self.assertIn("output token limit", joined)
         self.assertIn("$fromObservation", joined)
-        # The truncated round produced no observations or actions — nothing half-written ran.
         self.assertEqual(result["observations"], [])
         self.assertEqual(result["actions"], [])
 
@@ -728,7 +681,6 @@ class RobustnessHardeningTests(unittest.TestCase):
             result = assistant.plan_turn(context_type="task_detail", context_payload=payload,
                                          user_id="u", username="alice", content="你好")
         self.assertEqual(result["state"], "complete")
-        # Two transport failures + one good planner call (+ phase-2 best-effort).
         self.assertGreaterEqual(len(session.requests), 3)
 
     def test_wall_clock_deadline_ends_turn_honestly(self):
@@ -746,17 +698,13 @@ class RobustnessHardeningTests(unittest.TestCase):
                 _time.sleep(0.05)
                 if is_phase2_request(json):
                     return FakeResponse("")
-                # An OUTLINE forces the loop into a second round — the round-1 top check then
-                # sees the (already elapsed) wall-clock deadline and ends the turn honestly.
                 return FakeResponse(_json.dumps(
                     {"message": "计划中。", "questions": [], "operations": [],
                      "goal_steps": [{"description": "step"}]}))
 
         session = SlowSession()
         assistant = self._assistant(session)
-        assistant.MAX_TURN_SECONDS = 0.01  # elapsed by the round-1 check
-        # Outline acceptance EXTENDS the deadline (90s/step) — simulate expiry by jumping
-        # the clock past the extended deadline instead of pinning MAX_TURN_SECONDS.
+        assistant.MAX_TURN_SECONDS = 0.01
         real_monotonic = _time.monotonic
         clock = {"start": None}
         def jumped_monotonic():
@@ -764,7 +712,7 @@ class RobustnessHardeningTests(unittest.TestCase):
             if clock["start"] is None:
                 clock["start"] = now
                 return now
-            return now + 3600  # past the 30min absolute cap on every later read
+            return now + 3600
         with _patch("management_api.copilot.time.monotonic", jumped_monotonic):
             from tests.test_copilot_workflow_environment import patch_host_skills
             payload = {"page": {"contextType": "task_detail", "workflowKey": "prediction"}, "project": {"id": "p"}}
@@ -802,9 +750,6 @@ class ReEmittedFailedReadTests(unittest.TestCase):
             definitions,
             observations={"existing": {"ok": False, "values": [], "errors": [{"index": 0, "error": "HTTP 500"}]}},
         )
-        # A FAILED read retried under the SAME id is a legitimate retry (real-stack chaos
-        # regression: demanding a NEW id looped weaker planners to budget death); it
-        # re-executes and overwrites the failed observation.
         self.assertEqual(audit.issues, ())
         self.assertEqual(len(audit.operations), 1)
 
@@ -825,7 +770,6 @@ class ReEmittedFailedReadTests(unittest.TestCase):
                                        "items": [{"index": 0, "arguments": {"identifier": "x"}}],
                                        "values": [{"value": "resolved"}]}},
         )
-        # A SUCCESSFUL re-read of the IDENTICAL call is idempotently dropped.
         self.assertEqual(audit.issues, ())
         self.assertEqual(audit.operations, ())
 
@@ -856,9 +800,7 @@ class ReReadDifferentArgumentsTests(unittest.TestCase):
 
 
 class FencedMessageAuditTests(unittest.TestCase):
-    """Regression: audit_plan referenced `cls` inside an instance method — a planner
-    message starting with "```" (double-encoded JSON round) raised NameError and crashed
-    the entire turn with a 502 instead of returning the audit issue."""
+    'Regression: audit_plan referenced `cls` inside an instance method — a planner message starting with "```"'
 
     def test_double_encoded_fenced_message_is_rejected_not_crashed(self):
         from tests.test_copilot_turn import make_harness
@@ -891,13 +833,7 @@ class FencedMessageAuditTests(unittest.TestCase):
 
 
 class ContextBudgetTests(unittest.TestCase):
-    """Total-budget sanitization — the lead-opt regression.
-
-    A lead-opt task row embeds the full MMP snapshot in properties (365 enumerated candidates
-    plus per-candidate prediction records). Per-item caps alone left the composed payload over
-    the model hard cap, so every Copilot turn on that page died with
-    "Copilot context is too large after compaction" and the page could not converse at all.
-    """
+    """Total-budget sanitization — the lead-opt regression."""
 
     @staticmethod
     def _lead_opt_payload(candidate_rows: int = 365) -> dict[str, Any]:
@@ -908,8 +844,6 @@ class ContextBudgetTests(unittest.TestCase):
                 "median_delta": -0.4 + (index % 13) * 0.05,
                 "properties": {"molecular_weight": 220.1 + index, "logp": 2.1, "tpsa": 46.3},
                 "property_deltas": {"mw": 12.5, "logp": -0.3, "tpsa": 0.0},
-                # Near the per-string cap so the composed payload genuinely exceeds the
-                # total budget even after default per-item truncation (the regression premise).
                 "esm_embedding_preview": "0.0123," * 233,
                 "final_highlight_atom_indices": list(range(12)),
             }
@@ -967,13 +901,11 @@ class ContextBudgetTests(unittest.TestCase):
         )
 
         payload = self._lead_opt_payload()
-        # The regression premise: default per-item caps leave the payload over the budget.
         self.assertGreater(_payload_size(sanitize_context_payload(payload)), MAX_CONTEXT_TOTAL_CHARS)
 
         safe = sanitize_context_payload_budgeted(payload, logger=NullLogger())
         size = _payload_size(safe)
         self.assertLessEqual(size, MAX_CONTEXT_TOTAL_CHARS)
-        # Honest degradation: the budget note and the truncation markers name what was dropped.
         self.assertIn("_context_budget_note", safe)
         candidates = safe["currentTask"]["properties"]["lead_opt_list"]["enumerated_candidates"]
         self.assertTrue(any("_truncated_items" in str(item) for item in candidates))
@@ -993,15 +925,7 @@ class ContextBudgetTests(unittest.TestCase):
 
 
 class ToolErrorPhilosophyTests(unittest.TestCase):
-    """A tool's every failure mode is a model-visible ok=False result.
-
-    pi's agent loop wraps prepare/execute/afterToolCall in createErrorToolResult and never
-    breaks the loop on a tool error. The copilot's wave executor already converted raised
-    exceptions per call; three paths still escaped: a skill returning a non-record (the
-    grouping's {**result} crashed the wave), an unserializable payload (bytes/datetime blew
-    up every later json.dumps), and an unexpected harness-side fault in wave building. All
-    three must become error observations the planner reads and recovers from.
-    """
+    """A tool's every failure mode is a model-visible ok=False result."""
 
     def _harness_with(self, name: str, handler: Any) -> CopilotSkillHarness:
         definition = OnlineSkillDefinition(
@@ -1030,7 +954,6 @@ class ToolErrorPhilosophyTests(unittest.TestCase):
         item = observations["op1"]["items"][0]
         self.assertFalse(observations["op1"]["ok"])
         self.assertIn("upstream timeout", item["error"])
-        # The observation itself must serialize — it rides every later json.dumps.
         json.dumps(observations, ensure_ascii=False)
 
     def test_non_record_result_is_an_error_not_a_crash(self):
@@ -1060,9 +983,6 @@ class ToolErrorPhilosophyTests(unittest.TestCase):
         self.assertIn("ok", serialized)
 
     def test_unexpected_wave_fault_surfaces_as_error_observation(self):
-        # A harness-side bug (here: execute_operations raising KeyError from a corrupted
-        # internal) must not 502 the turn — plan_turn synthesizes an error observation per
-        # pending read, the planner reads it, and the turn ends in a normal terminal.
         from tests.test_copilot_multiturn_upgrade import inject_read_skill, make_assistant, turn as _t
 
         assistant, _session = make_assistant([
@@ -1085,11 +1005,7 @@ class ToolErrorPhilosophyTests(unittest.TestCase):
             )
         finally:
             assistant.skill_harness.execute_operations = original  # type: ignore[method-assign]
-        # The turn must end in a normal terminal with a visible message, never an exception.
         self.assertIn(result["state"], {"complete", "failed"})
-        # The MODEL saw the synthesized error: the round-2 request's harness feedback carries
-        # it (user-facing "observations" only projects successful records by design — errors
-        # reach the user through the model's own recovery, which is pi's contract).
         feedback_seen = ""
         for request in _session.requests[1:]:
             for message in request["json"]["messages"]:
@@ -1109,12 +1025,7 @@ def _budget_read_op(op_id: str, skill: str) -> dict[str, Any]:
 
 
 class AggregateTokenBudgetTests(unittest.TestCase):
-    """The per-turn aggregate token ceiling (MAX_TURN_TOTAL_TOKENS).
-
-    Round and wall-clock budgets bound time; the token budget bounds spend. A turn whose
-    accumulated model usage crosses the ceiling must exit through the graceful pressure
-    path (salvaged work, honest summary) instead of looping until the wall clock.
-    """
+    """The per-turn aggregate token ceiling (MAX_TURN_TOTAL_TOKENS)."""
 
     def _payload(self) -> dict[str, Any]:
         return {"page": {"contextType": "task_detail", "workflowKey": "prediction"}, "project": {"id": "p"}}
@@ -1122,8 +1033,6 @@ class AggregateTokenBudgetTests(unittest.TestCase):
     def test_turn_exiting_on_token_budget_reports_pressure_not_failure(self):
         from management_api.copilot import MAX_TURN_TOTAL_TOKENS
 
-        # A single call already over the ceiling: the loop breaks before the response is
-        # even parsed, so exactly one model request happens despite six scripted rounds.
         per_call = {"prompt_tokens": MAX_TURN_TOTAL_TOKENS + 1000, "completion_tokens": 10}
         responses = [_budget_turn("查。") for _ in range(6)]
         assistant, session = make_usage_assistant(responses, per_call)
@@ -1145,8 +1054,6 @@ class AggregateTokenBudgetTests(unittest.TestCase):
     def test_usage_accumulates_across_rounds_not_per_call(self):
         from management_api.copilot import MAX_TURN_TOTAL_TOKENS
 
-        # Each call is under the ceiling; only their SUM crosses it. An accepted outline in
-        # round 0 forces a second model call — whose accumulation trips the budget.
         per_call = {"prompt_tokens": MAX_TURN_TOTAL_TOKENS // 2 + 1, "completion_tokens": 10}
         outline = {
             "message": "计划。",
@@ -1163,7 +1070,6 @@ class AggregateTokenBudgetTests(unittest.TestCase):
             username="alice",
             content="查蛋白",
         )
-        # 2 planner calls happened (outline round + step round); the second crossed the sum.
         self.assertLessEqual(len(session.requests), 2)
         trace_reasons = " ".join(
             str(step.get("detail", {}).get("reason", ""))
@@ -1173,12 +1079,7 @@ class AggregateTokenBudgetTests(unittest.TestCase):
 
 
 class StructuralRetryCapTests(unittest.TestCase):
-    """audit_plan structurally rejects calls to a repeatedly unreachable source.
-
-    The guidance-level escalation ("do not retry again") relied on model compliance; the
-    structural cap makes the second consecutive unreachable failure terminal for that
-    skill THIS turn — enforced in the harness, not the prompt.
-    """
+    """audit_plan structurally rejects calls to a repeatedly unreachable source."""
 
     def test_unreachable_skill_call_rejected_after_two_failures(self):
         from management_api.copilot_skill_harness import CopilotSkillDefinition, CopilotSkillHarness
@@ -1223,8 +1124,6 @@ class StructuralRetryCapTests(unittest.TestCase):
             "questions": [],
             "operations": [_budget_read_op("r1", "eval.picky")],
         }
-        # 4xx-rejected skills are never added to the unreachable set (a different query is a
-        # legitimate correction), so the audit passes them through.
         result = harness.audit_plan(
             candidate,
             {definition.name: definition},
@@ -1234,12 +1133,7 @@ class StructuralRetryCapTests(unittest.TestCase):
 
 
 class GuidanceSectionSelectionTests(unittest.TestCase):
-    """Progressive prompt guidance exposure (copilot_prompts.select_guidance_section_ids).
-
-    Only HISTORY_STALENESS is conditional: it rides a turn exactly when the conversation
-    spans multiple host pages — the stale-context condition. Everything else is core and
-    load-bearing (A/B-protected; see the load-bearing-sections test).
-    """
+    """Progressive prompt guidance exposure (copilot_prompts.select_guidance_section_ids)."""
 
     def test_single_context_history_never_exposes_staleness(self):
         from management_api.copilot_prompts import select_guidance_section_ids

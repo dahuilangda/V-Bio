@@ -76,7 +76,6 @@ function buildConstraintPayload(
         const token1Type = chainTypeById.get(token1Chain);
         const token2Type = chainTypeById.get(token2Chain);
 
-        // Ligand+polymer contact is normalized to pocket constraint to avoid invalid ligand residue indices.
         if (token1Type === 'ligand' && token2Type !== 'ligand') {
           return {
             pocket: {
@@ -318,10 +317,6 @@ function ligandFirstAtomNameForYaml(component: InputComponent): string {
   return ligandAtomNamesFromSmilesByElementOrder(component.sequence)[0] || '';
 }
 
-// A single bracketed atom like [Fe] or [Zn] is a bare ion: RDKit gives it no
-// bonds, so conformer generation and featurization both fail downstream.  The
-// CCD component table carries the same ions with their formal definitions, so
-// the YAML emits the element's CCD code instead of the SMILES.
 const BARE_ION_SMILES = /^\[([A-Za-z]{1,2})(?:[+-]\d*|[0-9]*)?\]$/;
 
 export function bareIonCcdFromSmiles(smiles: string): string | null {
@@ -408,7 +403,6 @@ export function buildPredictionYamlFromComponents(components: InputComponent[], 
   }
 
   return yaml.dump(payload, {
-    // Keep long sequences as plain one-line scalars instead of folded `>-` blocks.
     lineWidth: YAML_NO_WRAP,
     noRefs: true,
     sortKeys: false

@@ -461,7 +461,6 @@ export function useLeadOptReferenceFragment({
       );
     };
 
-    // Primary restore path: variable items from saved selection/query payload.
     requestedItems.forEach((item) => {
       const exactByAtoms = item.atomIndices.length > 0 ? matchByAtomSet(item.atomIndices) : '';
       if (exactByAtoms) {
@@ -851,9 +850,7 @@ export function useLeadOptReferenceFragment({
     const previewRequestId = referencePreviewSeqRef.current + 1;
     referencePreviewSeqRef.current = previewRequestId;
     setReferenceTargetFile(file);
-    // Upload target should overwrite old target snapshot immediately.
     setPersistedTargetUpload(null);
-    // Target replacement invalidates old 3D/reference-derived UI until new preview returns.
     setPocketResidues([]);
     setLigandAtomContacts([]);
     setReferenceReady(false);
@@ -890,7 +887,6 @@ export function useLeadOptReferenceFragment({
     const previewRequestId = referencePreviewSeqRef.current + 1;
     referencePreviewSeqRef.current = previewRequestId;
     setReferenceLigandFile(file);
-    // Upload ligand should overwrite old ligand snapshot immediately.
     setPersistedLigandUpload(null);
     setPocketResidues([]);
     setLigandAtomContacts([]);

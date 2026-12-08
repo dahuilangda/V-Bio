@@ -1,4 +1,3 @@
-/** Lead Optimization options: 6 controlled value/callback pairs, no cross-block coupling. */
 import { ShieldCheck } from 'lucide-react';
 import { Field } from '../components/common/Field';
 

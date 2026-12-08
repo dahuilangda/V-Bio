@@ -9,9 +9,6 @@ import type { VirtualScreeningWorkflowSectionProps } from './VirtualScreeningWor
 import type { WorkflowRuntimeSettingsSectionProps } from './WorkflowRuntimeSettingsSection';
 import type { WorkspaceTab } from './workspaceTypes';
 
-// A project renders exactly ONE workflow section, and the results section only
-// mounts on the results tab — so each of these heavy subtrees loads on first
-// render instead of weighing down the detail-page bundle for every project.
 const ProjectResultsSection = memo(lazy(() => import('../../components/project/ProjectResultsSection').then((m) => ({ default: m.ProjectResultsSection }))))
 const AffinityWorkflowSection = memo(lazy(() => import('./AffinityWorkflowSection').then((m) => ({ default: m.AffinityWorkflowSection }))));
 const LeadOptimizationWorkflowSection = memo(lazy(() => import('./LeadOptimizationWorkflowSection').then((m) => ({ default: m.LeadOptimizationWorkflowSection }))));

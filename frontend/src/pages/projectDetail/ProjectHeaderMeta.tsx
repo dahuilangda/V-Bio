@@ -16,14 +16,12 @@ export interface ProjectHeaderMetaProps {
   workflowShortTitle: string;
   isActiveRuntime: boolean;
   progressPercent: number;
-  /** Stage-level progress from the worker payload ("Generation 3/6 · 45/128 candidates"); null when unavailable. */
   stagedProgressText: string | null;
   submittedAt: string | null;
   totalRuntimeSeconds: number | null;
 }
 
 function ElapsedSecondsChip({ submittedAt, taskState }: { submittedAt: string; taskState: string }) {
-  // self-held 1s tick: only this chip re-renders while a task runs, not the workspace
   const active = taskState === 'QUEUED' || taskState === 'RUNNING';
   const [nowTs, setNowTs] = useState(Date.now());
   useEffect(() => {

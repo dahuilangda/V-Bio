@@ -130,7 +130,6 @@ export function SharingModal({
     let cancelled = false;
     const timer = window.setTimeout(() => {
       setSuggestionsLoading(true);
-      // Server-backed search (F2): the browser no longer reads app_users directly.
       void searchUsersServer(normalized)
         .then((serverRows) => {
           const rows = serverRows.map(toAppUser);

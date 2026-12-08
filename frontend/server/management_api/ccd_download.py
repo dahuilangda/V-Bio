@@ -1,12 +1,6 @@
 from __future__ import annotations
 
-"""Serve the CCD definitions a task consumed.
-
-A backend run that consumes custom-residue or ligand CCD entries records the sliced
-``data_<code>`` blocks of exactly the referenced codes at
-``<RESULTS_ROOT>/<backend>/<task_id>/runtime/ccd/task_ccd.cif`` before its overlay cleanup;
-that file is zipped as-is. Nothing is re-derived here.
-"""
+"""Serve the CCD definitions a task consumed."""
 
 import io
 import zipfile

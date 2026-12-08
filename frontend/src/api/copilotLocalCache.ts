@@ -1,24 +1,17 @@
-// Copilot transcript cache in IndexedDB; the server stays the source of truth.
-// No fallback backend: a failed IndexedDB operation rejects instead of degrading.
 import type { ProjectCopilotMessage } from '../types/models';
 
-/** Hard cap per scope — mirrors the server list limit (200 rows). */
 const CACHE_ROW_LIMIT = 200;
 const DB_NAME = 'vbio-copilot-cache';
 const DB_VERSION = 1;
 const STORE_NAME = 'kv';
-/** Legacy localStorage key prefix written by the previous cache implementation. */
 const LEGACY_STORAGE_PREFIX = 'vbio:project-copilot:v2';
 
-/** Minimal async key-value surface; tests inject their own backend. */
 export interface CopilotCacheKv {
   get: (key: string) => Promise<unknown>;
   set: (key: string, value: unknown) => Promise<void>;
   del: (key: string) => Promise<void>;
 }
 
-// IndexedDB backend, opened once per session. A failed open memoizes its
-// rejection so later calls fail fast with the same error.
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -38,7 +31,6 @@ function openDb(): Promise<IDBDatabase> {
       open.onerror = () => reject(open.error ?? new Error('copilot-cache: failed to open database'));
       open.onblocked = () => reject(new Error('copilot-cache: database open blocked by another tab'));
     });
-    // no-op catch: keep the memoized rejection from surfacing as unhandled
     dbPromise.catch(() => {});
   }
   return dbPromise;
@@ -80,7 +72,6 @@ function idbKv(db: IDBDatabase): CopilotCacheKv {
 
 let kvOverride: CopilotCacheKv | null = null;
 
-/** Test hook: inject a backend (e.g. in-memory) and get a restore function back. */
 export function setCopilotCacheKvForTests(kv: CopilotCacheKv | null): () => void {
   const previous = kvOverride;
   kvOverride = kv;
@@ -94,7 +85,6 @@ async function getKv(): Promise<CopilotCacheKv> {
   return idbKv(await openDb());
 }
 
-// Cache operations (rows are already normalized by callers in supabaseLite)
 
 export function copilotMessageCacheKey(input: {
   contextType: string;
@@ -145,7 +135,6 @@ export async function filterCopilotMessageCache(
   await kv.set(key, capRows((rows as ProjectCopilotMessage[]).filter(keep)));
 }
 
-// One-time migration from the legacy localStorage blobs
 
 let migrationPromise: Promise<void> | null = null;
 
@@ -157,11 +146,9 @@ export interface StorageLike {
   removeItem(key: string): void;
 }
 
-/** Move every legacy `vbio:project-copilot:v2:*` blob into the cache backend and delete it. */
 export async function migrateCopilotLegacyStorageCache(storage?: StorageLike): Promise<void> {
   const store = storage || (typeof window !== 'undefined' ? window.localStorage : undefined);
   if (!store) return;
-  // Fail loudly if IndexedDB is unavailable; injected test backends skip this check.
   if (!kvOverride) await openDb();
   const keys: string[] = [];
   for (let index = 0; index < store.length; index += 1) {
@@ -177,7 +164,6 @@ export async function migrateCopilotLegacyStorageCache(storage?: StorageLike): P
       if (Array.isArray(parsed)) await kv.set(key, parsed);
       store.removeItem(key);
     } catch {
-      // Drop corrupted blobs.
       store.removeItem(key);
     }
   }
@@ -188,7 +174,6 @@ function migrateOnce(): Promise<void> {
   return migrationPromise;
 }
 
-/** Read the cache for a scope, migrating any legacy localStorage blob first. */
 export async function readCachedCopilotMessages(key: string): Promise<ProjectCopilotMessage[]> {
   await migrateOnce();
   return readCopilotMessageCache(key);

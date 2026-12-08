@@ -1,11 +1,4 @@
-"""Test skill: task_list context — live skill registry surface.
-
-Covers build_context_skill_definitions, the single live entry point that turns the declarative
-task-list action schemas into schema-backed planner skills (including per-workflow gating such as
-the virtual-screening-only create action). The former legacy build_context_actions sanitizers were
-production-dead and have been removed; model-driven plan_actions flows are covered by
-test_copilot_turn / test_copilot_protocol against the planner+harness contract.
-"""
+"""Test skill: task_list context — live skill registry surface."""
 
 from __future__ import annotations
 
@@ -25,13 +18,11 @@ class TestTaskListSchemaGeneration(unittest.TestCase):
 
     def test_filter_actions(self):
         names = self._names()
-        # Duplicate filter shortcuts were consolidated into tasks:update_view.
         self.assertIn("tasks:update_view", names)
         self.assertIn("tasks:clear_filters", names)
 
     def test_sort_actions(self):
         names = self._names()
-        # Sort shortcuts were consolidated into tasks:update_view.
         self.assertIn("tasks:update_view", names)
 
     def test_create_actions(self):
@@ -48,9 +39,6 @@ class TestTaskListSchemaGeneration(unittest.TestCase):
             self.assertIn(expected, names)
 
     def test_copy_is_atomic_without_parameter_patch(self):
-        # tasks:copy is a single unit: copy the row into a new draft. Parameter changes are
-        # separate operations on the task-detail page (task_detail:apply_parameter_patch), so
-        # the copy skill must NOT carry a fused parameterPatch/component patch.
         defs = build_context_skill_definitions("task_list", {"project": {"task_type": "prediction"}}, workflow_key="prediction")
         copy = next(d for d in defs if d.name == "tasks:copy")
         self.assertEqual(copy.effective_target_context, "task_detail")
@@ -59,7 +47,6 @@ class TestTaskListSchemaGeneration(unittest.TestCase):
         self.assertNotIn("componentsPatch", properties)
         self.assertEqual(copy.input_schema["required"], ["taskRowId"])
         self.assertIs(copy.input_schema["additionalProperties"], False)
-        # The fused copy+patch skill must not exist anywhere in the catalog.
         self.assertNotIn("tasks:copy_with_patch", {d.name for d in defs})
 
 
@@ -92,8 +79,6 @@ class TestDockingSkillGating(unittest.TestCase):
         pred = self._names("prediction", "Structure Prediction")
         self.assertIn("tasks:create_docking", dock)
         self.assertNotIn("tasks:create_docking", pred)
-        # The sequence-based create path stays withheld for docking — a sequence cannot fill
-        # a docking target.
         self.assertNotIn("tasks:create_with_sequence", dock)
 
     def test_docking_create_carries_target_structure_not_sequence(self):
@@ -102,8 +87,6 @@ class TestDockingSkillGating(unittest.TestCase):
         )
         create = next(d for d in defs if d.name == "tasks:create_docking")
         self.assertEqual(create.effective_target_context, "task_detail")
-        # The preferred path is the entry IDENTIFIER (targetPdbId) — the host builds the
-        # guaranteed-valid mmCIF URL itself; a raw URL is the explicit fallback only.
         self.assertEqual(create.input_schema["required"], ["create"])
         variants = create.input_schema["anyOf"]
         self.assertIn({"required": ["targetPdbId"]}, variants)

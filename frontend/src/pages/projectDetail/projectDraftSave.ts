@@ -145,12 +145,6 @@ export async function saveProjectDraftFromWorkspace(deps: SaveDraftDeps): Promis
   };
 
   if (metadataOnlyDraftDirty) {
-    // Metadata-only saves rename exactly one existing row and never insert another:
-    //  - the user's own editable DRAFT row, when one exists;
-    //  - the COMPLETED or ERRORED task being viewed, otherwise (terminal tasks
-    //    are renamed in place, never duplicated) — the rename patches that task
-    //    in place, the
-    //    same way the task list's inline rename does.
     const metadataTaskRowId = resolveEditableDraftTaskRowId() || resolveTerminalTaskRowId();
     if (metadataTaskRowId) {
       await patchTask(metadataTaskRowId, {
@@ -165,9 +159,6 @@ export async function saveProjectDraftFromWorkspace(deps: SaveDraftDeps): Promis
       setRunMenuOpen(false);
       return;
     }
-    // No editable draft row and no terminal task in view (e.g. a RUNNING task):
-    // fall through to the full-save INSERT, which creates a NEW draft carrying
-    // the rename.
   }
 
   const reusableDraftTaskRowId = resolveEditableDraftTaskRowId();
@@ -201,9 +192,6 @@ export async function saveProjectDraftFromWorkspace(deps: SaveDraftDeps): Promis
   setSavedTemplateFingerprint(createProteinTemplatesFingerprint(proteinTemplates));
   setSavedAffinityUploadsFingerprint(createAffinityUploadsFingerprint(affinityCurrentUploads));
   setRunMenuOpen(false);
-  // Docking (affinity) keeps its whole editor (target upload, ligand, preview,
-  // run controls) on the Components tab; navigating to Basics after each save
-  // hid the workspace the user was working in.
   const nextTab =
     workspaceTab === 'basics'
       ? 'basics'

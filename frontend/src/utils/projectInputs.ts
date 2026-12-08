@@ -393,8 +393,6 @@ function normalizePeptideSequenceMask(value: unknown, binderLength: number): str
   return normalized.padEnd(binderLength, 'X');
 }
 
-// 须与 WorkflowRuntimeSettingsSection 的 PEPTIDE_AA_LETTERS 及后端
-// _normalize_excluded_aas 的合法集保持一致
 const PEPTIDE_AA_LETTERS = 'ACDEFGHIKLMNPQRSTVWY'.split('');
 
 function normalizePeptideExcludedAAs(value: unknown): string[] {
@@ -626,7 +624,6 @@ function normalizeOptions(value: unknown): PredictionOptions {
     ? (structureModeRaw as 'auto' | 'helix' | 'hairpin' | 'strand_loop')
     : 'auto';
   const minPeptideLength = peptideDesignMode === 'bicyclic' ? 8 : 5;
-  // length window (min/max); min == max behaves as a fixed value.
   const peptideLengthMin = normalizeIntegerOption(
     raw.peptideLengthMin ?? rawObj.peptide_length_min,
     DEFAULT_PEPTIDE_BINDER_LENGTH,
@@ -639,9 +636,7 @@ function normalizeOptions(value: unknown): PredictionOptions {
     peptideLengthMin,
     80
   );
-  // mask/pool layout normalization needs a concrete length: use the window max
   const effectiveBinderLength = peptideLengthMax;
-  // single-value legacy field: only set when the user pinned min == max
   const peptideBinderLength = peptideLengthMin === peptideLengthMax
     ? peptideLengthMin : undefined;
   const peptideUseInitialSequence = normalizeBooleanOption(
@@ -979,17 +974,14 @@ function readStore(): Record<string, ProjectInputConfig> {
       return data;
     }
   } catch {
-    // ignore malformed storage
   }
   return {};
 }
 
 function writeStore(data: Record<string, ProjectInputConfig>): void {
-  // 配额异常不外抛：调用方处于删除/清理流程。
   try {
     localStorage.setItem(COMPONENT_KEY, JSON.stringify(data));
   } catch {
-    // 存储满或被禁用时以内存态为准
   }
 }
 
@@ -1036,7 +1028,6 @@ function readScopedStorageItem<T>(storageKey: string): T | null {
       return data;
     }
   } catch {
-    // ignore malformed storage
   }
   return null;
 }
@@ -1109,17 +1100,14 @@ function readUiStore(): Record<string, ProjectUiState> {
       return data;
     }
   } catch {
-    // ignore malformed storage
   }
   return {};
 }
 
 function writeUiStore(data: Record<string, ProjectUiState>): void {
-  // 同 writeStore：配额异常不外抛。
   try {
     localStorage.setItem(UI_STATE_KEY, JSON.stringify(data));
   } catch {
-    // 存储满或被禁用时以内存态为准
   }
 }
 
@@ -1267,7 +1255,6 @@ export function removeProjectInputConfig(projectId: string): void {
     try {
       localStorage.removeItem(storageKey);
     } catch {
-      // ignore storage cleanup errors
     }
   }
   const scopedProjectKey = buildScopedProjectStorageKey(projectId);
@@ -1418,7 +1405,6 @@ export function removeProjectUiState(projectId: string): void {
     try {
       localStorage.removeItem(storageKey);
     } catch {
-      // ignore storage cleanup errors
     }
   }
   const scopedProjectKey = buildScopedProjectStorageKey(projectId);

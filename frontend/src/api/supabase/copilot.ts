@@ -3,9 +3,6 @@ import { ProjectCopilotMessage, ProjectCopilotState } from '../../types/models';
 import { asObjectRecord, buildInFilter, listUsersByIds, request } from './rest';
 
 
-
-// Copilot 会话状态与消息持久化。
-
 function normalizeChatMessageRole(value: unknown): ProjectCopilotMessage['role'] {
   const token = String(value || '').trim().toLowerCase();
   if (token === 'assistant') return 'assistant';
@@ -18,7 +15,6 @@ function isMissingRelationError(error: unknown, relationName: string): boolean {
   return message.includes('42P01') || message.includes(`relation "public.${relationName}" does not exist`);
 }
 
-// Fire-and-forget cache writes, logged so a broken cache stays visible.
 function trackCacheWrite(promise: Promise<unknown>): void {
   promise.catch((error) => {
     console.error('[copilot] transcript cache write failed', error);
@@ -159,8 +155,6 @@ export async function deleteProjectCopilotState(userId: string, stateKey: string
   }
 }
 
-// planner_trace is excluded here (the heaviest field; fetched per message on first expand
-// via fetchProjectCopilotMessageTrace) so the list stays one round trip.
 const COPILOT_MESSAGE_LIST_SELECT = [
   'id',
   'context_type',
@@ -186,7 +180,6 @@ const COPILOT_MESSAGE_LIST_SELECT = [
   'meta_attachments:metadata->attachments'
 ].join(',');
 
-// Rebuild metadata from projected columns; undefined planner_trace means lazily loadable.
 function rebuildCopilotMessageMetadata(row: Partial<ProjectCopilotMessage> & Record<string, unknown>): Record<string, unknown> {
   const metadata: Record<string, unknown> = {};
   const pairs: Array<[string, unknown]> = [
@@ -328,7 +321,6 @@ export async function insertProjectCopilotMessage(input: {
     },
     { select: '*' }
   );
-  // A 2xx with an empty body is a hard error; an id-less row breaks React keys and deletion.
   const returned = rows.length > 0 ? rows[0] : null;
   if (!returned || !String((returned as unknown as Record<string, unknown>).id || '').trim()) {
     throw new Error('project_copilot_messages insert returned no row');

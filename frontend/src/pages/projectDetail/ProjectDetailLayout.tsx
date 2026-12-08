@@ -4,12 +4,6 @@ import { ProjectWorkspaceContent, type ProjectWorkspaceContentProps } from './Pr
 import { RunFeedbackOverlays, type RunFeedbackOverlaysProps } from './RunFeedbackOverlays';
 import { WorkspaceStepper, type WorkspaceStepperProps } from './WorkspaceStepper';
 
-/**
- * Composition shell for the project-detail page. Each region is configured
- * through its child's own props group — this file deliberately declares no
- * flat props (previously 61 drilled through a single interface, of which 58
- * were verbatim forwards).
- */
 export interface ProjectDetailLayoutProps {
   headerMetaProps: ProjectHeaderMetaProps;
   headerActionsProps: ProjectHeaderActionsProps;

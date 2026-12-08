@@ -130,22 +130,12 @@ export function resolveEditableDraftTaskRowIdFromContext(params: {
     return null;
   }
 
-  // No URL row and no runtime task: the load flow restores the draft from the
-  // project's latest DRAFT row, so a save must reuse THAT row — returning null
-  // here would INSERT a duplicate draft on every save (edits while still a
-  // draft must never spawn a new task).
   const latestDraftRow =
     projectTasks.find((item) => item.task_state === 'DRAFT' && !String(item.task_id || '').trim()) || null;
   if (latestDraftRow && isDraftTaskSnapshot(latestDraftRow)) return latestDraftRow.id;
   return null;
 }
 
-/**
- * Row id of the task the workspace is currently VIEWING, but only when that task
- * already reached a terminal state (completed / errored / revoked). Editing the
- * Basics metadata of such a task must rename the task in place — never spawn a
- * new task row (terminal tasks are renamed in place, never duplicated).
- */
 export function resolveTerminalTaskRowIdFromContext(params: {
   requestNewTask: boolean;
   locationSearch: string;
@@ -251,8 +241,6 @@ export async function persistDraftTaskSnapshotRecord(params: {
 
   const reuseTaskRowId = options?.reuseTaskRowId || null;
   if (reuseTaskRowId && !reuseTaskRowId.startsWith('local-')) {
-    // Reuse is committed: a failed in-place update must surface as a failed
-    // save. Falling through to INSERT would silently duplicate the draft.
     const updated = await updateProjectTask(reuseTaskRowId, basePayload);
     setProjectTasks((prev) => {
       const exists = prev.some((item) => item.id === reuseTaskRowId);

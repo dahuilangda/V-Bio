@@ -23,9 +23,7 @@ def _sign_jwt_hs256(secret: str, claims: Dict[str, Any]) -> str:
 
 
 class PostgrestClient:
-    """PostgREST client. Every request carries a short-lived signed JWT: `service_role`
-    for the management API itself, `authenticated` with the caller's user id when a
-    signed-in user's data request is forwarded, which is what row-level security keys on."""
+    """PostgREST client."""
 
     JWT_LIFETIME_SECONDS = 60
 
@@ -90,8 +88,7 @@ class PostgrestClient:
         headers: Optional[Dict[str, str]] = None,
         body: Optional[bytes] = None,
     ) -> requests.Response:
-        """Sends one data request of a signed-in user through as it came in. The query
-        string is passed on unchanged: it is PostgREST syntax already."""
+        """Sends one data request of a signed-in user through as it came in."""
         url = f"{self.base_url}/{relation}" + (f"?{query}" if query else "")
         return self.session.request(
             method,

@@ -226,8 +226,6 @@ export function useProjectDetailRuntimeContext() {
     }
   }, [location.search, projectId]);
 
-  // Sync the URL tab param with the active workspace tab. draft is NOT in the deps —
-  // the tab only needs to sync when workspaceTab changes, not on every draft edit.
   useEffect(() => {
     if (!projectId || !project) return;
     const query = new URLSearchParams(location.search);
@@ -238,8 +236,6 @@ export function useProjectDetailRuntimeContext() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceTab, projectId, project, navigate]);
 
-  // projectTasks/location.search are NOT in deps — they caused a navigate cascade
-  // after submit (submit → syncWorkspaceTaskRow → search change → this effect → navigate).
   useEffect(() => {
     if (!projectId || !project) return;
     if (!requestNewTask) return;
@@ -249,7 +245,7 @@ export function useProjectDetailRuntimeContext() {
     if (!fallbackEditableTaskRowId) return;
     const query = new URLSearchParams(location.search);
     const currentSourceTaskRowId = String(query.get('source_task_row_id') || '').trim();
-    if (currentSourceTaskRowId) return; // already set
+    if (currentSourceTaskRowId) return;
     query.set('new_task', '1');
     query.set('source_task_row_id', fallbackEditableTaskRowId);
     query.set('tab', workspaceTab);
@@ -344,8 +340,6 @@ export function useProjectDetailRuntimeContext() {
           readLeadOptEnumeratedCandidateCount(currentRow),
           readLeadOptEnumeratedCandidateCount(cached?.task || null)
         ) === 0;
-      // 非终态行的 updated_at 每 tick 都变（updatedAt 严格相等只挡并发不挡重复），
-      // TTL 内直接复用缓存，detail 拉取频率与轮询解耦。
       const cachedFreshWithinTtl =
         Boolean(cached) && Date.now() - (cached?.fetchedAt ?? 0) < RUNTIME_DETAIL_CACHE_TTL_MS;
       const isTerminalState = ['SUCCESS', 'FAILURE', 'REVOKED'].includes(
@@ -432,7 +426,6 @@ export function useProjectDetailRuntimeContext() {
 
     let cancelled = false;
 
-    // adaptive cadence (see adaptivePollScheduler)
     let lastFetchedRowsSignature = '';
     let pauseChainOnce = false;
 
@@ -444,7 +437,6 @@ export function useProjectDetailRuntimeContext() {
       let rowsForUiSnapshot: ProjectTask[] = [];
       try {
         const rowsRaw = await listProjectTasksForList(projectIdValue, {
-          // 轮询路径只刷新可见范围；全量拉取在首次加载/分页链路里。
           limit: 200,
           includeComponents: false,
           includeConfidence: false,
@@ -616,7 +608,6 @@ export function useProjectDetailRuntimeContext() {
           }
         }
 
-        // a cancelled poll must not land its stale-closure writes
         if (cancelled) return { changed: false, shouldContinue: false };
 
         setProjectTasks((prev) => {
@@ -675,7 +666,6 @@ export function useProjectDetailRuntimeContext() {
         console.error('refreshTaskRows polling failed; keeping local state.', err);
         hadError = true;
       }
-      // "changed" compares fetches, not React state (the effect closure is stale mid-run)
       const fetchedSignature = buildTaskRuntimeSignature(rowsForUiSnapshot);
       const changed = !hadError && fetchedSignature !== lastFetchedRowsSignature;
       lastFetchedRowsSignature = fetchedSignature;
@@ -742,9 +732,6 @@ export function useProjectDetailRuntimeContext() {
     workflowKey
   ]);
 
-  // Peptide design: rehydrate the task snapshot on task switch; per-task runtime
-  // options live under properties.__vbio_input_options_v1. List rows are
-  // lightweight, so fetch the detail through the cache on a snapshot miss.
   const peptideTaskSwitchRef = useRef<string>('');
   const peptideTaskHydrationRef = useRef<Record<string, string>>({});
   useEffect(() => {
@@ -767,8 +754,6 @@ export function useProjectDetailRuntimeContext() {
       if (!hasStoredTaskInputOptions(taskRow)) return;
       const taskOptions = readTaskInputOptions(taskRow);
       if (Object.keys(taskOptions).length === 0) return;
-      // apply on a real task/options change, not on updated_at (polls bump it
-      // and would rebuild the inputConfig mid-edit)
       const marker = `${focusedRowId}|${JSON.stringify(taskOptions)}`;
       if (peptideTaskSwitchRef.current === marker) return;
       peptideTaskSwitchRef.current = marker;
@@ -792,8 +777,6 @@ export function useProjectDetailRuntimeContext() {
         });
       }
 
-      // pocket picks reference the uploaded target structure; without its
-      // content they are dropped (plain sequence picks stay)
       const hasTargetTemplate = Object.values(proteinTemplates).some(
         (template) => String(template?.content || '').trim().length > 0
       );
@@ -867,9 +850,6 @@ export function useProjectDetailRuntimeContext() {
     normalizeConfigForBackend
   ]);
 
-  // Re-align the draft to the selected task's snapshot in place (no workspace
-  // refetch) for the component-editor workflows; peptide/lead-opt have their
-  // own effects above. The marker ref dedupes against projectTasks refreshes.
   const componentTaskSwitchRef = useRef<string>('');
   const componentTaskHydrationRef = useRef<Record<string, string>>({});
   useEffect(() => {
@@ -889,8 +869,6 @@ export function useProjectDetailRuntimeContext() {
 
     let cancelled = false;
     const applyTaskSnapshot = (taskRow: ProjectTask) => {
-      // updated_at 每 tick 变化；按输入选项内容判断是否重放快照
-      // （行对象为键缓存序列化结果，tick 间引用未变时零开销）
       optionsMarkerCache.set(taskRow, JSON.stringify(readTaskInputOptions(taskRow)));
       const marker = `${focusedRowId}|${optionsMarkerCache.get(taskRow)}`;
       if (componentTaskSwitchRef.current === marker) return;
@@ -913,7 +891,6 @@ export function useProjectDetailRuntimeContext() {
       });
     };
 
-    // 行内已带组件数据才直接合并（>0：空数组不算完整数据）。
     if (focusedRow && Array.isArray((focusedRow as ProjectTask).components) && (focusedRow as ProjectTask).components.length > 0 && hasStoredTaskInputOptions(focusedRow as ProjectTask)) {
       applyTaskSnapshot(focusedRow as ProjectTask);
       return;
@@ -1655,7 +1632,6 @@ export function useProjectDetailRuntimeContext() {
     [location.search, navigate, projectId, workspaceTab]
   );
 
-  // latest draft via ref: submitTask may run before setDraft's re-render commits
   const draftRef = useRef(draft);
   draftRef.current = draft;
 

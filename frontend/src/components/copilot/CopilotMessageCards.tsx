@@ -1,8 +1,3 @@
-/**
- * Message-bubble cards of the copilot transcript: trace steps, thinking
- * disclosure, observation/question cards and the memoized message item.
- * Purely prop-driven; no modal-state dependencies.
- */
 import { memo, useCallback, useMemo, useState } from 'react';
 import { ChevronRight, Sparkles } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
@@ -39,10 +34,7 @@ function author(message: ProjectCopilotMessage): string {
   return message.user_name || message.username || 'User';
 }
 
-// Planner trace + memory helpers live in ./copilotTraceUi (pure + unit-tested).
 
-// Reasoning steps, one short phrase each (formatTraceStep); the latest streaming step brightens.
-// Rows are memoized per step object (append-only identity) so streaming re-renders only the new step.
 const TraceStepRow = memo(function TraceStepRow({ step, isLast }: { step: CopilotTraceStep; isLast: boolean }) {
   return (
     <li className={`copilot-trace-item${isLast ? ' is-current' : ''}`}>
@@ -66,11 +58,8 @@ function TraceStepList({ steps, isLastHighlighted }: { steps: CopilotTraceStep[]
   );
 }
 
-// Collapsible "thinking" disclosure, memoized. History cards start collapsed so a
-// long transcript doesn't mount every trace step of every message at once.
 export const CopilotThinkingCard = memo(function CopilotThinkingCard({ steps, isLive, isPending, onExpand }: { steps: CopilotTraceStep[]; isLive?: boolean; isPending?: boolean; onExpand?: () => void }) {
   const [open, setOpen] = useState(Boolean(isLive));
-  // Live with no steps yet: a bare "Thinking…" indicator, no card chrome.
   if (isLive && steps.length === 0) {
     return (
       <span className="copilot-thinking-inline">
@@ -88,7 +77,6 @@ export const CopilotThinkingCard = memo(function CopilotThinkingCard({ steps, is
         onClick={() => {
           const next = !open;
           setOpen(next);
-          // Lazy trace: the list projection omits planner_trace; first expand fetches this message's steps.
           if (next && isPending && onExpand) onExpand();
         }}
         aria-expanded={open}
@@ -102,7 +90,7 @@ export const CopilotThinkingCard = memo(function CopilotThinkingCard({ steps, is
       </button>
       <div className="copilot-thinking-body">
         <div className="copilot-thinking-body-inner">
-          {/* Collapsed = not mounted; grid 0fr would still lay out the children. */}
+          {}
           {open ? <TraceStepList steps={steps} isLastHighlighted={isLive} /> : null}
         </div>
       </div>
@@ -119,8 +107,6 @@ interface ObservationRecord {
   fields: { key: string; value: string }[];
 }
 
-// Flatten planner_observations into displayable records (search results carry many, resolve
-// one). Long values (SMILES, sequences) are kept in full so the user can copy them.
 function readObservationRecords(value: unknown): ObservationRecord[] {
   if (!Array.isArray(value)) return [];
   const records: ObservationRecord[] = [];
@@ -128,7 +114,6 @@ function readObservationRecords(value: unknown): ObservationRecord[] {
   for (const item of value) {
     if (!item || typeof item !== 'object') continue;
     const obs = item as Record<string, unknown>;
-    // Observations may carry records in a 'results' array or be the record itself.
     const candidates: Record<string, unknown>[] = Array.isArray(obs.results)
       ? obs.results.filter((r): r is Record<string, unknown> => !!r && typeof r === 'object')
       : [obs];
@@ -149,11 +134,7 @@ function readObservationRecords(value: unknown): ObservationRecord[] {
   return records;
 }
 
-// Retrieved records in a collapsible section so the user sees the authoritative data
-// (sequence, SMILES, ...) even when the message only summarizes it.
 function CopilotObservationCard({ records }: { records: ObservationRecord[] }) {
-  // Auto-expand on long fields — the message often truncates the value; the user
-  // shouldn't have to know to click "Retrieved data".
   const hasLongField = records.some((rec) => rec.fields.some((f) => f.value.length > 60));
   const [expanded, setExpanded] = useState(hasLongField);
   return (
@@ -183,8 +164,6 @@ function CopilotObservationCard({ records }: { records: ObservationRecord[] }) {
   );
 }
 
-// Planner questions as clickable chips. Choice questions add an "Other ___" free-text answer
-// (unless allowOther=false); confirm is yes/no; freeform points at the composer.
 function CopilotQuestionCard({
   questions,
   isDisabled,
@@ -194,10 +173,8 @@ function CopilotQuestionCard({
   isDisabled: boolean;
   onAnswer: (answer: string) => void;
 }) {
-  // Single question answers immediately; multiple questions accumulate locally before submitting.
   const isSingle = questions.length === 1;
   const [answers, setAnswers] = useState<Record<number, string>>({});
-  // "Other ___" free-text state per choice question.
   const [otherOpen, setOtherOpen] = useState<Record<number, boolean>>({});
   const [otherText, setOtherText] = useState<Record<number, string>>({});
   const recordAnswer = (index: number, text: string) => {
@@ -327,7 +304,6 @@ function CopilotQuestionCard({
   );
 }
 
-// ReactMarkdown is expensive; memoize so each distinct body is parsed exactly once.
 const CopilotMarkdown = memo(function CopilotMarkdown({ content }: { content: string }) {
   return (
     <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>
@@ -336,8 +312,6 @@ const CopilotMarkdown = memo(function CopilotMarkdown({ content }: { content: st
   );
 });
 
-// Memoize so a message only re-renders when its own content changes, not on every
-// unrelated copilot state update.
 const EMPTY_TRACE: CopilotTraceStep[] = [];
 export const CopilotMessageItem = memo(function CopilotMessageItem({
   message,
@@ -355,7 +329,6 @@ export const CopilotMessageItem = memo(function CopilotMessageItem({
     () => (message.role === 'assistant' ? readPlannerTrace(metadata?.planner_trace) : []),
     [message.role, metadata]
   );
-  // List projection omits planner_trace; a missing key means steps are owed (fetched on expand).
   const tracePending = message.role === 'assistant' && Boolean(metadata) && !('planner_trace' in (metadata || {}));
   const handleExpandTrace = useCallback(() => {
     onLoadTrace(message.id);
@@ -367,13 +340,11 @@ export const CopilotMessageItem = memo(function CopilotMessageItem({
   const plannerState = String(metadata?.planner_state || '').trim();
   const showQuestions = plannerState === 'needs_input' && questions.length > 0;
   const plan = readPlan(metadata?.planner_plan);
-  // Retrieved records from read skills, shown even when the message only summarizes them.
   const observations = useMemo(
     () => (message.role === 'assistant' ? readObservationRecords(metadata?.planner_observations) : []),
     [message.role, metadata]
   );
   const showObservations = observations.length > 0;
-  // Detect failed action receipts so they render with an error style.
   const hasFailedAction = message.role === 'system' && readActionResolutions(message).some((r) => r.status === 'failed');
   return (
     <article className={`copilot-message is-${message.role}${hasFailedAction ? ' is-action-failed' : ''}`}>

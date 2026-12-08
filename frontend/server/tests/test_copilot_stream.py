@@ -1,8 +1,4 @@
-"""Tests for the Copilot SSE stream framing + queue/sentinel logic (Flask-free).
-
-The endpoint is thin glue over ``copilot_event_stream``; these tests pin the wire format and the
-worker-thread → queue → generator flow, including the error and keepalive paths.
-"""
+"""Tests for the Copilot SSE stream framing + queue/sentinel logic (Flask-free)."""
 
 from __future__ import annotations
 
@@ -55,12 +51,9 @@ class CopilotEventStreamTests(unittest.TestCase):
 
         frames = list(copilot_event_stream(plan, keepalive_seconds=1))
         events = [event for event, _ in _parse_frames(frames)]
-        # Control frame first: hands the server-signed turn key to the client
-        # so Stop/steer can target this exact in-flight turn.
         self.assertEqual(events, ["control", "trace", "trace", "result"])
         control = json.loads(_parse_frames(frames)[0][1])
         self.assertIn("turn_key", control)
-        # The terminal result frame carries the full turn payload, JSON-serializable.
         result_data = json.loads(_parse_frames(frames)[-1][1])
         self.assertEqual(result_data["content"], "done")
         self.assertEqual(result_data["state"], "complete")
@@ -76,18 +69,15 @@ class CopilotEventStreamTests(unittest.TestCase):
 
     def test_keepalive_emitted_while_a_round_is_in_flight(self) -> None:
         def plan(on_step, abort, get_steering=None, get_follow_ups=None):
-            time.sleep(0.35)  # exceeds the short keepalive window below
+            time.sleep(0.35)
             on_step({"round": 0, "event": "model_request", "detail": {}})
             return {"content": "ok", "actions": [], "state": "complete", "trace": []}
 
         frames = list(copilot_event_stream(plan, keepalive_seconds=0.1))
-        # A keepalive comment frame is emitted before the first real event.
         self.assertTrue(any(": keepalive" in frame for frame in frames))
         self.assertEqual([event for event, _ in _parse_frames(frames)][-1], "result")
 
     def test_abort_is_signalled_when_the_consumer_disconnects(self) -> None:
-        # A planner that would do more work; the consumer stops after the first frame. Closing the
-        # generator (client disconnect) must set abort so the worker stops making model calls.
         import threading
 
         captured: list[threading.Event] = []
@@ -95,15 +85,15 @@ class CopilotEventStreamTests(unittest.TestCase):
         def plan(on_step, abort, get_steering=None, get_follow_ups=None):
             captured.append(abort)
             on_step({"round": 0, "event": "model_request", "detail": {}})
-            abort.wait(timeout=2.0)  # blocks until the generator close sets abort
+            abort.wait(timeout=2.0)
             return {"content": "unreached", "actions": [], "state": "complete", "trace": []}
 
         stream = copilot_event_stream(plan, keepalive_seconds=1)
-        for _frame in stream:  # consume the single trace frame, then stop
+        for _frame in stream:
             break
         stream.close()
-        self.assertTrue(captured)  # the worker received an abort event
-        self.assertTrue(captured[0].is_set())  # closing the stream set it
+        self.assertTrue(captured)
+        self.assertTrue(captured[0].is_set())
 
 
 if __name__ == "__main__":
@@ -119,11 +109,11 @@ class SteeringTests(unittest.TestCase):
         q = _register_steering("t-1")
         self.assertTrue(submit_steering("t-1", "用 4NFF 那个"))
         self.assertTrue(submit_steering("t-1", "人的就行"))
-        self.assertFalse(submit_steering("t-unknown", "x"))  # unknown key → honest False
+        self.assertFalse(submit_steering("t-unknown", "x"))
         self.assertEqual(q.get_nowait(), "用 4NFF 那个")
         self.assertEqual(q.get_nowait(), "人的就行")
         _unregister_steering("t-1")
-        self.assertFalse(submit_steering("t-1", "late"))  # post-stream submit rejected
+        self.assertFalse(submit_steering("t-1", "late"))
 
     def test_queue_is_bounded(self):
         from management_api.copilot_stream import _STEERING_MAX_ENTRIES, register_steering as _register_steering, _unregister_steering, submit_steering
@@ -141,8 +131,6 @@ class SteeringTests(unittest.TestCase):
 
         key = registry_key_for("u-1", "t-3")
         _register_steering(key)
-        # Unknown key → 409 (honest, actionable); known key → 200 queued.
-        # This test targets the steering-routing contract, not auth.
         with patch("vbio_management_api.copilot_assistant") as _ca, patch(
             "vbio_management_api._copilot_is_configured", return_value=True
         ), patch("vbio_management_api._copilot_request_too_large", return_value=False), patch(
@@ -188,7 +176,6 @@ class FollowUpTests(unittest.TestCase):
         )
         register_steering("t-f")
         register_steering("t-f::followup")
-        # A steering submit must NOT land in the follow-up queue and vice versa.
         self.assertTrue(submit_steering("t-f", "interject"))
         self.assertTrue(submit_follow_up("t-f", "after this"))
         self.assertFalse(submit_steering("t-f::followup", "wrong rail"))
@@ -197,12 +184,7 @@ class FollowUpTests(unittest.TestCase):
 
 
 class StopChannelTests(unittest.TestCase):
-    """The explicit destructive-interrupt rail (POST /vbio-api/copilot/stop).
-
-    Steering is cooperative (drained between rounds); stop is the independent channel:
-    it sets the registered abort event directly, works even while the SSE connection is
-    still open, and reports honestly when the key is unknown.
-    """
+    """The explicit destructive-interrupt rail (POST /vbio-api/copilot/stop)."""
 
     def test_stop_signals_registered_turn(self):
         import threading
@@ -218,7 +200,6 @@ class StopChannelTests(unittest.TestCase):
         self.assertFalse(event.is_set())
         self.assertTrue(request_abort("t-stop"))
         self.assertTrue(event.is_set())
-        # Idempotent: stopping again still reports True while registered.
         self.assertTrue(request_abort("t-stop"))
         _unregister_abort_event("t-stop")
         self.assertFalse(request_abort("t-stop"))
@@ -231,11 +212,7 @@ class StopChannelTests(unittest.TestCase):
 
 
 class ConfirmationFooterTests(unittest.TestCase):
-    """Every await_confirmation terminal carries the deterministic bilingual footer.
-
-    The model's prose framing is audited by zh/en patterns; the footer is the
-    language-independent user-facing anchor (code-appended, never model-generated).
-    """
+    """Every await_confirmation terminal carries the deterministic bilingual footer."""
 
     def test_footer_appended_once_and_idempotent(self):
         from management_api.copilot import _confirmation_footer

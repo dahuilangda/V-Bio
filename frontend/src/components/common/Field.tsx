@@ -1,12 +1,9 @@
-/** Shared wrapper for the standard label.field pattern. */
 import type { ReactNode } from 'react';
 import { InfoTip } from './InfoTip';
 
 interface FieldProps {
   label: ReactNode;
-  /** Optional tooltip text (renders InfoTip next to the label). */
   hint?: string;
-  /** InfoTip bubble alignment (use "end" when the field hugs the right edge). */
   hintAlign?: 'center' | 'start' | 'end';
   children: ReactNode;
 }

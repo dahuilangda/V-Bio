@@ -69,8 +69,6 @@ def _forward_task_status(
         response, status_code = gateway._build_flask_response(upstream)
         succeeded = 200 <= status_code < 400
         if succeeded and reconcile:
-            # 服务端对账: 运行时已终态而行未推进的(页面没开着/经 API 直提),
-            # 在任意一次状态轮询时自愈。仅处理明确终态, 失败不影响读取。
             try:
                 by_project: Dict[str, Dict[str, Dict[str, str]]] = {}
                 for task_id, outcome in terminal_outcomes((upstream.json() or {}).get("statuses", [])).items():
@@ -103,9 +101,6 @@ def cancel_or_delete_task(gateway: Any, task_id: str) -> Tuple[Response, int]:
 
         succeeded = 200 <= status_code < 300
         if succeeded:
-            # The upstream action already happened — a transient store failure here must not
-            # report 500 (the client would retry a cancel that succeeded) or leave the row
-            # stuck at its old state silently; log it and still return the upstream outcome.
             try:
                 if require_delete:
                     gateway.task_store.delete_task_row(task_row["id"])

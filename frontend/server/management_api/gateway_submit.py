@@ -16,10 +16,6 @@ from management_api.task_snapshot import (
     read_task_summary,
 )
 
-# A single bounded thread pool for snapshot persistence — replaces the per-submit daemon thread
-# that could spawn unboundedly under load and was silently dropped on process exit. The pool is
-# shared across all submit calls. 信号量限制 executor 内部队列长度，PostgREST 变慢时
-# 丢弃快照（仅展示回填，任务行仍是权威数据），不无限积压。
 _snapshot_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="vbio-snapshot")
 _SNAPSHOT_QUEUE_MAX_ENTRIES = 512
 _snapshot_queue_slots = threading.BoundedSemaphore(_SNAPSHOT_QUEUE_MAX_ENTRIES)
@@ -115,7 +111,6 @@ def forward_submit(gateway: Any, upstream_path: str, action: str) -> Tuple[Respo
                         try:
                             _snapshot_executor.submit(_persist_submit_snapshot_bounded, **snapshot_kwargs)
                         except RuntimeError:
-                            # 已停机（进程退出）——退回同步写。
                             _snapshot_queue_slots.release()
                             _persist_submit_snapshot_async(**snapshot_kwargs)
                     else:

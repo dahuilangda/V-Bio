@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// 每个用例重置模块状态（ver/lastStatus/缓存 map 都是模块级），用例之间互不泄漏。
 async function loadModule() {
   vi.resetModules();
   return await import('./backendTaskApi');
@@ -79,7 +78,7 @@ describe('getTaskStatuses 两阶段增量', () => {
     ];
     const statuses = await getTaskStatuses(['t-3', 't-4']);
     const batchCalls = fetchCalls.filter((c) => c.url.includes('/status/batch'));
-    expect(batchCalls.length).toBe(1); // 只有首轮那次
+    expect(batchCalls.length).toBe(1);
     expect(statuses['t-3'].state).toBe('QUEUED');
     expect(statuses['t-4'].state).toBe('QUEUED');
   });
@@ -96,7 +95,6 @@ describe('getTaskStatuses 两阶段增量', () => {
     ];
     await getTaskStatuses(['t-5', 't-6']);
 
-    // ACTIVE 缓存 TTL 1200ms：真实等待过期，让第二轮走到 stub→batch 路径
     await new Promise((resolve) => setTimeout(resolve, 1250));
     stubResponse.body.stubs = [
       { task_id: 't-5', ver: 'v1' },
@@ -108,7 +106,6 @@ describe('getTaskStatuses 两阶段增量', () => {
     expect(batchCalls.length).toBe(2);
     expect(batchCalls[1].body).toEqual({ task_ids: ['t-6'] });
     expect(statuses['t-6'].state).toBe('SUCCESS');
-    // 未变化 id 返回上一份全量（不缺席）
     expect(statuses['t-5'].state).toBe('QUEUED');
   });
 

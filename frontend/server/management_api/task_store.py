@@ -136,10 +136,6 @@ class ProjectTaskStore:
         if isinstance(extra_payload, dict) and extra_payload:
             payload.update(extra_payload)
 
-        # Idempotent insert: the unique partial index on task_id makes a runtime task exactly
-        # one row. When the frontend's own task row already claimed this task_id (it creates a
-        # DRAFT row before submit and patches the task_id in afterwards), this insert silently
-        # yields instead of creating the "Task <id>" duplicate row users saw as doubled tasks.
         self.postgrest.request(
             "POST",
             "project_tasks",
@@ -331,12 +327,7 @@ class ProjectTaskStore:
         return results
 
     def fail_lost_rows(self, project_id: str, rows: List[Dict[str, Any]]) -> int:
-        """把确认丢失的任务行标记 FAILURE（broker 无记录、创建超过阈值）。
-
-        at-most-once 投递语义下，worker 重启会让已派发消息消失；这些行永远
-        不会自行推进。逐行 PATCH 终态与可操作的 error_text，让前端能给出
-        "请重新提交" 的明确引导，而不是永远 QUEUED。
-        """
+        """把确认丢失的任务行标记 FAILURE（broker 无记录、创建超过阈值）。"""
         patched = 0
         failed = 0
         for row in rows:
@@ -367,13 +358,7 @@ class ProjectTaskStore:
         return patched
 
     def reconcile_terminal_rows(self, project_id: str, terminal_by_task_id: Dict[str, Dict[str, str]]) -> int:
-        """把已有运行时终态的任务行同步到终态, 返回更新的行数。
-
-        行状态的 QUEUED→SUCCESS 平台上是前端轮询回写的; 页面没开着(或任务
-        经 API 直提)时行会停留在 QUEUED/RUNNING。列表/状态读取路径调用本
-        方法做服务端对账, 让陈旧行在任意一次页面打开时自愈。
-        仅推进非终态行; 已是终态的行不动。
-        """
+        """把已有运行时终态的任务行同步到终态, 返回更新的行数。"""
         if not terminal_by_task_id:
             return 0
         try:
@@ -581,8 +566,6 @@ class ProjectTaskStore:
         recent = max(1, min(200, int(recent_limit or 20)))
         cache_key = (hours, limit, recent)
 
-        # Keep the lock while refreshing so simultaneous dashboard tabs share
-        # one PostgREST query and aggregation instead of stampeding the store.
         with self._admin_statistics_cache_lock:
             monotonic_now = time.monotonic()
             cached = self._admin_statistics_cache.get(cache_key)
@@ -615,8 +598,6 @@ class ProjectTaskStore:
                             shared_expires_at,
                         )
                     except OSError:
-                        # The in-process cache remains a safe fallback when the
-                        # configured shared cache directory is unavailable.
                         pass
             except OSError:
                 payload = self._build_admin_statistics(

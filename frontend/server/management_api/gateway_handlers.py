@@ -91,8 +91,6 @@ class GatewayHandlers:
     def _read_project_id_from_query() -> str:
         project_id = (request.args.get("project_id") or "").strip()
         if not project_id:
-            # A signed-in session may leave project_id out: the task row names its project.
-            # An API token must name the project it is bound to.
             if has_session():
                 return ""
             raise PermissionError("project_id query is required")

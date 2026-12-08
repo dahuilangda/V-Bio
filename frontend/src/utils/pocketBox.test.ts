@@ -78,12 +78,11 @@ describe('computePocketBoxFromResiduePicks', () => {
       { chainId: 'A', residue: 2 }
     ]);
     expect(box).not.toBeNull();
-    // CA at (1,0,0) and (11,4,2): center (6,2,1); span+pad → size max(10+6,18)
     expect(box!.centerX).toBeCloseTo(6);
     expect(box!.centerY).toBeCloseTo(2);
     expect(box!.centerZ).toBeCloseTo(1);
-    expect(box!.sizeX).toBeCloseTo(18); // 10 span + 6 pad = 16, clamped to minimum 18
-    expect(box!.sizeY).toBeCloseTo(18); // 4 span + 6 pad, clamped to minimum
+    expect(box!.sizeX).toBeCloseTo(18);
+    expect(box!.sizeY).toBeCloseTo(18);
   });
 
   it('drops picks with no CA and returns null when none resolve', () => {
@@ -99,9 +98,8 @@ describe('computePocketBoxFromResiduePicks', () => {
 describe('computePocketBoxFromLigandStructure', () => {
   it('builds the ligand bounding box', () => {
     const box = computePocketBoxFromLigandStructure(PDB_TEXT, 'pdb');
-    // All atoms: x 0..11, y 0..5, z 0..5
     expect(box!.centerX).toBeCloseTo(5.5);
-    expect(box!.sizeX).toBeCloseTo(18); // 11 span + 6 pad = 17, clamped to minimum 18
+    expect(box!.sizeX).toBeCloseTo(18);
     expect(box!.sizeY).toBeCloseTo(18);
   });
 
@@ -125,10 +123,7 @@ describe('buildPocketBoxPdb', () => {
     const atoms = pdb.split('\n').filter((l) => l.startsWith('HETATM'));
     const conects = pdb.split('\n').filter((l) => l.startsWith('CONECT'));
     expect(atoms).toHaveLength(8);
-    // CONECT lines: each atom has 3 neighbors, so 8 atoms × 3 = 24 bond mentions
-    // split across CONECT records (max 4 per line = 1 line per atom since 3 < 4)
     expect(conects).toHaveLength(8);
-    // Verify total unique edges = 12 (each edge appears once as source)
     const allBonds = new Set<string>();
     for (const line of conects) {
       const nums = (line.slice(6).match(/\d+/g) || []).map(Number);
@@ -226,7 +221,7 @@ describe('computePocketBoxFromLigandAtoms', () => {
     });
     expect(box).not.toBeNull();
     expect(box!.centerX).toBeCloseTo(6);
-    expect(box!.sizeX).toBeGreaterThanOrEqual(18); // clamped to min
+    expect(box!.sizeX).toBeGreaterThanOrEqual(18);
   });
 });
 
@@ -255,7 +250,6 @@ describe('computeAutoPocketBox', () => {
     expect(result?.method).toBe('ligand');
     expect(result?.ligandLabel).toBe('LIG');
     expect(result?.box.centerX).toBeCloseTo(31, 1);
-    // Generous minimum: even a small ligand gets a searchable box.
     expect(result?.box.sizeX).toBeGreaterThanOrEqual(22);
   });
 
@@ -274,8 +268,6 @@ describe('computeAutoPocketBox', () => {
 
 describe('pocketTargetChanged', () => {
   it('keeps the box while a restored target preview is still loading', () => {
-    // Restoring a saved task: the file name lands before the async 3D preview
-    // fills in — that transition must not discard the persisted pocket.
     expect(pocketTargetChanged(null, { name: 't.pdb', length: 0 })).toBe(false);
     expect(pocketTargetChanged({ name: 't.pdb', length: 0 }, { name: 't.pdb', length: 52310 })).toBe(false);
   });
@@ -286,7 +278,6 @@ describe('pocketTargetChanged', () => {
 
   it('clears the box when a different target is loaded', () => {
     expect(pocketTargetChanged({ name: 'a.pdb', length: 100 }, { name: 'b.pdb', length: 200 })).toBe(true);
-    // Same name, genuinely different content.
     expect(pocketTargetChanged({ name: 'a.pdb', length: 100 }, { name: 'a.pdb', length: 220 })).toBe(true);
   });
 
@@ -314,11 +305,9 @@ describe('combineLigandAndBoxOverlay', () => {
     const merged = combineLigandAndBoxOverlay(ligandPdb, 'pdb', box);
     expect(merged.format).toBe('pdb');
     const atoms = parseStructureAtomCoords(merged.text, 'pdb');
-    // 2 ligand atoms + 8 box corners
     expect(atoms).toHaveLength(10);
     expect(atoms.filter((a) => a.residueName === 'LIG')).toHaveLength(2);
     expect(atoms.filter((a) => a.residueName === 'BOX')).toHaveLength(8);
-    // Original CONECT survives; boundary records do not leak duplicates
     expect(merged.text.split('\n').filter((l) => l.startsWith('CONECT')).length).toBeGreaterThanOrEqual(1);
     expect(merged.text.trim().endsWith('END')).toBe(true);
   });

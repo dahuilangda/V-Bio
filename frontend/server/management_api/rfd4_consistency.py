@@ -1,12 +1,4 @@
-"""RFD4 verify 结果的一致性评估：折叠构象对生成构象的 DockQ / LRMSD。
-
-verify 任务名形如 "RFD4 verify mol1 <label> <seq>"，label 同时是生成归档里
-inference_samples/<label>/<label>_generated.cif 的候选目录名；生成任务名由
-label 去掉末段序号拼出（"RFD4 gen uhrf1_4gy5_L18"）。评估器复用
-capabilities/boltz2score/metrics/dockq.py（FadA campaign 同款），按链长自动
-判定 binder（最短链）与其余 receptor 链。结果注入 view 归档的
-mol1/rfd4_consistency.json，并持久化到任务行 confidence，之后零成本复用。
-"""
+"""RFD4 verify 结果的一致性评估：折叠构象对生成构象的 DockQ / LRMSD。"""
 from __future__ import annotations
 
 import io
@@ -57,7 +49,6 @@ def _load_structure(cif_text: str):
 
 
 def _split_binder_receptor(structure) -> Tuple[str, Tuple[str, ...]]:
-    # 残基数 <5 的链是连接子 CCD（如 SEZ），不参与 binder/receptor 角色
     chains = sorted(
         ((chain.name, sum(1 for _ in chain)) for chain in structure[0]),
         key=lambda item: (item[1], item[0]),

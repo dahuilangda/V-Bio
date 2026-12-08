@@ -40,8 +40,6 @@ export function handleRunAction(params: {
 }): void {
   const { runDisabled, submitTask, notifyEmailOverride } = params;
   if (runDisabled) return;
-  // submit re-throws for the Copilot chain and already surfaced the error via
-  // setError; this .catch keeps the Run button path from an unhandled rejection
   void submitTask(notifyEmailOverride).catch(() => {});
 }
 
@@ -79,7 +77,6 @@ export function handleResetFromHeader(params: {
 }
 
 export async function submitTaskByWorkflow(params: {
-  /** Dialog-confirmed email riding WITH this submit (beats the draft-write race). */
   notifyEmailOverride?: string;
   project: Project | null;
   draft: unknown;

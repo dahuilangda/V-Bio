@@ -145,8 +145,7 @@ class RuntimeProxy:
             raise RuntimeError("VBIO_RUNTIME_API_TOKEN (or VBIO_API_TOKEN) is not configured")
 
     def _headers(self, submitter: Optional[str]) -> Dict[str, str]:
-        """Credentials for the runtime. A request forwarded for a signed-in user names that user;
-        the header is set here and never taken from what the client sent."""
+        """Credentials for the runtime."""
         headers = {"X-API-Token": self.runtime_api_token, "Accept": "application/json"}
         if submitter:
             headers[SUBMITTER_HEADER] = submitter
@@ -163,9 +162,6 @@ class RuntimeProxy:
             for value in request_obj.form.getlist(key):
                 data.append((key, value))
         if upstream_path == "/predict":
-            # the runtime re-dispatches derived jobs (rfd4 strategy verify
-            # tasks) through the management api with project binding; without
-            # project_id those forwards fail authorization
             project_id = str(request_obj.form.get("project_id") or "").strip()
             if project_id:
                 data.append(("project_id", project_id))
@@ -250,8 +246,6 @@ class RuntimeProxy:
         request_id = self._enter_request("GET", upstream_path)
         status_code = 0
         error_text = ""
-        # Conditional-request headers pass through so cacheable downloads
-        # (result view archives) can answer 304 instead of a full re-download.
         headers = self._headers(submitter)
         try:
             from flask import request as flask_request
@@ -260,7 +254,7 @@ class RuntimeProxy:
                 if value:
                     headers[header] = value
         except RuntimeError:
-            pass  # called outside a request context (tests/scripts)
+            pass
         try:
             response = self.session.get(
                 f"{self.runtime_api_base_url}{upstream_path}",
@@ -300,8 +294,6 @@ class RuntimeProxy:
     def build_flask_response(upstream: requests.Response) -> Tuple[Response, int]:
         status_code = int(upstream.status_code or 0)
         if status_code == 304:
-            # Not Modified: no body, no content-type — just let the client's
-            # cached copy stand.
             response = Response(status=304)
             for header in ("ETag", "Cache-Control", "Last-Modified", "Expires"):
                 value = upstream.headers.get(header)
@@ -310,14 +302,9 @@ class RuntimeProxy:
             return response, 304
         content_type = upstream.headers.get("Content-Type", "application/json")
         response = Response(upstream.content, status=status_code, content_type=content_type)
-        # File downloads (e.g. the excel export) carry the filename here — dropping it made
-        # the client fall back to a generic name.
         disposition = upstream.headers.get("Content-Disposition")
         if disposition:
             response.headers["Content-Disposition"] = disposition
-        # Caching headers pass through so repeat downloads of unchanged result
-        # view archives hit the client's cache / upstream 304 instead of a
-        # full transfer.
         for header in ("ETag", "Cache-Control", "Last-Modified", "Expires"):
             value = upstream.headers.get(header)
             if value:

@@ -69,8 +69,6 @@ def issue_login_jwt(
     return f"{header_part}.{payload_part}.{_b64url_encode(signature)}", expires_at
 
 
-
-
 def _b64url_decode(value: str) -> bytes:
     padding = "=" * (-len(value) % 4)
     return base64.urlsafe_b64decode((value + padding).encode("ascii"))
@@ -200,9 +198,6 @@ class JwtUserService:
 
         existing = self._find_existing_user(email=email, username=username)
         if existing:
-            # A soft-deleted (deactivated) user must not be resurrected by a JWT login —
-            # local login refuses them; this path used to clear deleted_at and revive the
-            # account (admin flag included) with a fresh session.
             if str(existing.get("deleted_at") or "").strip():
                 raise JwtTokenError("user is deactivated")
             payload = {

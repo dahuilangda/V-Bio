@@ -91,8 +91,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.definitions = self.harness.definitions([self.write])
 
     def test_protocol_prompt_states_the_three_role_contract(self) -> None:
-        # The planner/harness/skills division of labor is the contract the whole loop runs on;
-        # it must be stated once, at the top of the protocol prompt, in English.
         prompt = self.harness.render_protocol_prompt(self.definitions)
         self.assertIn("CONTRACT — three roles, one loop", prompt)
         self.assertIn("PLANNER (you): own the DIRECTION", prompt)
@@ -102,8 +100,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.assertIn("failed receipt is an open blocker", prompt)
 
     def test_builtin_skill_descriptions_carry_no_qa_examples(self) -> None:
-        # Skill descriptions declare capabilities, types, and boundaries — not scripted
-        # question/answer examples that overfit the planner to specific phrasings.
         from management_api.copilot_skills.online_databases import OnlineDatabaseSkills
         from tests.helpers import FakeResponse, NullLogger
 
@@ -117,8 +113,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
             self.assertNotIn(" e.g. ", definition.description, definition.name)
 
     def test_planner_schema_is_closed_and_discriminated_by_registered_skill(self) -> None:
-        # The simple schema is the only envelope sent to the model: closed object, required
-        # fields, and the skill enum discriminates exactly the registered catalog.
         schema = self.harness.planner_output_schema_simple(self.definitions)
 
         self.assertIs(schema["additionalProperties"], False)
@@ -189,10 +183,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         )
 
         self.assertIn("operations[0].depends_on is required", missing.issues)
-        # Duplicated dependency ids are REPAIRED deterministically (dedupe preserving order),
-        # not rejected: [a, a] is semantically identical to [a], and rejection made real
-        # models re-emit an identical plan until the turn died (A/B evidence, gemma4-31b).
-        # The repaired plan passes the audit and carries the deduped dependency list.
         self.assertEqual(duplicated.issues, ())
         self.assertEqual(
             [tuple(op.depends_on) for op in duplicated.operations],
@@ -295,8 +285,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.assertFalse(any("does not reference" in issue for issue in audit.issues))
 
     def test_grounding_enforced_for_small_record_sets(self) -> None:
-        # 1–3 records: the answer must name at least one retrieved record. A "several candidates"
-        # summary that names NONE of them is refused — with a stronger planner this bar is safe.
         observations = {
             "find": {
                 "ok": True,
@@ -317,8 +305,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.assertFalse(any("does not reference" in issue for issue in named.issues))
 
     def test_grounding_not_enforced_for_large_record_sets(self) -> None:
-        # A large result set is legitimately summarized in aggregate; quoting one identifier is
-        # not required. This exemption stays so aggregate answers are never false-rejected.
         observations = {
             "find": {
                 "ok": True,
@@ -340,8 +326,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.assertFalse(any("does not reference" in issue for issue in audit.issues))
 
     def test_grounding_anchors_come_from_the_shared_field_registry(self) -> None:
-        # The guard derives anchors from RECORD_IDENTITY_FIELDS, so any identity field grounds —
-        # not a hardcoded per-source subset. nctId is in the registry; a generic phrase does not.
         observations = {"trial": {"ok": True, "values": [{"results": [{"nctId": "NCT04284442"}]}]}}
         grounded = self.harness.audit_plan(
             {"message": "Trial NCT04284442 is enrolling.", "questions": [], "operations": []},
@@ -357,8 +341,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.assertTrue(any("does not reference" in issue for issue in ungrounded.issues))
 
     def test_summarize_observations_renders_registry_fields(self) -> None:
-        # The summarizer renders whatever the shared registry declares, including fields the old
-        # hardcoded tuple omitted (nctId) and numeric fields (avgPlddt).
         summary = CopilotAssistant._summarize_observations(
             {"trial": {"ok": True, "skill": "clinicaltrials.search", "values": [{"results": [{"nctId": "NCT04284442", "avgPlddt": 88.4}]}]}}
         )
@@ -366,8 +348,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.assertIn("avgPlddt=88.4", summary)
 
     def test_failed_observation_is_source_unavailable_not_no_match(self) -> None:
-        # A transport/source failure (HTTP 5xx, timeout) must be reported as "source unavailable"
-        # so the model tells the user to retry — NOT conflated with an authoritative "no match".
         observations = {
             "inh": {
                 "ok": False,
@@ -381,11 +361,9 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.assertIn("SOURCE UNAVAILABLE", summary)
         self.assertIn("NOT an authoritative no-match", summary)
         self.assertIn("online source unreachable", summary)
-        self.assertIn("HPK1", summary)  # the target label is echoed for context
+        self.assertIn("HPK1", summary)
 
     def test_zero_result_success_is_not_marked_source_unavailable(self) -> None:
-        # An authoritative empty result (ok=True, zero records) is a real "no match" and must NOT
-        # be dressed up as a source failure — the two carry opposite advice to the user.
         observations = {
             "find": {
                 "ok": True,
@@ -394,13 +372,10 @@ class CopilotHarnessContractTests(unittest.TestCase):
             }
         }
         summary = CopilotAssistant._summarize_observations(observations)
-        # treated as a normal (authoritative) observation, never as a source failure
         self.assertNotIn("SOURCE UNAVAILABLE", summary)
         self.assertNotIn("could not be reached", summary)
 
     def test_chembl_target_activity_record_surfaces_smiles_and_potency(self) -> None:
-        # Flat bioactivity records must surface smiles (long) + value (numeric) + activityType/units
-        # (identity) so the model can quote the structure and potency verbatim in its answer.
         observations = {
             "inh": {
                 "ok": True,
@@ -418,10 +393,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.assertIn("chemblId=CHEMBL123", summary)
 
     def test_record_surfaces_all_scalar_fields_not_just_curated_ones(self) -> None:
-        # The summarizer surfaces EVERY scalar field of a record, not only an allowlisted few — so
-        # fields the old curated tuples omitted (PubMed journal/year/authors, trial status/phase)
-        # now reach the model instead of being silently dropped (the same class of bug that hid
-        # ChEMBL SMILES). List values join cleanly; meta/url fields stay hidden.
         observations = {
             "lit": {
                 "ok": True,
@@ -445,19 +416,15 @@ class CopilotHarnessContractTests(unittest.TestCase):
             },
         }
         summary = CopilotAssistant._summarize_observations(observations)
-        # previously-hidden scalar fields now surface
         self.assertIn("journal=Nature", summary)
         self.assertIn("year=2026", summary)
         self.assertIn("authors=A B et al.", summary)
         self.assertIn("status=RECRUITING", summary)
         self.assertIn("phase=PHASE2", summary)
-        # list field is joined, not stringified as a Python list
         self.assertIn("conditions=Cancer, EGFR Mutation", summary)
         self.assertNotIn("['Cancer'", summary)
-        # curated fields still surface
         self.assertIn("pmid=111", summary)
         self.assertIn("nctId=NCT1", summary)
-        # meta and URL fields stay hidden
         self.assertNotIn("sourceUrl=", summary)
         self.assertNotIn("source=pubmed", summary)
 
@@ -482,8 +449,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         )
 
     def test_observation_reference_all_form_returns_the_column(self) -> None:
-        # The sanctioned collection form is {"all": true} over a named field; the legacy
-        # fieldless list-forwarding branch was removed with the pre-refactor protocol.
         observations = {"x": {"ok": True, "values": [{"results": [{"a": 1}, {"a": 2}]}]}}
         self.assertEqual(
             self.harness.materialize_observations({"$fromObservation": "x", "field": "a", "all": True}, observations),
@@ -491,7 +456,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         )
 
     def test_observation_reference_rejects_boolean_index(self) -> None:
-        # bool 是 int 的子类：不做显式拒绝时 int(True) 会静默读到记录 1。
         observations = {"x": {"ok": True, "values": [{"results": [{"a": 1}, {"a": 2}]}]}}
         with self.assertRaises(ValueError):
             self.harness.materialize_observations({"$fromObservation": "x", "field": "a", "index": True}, observations)
@@ -520,10 +484,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.assertEqual(audit.operations[0].arguments, {"value": "declared-from-observation"})
 
     def test_unfulfilled_promise_message_after_retrieval_is_rejected(self) -> None:
-        # With a small retrieved record set, a message that promises future work ("I will look
-        # up...") instead of answering names none of the retrieved records — refused by the
-        # grounding audit. The planner must answer from the data it already has or emit the
-        # operations it promised.
         observations = {
             "protein": {"ok": True, "values": [{"results": [{"accession": "Q02127", "name": "DHODH"}]}]},
             "compound": {"ok": True, "values": [{"results": [{"name": "ibuprofen", "smiles": "CC(C)CC1=CC=C(C=C1)C(C)C(=O)O"}]}]},
@@ -541,8 +501,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.assertEqual(audit.state, "complete")
 
     def test_grounded_answer_after_retrieval_is_allowed(self) -> None:
-        # When the model retrieved records and the final message actually cites them, the turn
-        # completes normally — this is a legitimate lookup answer, not a premature stop.
         observations = {
             "compound": {"ok": True, "values": [{"results": [{"name": "ibuprofen", "smiles": "CC(C)CC1=CC=C(C=C1)C(C)C(=O)O"}]}]},
         }
@@ -559,8 +517,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.assertEqual(audit.state, "complete")
 
     def test_arbitrary_scalar_observation_allows_message_completion(self) -> None:
-        # An observation carrying only an arbitrary scalar (no identity/SMILES/sequence) is not plan
-        # input, so ending with a message after it is a legitimate lookup, not a premature stop.
         observations = {
             "state": {"ok": True, "values": [{"value": "resolved"}]},
         }
@@ -577,10 +533,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.assertEqual(audit.state, "complete")
 
     def test_message_text_is_never_rejected_by_harness(self) -> None:
-        # The harness does NOT audit message text content. Message quality (length, formatting,
-        # colon-ending, context citation) is the MODEL's responsibility, guided by the system prompt.
-        # The harness audits STRUCTURE only: operations, schema, dependencies, grounding (when a
-        # record was retrieved). Any non-empty message passes the audit.
         for msg in ("当前任务分析如下：", "breakdown follows:", "分布如下： ", "hi", "我会做这些："):
             audit = self.harness.audit_plan(
                 {"message": msg, "questions": [], "operations": []},
@@ -591,7 +543,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
             self.assertEqual(audit.state, "complete")
 
     def test_grounded_context_answer_accepted(self) -> None:
-        # A message that cites real payload values passes cleanly.
         audit = self.harness.audit_plan(
             {"message": "已完成,boltz 后端 pLDDT 85.2。", "questions": [], "operations": []},
             self.definitions,
@@ -601,9 +552,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.assertEqual(audit.state, "complete")
 
     def test_anchor_guard_does_not_fire_without_anchors(self) -> None:
-        # On a page with no rich context (empty workspace), there are no anchors, so the guard
-        # cannot fire — any non-empty message is accepted. This prevents the guard from rejecting
-        # legitimate short messages on context-poor pages.
         audit = self.harness.audit_plan(
             {"message": "你好", "questions": [], "operations": []},
             self.definitions,
@@ -613,7 +561,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.assertEqual(audit.state, "complete")
 
     def test_substantive_context_answer_is_accepted(self) -> None:
-        # A real analysis that cites actual values passes cleanly.
         audit = self.harness.audit_plan(
             {
                 "message": "This task completed successfully with average pLDDT 85.2 and ipTM 0.71, indicating a high-confidence prediction.",
@@ -654,11 +601,8 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": False})
 
     def test_json_output_with_grammar_accepted(self) -> None:
-        # With the simple grammar constraint, the model outputs valid JSON. The planner parses it
-        # directly. The message can be any length (no maxLength constraint in the schema).
         content = json.dumps({"message": "你好！我是 V-Bio Copilot。", "questions": [], "operations": []})
         payload = {"choices": [{"message": {"content": content}, "finish_reason": "stop"}]}
-        # Phase-2 free-text answer (the pure-answer turn enriches the short JSON message).
         payload2 = {"choices": [{"message": {"content": "你好！我是 V-Bio Copilot。"}, "finish_reason": "stop"}]}
         session = StubSession([StubResponse(ok=True, payload=payload), StubResponse(ok=True, payload=payload2)])
         assistant = self.assistant(session, rounds=4)
@@ -675,8 +619,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.assertGreaterEqual(len(session.posts), 1)
 
     def test_malformed_json_gives_up_after_retry_budget(self) -> None:
-        # Empty responses exhaust the retry budget — the planner cannot parse them and cannot
-        # treat them as plain text (too short). The turn fails honestly.
         bad = {"choices": [{"message": {"content": ""}, "finish_reason": "stop"}]}
         session = StubSession([StubResponse(ok=True, payload=bad)] * 4)
         assistant = self.assistant(session, rounds=8)
@@ -688,17 +630,12 @@ class CopilotHarnessContractTests(unittest.TestCase):
             username="user",
             content="hello",
         )
-        # The planner should return a result (not raise) — the harness keeps the audit chain intact.
         self.assertEqual(result["state"], "failed")
         self.assertEqual(result["actions"], [])
 
-        # it retried a few times then stopped (bounded), rather than burning the whole round budget
         self.assertLessEqual(len(session.posts), assistant.max_malformed_retries + 3)
 
     def test_abort_skips_the_model_call(self) -> None:
-        # A pre-set abort must short-circuit before any model call (no canned responses provided).
-        # Graceful user-stop: the turn ends through terminal selection ("aborted by user" issue)
-        # instead of raising — raising bypassed the terminal copy and surfaced a raw SSE error.
         session = StubSession([])
         assistant = self.assistant(session)
         abort = threading.Event()
@@ -727,9 +664,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         response = {
             "choices": [{"message": {"content": invalid_turn}, "finish_reason": "stop"}],
         }
-        # Structural rejection (additionalProperties is a schema violation): reject → retry → same
-        # reject → convergence-aid coaching round → same reject again → break. 3 responses
-        # (the coaching grant gives exactly one extra attempt before honest failure).
         session = StubSession(
             [StubResponse(ok=True, payload=response), StubResponse(ok=True, payload=response),
              StubResponse(ok=True, payload=response)]
@@ -743,18 +677,14 @@ class CopilotHarnessContractTests(unittest.TestCase):
             username="user",
             content="respond",
         )
-        # The repeated structural rejection (even after the coaching aid) ends in an honest failure.
         self.assertEqual(result["state"], "failed")
-        self.assertEqual(len(session.posts), 3)  # 2 rejections + coaching round, then stopped
+        self.assertEqual(len(session.posts), 3)
 
     @staticmethod
     def _choice(turn: Dict[str, Any]) -> Dict[str, Any]:
         return {"choices": [{"message": {"content": json.dumps(turn)}, "finish_reason": "stop"}]}
 
     def test_outline_is_locked_and_driven_step_by_step(self) -> None:
-        # Round 0 declares the outline; round 1 tries to re-emit goal_steps and is REJECTED (the
-        # direction is immutable); round 2 concretizes step 1 with an operation; round 3 concludes
-        # step 2 and completes. The harness drives every step from the locked outline.
         session = StubSession(
             [
                 StubResponse(
@@ -815,10 +745,9 @@ class CopilotHarnessContractTests(unittest.TestCase):
             content="set up and run a task",
         )
 
-        self.assertEqual(result["state"], "await_confirmation")  # one confirmation action pending
+        self.assertEqual(result["state"], "await_confirmation")
         self.assertEqual(len(result["actions"]), 1)
         self.assertEqual(len(session.posts), 4)
-        # The re-emission round was rejected with the direction-lock message.
         all_feedback = "\n".join(
             str(message.get("content") or "")
             for post in session.posts
@@ -827,12 +756,10 @@ class CopilotHarnessContractTests(unittest.TestCase):
         )
         self.assertIn("outline is fixed", all_feedback)
         events = [step["event"] for step in result["trace"]]
-        self.assertEqual(events.count("outline"), 1)  # locked once, never re-accepted
+        self.assertEqual(events.count("outline"), 1)
         self.assertEqual(events.count("step_done"), 2)
 
     def test_question_mid_outline_returns_needs_input(self) -> None:
-        # A question inside an outline ends the turn with needs_input and keeps the questions —
-        # it must not be silently discarded nor advance the step.
         session = StubSession(
             [
                 StubResponse(
@@ -870,13 +797,10 @@ class CopilotHarnessContractTests(unittest.TestCase):
 
         self.assertEqual(result["state"], "needs_input")
         self.assertEqual(result["questions"], [{"text": "Which target?", "kind": "freeform"}])
-        self.assertEqual(len(session.posts), 2)  # the question ended the turn, no step advance
+        self.assertEqual(len(session.posts), 2)
 
 
     def test_question_mid_outline_keeps_accumulated_step_actions(self) -> None:
-        # Step 1 surfaced a confirmation action; step 2 asks a question. The question ends the
-        # turn, but the already-planned confirmation must survive it — the next turn re-plans
-        # and cannot recover a dropped action.
         session = StubSession(
             [
                 StubResponse(
@@ -936,9 +860,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
         self.assertEqual(result["actions"][0]["arguments"], {"search": "active"})
 
     def test_question_mid_outline_reconsiders_held_writes(self) -> None:
-        # A read+write round mid-outline holds the write; the next round asks a question. The
-        # one-shot reconsideration must fire (the planner re-emits the write on its own), and
-        # the later question must return WITH the accumulated write action — never stranded.
         session = StubSession(
             [
                 StubResponse(
@@ -975,7 +896,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
                         }
                     ),
                 ),
-                # The question arrives while the write is still held -> forced reconsideration.
                 StubResponse(
                     ok=True,
                     payload=self._choice(
@@ -986,8 +906,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
                         }
                     ),
                 ),
-                # Reconsideration: the write is re-emitted alone (questions cannot accompany
-                # confirmation operations), so it accumulates for the step.
                 StubResponse(
                     ok=True,
                     payload=self._choice(
@@ -1005,7 +923,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
                         }
                     ),
                 ),
-                # The question is re-asked for the next step now that the debt is resolved.
                 StubResponse(
                     ok=True,
                     payload=self._choice(
@@ -1035,8 +952,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
             if str(message.get("role") or "") == "system"
         )
         self.assertIn("were HELD and never applied", all_feedback)
-        # The reconsideration resolved the debt, and the re-asked question returns WITH the
-        # accumulated confirmation action instead of stranding it.
         self.assertEqual(result["state"], "needs_input")
         self.assertEqual(result["questions"], [{"text": "Which name?", "kind": "freeform"}])
         self.assertEqual(len(result["actions"]), 1)
@@ -1063,8 +978,6 @@ class CopilotSchemaSanitizerTests(unittest.TestCase):
         self.assertEqual(cleaned["required"], ["name"])
 
     def test_thinking_mode_json_extraction_ignores_trailing_braces(self) -> None:
-        # Free-text thinking output with stray trailing braces: the first complete JSON object is
-        # extracted (a greedy {.*} regex would span to the last brace and fail to parse).
         from management_api.copilot import CopilotAssistant
 
         candidate = CopilotAssistant._parse_planner_turn(
@@ -1075,33 +988,29 @@ class CopilotSchemaSanitizerTests(unittest.TestCase):
 
 
 class CopilotSchemaPatternTests(unittest.TestCase):
-    """The grammar strips `pattern`; the harness must re-validate it so a skill schema's pattern
-    constraint is actually enforced (closes the gap where pattern was enforced nowhere)."""
+    """The grammar strips `pattern`; the harness must re-validate it so a skill schema's pattern constraint is actually enforced"""
 
     def setUp(self) -> None:
         self.harness = CopilotSkillHarness(skills=RecordingSkills())
 
     def test_pattern_rejects_non_matching_string(self) -> None:
         schema = {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}
-        self.assertTrue(self.harness._validate_schema("lowercase", schema))  # has errors
+        self.assertTrue(self.harness._validate_schema("lowercase", schema))
         self.assertTrue(self.harness._validate_schema("9ABC", schema))
 
     def test_pattern_accepts_matching_string(self) -> None:
         schema = {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"}
-        self.assertFalse(self.harness._validate_schema("ABC_123", schema))  # no errors
+        self.assertFalse(self.harness._validate_schema("ABC_123", schema))
         self.assertFalse(self.harness._validate_schema("A", schema))
 
     def test_invalid_pattern_in_schema_does_not_crash(self) -> None:
-        # A malformed pattern in the schema is treated as no constraint, never an exception.
         self.assertEqual(self.harness._validate_schema("anything", {"type": "string", "pattern": "["}), [])
 
     def test_non_numeric_minimum_does_not_crash_audit(self) -> None:
-        # A malformed schema (non-numeric minimum/maximum) surfaces as an issue, not a TypeError.
         errors = self.harness._validate_schema(5, {"type": "number", "minimum": "big"})
         self.assertTrue(errors)
 
     def test_exclusive_bounds_enforced(self) -> None:
-        # compute.aggregate 的 value 声明 exclusiveMinimum: 0 — 边界值本身必须被拒绝。
         self.assertTrue(self.harness._validate_schema(0, {"type": "number", "exclusiveMinimum": 0}))
         self.assertFalse(self.harness._validate_schema(0.5, {"type": "number", "exclusiveMinimum": 0}))
         self.assertTrue(self.harness._validate_schema(10, {"type": "number", "exclusiveMaximum": 10}))
@@ -1109,8 +1018,7 @@ class CopilotSchemaPatternTests(unittest.TestCase):
 
 
 class CopilotAuditRobustnessTests(unittest.TestCase):
-    """The audit must never raise on arbitrary planner output — it reports issues instead. A seeded
-    fuzz over random candidates (no hand-picked fixtures) keeps this invariant pinned at scale."""
+    """The audit must never raise on arbitrary planner output — it reports issues instead."""
 
     def setUp(self) -> None:
         self.skills = RecordingSkills()
@@ -1159,16 +1067,11 @@ class CopilotAuditRobustnessTests(unittest.TestCase):
 
 
 class CrossContextPlanningTests(unittest.TestCase):
-    """A single plan may span several host pages. The harness must not reject an operation whose
-    context_type differs from the turn's context (that gate is removed); instead each action carries
-    its target page so the frontend advances page by page. These tests pin the cross-context contract
-    without referencing any concrete workflow or entity."""
+    """A single plan may span several host pages."""
 
     def setUp(self) -> None:
         self.skills = RecordingSkills()
         self.harness = CopilotSkillHarness(skills=self.skills)
-        # A read skill available everywhere, plus write skills on different host pages that target
-        # different downstream pages — modeling the project_list -> task_list -> task_detail flow.
         self.read_def = CopilotSkillDefinition(
             name="lookup.resolve",
             description="Resolve an identifier from an authoritative source.",
@@ -1206,8 +1109,6 @@ class CrossContextPlanningTests(unittest.TestCase):
         )
 
     def test_cross_context_operation_is_not_rejected_by_source_page(self) -> None:
-        # The turn started on project_list, but the plan proposes a task_list skill — this must NOT
-        # be an audit failure. The plan crosses page boundaries by design.
         candidate = {
             "message": "Planning across pages.",
             "questions": [],
@@ -1235,12 +1136,10 @@ class CrossContextPlanningTests(unittest.TestCase):
         )
         self.assertEqual(len(actions), 1)
         payload = actions[0]["payload"]
-        # contextType is where the turn started; targetContextType is where confirming navigates to.
         self.assertEqual(payload["contextType"], "project_list")
         self.assertEqual(payload["targetContextType"], "task_list")
 
     def test_target_context_falls_back_to_skill_context_when_unset(self) -> None:
-        # The submit skill has no explicit target_context; its target defaults to its own page.
         candidate = {
             "message": "Submitting.",
             "questions": [],
@@ -1255,8 +1154,6 @@ class CrossContextPlanningTests(unittest.TestCase):
         self.assertEqual(actions[0]["payload"]["targetContextType"], "task_detail")
 
     def test_from_observation_links_read_to_later_page_write(self) -> None:
-        # A read operation produces an observation; a write operation on a DIFFERENT page consumes it
-        # via $fromObservation. The harness resolves the reference across pages in the same plan.
         candidate_read = {
             "message": "Looking up.",
             "questions": [],
@@ -1268,7 +1165,6 @@ class CrossContextPlanningTests(unittest.TestCase):
         observations = self.harness.execute_operations(audit_read.operations)
         self.assertTrue(observations["op-lookup"]["ok"])
 
-        # Now a write on task_detail references the lookup's result field across the page boundary.
         submit_with_ref = CopilotSkillDefinition(
             name="host.apply_value",
             label="Apply value",
@@ -1302,8 +1198,6 @@ class CrossContextPlanningTests(unittest.TestCase):
         self.assertEqual(audit_write.operations[0].arguments["value"], "registry")
 
     def test_choice_question_yields_needs_input_state(self) -> None:
-        # A structured choice question (with options) sets the turn to needs_input and carries no
-        # operations — the planner asks the user to resolve an ambiguity before planning.
         candidate = {
             "message": "Which task type should I set up?",
             "questions": [
@@ -1330,8 +1224,6 @@ class CrossContextPlanningTests(unittest.TestCase):
             "operations": [],
         }
         audit = self.harness.audit_plan(candidate, self.definitions, context_type="project_list")
-        # A malformed question is a contract violation, not a silent drop: the planner must re-emit
-        # a well-formed question, so the round is rejected instead of completing on an empty slate.
         self.assertEqual(audit.state, "complete")
         self.assertTrue(
             any("options must list at least two choices" in issue for issue in audit.issues),
@@ -1349,9 +1241,6 @@ class CrossContextPlanningTests(unittest.TestCase):
         self.assertEqual(audit.state, "needs_input")
 
     def test_choice_question_allow_other_flag_round_trips(self) -> None:
-        # allowOther controls the UI's free-text "Other ___" answer next to the option chips. It is
-        # optional (absent = enabled) and must survive the audit untouched so the turn result and
-        # the frontend see exactly what the planner declared.
         candidate = {
             "message": "Which task type should I set up?",
             "questions": [
@@ -1395,9 +1284,6 @@ class CrossContextPlanningTests(unittest.TestCase):
         )
 
     def test_confirmation_action_carries_its_own_page_not_turn_origin(self) -> None:
-        # A plan emitted from project_list may include a task_list skill. Each confirmation action
-        # must carry the page that skill belongs to (its context_type), NOT the page the turn started
-        # on — so the frontend renders it on the correct host page and the cross-page plan advances.
         candidate = {
             "message": "Full plan.",
             "questions": [],
@@ -1411,24 +1297,16 @@ class CrossContextPlanningTests(unittest.TestCase):
             audit.operations, plan_id="plan-page", context_type="project_list", workflow_key=""
         )
         by_id = {action["id"]: action for action in actions}
-        # projects:create belongs to project_list; tasks:create belongs to task_list — even though
-        # the turn originated on project_list.
         self.assertEqual(by_id["host.create_project"]["payload"]["contextType"], "project_list")
         self.assertEqual(by_id["host.create_task"]["payload"]["contextType"], "task_list")
-        # Their navigation targets remain distinct.
         self.assertEqual(by_id["host.create_project"]["payload"]["targetContextType"], "task_list")
         self.assertEqual(by_id["host.create_task"]["payload"]["targetContextType"], "task_detail")
 
     def test_full_write_chain_emitted_in_one_round(self) -> None:
-        # After read observations return, the planner must emit the ENTIRE confirmation chain in a
-        # single round (create + apply + submit together), not just the first step. This pins the
-        # contract that lets a multi-step task complete without the user being left mid-plan.
-        # Two observations from prior read rounds (a structure URL and a SMILES).
         observations = {
             "read-structure": {"ok": True, "values": [{"cifUrl": "https://example.org/Q02127.cif"}]},
             "read-compound": {"ok": True, "values": [{"results": [{"smiles": "CC(C)CC1=CC=C(C=C1)C(C)C(=O)O"}]}]},
         }
-        # A write skill that consumes a structure URL, one that consumes a SMILES, and a submit skill.
         apply_target = CopilotSkillDefinition(
             name="task_detail:apply_docking_target_structure",
             label="Set target",
@@ -1487,15 +1365,13 @@ class CrossContextPlanningTests(unittest.TestCase):
         self.assertEqual(audit.issues, ())
         self.assertEqual(audit.state, "await_confirmation")
         self.assertEqual(len(audit.operations), 5)
-        # The $fromObservation references must resolve to the actual retrieved values.
         ops_by_id = {op.operation_id: op for op in audit.operations}
         self.assertEqual(ops_by_id["apply-target"].arguments["structureUrl"], "https://example.org/Q02127.cif")
         self.assertEqual(ops_by_id["apply-ligand"].arguments["smiles"], "CC(C)CC1=CC=C(C=C1)C(C)C(=O)O")
 
 
 class HierarchicalPlanningTests(unittest.TestCase):
-    """Tests for the goal_steps outline protocol: the planner emits an abstract outline, the harness
-    accepts it (state=outline), and step-by-step concretization drives the plan turn loop."""
+    """Tests for the goal_steps outline protocol: the planner emits an abstract outline, the harness accepts it (state=outline)"""
 
     def setUp(self) -> None:
         self.skills = RecordingSkills()
@@ -1520,8 +1396,6 @@ class HierarchicalPlanningTests(unittest.TestCase):
         self.assertEqual(len(audit.goal_steps), 3)
 
     def test_goal_steps_with_operations_are_rejected(self) -> None:
-        # The outline registers and the accompanying operations are held — the harness drives each
-        # step; nothing is silently executed or discarded.
         candidate = {
             "message": "Plan.",
             "questions": [],
@@ -1531,16 +1405,11 @@ class HierarchicalPlanningTests(unittest.TestCase):
             "goal_steps": [{"description": "do something"}],
         }
         audit = self.harness.audit_plan(candidate, self.definitions, context_type="project_list")
-        # The outline registers; the accompanying operations are HELD (never executed by the
-        # loop in outline state) and re-solicited step by step.
         self.assertEqual(audit.state, "outline")
         self.assertEqual(audit.issues, ())
         self.assertEqual(len(audit.operations), 1)
 
     def test_goal_steps_with_questions_are_normalized(self) -> None:
-        # The QUESTION wins and the outline is dropped (it cannot persist across turns; the
-        # next turn re-outlines with the answer). Normalized, not rejected — a hard rejection
-        # here looped weaker planners to budget death in real-stack runs.
         candidate = {
             "message": "Plan.",
             "questions": [{"text": "Which?", "kind": "freeform"}],
@@ -1553,9 +1422,6 @@ class HierarchicalPlanningTests(unittest.TestCase):
         self.assertEqual(audit.goal_steps, ())
 
     def test_goal_step_iterate_declaration_is_rejected(self) -> None:
-        # The ``iterate`` declaration was removed because the harness never implemented the fan-out
-        # it implied — accepting it let the planner expect behavior that silently never happened.
-        # It is now rejected so the planner emits one operation per element explicitly instead.
         candidate = {
             "message": "Plan with iteration.",
             "questions": [],
@@ -1572,7 +1438,6 @@ class HierarchicalPlanningTests(unittest.TestCase):
         )
 
     def test_outline_accepted_even_with_existing_observations(self) -> None:
-        # An outline is a legitimate intermediate state even when observations already exist.
         observations = {"r": {"ok": True, "values": [{"results": [{"name": "x", "smiles": "C"}]}]}}
         candidate = {
             "message": "Planning next steps.",
@@ -1585,8 +1450,6 @@ class HierarchicalPlanningTests(unittest.TestCase):
         self.assertEqual(audit.issues, ())
 
     def test_outline_reemission_with_locked_outline_is_rejected(self) -> None:
-        # Direction immutability: once the harness locks the outline, re-emitting goal_steps (even
-        # a different plan) is rejected — the planner must concretize the locked steps, not drift.
         candidate = {
             "message": "Redo the plan.",
             "questions": [],
@@ -1601,11 +1464,9 @@ class HierarchicalPlanningTests(unittest.TestCase):
             any("outline is fixed" in issue for issue in audit.issues),
             f"expected an outline-lock issue, got {audit.issues}",
         )
-        self.assertEqual(audit.state, "complete")  # no operations and no questions
+        self.assertEqual(audit.state, "complete")
 
     def test_operations_round_with_locked_outline_is_accepted(self) -> None:
-        # With a locked outline, a normal operations round for the current step is accepted — only
-        # goal_steps re-emission is rejected.
         locked = ({"description": "the locked direction"},)
         candidate = {
             "message": "Concretizing.",
@@ -1627,11 +1488,7 @@ class HierarchicalPlanningTests(unittest.TestCase):
 
 
 class FabricatedIdentifierAuditTests(unittest.TestCase):
-    """The grounding check needs retrieved records, so a zero-tool turn could cite a made-up
-    accession / structure id / SMILES and pass. The fabricated-identifier audit closes that hole:
-    every recognizable database identifier in a final message must occur in the conversation,
-    the context, or the turn's observations — otherwise the message is rejected and corrected.
-    """
+    """The grounding check needs retrieved records, so a zero-tool turn could cite a made-up accession / structure id / SMILES and pass."""
 
     def test_fabricated_accession_on_zero_tool_turn_is_caught(self) -> None:
         issue = CopilotSkillHarness.fabricated_identifier_issue(
@@ -1648,8 +1505,6 @@ class FabricatedIdentifierAuditTests(unittest.TestCase):
         self.assertIsNone(issue)
 
     def test_retrieved_cid_in_prose_form_passes(self) -> None:
-        # The message says "CID 134611040" while observations carry the bare numeric field — the
-        # audit compares the CID by its numeric body, so a legitimately retrieved CID never trips.
         issue = CopilotSkillHarness.fabricated_identifier_issue(
             "PF06882961 -> CID 134611040, SMILES C1CO.", '"cid": "134611040"'
         )
@@ -1684,7 +1539,6 @@ class FabricatedIdentifierAuditTests(unittest.TestCase):
         self.assertIsNone(issue)
 
     def test_digit_tokens_are_not_pdb_ids(self) -> None:
-        # A year or a count must never be mistaken for a structure id.
         issue = CopilotSkillHarness.fabricated_identifier_issue(
             "In 2026, 403 tests ran", "ctx"
         )
@@ -1705,10 +1559,7 @@ class FabricatedIdentifierAuditTests(unittest.TestCase):
 
 
 class InlineToolCallLeakAuditTests(unittest.TestCase):
-    """A model may leak its native tool-call markup into the message field instead of using the
-    operations array. The harness must reject that round as a protocol violation — otherwise the
-    raw markup is shown to the user and no lookup ever runs.
-    """
+    """A model may leak its native tool-call markup into the message field instead of using the operations array."""
 
     def setUp(self) -> None:
         self.harness = CopilotSkillHarness(
@@ -1742,11 +1593,7 @@ class InlineToolCallLeakAuditTests(unittest.TestCase):
 
 
 class InputLanguageBoundaryAuditTests(unittest.TestCase):
-    """A read skill backed by an English-indexed source must not receive non-English query text:
-    the source returns no match, and a silently translated query argument is an unrecorded
-    conversion. The one legal path is the atomic conversion — translate.to_english first, then
-    query with the recorded English form via $fromObservation.
-    """
+    """A read skill backed by an English-indexed source must not receive non-English query text: the source returns no match"""
 
     def setUp(self) -> None:
         from management_api.copilot_skills.compute_skills import register_compute_skills
@@ -1811,10 +1658,7 @@ class InputLanguageBoundaryAuditTests(unittest.TestCase):
 
 
 class HeldQuestionsProtocolTests(unittest.TestCase):
-    """Questions alongside READ operations are coherent: the harness runs the reads first and
-    holds the questions (state=continue); the planner re-emits them alone next round. Questions
-    alongside CONFIRMATION operations remain rejected.
-    """
+    """Questions alongside READ operations are coherent: the harness runs the reads first and holds the questions (state=continue)"""
 
     def setUp(self) -> None:
         skills = OnlineDatabaseSkills(session=requests.Session())
@@ -1836,14 +1680,9 @@ class HeldQuestionsProtocolTests(unittest.TestCase):
         }
         audit = self.harness.audit_plan(candidate, self.definitions)
         self.assertEqual(audit.issues, ())
-        self.assertEqual(audit.state, "continue")  # reads run; questions held
+        self.assertEqual(audit.state, "continue")
 
     def test_questions_with_confirmation_operations_are_held(self) -> None:
-        # A confirmation-only round carrying questions: the ACTIONS surface (they end the
-        # turn) and the questions are HELD — recorded on the audit (visible, never a silent
-        # drop; the post-confirmation continuation is their next window) but not shown with
-        # the actions. Real-stack runs showed a hard rejection loops weaker planners to
-        # budget death; the visible hold keeps the round's real outcome.
         candidate = {
             "message": "Submit now? And confirm the seed.",
             "questions": [{"text": "Seed ok?", "kind": "confirm"}],
@@ -1909,14 +1748,9 @@ if __name__ == "__main__":
 
 
 class Wave2FabricationRegressionTests(unittest.TestCase):
-    """Regression pins for the second deep-review findings: CID matching must accept every
-    serialization the allowed text can carry (including compact-JSON cross-turn memory) while
-    rejecting shorter fabricated prefixes, and the redaction path must only redact tokens the
-    detector itself flags (never plain long words).
-    """
+    """Regression pins for the second deep-review findings: CID matching must accept every serialization the allowed text can carry"""
 
     def test_cid_compact_json_memory_form_accepted(self):
-        # copilot_memory is serialized with separators=(",", ":") → '"cid":"2244"'
         allowed = '{"copilotMemory":[{"cid":"2244","title":"aspirin"}]}'
         issue = CopilotSkillHarness.fabricated_identifier_issue("PubChem CID 2244", allowed)
         self.assertIsNone(issue)
@@ -1928,13 +1762,10 @@ class Wave2FabricationRegressionTests(unittest.TestCase):
             )
 
     def test_shorter_fabricated_cid_prefix_rejected(self):
-        # "CID 224" must NOT pass because the allowed text contains "cid 2244" — the digits-only
-        # boundary check rejects the prefix (a plain substring match would accept it).
         issue = CopilotSkillHarness.fabricated_identifier_issue("CID 224 applied", "cid 2244 retrieved")
         self.assertIsNotNone(issue)
 
     def test_iter_tokens_matches_issue_verdict(self):
-        # The redaction path consumes iter_fabricated_tokens; its verdict must equal the issue's.
         msg = "applied 9V34 and CID 99999 now"
         allowed = "pdbId 9V34 retrieved"
         tokens = CopilotSkillHarness.iter_fabricated_tokens(msg, allowed)
@@ -1942,8 +1773,6 @@ class Wave2FabricationRegressionTests(unittest.TestCase):
         self.assertIsNotNone(CopilotSkillHarness.fabricated_identifier_issue(msg, allowed))
 
     def test_redaction_via_iterator_leaves_prose_words(self):
-        # Prose like "oligonucleotidesynthesis" is NOT a fabricated SMILES — the unified matcher
-        # (dual-marker filter) must keep it, and any redaction built on the matcher keeps it too.
         msg = "We used oligonucleotidesynthesis protocols and polymerasebased methods. See 9ABC."
         allowed = "nothing retrieved"
         tokens = CopilotSkillHarness.iter_fabricated_tokens(msg, allowed)
@@ -1954,13 +1783,7 @@ class Wave2FabricationRegressionTests(unittest.TestCase):
 
 
 class DeferredReferenceAuditTests(unittest.TestCase):
-    """Same-round $fromObservation references from a confirmation operation to a READ.
-
-    The planner declares the dataflow (fetch → apply the fetched value) in one round; the audit
-    defers the reference (pending_refs) instead of rejecting it. References to anything else —
-    unknown ids, earlier-turn ids, same-round WRITE ids, or references FROM a read — stay
-    rejected: reads execute immediately and cannot consume a value that does not exist yet.
-    """
+    """Same-round $fromObservation references from a confirmation operation to a READ."""
 
     def setUp(self) -> None:
         self.skills = RecordingSkills()
@@ -1987,13 +1810,9 @@ class DeferredReferenceAuditTests(unittest.TestCase):
         self.assertEqual(audit.issues, ())
         write_op = next(op for op in audit.operations if op.operation_id == "w1")
         self.assertEqual(write_op.pending_refs, ("r1",))
-        # Raw arguments are kept until the reads execute and materialization runs.
         self.assertIn("$fromObservation", json.dumps(write_op.arguments))
 
     def test_unknown_reference_is_rejected(self) -> None:
-        # With a single read in the round, an unknown reference is UNAMBIGUOUS and rebinds
-        # (the real-stack regression: planners invent a semantic id for the lookup they just
-        # declared). Rejection survives only when the round cannot identify the target.
         audit = self.harness.audit_plan(
             self._candidate(
                 {"id": "r1", "skill": "registry.read", "arguments": {}, "depends_on": []},
@@ -2026,8 +1845,6 @@ class DeferredReferenceAuditTests(unittest.TestCase):
         self.assertTrue(any("Unknown observation reference" in issue for issue in ambiguous.issues), ambiguous.issues)
 
     def test_reference_to_same_round_write_is_rejected(self) -> None:
-        # Only READ operations produce observations; a write referencing another write's id has
-        # no value to consume and must stay rejected.
         audit = self.harness.audit_plan(
             self._candidate(
                 {"id": "w0", "skill": "host.update", "arguments": {"value": "x"}, "depends_on": []},
@@ -2043,10 +1860,6 @@ class DeferredReferenceAuditTests(unittest.TestCase):
         self.assertTrue(any("Unknown observation reference" in issue for issue in audit.issues), audit.issues)
 
     def test_read_referencing_same_round_read_is_deferred(self) -> None:
-        # Reads execute in dependency order with per-wave materialization — the natural
-        # "lookup -> compute over the result" chain is ONE round (real-stack regression:
-        # rejecting it sent weaker planners into repeat-to-death). The consumer keeps its
-        # raw arguments and deferred refs until the dependency's wave completes.
         audit = self.harness.audit_plan(
             self._candidate(
                 {"id": "r1", "skill": "registry.read", "arguments": {}, "depends_on": []},
@@ -2064,8 +1877,6 @@ class DeferredReferenceAuditTests(unittest.TestCase):
         self.assertEqual(consumer.pending_refs, ("r1",))
 
     def test_forward_depends_on_within_round_is_allowed(self) -> None:
-        # depends_on may reference a LATER operation of the same round (the declared DAG is
-        # order-free); only ids from EARLIER turns or unknown ids are rejected.
         audit = self.harness.audit_plan(
             self._candidate(
                 {"id": "w1", "skill": "host.update", "arguments": {"value": "x"}, "depends_on": ["r2"]},
@@ -2078,13 +1889,7 @@ class DeferredReferenceAuditTests(unittest.TestCase):
 
 
 class ConfirmationCardSummaryTests(unittest.TestCase):
-    """LAYER SEPARATION: the confirmation card shows a USER-facing one-line summary.
-
-    The action's description is the first sentence of the skill description (capped) — the
-    full model-facing documentation (boundaries, sourcing rules, workflow notes) stays in the
-    protocol catalog where the planner reads it. Rendering the whole doc on the card was the
-    "wall of text next to the Apply button" bug.
-    """
+    """LAYER SEPARATION: the confirmation card shows a USER-facing one-line summary."""
 
     def setUp(self) -> None:
         self.skills = RecordingSkills()
@@ -2137,7 +1942,6 @@ class ConfirmationCardSummaryTests(unittest.TestCase):
     def test_summary_falls_back_to_label_for_terse_descriptions(self) -> None:
         self.assertEqual(CopilotSkillHarness.user_facing_summary("Short.", "Do the thing"), "Do the thing")
         self.assertEqual(CopilotSkillHarness.user_facing_summary("", "Do the thing"), "Do the thing")
-        # Chinese first sentence terminates at 。
         self.assertEqual(
             CopilotSkillHarness.user_facing_summary("把配体设为给定 SMILES。更多说明。", "L"),
             "把配体设为给定 SMILES。",
@@ -2145,13 +1949,7 @@ class ConfirmationCardSummaryTests(unittest.TestCase):
 
 
 class QuestionNormalizationTests(unittest.TestCase):
-    """Duplicate option values are NORMALIZED, not rejected (pi: normalize the unambiguous).
-
-    A repeated value is the same choice stated twice — keep the first. Mid-tier planners
-    emitted duplicates deterministically and a hard rejection looped them to budget death;
-    the deduped question reaches the user as intended. Fewer than two DISTINCT options
-    remains a genuine contract violation.
-    """
+    """Duplicate option values are NORMALIZED, not rejected (pi: normalize the unambiguous)."""
 
     def setUp(self) -> None:
         self.skills = RecordingSkills()
@@ -2184,7 +1982,6 @@ class QuestionNormalizationTests(unittest.TestCase):
         self.assertEqual(len(audit.candidate["questions"][0]["options"]), 2)
 
     def test_all_duplicate_values_still_rejected(self) -> None:
-        # Only ONE distinct option remains — genuinely insufficient for a choice.
         audit = self.harness.audit_plan(
             self._question_turn({
                 "text": "Which?",
@@ -2201,12 +1998,7 @@ class QuestionNormalizationTests(unittest.TestCase):
 
 
 class ReferenceShorthandTests(unittest.TestCase):
-    """The compact string reference form is NORMALIZED to the canonical object form.
-
-    Planners naturally emit "$fromObservation:<id>.<field>" — unambiguous intent, so the
-    harness rewrites it at the audit entry instead of letting a literal string fail schema
-    validation (which mid-tier models repeat deterministically until budget death).
-    """
+    """The compact string reference form is NORMALIZED to the canonical object form."""
 
     def setUp(self) -> None:
         self.skills = RecordingSkills()
@@ -2222,7 +2014,6 @@ class ReferenceShorthandTests(unittest.TestCase):
             CopilotSkillHarness._normalize_reference_shorthand("$fromObservation:op1.results[2]"),
             {"$fromObservation": "op1", "field": "results", "index": 2},
         )
-        # Non-reference strings pass through untouched.
         self.assertEqual(
             CopilotSkillHarness._normalize_reference_shorthand("CCOc1ccccc1"),
             "CCOc1ccccc1",
@@ -2251,9 +2042,7 @@ class ReferenceShorthandTests(unittest.TestCase):
 
 
 class DependencyCycleAuditTests(unittest.TestCase):
-    """A cyclic depends_on graph is rejected at AUDIT time with an actionable issue — it used
-    to pass reference checks and blow up execute_operations mid-turn (misrouted as HTTP 400).
-    Diamonds (shared ancestors) are legal and must NOT be flagged."""
+    """A cyclic depends_on graph is rejected at AUDIT time with an actionable issue"""
 
     def setUp(self) -> None:
         self.skills = RecordingSkills()
@@ -2298,11 +2087,7 @@ class OutlineDriftNormalizationTests(unittest.TestCase):
         self.harness = CopilotSkillHarness(skills=RecordingSkills())
         self.definitions = self.harness.definitions([write_definition()])
 
-    """Production regression (transcript 18:43): the model re-emitted the LOCKED four-step
-    outline with cosmetic edits (whitespace, a trailing 。, punctuation tweaks) and the
-    byte-equality drift check looped it to budget death — killing a fully-valid docking chain
-    at the apply step. Drift is now judged on alphanumeric skeletons: cosmetic re-emissions
-    are idempotent echoes; genuine re-plans still reject."""
+    """Production regression (transcript 18:43): the model re-emitted the LOCKED four-step outline with cosmetic edits (whitespace, a trailing 。"""
 
     def test_cosmetic_reemission_is_idempotent(self):
         harness = self.harness
@@ -2343,15 +2128,7 @@ class OutlineDriftNormalizationTests(unittest.TestCase):
 
 
 class ProtocolPromptBudgetTests(unittest.TestCase):
-    """Deterministic context-budget gate for the rendered tool catalog.
-
-    render_protocol_prompt carries the full tool catalog on EVERY planner round. Unbounded
-    skill descriptions would silently eclipse the context-payload budget (the runtime logs
-    an error but never kills a turn for this soft budget). This test is the hard gate: it
-    renders the PRODUCTION catalog (registered read skills + every context's action skills
-    across every workflow) and fails CI when the worst case exceeds MAX_PROTOCOL_PROMPT_CHARS
-    — adding a skill is a conscious budget decision, not a silent drift.
-    """
+    """Deterministic context-budget gate for the rendered tool catalog."""
 
     def test_production_catalog_fits_protocol_budget(self):
         import requests as _requests
@@ -2370,11 +2147,6 @@ class ProtocolPromptBudgetTests(unittest.TestCase):
         from management_api.copilot_skills.translation import register_translation_skills
         from management_api.copilot_skills.workflows import WORKFLOW_KEYS
 
-        # PRODUCTION-identical registration: the assistant additionally registers the
-        # capability catalog read skill plus compute and translation skills on top of the
-        # online-database defaults (CopilotAssistant.__init__). Measuring a bare
-        # OnlineDatabaseSkills harness measured the wrong catalog and let the production
-        # protocol drift past the budget while this test stayed green.
         skills = OnlineDatabaseSkills(session=_requests.Session(), timeout_seconds=10)
         skills.register(
             OnlineSkillDefinition(
@@ -2415,13 +2187,7 @@ class ProtocolPromptBudgetTests(unittest.TestCase):
         )
 
     def test_summary_mode_catalog_with_contract_skill_fits_budget(self):
-        """Summary tier + the skills.contract on-demand entry must also stay in budget.
-
-        The A/B keeps full as the default, but summary mode is a supported constructor
-        option; its catalog (compact read tools PLUS the extra skills.contract skill)
-        is pinned here so a future model upgrade that flips the default already has a
-        working budget gate.
-        """
+        """Summary tier + the skills.contract on-demand entry must also stay in budget."""
         import requests as _requests
 
         from management_api.copilot import CAPABILITY_CATALOG_SKILL, SKILLS_CONTRACT_SKILL, _read_registered_capability_catalog
@@ -2519,13 +2285,9 @@ class ProtocolPromptBudgetTests(unittest.TestCase):
 
         named = _read_skill_contracts({"skills": ["db.demo"]}, definitions)
         self.assertEqual(list(named["contracts"]), ["db.demo"])
-        # FULL tier: property descriptions present (they were dropped from the summary tier).
         self.assertIn("English name.", named["contracts"]["db.demo"]["input_schema"]["properties"]["query"]["description"])
 
         everything = _read_skill_contracts({}, definitions)
-        # Empty request = the full passed catalog. In production the assistant's handler
-        # passes the REGISTRY definitions (read skills only); host write skills never
-        # enter that registry, so they never appear through the on-demand channel.
         self.assertEqual(list(everything["contracts"]), ["db.demo", "host.update"])
 
         unknown = _read_skill_contracts({"skills": ["nope"]}, definitions)
@@ -2533,13 +2295,7 @@ class ProtocolPromptBudgetTests(unittest.TestCase):
 
 
 class TwoTierDisclosureTests(unittest.TestCase):
-    """Summary-mode protocol rendering (progressive disclosure's compact tier).
-
-    The A/B decision (2026-09, gemma4-31b, load-bearing scenarios): summary mode degraded
-    sequence-by-name from retrieve-and-patch to asking — FULL stays the default. These tests
-    pin the summary renderer's mechanical contract so the mode remains correct and available
-    (35% protocol saving) for a future model upgrade's A/B rerun.
-    """
+    """Summary-mode protocol rendering (progressive disclosure's compact tier)."""
 
     def setUp(self) -> None:
         from management_api.copilot_skill_harness import CopilotSkillDefinition, CopilotSkillHarness
@@ -2568,10 +2324,8 @@ class TwoTierDisclosureTests(unittest.TestCase):
         full = self.harness.render_protocol_prompt(self.definitions, read_disclosure="full")
         summary = self.harness.render_protocol_prompt(self.definitions, read_disclosure="summary")
         self.assertLess(len(summary), len(full))
-        # First sentence only — the language/units contract text lives in the full tier.
         self.assertIn("Search the demo database by protein name.", summary)
         self.assertNotIn("common names are translated", summary)
-        # Schema keeps names/types/enums/required, drops per-property descriptions.
         self.assertIn("\"query\"", summary)
         self.assertIn("\"integer\"", summary)
         self.assertNotIn("Official English protein name", summary)

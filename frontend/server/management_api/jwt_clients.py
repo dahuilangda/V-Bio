@@ -146,7 +146,6 @@ class JwtClientStore:
         try:
             payload = json.loads(self.path.read_text())
         except json.JSONDecodeError:
-            # 损坏文件不得返回 []：下一次写入会清空全部 client，直接报错交由人工修复。
             raise RuntimeError(
                 f"JWT client store at {self.path} is corrupt (invalid JSON); "
                 "refusing to overwrite it. Fix or remove the file manually."

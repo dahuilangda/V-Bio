@@ -133,7 +133,7 @@ export default function App() {
           <ProtectedRoute>
             <ShellPage>
               <Suspense fallback={<RouteSkeleton />}>
-                {/* 全局视图：API 文档与用量统计；项目入口走任务页内嵌视图 */}
+                {}
                 <ApiAccessPage />
               </Suspense>
             </ShellPage>

@@ -133,11 +133,8 @@ COPILOT_CAPABILITIES: List[Dict[str, str]] = [
 ]
 
 
-
-
 def _init_task_parameter_schema() -> Dict[str, Dict[str, Any]]:
     schema: Dict[str, Dict[str, Any]] = {
-        # 与 configs/engine_capabilities.json 的 active 引擎同源派生，随矩阵自动跟随。
         "backend": {"type": "enum", "values": sorted(active_engine_ids())},
     "seed": {"type": "int", "min": 0, "max": 2147483647},
     "affinityMode": {
@@ -233,9 +230,6 @@ WORKFLOW_PARAMETER_KEYS: Dict[str, List[str]] = {
     "lead_optimization": [],
 }
 
-# The input TYPES each workflow's task accepts — environment facts the planner reads alongside
-# the context, so a field's accepted type is known at plan time, not discovered from a skill
-# description mid-round. Type declarations only; sourcing and ordering stay the model's to derive.
 WORKFLOW_INPUT_CONTRACT: Dict[str, Dict[str, str]] = {
     "prediction": {
         "components": "amino-acid or nucleic-acid sequences; ligands as CCD codes or SMILES",
@@ -283,13 +277,7 @@ def build_capability_orientation(
     max_items: int = 14,
     per_item_chars: int = 95,
 ) -> str:
-    """Compact, general orientation to V-Bio's capability surface, derived from the registered
-    catalog (single source of truth).
-
-    Used by the inline auto-completer so its prompt never hardcodes or drifts from the planner's
-    catalog, and never bakes in specific compounds/proteins/examples (which overfit). Domain-
-    general by construction: it only reshapes the catalog's own descriptions.
-    """
+    """Compact, general orientation to V-Bio's capability surface, derived from the registered catalog (single source of truth)."""
     lines: List[str] = []
     for capability in capabilities[:max_items]:
         name = str(capability.get("name") or "").strip()
@@ -304,7 +292,6 @@ def build_capability_orientation(
 
 
 def _backend_values_for_workflow(workflow_key: str) -> List[str]:
-    # Derived from the workflow-vocabulary single source (copilot_skills/workflows.py).
     return workflow_backend_values(workflow_key)
 
 
@@ -327,9 +314,6 @@ def _task_parameter_json_schema(workflow_key: str) -> Dict[str, Any]:
     }
     for key in WORKFLOW_PARAMETER_KEYS.get(normalized_workflow, []):
         spec = TASK_PARAMETER_SCHEMA[key]
-        # A declared description rides along into the generated property schema — the planner
-        # reads parameter semantics (e.g. which mode is the default and what it requires) from
-        # the schema itself, not from guesses.
         schema_description = str(spec.get("description") or "").strip()
         if spec["type"] == "enum":
             values = _backend_values_for_workflow(normalized_workflow) if key == "backend" else spec["values"]
@@ -532,8 +516,6 @@ def build_task_detail_skill_definitions(workflow_key: str) -> List[CopilotSkillD
             context_type="task_detail",
         ),
     ]
-    # The structure-template skill is prediction-only (the handler enforces this). Registering it only
-    # for prediction avoids the planner proposing it on affinity/peptide/lead_opt where it would error.
     if normalized_workflow == "prediction":
         definitions.append(
                 CopilotSkillDefinition(
@@ -575,10 +557,6 @@ def build_task_detail_skill_definitions(workflow_key: str) -> List[CopilotSkillD
                 context_type="task_detail",
             )
         )
-    # The docking-specific skills (target structure / ligand SMILES) belong only to the docking
-    # workflow. Prediction tasks enable affinity via the affinityBinding parameter on
-    # apply_parameter_patch instead, so these skills are withheld for other workflows to avoid
-    # the model proposing a path the host blocks.
     if normalized_workflow == "affinity":
         definitions.extend(
             [
@@ -673,9 +651,6 @@ def build_task_detail_skill_definitions(workflow_key: str) -> List[CopilotSkillD
         )
     parameter_schema = _task_parameter_json_schema(normalized_workflow)
     if parameter_schema["properties"]:
-        # The description must name EXACTLY the keys this workflow's schema declares — a generic
-        # "(backend, seed, …, components, etc.)" list lets the planner send a key the schema (and
-        # the host) rejects for this workflow, burning the whole round budget on rejections.
         parameter_keys = ", ".join(sorted(parameter_schema["properties"].keys()))
         definitions.append(
             CopilotSkillDefinition(
@@ -705,14 +680,7 @@ def build_cross_context_skill_definitions(
     context_payload: Dict[str, Any],
     workflow_key: str,
 ) -> List[CopilotSkillDefinition]:
-    """Return skills for the current host page only (progressive disclosure).
-
-    The catalog is kept small so a weaker model can reliably pick the right operation: only the
-    action skills for the page the user is on are exposed, plus all read-only lookup skills (those
-    are universal). When the user confirms an action that navigates to another page, the next page's
-    Copilot turn sees that page's action skills — so a multi-step task advances page by page, each
-    step planned with only the relevant tools visible.
-    """
+    """Return skills for the current host page only (progressive disclosure)."""
     if current_context == "task_detail":
         return build_task_detail_skill_definitions(workflow_key)
     return build_context_skill_definitions(current_context, context_payload, workflow_key=workflow_key)

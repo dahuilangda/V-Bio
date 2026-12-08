@@ -110,8 +110,7 @@ class GatewayCall:
         self.authorize(self.gateway._authorize_project_read, self.project_id, api_token())
 
     def task(self, task_id: str, *, write: bool = False) -> dict[str, Any]:
-        """The row of a task the caller may reach. An API token is scoped to its project; a
-        signed-in session to the projects and tasks it has been given access to."""
+        """The row of a task the caller may reach."""
         if not self.token.is_session:
             row = self.verified(self.gateway.task_store.find_project_task, task_id, self.project_id)
             if row is None:
@@ -122,8 +121,7 @@ class GatewayCall:
         return row
 
     def tasks(self, task_ids: List[str]) -> Dict[str, Dict[str, Any]]:
-        """Rows of the given tasks keyed by task id. The whole batch is rejected when the
-        caller cannot reach one of them."""
+        """Rows of the given tasks keyed by task id."""
         if not self.token.is_session:
             rows = self.verified(self.gateway.task_store.find_project_tasks, task_ids, self.project_id)
             if any(task_id not in rows for task_id in task_ids):

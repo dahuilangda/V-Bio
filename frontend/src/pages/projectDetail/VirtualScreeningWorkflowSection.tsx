@@ -220,7 +220,6 @@ export function VirtualScreeningWorkflowSection({
     setSidebarTypeOpen((current) => ({ ...current, [type]: true }));
   };
 
-  // APG tabs keyboard behaviour for the ligand-library source switch.
   const libraryTabs = useTabsKeyboard<VirtualScreeningInputMode>(
     screeningInputMode,
     (mode) => {

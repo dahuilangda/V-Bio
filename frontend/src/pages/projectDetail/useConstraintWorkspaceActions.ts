@@ -95,10 +95,6 @@ export function useConstraintWorkspaceActions<TDraft extends DraftLike>(params: 
     setActiveConstraintId(nextSelection.activeConstraintId);
     setSelectedContactConstraintIds(nextSelection.selectedContactConstraintIds);
     constraintSelectionAnchorRef.current = nextSelection.anchorConstraintId;
-    // The 2D panel's display source is derived from the active constraint's data + active
-    // slot (activeEndpointTarget in PredictionConstraintsWorkspace), so selecting a
-    // constraint needs no pickedResidue sync here. pickedResidue is updated only by the
-    // pick flow (constraintPickInteraction) as a viewer-click highlight signal.
   };
 
   const jumpToConstraint = (constraintId: string, options?: { toggle?: boolean; range?: boolean }) => {

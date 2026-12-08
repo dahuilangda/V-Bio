@@ -278,7 +278,6 @@ function chooseBestAf3StructureFile(names: string[]): string | null {
       const lower = name.toLowerCase();
       let score = 100;
       if (lower.endsWith('.cif')) score -= 5;
-      // Prefer AF3's consolidated best model over per-seed samples.
       if (getBaseName(lower) === 'boltz_af3_model.cif') score -= 30;
       if (lower.includes('/model.cif') || lower.endsWith('model.cif')) score -= 8;
       if (lower.includes('seed-')) score += 8;
@@ -438,11 +437,7 @@ function applyAtomPlddtToCifStructure(structureText: string, atomPlddts: number[
       if (row === 'loop_' || row.startsWith('_')) break;
 
       const tokens = tokenizeCifRow(rawRow);
-      // token 数与表头数必须严格相等：少列行（或异常引号切分）写入会错位
-      // 后续所有原子的列，跳过且不消耗 atomIndex 会使对齐整体前移——两者都
-      // 属数据异常，整行保原文并照常推进索引让末段 pLDDT 落空而非错位。
       if (tokens.length === headers.length) {
-        // AF3 atom_plddts 不含水/氢，这些行不消耗数组
         const isWater = compCol >= 0 && WATER_COMP_IDS.has((tokens[compCol] || '').trim().toUpperCase());
         const element = elementCol >= 0 ? (tokens[elementCol] || '').trim() : '';
         const isHydrogen = isHydrogenLikeElement(element || (tokens[atomNameCol] || ''));
@@ -470,7 +465,6 @@ function applyAtomPlddtToPdbStructure(structureText: string, atomPlddts: number[
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     if (!(line.startsWith('ATOM') || line.startsWith('HETATM'))) continue;
-    // AF3 atom_plddts 不含水/氢，这些行不消耗数组
     const compId = line.slice(17, 20).trim().toUpperCase();
     const element = line.length >= 78 ? line.slice(76, 78).trim() : '';
     const atomName = line.slice(12, 16).trim();
@@ -1503,7 +1497,6 @@ export interface PeptideCandidateSummarySource {
   payload: Record<string, unknown>;
 }
 
-/** Downsampled PAE matrix + chain bounds from a full_data sample json. */
 async function attachPaeMatrixFromFullData(
   zip: JSZip,
   names: string[],
@@ -1524,8 +1517,6 @@ async function attachPaeMatrixFromFullData(
       ? (fdRaw.token_asym_id as number[])
       : null;
     if (pae.length === 0 || !asym || asym.length !== pae.length) return;
-    // flattenNumberMatrix returns a row-major flat array; re-rasterize at the
-    // downsample stride into a square matrix.
     const n0 = Math.round(Math.sqrt(pae.length));
     const down = Math.max(1, Math.ceil(n0 / 256));
     const n = Math.floor(n0 / down) * down;
@@ -1546,22 +1537,9 @@ async function attachPaeMatrixFromFullData(
     confidence.pae_matrix = matrix;
     confidence.pae_chain_bounds = bounds;
   } catch {
-    // Missing or malformed full_data: the heatmap simply stays hidden.
   }
 }
 
-/**
- * Pick the candidate rows a peptide-design archive should display.
- *
- * `top_results` is the run's CURATED deliverable: rank-sorted, one row per
- * shipped structure. `design_results.json` instead serializes every evaluated
- * candidate in COMPLETION order (early-generation junk first, no rank on
- * non-elite rows). Comparing arrays by length alone preferred the raw dump, so
- * the candidate list opened on generation-1 rows with fabricated ranks and the
- * promoted task-level iptm/plddt described the first-evaluated candidate
- * instead of the best one. A canonical top_results array therefore wins
- * outright; the length/priority comparison only orders the legacy fallbacks.
- */
 export function selectPeptideCandidateRowsFromSummaries(
   sources: PeptideCandidateSummarySource[]
 ): Array<Record<string, unknown>> {
@@ -1664,9 +1642,6 @@ async function parsePeptideDesignCandidatesFromBundle(
   }
   let rows = selectPeptideCandidateRowsFromSummaries(sources);
 
-  // RFD4 strategy archives carry no design_results summaries; the
-  // verification manifest is the candidate list (one row per dispatched
-  // verification, linked to its mol1 task and generated structure).
   if (rows.length === 0) {
     const manifestPath = names.find((name) => getBaseName(name).toLowerCase() === 'verification_manifest.json');
     if (!manifestPath) return [];
@@ -1704,7 +1679,6 @@ async function parsePeptideDesignCandidatesFromBundle(
       if (!/\.(cif|mmcif|pdb)$/i.test(lower)) return false;
       if (lower.includes('af3/output/')) return false;
       if (lower.includes('confidence_') || lower.includes('summary_confidence')) return false;
-      // Prefer design structure folders, but still allow rank_* files elsewhere.
       return (
         lower.startsWith('structures/') ||
         lower.includes('/structures/') ||
@@ -1750,14 +1724,8 @@ async function parsePeptideDesignCandidatesFromBundle(
       readFiniteNumber(row.order) ??
       index + 1;
     const rank = Math.max(1, Math.floor(rankRaw));
-    // Preferred-structure archives contain only ONE candidate structure while
-    // design_results still lists every row. A positional fallback would then
-    // stamp that single file's name onto unrelated rows ("rank_01 candidate →
-    // rank_02.pdb"), so it is only safe when rows and files are 1:1 aligned.
     const positionalStructureFile =
       structureFiles.length === rows.length ? structureFiles[index]?.name || '' : '';
-    // Manifest rows name their own gen/<label> structure; a rank or positional
-    // guess would stamp unrelated files onto them.
     const isManifestRow = asString(row.source) === 'rfd4_verification';
     const structurePath =
       resolveDesignStructurePathFromRow(row, structureByName, structurePathByBaseName) ||
@@ -1862,16 +1830,11 @@ export async function parseResultBundle(blob: Blob, options?: ParseResultBundleO
   const zip = await JSZipLib.loadAsync(blob);
   const names = Object.keys(zip.files).filter((name) => !zip.files[name]?.dir);
   const isAf3 = names.some((name) => name.toLowerCase().includes('af3/output/'));
-  // mol1/esmfold2 与 protenix2dock 的置信度载荷同形，按 protenix 契约解析
   const isEsMfold2 = names.some((name) => name.toLowerCase().includes(ESMFOLD2_OUTPUT_ROOT));
   const isProtenix = names.some((name) => (
     PROTENIX_OUTPUT_ROOTS.some((root) => name.toLowerCase().includes(root))
   ));
   const isNesso = names.some((name) => name.toLowerCase() === 'nesso/manifest.json');
-  // HALO lead-optimization bundles are structureless run artifacts keyed on a
-  // top-level halo_results.json (engine marker inside). The name deliberately
-  // avoids the peptide design_results scanner, and the early return keeps the
-  // peptide/af3/protenix branches from touching it.
   const haloResultsFile = names.find((name) => getBaseName(name).toLowerCase() === 'halo_results.json');
   if (haloResultsFile) {
     const halo = await readZipJson(zip, haloResultsFile);
@@ -1990,8 +1953,6 @@ export async function parseResultBundle(blob: Blob, options?: ParseResultBundleO
     if (confidencesRaw) {
       const atomPlddtsRaw = confidencesRaw.atom_plddts;
       if (Array.isArray(atomPlddtsRaw)) {
-        // 保持与原子的位置对齐：非有限值记 0 而不是压缩数组——压缩会让
-        // 之后所有原子的 B-factor 整体错位。
         const atomPlddts = atomPlddtsRaw.map((value) =>
           typeof value === 'number' && Number.isFinite(value) ? value : 0
         );
@@ -2005,7 +1966,6 @@ export async function parseResultBundle(blob: Blob, options?: ParseResultBundleO
         }
       }
       if (structureFormat === 'cif') {
-        // AF3 CIF can miss `_ma_qa_metric_local`; synthesize it from B-factor pLDDT values for Mol* AF coloring.
         structureText = ensureCifHasMaQaMetricLocal(structureText);
       }
 
@@ -2035,9 +1995,6 @@ export async function parseResultBundle(blob: Blob, options?: ParseResultBundleO
       af3Metrics.iptm = iptm;
     }
 
-    // AF3 exposes PAE only as the per-chain-pair `chain_pair_pae_min` matrix; derive a single
-    // summary (min off-diagonal = the tightest inter-chain expected alignment error, in Å) so
-    // the "PAE (A)" metric has a value, matching how the backend summarizes pair PAE.
     const chainPairPaeMin = summary?.chain_pair_pae_min;
     if (Array.isArray(chainPairPaeMin) && chainPairPaeMin.length > 0) {
       let paeBest: number | null = null;
@@ -2084,8 +2041,6 @@ export async function parseResultBundle(blob: Blob, options?: ParseResultBundleO
         confidence = { ...confidence, rfd4_consistency: rfd4Consistency };
       }
       await attachPaeMatrixFromFullData(zip, names, confidence);
-      // Server-extracted metrics baked into the prebuilt view archive;
-      // original archives fall back to the full_data extraction above.
       const compactName = names.find((n) => getBaseName(n).toLowerCase() === 'compact_metrics.json');
       const compactMetrics = compactName ? await readZipJson(zip, compactName) : null;
       if (compactMetrics && typeof compactMetrics === 'object' && !Array.isArray(compactMetrics)) {
@@ -2126,7 +2081,6 @@ export async function parseResultBundle(blob: Blob, options?: ParseResultBundleO
     };
   }
 
-  // best_ipsae 先合并；视图归档的 compact 指标（服务端提取）始终最终权威
   const compactName = names.find((n) => getBaseName(n).toLowerCase() === 'compact_metrics.json');
   const compactMetrics = compactName ? await readZipJson(zip, compactName) : null;
   if (compactMetrics && typeof compactMetrics === 'object' && !Array.isArray(compactMetrics)) {
@@ -2175,8 +2129,6 @@ export async function parseResultBundle(blob: Blob, options?: ParseResultBundleO
     }
   }
   if (Object.keys(existingLigandAtomPlddtsByChainAndName).length > 0) {
-    // Apply atom-level confidence to structure only when an atom-name map exists.
-    // Writing by raw atom order can drift from aligned 2D confidence ordering.
     structureText = applyLigandAtomPlddtsByChainAndNameToStructure(
       structureText,
       structureFormat,
@@ -2184,7 +2136,6 @@ export async function parseResultBundle(blob: Blob, options?: ParseResultBundleO
     );
   }
   if (isProtenix && structureFormat === 'cif') {
-    // Keep Protenix rendering aligned with AF3/Boltz2 AlphaFold palette requirements.
     structureText = ensureStructureConfidenceColoringData(structureText, structureFormat, 'protenix');
   }
   const extractedLigandAtomPlddtsByChain =
@@ -2264,7 +2215,6 @@ export async function parseResultBundle(blob: Blob, options?: ParseResultBundleO
       },
       best_sequences: peptideDesignCandidates
     };
-    // Promote best candidate metrics to top-level confidence when absent.
     const bestCandidate = peptideDesignCandidates.reduce(
       (best, item) => {
         const rank = typeof item.rank === 'number' ? item.rank : Number.POSITIVE_INFINITY;
@@ -2298,8 +2248,6 @@ export async function parseResultBundle(blob: Blob, options?: ParseResultBundleO
   const parsedAffinity = await readZipJson(zip, affinityFile || null);
   if (parsedAffinity) affinity = parsedAffinity;
 
-  // Boltz2Score interaction analysis rides inside the affinity record so it
-  // flows through existing task/project persistence without schema changes.
   const interactionsFile = names
     .filter((name) => name.toLowerCase().endsWith('.json') && name.toLowerCase().endsWith('best_interactions.json'))
     .sort((a, b) => a.length - b.length)[0];

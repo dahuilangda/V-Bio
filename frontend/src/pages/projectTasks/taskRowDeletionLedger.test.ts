@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectTask } from '../../types/models';
 import { TaskRowDeletionLedger } from './taskRowDeletionLedger';
-// Imported from the loader (not re-implemented here) so the test pins the exact
-// merge path every writer goes through — mergeTaskRowPages is add-only, which
-// is precisely what resurrected deleted rows before the ledger existed.
 import { mergeTaskRowPages } from './useProjectTasksDataLoader';
 
 function makeRow(id: string, overrides: Partial<ProjectTask> = {}): ProjectTask {
@@ -58,22 +55,14 @@ describe('TaskRowDeletionLedger', () => {
 });
 
 describe('deleted task rows cannot be resurrected by stale writers', () => {
-  // The user-visible bug: delete a task from the list, it disappears, then a
-  // writer that had captured its rows before the deletion (runtime-status poll,
-  // list refresh, pagination chunk) resolves and merges the row back in; a page
-  // reload then shows it gone. Every scenario below replays one such writer
-  // against the exact merge + filter combination the loader applies.
   const deletedRow = makeRow('row-deleted');
   const survivor = makeRow('row-survivor');
 
   it('runtime-status poll: snapshot taken pre-delete, resolved post-delete', () => {
     const ledger = new TaskRowDeletionLedger();
-    // Poll tick captured the pre-deletion snapshot (row still present).
     const pollSnapshot = [deletedRow, survivor];
-    // Deletion commits server-side and locally while the poll awaits.
     ledger.markDeleted(deletedRow.id);
     const stateAfterDelete = ledger.apply(pollSnapshot);
-    // Poll resolves: loader merges its (stale) synced rows over current state.
     const merged = mergeTaskRowPages(ledger.apply(pollSnapshot), stateAfterDelete);
     expect(merged.map((row) => row.id)).toEqual([survivor.id]);
   });

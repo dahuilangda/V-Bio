@@ -86,7 +86,6 @@ export function applyMolstarHighlights({
       focusManager?.clear?.();
       void applyLigandSpotlight(viewer, false);
     } catch {
-      // no-op
     } finally {
       window.setTimeout(() => {
         suppressPickEventsRef.current = false;
@@ -130,7 +129,6 @@ export function applyMolstarHighlights({
             try {
               lociHighlights.highlightOnly({ loci: atomFocusLoci });
             } catch {
-              // no-op
             }
           }
         }
@@ -142,16 +140,12 @@ export function applyMolstarHighlights({
             try {
               lociHighlights.clearHighlights();
             } catch {
-              // no-op
             }
           }
         }
       }
     }
 
-    // Camera locked (suppressAutoFocus): still distinguish the active endpoint with a
-    // highlight-only on its loci, without moving the camera. Best-effort, wrapped like the
-    // focus calls above; a missing/no-op API leaves the default selection highlight.
     if (suppressAutoFocus && lociHighlights?.highlightOnly) {
       try {
         let activeLoci = null;
@@ -168,13 +162,11 @@ export function applyMolstarHighlights({
         }
         if (activeLoci) lociHighlights.highlightOnly({ loci: activeLoci });
       } catch {
-        // no-op
       }
     }
 
     void applyLigandSpotlight(viewer, normalizedAtoms.length > 0 || normalized.length > 0, 0.28);
   } catch {
-    // no-op
   } finally {
     window.setTimeout(() => {
       suppressPickEventsRef.current = false;

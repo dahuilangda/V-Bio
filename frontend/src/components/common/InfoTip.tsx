@@ -4,13 +4,9 @@ import { Info } from 'lucide-react';
 const TIP_VIEWPORT_MARGIN = 8;
 
 interface InfoTipProps {
-  /** Tooltip content shown on hover/focus. Keep it to one short sentence. */
   text: string;
-  /** Optional visible label rendered after the icon. */
   label?: string;
-  /** Icon size in px. */
   size?: number;
-  /** Bubble alignment relative to the trigger. */
   align?: 'center' | 'start' | 'end';
 }
 

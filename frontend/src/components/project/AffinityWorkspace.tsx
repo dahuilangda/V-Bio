@@ -111,7 +111,6 @@ export function AffinityBasicsWorkspace({
   const [pickedResidues, setPickedResidues] = useState<MolstarResiduePick[]>([]);
   const [boxWireframe, setBoxWireframe] = useState('');
   const [pocketDrawerOpen, setPocketDrawerOpen] = useState(false);
-  // null = target not yet seen; only a real target change invalidates the pocket.
   const lastTargetSignatureRef = useRef<PocketTargetSignature | null>(null);
 
   useEffect(() => {
@@ -122,7 +121,6 @@ export function AffinityBasicsWorkspace({
   }, [isDockMode]);
 
   useEffect(() => {
-    // A new target structure invalidates any pocket defined against the old one.
     const next = { name: targetFileName.trim(), length: previewTargetStructureText.length };
     const previous = lastTargetSignatureRef.current;
     lastTargetSignatureRef.current = next;
@@ -238,7 +236,6 @@ export function AffinityBasicsWorkspace({
                   onChange={(event) => {
                     const nextBlind = event.target.checked;
                     if (nextBlind) {
-                      // Blind = no pocket anywhere: drop the stale box and its wireframe.
                       setBoxWireframe('');
                       onDockPocketChange(null);
                     }
@@ -253,7 +250,7 @@ export function AffinityBasicsWorkspace({
             </>
           ) : null}
 
-          {/* Backend force-enables use_msa_server for this workflow. */}
+          {}
 
           {!isDockMode ? (
             <label className="switch-field affinity-inline-toggle">
@@ -427,9 +424,6 @@ export function AffinityResultsWorkspace({
   const interactionsReport = useMemo(() => parseInteractionsFromAffinity(snapshotAffinity), [snapshotAffinity]);
   const [selectedInteraction, setSelectedInteraction] = useState<LigandInteraction | null>(null);
   const [interactionAtomHighlights, setInteractionAtomHighlights] = useState<MolstarAtomHighlight[]>([]);
-  // The workspace instance is reused across task results; a selection from one
-  // report must not highlight onto another's structure. Render-time adjustment,
-  // not an effect.
   const [prevInteractionsReport, setPrevInteractionsReport] = useState(interactionsReport);
   if (interactionsReport !== prevInteractionsReport) {
     setPrevInteractionsReport(interactionsReport);
@@ -513,8 +507,6 @@ export function AffinityResultsWorkspace({
         <section className="structure-panel structure-panel--results-compact">
           {hasStructure ? (
             <MolstarViewer
-              // key 只编码结构标识：colorMode/chain focus 走响应式 recolor 路径，
-              // 进 key 会导致每次 AF/Std 切换整体重建 WebGL viewer。
               key={`affinity-results-viewer:${structureText.length}:${structureText.slice(-64)}`}
               structureText={structureText}
               format={structureFormat}

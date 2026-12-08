@@ -254,8 +254,6 @@ export function VirtualScreeningResultsSection({
   const clampedPage = Math.min(page, totalPages);
   const pageRows = filteredRows.slice((clampedPage - 1) * PAGE_SIZE, clampedPage * PAGE_SIZE);
 
-  // Render-time adjustment instead of effects: clamp the page when the
-  // filtered set shrinks, and keep the go-to-page input mirroring it.
   const [prevTotalPages, setPrevTotalPages] = useState(totalPages);
   if (totalPages !== prevTotalPages) {
     setPrevTotalPages(totalPages);

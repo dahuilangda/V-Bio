@@ -1,10 +1,3 @@
-/**
- * The YAML Builder modal of the API access page: component cards (with
- * per-component templates and residue modifications), the constraints &
- * properties editor, and the generated-YAML preview. All state stays in
- * ApiAccessPage; the values arrive as five named prop groups (chrome,
- * components, templates, constraints, preview).
- */
 import type {
   Dispatch,
   KeyboardEvent as ReactKeyboardEvent,

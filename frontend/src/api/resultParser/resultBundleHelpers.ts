@@ -1,24 +1,7 @@
-/**
- * Pure helper functions extracted from resultBundleParser.ts.
- *
- * These functions have no closure over module-private mutable state; they depend
- * only on their arguments and the module constants declared in this file.
- *
- * Groups:
- * 1. JSON normalization: parseJsonObject, normalizeNonFiniteJsonLiterals, isJsonLiteralBoundary
- * 2. Small pure predicates: isHydrogenLikeElement, isPlainRecord, hasStorageValue,
- *    hasNonEmptyResiduePlddtByChain
- * 2b. mmCIF residue classification: cifResidueKey, collectCifPolymerResidueKeys
- * 3. Chain-hint selection: selectByChainHints<T> (unified from three near-identical functions),
- *    plus chainIdMatches, collectLigandCoverageChainIds
- */
 
 import { normalizeChainToken } from '../../utils/confidenceMetrics';
 import { stripCifTokenQuotes, tokenizeCifRow } from '../../utils/structureParser';
 
-// ---------------------------------------------------------------------------
-// Shared constants
-// ---------------------------------------------------------------------------
 
 export const WATER_COMP_IDS = new Set(['HOH', 'WAT', 'DOD', 'SOL']);
 
@@ -65,9 +48,6 @@ export const POLYMER_COMP_IDS = new Set([
   'DU'
 ]);
 
-// ---------------------------------------------------------------------------
-// JSON normalization helpers
-// ---------------------------------------------------------------------------
 
 export function parseJsonObject(text: string | null | undefined): Record<string, unknown> | null {
   if (!text) return null;
@@ -83,7 +63,6 @@ export function parseJsonObject(text: string | null | undefined): Record<string,
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
       return parsed as Record<string, unknown>;
     } catch (exc) {
-      // Surface corrupt backend JSON instead of silently treating it as "no data".
       console.warn('[resultBundleParser] JSON parse failed after non-finite normalization; treating as absent.', exc);
       return null;
     }
@@ -149,9 +128,6 @@ function normalizeNonFiniteJsonLiterals(text: string): string {
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// Small pure predicates
-// ---------------------------------------------------------------------------
 
 export function cifResidueKey(chainId: string, seqId: string, compId: string): string {
   return `${chainId.trim()}|${seqId.trim()}|${compId.trim().toUpperCase()}`;
@@ -237,8 +213,6 @@ export function collectCifPolymerResidueKeys(structureText: string): Set<string>
   return polymerKeys;
 }
 
-// 以 H/D/T 开头的真实双字母元素符号——不得按氢处理（否则 Hg/Hf/Dy/Tb 等
-// 重原子被误跳过，pLDDT 均值偏移）。
 const HDT_TWO_LETTER_ELEMENTS = new Set([
   'HE', 'HF', 'HG', 'HO', 'HS', 'DY',
   'TA', 'TB', 'TC', 'TE', 'TI', 'TL', 'TM',
@@ -271,9 +245,6 @@ export function hasNonEmptyResiduePlddtByChain(value: Record<string, number[]>):
   return Object.values(value).some((series) => Array.isArray(series) && series.length > 0);
 }
 
-// ---------------------------------------------------------------------------
-// Chain-hint selection (unified generic)
-// ---------------------------------------------------------------------------
 
 function chainIdMatches(candidate: string, preferred: string): boolean {
   const normalizedCandidate = normalizeChainToken(candidate);
@@ -321,16 +292,6 @@ function collectLigandCoverageChainIds(confidence: Record<string, unknown>): Set
   return ids;
 }
 
-/**
- * Generic chain-hint selection. Unified from three near-identical functions:
- *   selectLigandAtomPlddtsByChain        (value type: number[])
- *   selectLigandAtomPlddtsByChainAndName (value type: Record<string, number>)
- *   selectLigandAtomNameKeysByChain      (value type: string[])
- *
- * All three had byte-for-byte identical control flow: short-circuit on <=1 entry,
- * try coverage hints, then try preferred-ligand-chain hints, then fall back to
- * the input. The only difference was the value type, which is captured by T.
- */
 export function selectByChainHints<T>(
   confidence: Record<string, unknown>,
   byChain: Record<string, T>

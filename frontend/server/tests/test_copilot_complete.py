@@ -1,8 +1,4 @@
-"""Tests for the Copilot inline auto-complete (best-effort, never throws).
-
-Pins the ``CopilotCompleter`` contract: it returns the model's continuation, strips an echoed
-prefix, collapses to one line, and — above all — returns "" on any failure instead of raising.
-"""
+"""Tests for the Copilot inline auto-complete (best-effort, never throws)."""
 
 from __future__ import annotations
 
@@ -49,7 +45,6 @@ class CopilotCompleterTests(unittest.TestCase):
         completer, session = _completer([FakeResponse(content=" 抑制剂和已知活性 ")])
         suggestion = completer.complete(context_type="workspace", content="帮我查找 EGFR 的")
         self.assertEqual(suggestion, ["抑制剂和已知活性"])
-        # the request asked for a bounded, low-temperature completion with thinking off
         body = session.posts[0]["json"]
         self.assertEqual(body["max_tokens"], 20)
         self.assertAlmostEqual(body["temperature"], 0.2)
@@ -91,9 +86,6 @@ class CopilotCompleterTests(unittest.TestCase):
         self.assertEqual(completer.complete(context_type="workspace", content="EGFR"), [])
 
     def test_context_payload_is_forwarded_to_the_model(self):
-        # The completer must receive and forward the live project context (workflow, page, draft,
-        # components, run-blocked reason) — otherwise its suggestions are generic and useless. This
-        # pins that the context summary reaches the model's user message, anchored to the workflow.
         completer, session = _completer([FakeResponse(content=" 的 SMILES 并设置为配体")])
         completer.complete(
             context_type="task_detail",
@@ -112,12 +104,9 @@ class CopilotCompleterTests(unittest.TestCase):
         self.assertIn("workflow: affinity", user_message)
         self.assertIn("Affinity Run", user_message)
         self.assertIn("run blocked: Add a ligand SMILES to run", user_message)
-        # The workflow's parameter keys are surfaced so the model can name real knobs.
         self.assertIn("workflow parameters:", user_message)
 
     def test_context_payload_is_sanitized_before_reaching_the_model(self):
-        # A raw uploaded file body in the payload must be redacted (never sent to the model), but the
-        # surrounding project/workflow context still reaches the completer.
         completer, session = _completer([FakeResponse(content=" x")])
         completer.complete(
             context_type="task_detail",
@@ -132,8 +121,6 @@ class CopilotCompleterTests(unittest.TestCase):
         self.assertNotIn("ATOM" * 100, user_message)
 
     def test_conversation_history_is_forwarded_for_followup_prediction(self):
-        # After "aspirin SMILES", the user typing "它的" should complete toward targets/activity.
-        # The completer can only predict this if the recent conversation reaches the model.
         completer, session = _completer([FakeResponse(content=" 靶标")])
         completer.complete(
             context_type="task_detail",
@@ -153,8 +140,6 @@ class CopilotCompleterTests(unittest.TestCase):
         self.assertIn("recent assistant:", user_message)
 
     def test_workflow_concepts_named_in_prompt(self):
-        # The system prompt must name V-Bio's real concepts (pLDDT, ipTM, ligand, binder, target,
-        # seed, backend) so completions use domain-accurate terms, not generic ones.
         completer, session = _completer([FakeResponse(content=" x")])
         completer.complete(context_type="task_detail", content="分析")
         system_message = session.posts[0]["json"]["messages"][0]["content"]
@@ -162,8 +147,6 @@ class CopilotCompleterTests(unittest.TestCase):
             self.assertIn(term, system_message, f"prompt should name the concept {term!r}")
 
     def test_task_analysis_pattern_in_prompt(self):
-        # The prompt guides the completer toward V-Bio's user patterns: analyzing task results,
-        # interpreting confidence/failure. This is the highest-frequency task_detail use case.
         completer, session = _completer([FakeResponse(content=" x")])
         completer.complete(context_type="task_detail", content="分析")
         system_message = session.posts[0]["json"]["messages"][0]["content"]
@@ -171,8 +154,6 @@ class CopilotCompleterTests(unittest.TestCase):
         self.assertIn("confidence", system_message.lower())
 
     def test_conversation_window_is_capped(self):
-        # Only the last few turns are forwarded (not the whole history) to keep the per-keystroke
-        # prompt small. A long conversation should be truncated to the recent window.
         long_messages = [{"role": "user", "content": f"msg {i}"} for i in range(20)]
         long_messages.append({"role": "assistant", "content": "final answer"})
         completer, session = _completer([FakeResponse(content=" x")])
@@ -183,7 +164,7 @@ class CopilotCompleterTests(unittest.TestCase):
         )
         user_message = session.posts[0]["json"]["messages"][1]["content"]
         self.assertIn("final answer", user_message)
-        self.assertNotIn("msg 0", user_message)  # early messages truncated
+        self.assertNotIn("msg 0", user_message)
 
 
 class CompletionConfigFromEnvTests(unittest.TestCase):
@@ -233,7 +214,7 @@ class TopKCompletionTests(unittest.TestCase):
 
     def test_numbered_lines_lose_their_prefix(self):
         result = self._completer("1. 的序列\n2. 的结构").complete(context_type="workspace", content="EGFR")
-        self.assertEqual(result, ["1. 的序列", "2. 的结构"])  # prefixes kept verbatim — dedupe/normalize contract only
+        self.assertEqual(result, ["1. 的序列", "2. 的结构"])
 
     def test_quoted_multiline_single_stays_one_item(self):
         result = self._completer('"抑制剂\n和\n活性"').complete(context_type="workspace", content="EGFR")

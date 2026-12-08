@@ -14,9 +14,7 @@ const LAYOUT: CysLayoutParams = defaultLayoutParams(15);
 
 describe('resolveAnchorsAtLength', () => {
   it('ring mode anchors the block to the C-terminus and keeps ring sizes', () => {
-    // ring1=4, ring2=6 -> at L=20: cys3=20, cys2=13, cys1=8
     expect(resolveAnchorsAtLength('ring', LAYOUT, 20, true)).toEqual([8, 13, 20]);
-    // ring sizes preserved at another length
     expect(resolveAnchorsAtLength('ring', LAYOUT, 25, true)).toEqual([13, 18, 25]);
   });
 
@@ -36,15 +34,12 @@ describe('resolveAnchorsAtLength', () => {
 
   it('ratio mode forward-fixes spacing on short lengths or refuses', () => {
     const tight: CysLayoutParams = { ...LAYOUT, ratio: { pct1: 40, pct2: 45, pct3: 100 } };
-    // L=10: raw p1=4, p2=5 -> pushed to (4, 6, 10)
     expect(resolveAnchorsAtLength('ratio', tight, 10, true)).toEqual([4, 6, 10]);
-    // too short to fit after forward fix -> null
     expect(resolveAnchorsAtLength('ratio', tight, 5, true)).toBeNull();
   });
 
   it('ratio mode uses round-half-up (JS/Python parity)', () => {
     const half: CysLayoutParams = { ...LAYOUT, ratio: { pct1: 25, pct2: 50, pct3: 100 } };
-    // L=10 -> 2.5 rounds UP to 3 (Math.round parity via floor(x+0.5))
     expect(resolveAnchorsAtLength('ratio', half, 10, true)).toEqual([3, 5, 10]);
   });
 

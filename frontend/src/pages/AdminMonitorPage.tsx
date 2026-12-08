@@ -335,10 +335,6 @@ export function AdminMonitorPage() {
     recentTaskPageStart + RECENT_TASK_PAGE_SIZE
   );
 
-  // Render-time clamp (not an effect) when the recent-task list shrinks below
-  // the current page; the page reset on window switch lives in the button
-  // handler below, where the event originates.
-  // https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes
   const [prevRecentTaskPageCount, setPrevRecentTaskPageCount] = useState(recentTaskPageCount);
   if (recentTaskPageCount !== prevRecentTaskPageCount) {
     setPrevRecentTaskPageCount(recentTaskPageCount);
@@ -385,8 +381,6 @@ export function AdminMonitorPage() {
                 aria-pressed={windowHours === option.value}
                 onClick={() => {
                   setWindowHours(option.value);
-                  // The window switch refetches the task list; page reset belongs
-                  // to this event, not to an effect watching windowHours.
                   setRecentTaskPage(1);
                 }}
               >

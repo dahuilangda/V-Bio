@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 
-/** 响应式断点订阅：只在跨断点时重渲染。 */
 export function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(
     () => typeof window !== 'undefined' && window.matchMedia(query).matches

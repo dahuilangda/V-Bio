@@ -1,24 +1,3 @@
-/**
- * Bicyclic Cys anchor layout semantics — the single source of truth shared by
- * the runtime settings UI, the submit payload and the task preview.
- *
- * The peptide length is a range [min, max]; a layout mode defines where the
- * three Cys anchors sit for EVERY candidate length in that range:
- *
- * - auto     : engine layout — first / nearest-midpoint interior / last.
- * - ring     : user pins the two ring sizes (residues strictly between the
- *              anchors). Cys3 rides the C-terminus, the anchor block stays
- *              rigid and the N-terminal flank absorbs the length range.
- * - ratio    : user pins percentages of the candidate length; anchors scale
- *              with every candidate (shape preserved, ring sizes flex).
- * - absolute : literal 1-based positions; only meaningful when the range is
- *              pinned to a single length (min === max).
- *
- * All positions are 1-based. Keep the math in sync with
- * backend `peplm/loop/constraints.py::resolve_bicyclic_anchors` —
- * round-half-up (`floor(x + 0.5)`) is used on BOTH sides, never
- * `Math.round`/`round` (banker's rounding differs between JS and Python).
- */
 
 export type CysLayoutMode = 'auto' | 'ring' | 'ratio' | 'absolute';
 
@@ -48,7 +27,6 @@ export interface CysLayoutParams {
 export const MIN_RING_SIZE = 1;
 export const MIN_ANCHOR_GAP = 2;
 
-/** round-half-up, deterministic across JS/Python. */
 export function roundHalfUp(value: number): number {
   return Math.floor(value + 0.5);
 }
@@ -57,7 +35,6 @@ export function clampInt(value: number, minValue: number, maxValue: number): num
   return Math.max(minValue, Math.min(maxValue, Math.floor(value)));
 }
 
-/** Smallest length at which a layout can place all three anchors legally. */
 export function minFeasibleLength(
   mode: CysLayoutMode,
   params: CysLayoutParams,
@@ -78,11 +55,6 @@ export function minFeasibleLength(
   return 5;
 }
 
-/**
- * Resolve the three 1-based anchor positions for one candidate length.
- * Returns null when the layout cannot fit this length (the caller must not
- * sample such lengths).
- */
 export function resolveAnchorsAtLength(
   mode: CysLayoutMode,
   params: CysLayoutParams,
@@ -99,7 +71,6 @@ export function resolveAnchorsAtLength(
   }
   if (mode === 'ratio') {
     const { pct1, pct2, pct3 } = params.ratio;
-    // forward fix: each anchor must leave >= MIN_ANCHOR_GAP to the next
     const cys1 = clampInt(roundHalfUp((pct1 / 100) * length), 1, length);
     let cys2 = clampInt(roundHalfUp((pct2 / 100) * length), 1, length);
     let cys3 = fixTerminalCys
@@ -115,12 +86,10 @@ export function resolveAnchorsAtLength(
     if (cys3 > length || cys2 > length || cys1 > length) return null;
     return [cys1, cys2, cys3];
   }
-  // auto: first / interior midpoint / last (engine mirror of the Python rule)
   const interior = Math.max(2, Math.floor((length - 1) / 2) + 1);
   return [1, Math.min(interior, length - 1), length];
 }
 
-/** Anchors for every integer length in [minLength, maxLength] (null-skipped). */
 export function anchorsAcrossRange(
   mode: CysLayoutMode,
   params: CysLayoutParams,
@@ -135,10 +104,6 @@ export function anchorsAcrossRange(
   return rows;
 }
 
-/**
- * Human-facing validation for the whole (mode, params, range) triple.
- * Returns an error string (blocking submit) or null when valid.
- */
 export function validateCysLayout(params: {
   mode: CysLayoutMode;
   layout: CysLayoutParams;
@@ -190,10 +155,6 @@ export function validateCysLayout(params: {
   return null;
 }
 
-/**
- * Non-blocking hint about how the layout interacts with the configured
- * range (raised floors, clamped sampling) — shown under the controls.
- */
 export function cysLayoutRangeNotice(params: {
   mode: CysLayoutMode;
   layout: CysLayoutParams;
@@ -219,7 +180,6 @@ export function cysLayoutRangeNotice(params: {
   return null;
 }
 
-/** Convert a layout's anchors at the reference length into another mode. */
 export function convertLayoutParams(
   from: CysLayoutMode,
   to: CysLayoutMode,
@@ -248,10 +208,6 @@ export function convertLayoutParams(
   return next;
 }
 
-/**
- * Default Cys positions for the manual rail, matching the long-standing
- * 3 / 8 / 15 defaults of the orchestrator when feasible.
- */
 export function defaultLayoutParams(referenceLength: number): CysLayoutParams {
   const cys3 = referenceLength;
   const cys2 = Math.min(8, Math.max(3, cys3 - 7));

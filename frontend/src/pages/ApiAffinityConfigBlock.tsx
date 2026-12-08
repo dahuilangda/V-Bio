@@ -1,15 +1,11 @@
 import { Field } from '../components/common/Field';
 import { AffinitySeedInput } from '../components/project/AffinityRunControls';
-/**
- * Affinity workflow config block: 17 controlled pairs; reads only the
- * workflow gate flags.
- */
 interface AffinityConfigBlockProps {
   isAffinityWorkflow: boolean;
   isDockBuilderMode: boolean;
   normalizeMode: (v: string) => string;
   isBuilderAffinityConfidenceOnly: boolean;
-  builderAffinityMode: string;  // AffinityScoringMode union at parent
+  builderAffinityMode: string;
   builderAffinitySeed: number | null;
   builderTargetPath: string;
   builderAffinityLigandSmiles: string;
@@ -49,8 +45,7 @@ export function AffinityConfigBlock(p: AffinityConfigBlockProps) {
   return (
     <>
     <div className="api-yaml-component-flags api-affinity-options">
-      {/* No MSA toggle: boltz2score always runs with the MSA server (the backend
-          force-enables use_msa_server), so the switch was a dead control. */}
+      {}
       <label className="checkbox-inline">
         <input
           type="checkbox"

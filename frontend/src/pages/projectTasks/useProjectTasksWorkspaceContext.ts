@@ -206,8 +206,6 @@ export function useProjectTasksWorkspaceContext({
     const rows = sanitizeTaskRows(tasks).map((task) => {
       const taskRowId = String(task.id || '').trim();
       const cached = taskRowCacheRef.current.get(taskRowId);
-      // 引用未变时直接命中缓存：签名含多次 JSON.stringify，
-      // 千行项目每 tick 全量计算是主线程热点
       if (cached && cached.taskRef === task && cached.cacheKey.startsWith(baseCacheKey)) {
         nextCache.set(taskRowId, cached);
         return cached.row;

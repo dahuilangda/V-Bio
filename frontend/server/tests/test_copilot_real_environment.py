@@ -1,19 +1,4 @@
-"""Copilot tests on context payloads taken from the real environment.
-
-These tests build context_payloads that mirror EXACTLY what the frontend sends in production
-(project_list with summary counts, task_list with project+options, task_detail with
-page/draft/runtime/currentTask), and drive the FULL planner loop over multi-turn conversations
-that reference earlier turns. They pin the planner's ENVIRONMENT AWARENESS: the planner must
-reason from the actual visible data (counts, states, components, run-blocked reasons) rather
-than guessing.
-
-Each test scripts the model's JSON responses but feeds REAL payload shapes. The scenarios model
-production user journeys:
-  - Analyzing the project portfolio from project_list statistics
-  - Filtering/navigating the task list
-  - Analyzing the current task on task_detail
-  - Multi-turn: portfolio → drill into a project → analyze its tasks → create a new task
-"""
+"""Copilot tests on context payloads taken from the real environment."""
 
 from __future__ import annotations
 
@@ -32,11 +17,6 @@ from management_api.copilot_skills.online_databases import OnlineSkillDefinition
 from tests.helpers import FakeResponse, NullLogger, is_phase2_request
 
 
-# --------------------------------------------------------------------------- #
-# Infrastructure
-# --------------------------------------------------------------------------- #
-
-
 class SequenceModelSession:
     def __init__(self, responses: List[str]) -> None:
         self.responses = list(responses)
@@ -46,8 +26,6 @@ class SequenceModelSession:
         self.requests.append({"url": url, "headers": headers, "json": json, "timeout": timeout})
         if not self.responses:
             if is_phase2_request(json):
-                # Phase-2 enrichment is best-effort: an unscripted free-text call returns empty
-                # content so the assistant falls back to the audited planner message.
                 return FakeResponse("")
             raise AssertionError("Unexpected model request.")
         return FakeResponse(self.responses.pop(0))
@@ -87,12 +65,7 @@ def patch_host_skills(*skills: CopilotSkillDefinition):
 
 
 def inject_read_skills(assistant: CopilotAssistant, skill_map: Dict[str, Tuple[OnlineSkillDefinition, Any]]) -> None:
-    """Register stub read skills through the PUBLIC registry API only.
-
-    The harness derives its read-skill catalog live from the registry (no construction-time
-    snapshot), so one register() call makes the skill both executable and auditable — the
-    registry is the single source of truth.
-    """
+    """Register stub read skills through the PUBLIC registry API only."""
     for name, (definition, handler) in skill_map.items():
         assistant.skill_harness.skills.register(definition, handler)
 def real_project_list_payload(
@@ -269,17 +242,11 @@ def real_task_detail_payload(
     }
 
 
-# --------------------------------------------------------------------------- #
-# 1. Environment awareness: project portfolio analysis
-# --------------------------------------------------------------------------- #
-
-
 class ProjectPortfolioScenarioTests(unittest.TestCase):
     """The planner must reason from the REAL summary counts in project_list context."""
 
     def test_portfolio_overview_cites_real_counts(self):
         payload = real_project_list_payload()
-        # Phase-1: JSON turn with the short message. Phase-2: free-text answer (not JSON-wrapped).
         responses = [
             _turn("当前共有 6 个项目：3 个预测、2 个亲和力、1 个多肽设计。"),
             "当前共有 **6 个项目**：3 个结构预测、2 个亲和力、1 个多肽设计。"
@@ -293,13 +260,11 @@ class ProjectPortfolioScenarioTests(unittest.TestCase):
         )
         self.assertEqual(result["state"], "complete")
         self.assertIn("6", result["content"])
-        # The answer should cite workflow types and backends from the summary — in the user's
-        # language (Chinese), not internal English keys.
         self.assertTrue(
             "prediction" in result["content"].lower() or "结构预测" in result["content"],
             f"answer should cite workflow type, got: {result['content'][:200]}",
         )
-        self.assertIn("boltz", result["content"].lower())       # backend
+        self.assertIn("boltz", result["content"].lower())
 
     def test_show_failed_projects_routes_to_filter(self):
         from management_api.copilot_skills.context_actions import build_context_skill_definitions
@@ -330,11 +295,6 @@ class ProjectPortfolioScenarioTests(unittest.TestCase):
         )
         self.assertEqual(result["state"], "complete")
         self.assertIn("2", result["content"])
-
-
-# --------------------------------------------------------------------------- #
-# 2. Environment awareness: task list analysis
-# --------------------------------------------------------------------------- #
 
 
 class TaskListEnvironmentScenarioTests(unittest.TestCase):
@@ -385,11 +345,6 @@ class TaskListEnvironmentScenarioTests(unittest.TestCase):
         self.assertEqual(result["actions"][0]["arguments"]["taskRowId"], "row-3")
 
 
-# --------------------------------------------------------------------------- #
-# 3. Environment awareness: current task analysis (peptide design)
-# --------------------------------------------------------------------------- #
-
-
 class PeptideTaskDetailScenarioTests(unittest.TestCase):
     """The planner must read peptide-specific options and confidence from currentTask."""
 
@@ -407,7 +362,7 @@ class PeptideTaskDetailScenarioTests(unittest.TestCase):
         )
         self.assertEqual(result["state"], "complete")
         self.assertIn("FSSEMRQGAMHPIFWSI", result["content"])
-        self.assertIn("17", result["content"])  # binder length
+        self.assertIn("17", result["content"])
 
     def test_change_binder_length_emits_parameter_patch(self):
         from management_api.copilot_capabilities import build_task_detail_skill_definitions
@@ -439,20 +394,10 @@ class PeptideTaskDetailScenarioTests(unittest.TestCase):
         self.assertIn("ligand", result["content"].lower())
 
 
-# --------------------------------------------------------------------------- #
-# 4. Multi-turn continuous conversation: full user journey
-# --------------------------------------------------------------------------- #
-
-
 class ContinuousConversationJourneyTests(unittest.TestCase):
-    """A realistic multi-turn journey: portfolio → drill-in → analyze → create new task.
-
-    Each turn carries the conversation history from the previous turns (as the frontend does via
-    copilot_conversation.recent_messages), and the planner must stay grounded in the environment.
-    """
+    """A realistic multi-turn journey: portfolio → drill-in → analyze → create new task."""
 
     def test_full_journey_portfolio_to_new_task(self):
-        # Turn 1: portfolio overview (project_list)
         portfolio_payload = real_project_list_payload()
         t1 = [
             _turn("当前 6 个项目，3 个预测、2 个亲和力、1 个多肽设计。"),
@@ -463,7 +408,6 @@ class ContinuousConversationJourneyTests(unittest.TestCase):
                                  user_id="u", username="alice", content="项目总览")
         self.assertEqual(r1["state"], "complete")
 
-        # Turn 2: drill into the peptide project (task_list) — carries turn 1 history
         ctx2 = conv_context(("user", "项目总览"), ("assistant", r1["content"]))
         task_payload = real_task_list_payload(project_id="proj-6", project_name="CD73 Project", workflow="peptide_design")
         t2 = [
@@ -475,7 +419,6 @@ class ContinuousConversationJourneyTests(unittest.TestCase):
                                  user_id="u", username="alice", content="打开 CD73 项目看看")
         self.assertEqual(r2["state"], "complete")
 
-        # Turn 3: analyze the running peptide task (task_detail) — carries turns 1+2
         ctx3 = conv_context(
             ("user", "项目总览"), ("assistant", r1["content"]),
             ("user", "打开 CD73 项目看看"), ("assistant", r2["content"]),
@@ -487,7 +430,6 @@ class ContinuousConversationJourneyTests(unittest.TestCase):
                                  user_id="u", username="alice", content="当前任务什么状态")
         self.assertEqual(r3["state"], "complete")
 
-        # Turn 4: create a NEW task from current target (the user's reported scenario)
         ctx4 = conv_context(
             ("user", "项目总览"), ("assistant", r1["content"]),
             ("user", "打开 CD73 项目看看"), ("assistant", r2["content"]),
@@ -509,7 +451,6 @@ class ContinuousConversationJourneyTests(unittest.TestCase):
         self.assertEqual(r4["actions"][0]["id"], "task_detail:create_new_task")
 
     def test_followup_asks_about_previous_task_option(self):
-        # Turn 1 established the binder length; turn 2 asks to change it referencing the value.
         detail_payload = real_task_detail_payload(workflow="peptide_design")
         ctx = conv_context(
             ("user", "当前任务肽长多少"), ("assistant", "当前肽长 17。"),
@@ -526,16 +467,10 @@ class ContinuousConversationJourneyTests(unittest.TestCase):
         self.assertEqual(result["actions"][0]["arguments"]["parameterPatch"], {"peptideBinderLength": 25})
 
 
-# --------------------------------------------------------------------------- #
-# 5. Environment-aware tool selection (lookup skills)
-# --------------------------------------------------------------------------- #
-
-
 class EnvironmentAwareToolSelectionTests(unittest.TestCase):
     """The planner must pick the RIGHT read skill based on the entity in context."""
 
     def test_lookup_uses_workflow_context_to_choose_skill(self):
-        # User asks about a target in a peptide design task — planner uses uniprot.search.
         def uniprot_search(args):
             return {"source": "uniprot", "query": args.get("query", ""), "count": 1,
                     "results": [{"accession": "Q02127", "geneNames": "NT5E", "proteinName": "5'-nucleotidase", "sequence": "MTPRKRG"}]}
@@ -554,7 +489,6 @@ class EnvironmentAwareToolSelectionTests(unittest.TestCase):
         self.assertIn("NT5E", result["content"])
 
     def test_statistics_question_uses_compute_on_retrieved_values(self):
-        # After retrieving bioactivity values, the planner uses compute.aggregate for stats.
         def chembl(args):
             return {"source": "chembl", "query": args.get("query", ""), "count": 3,
                     "results": [{"value": 10.0}, {"value": 20.0}, {"value": 30.0}]}

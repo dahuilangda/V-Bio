@@ -1,7 +1,3 @@
-/**
- * Dock-mode pocket box helpers: derive center/size from picked residues or a
- * reference ligand, and build a wireframe PDB for MolStar overlay display.
- */
 
 export interface PocketBox {
   centerX: number;
@@ -105,7 +101,6 @@ export function parseStructureAtomCoords(structureText: string, format: 'pdb' | 
   return format === 'pdb' ? parsePdbAtomCoords(structureText) : parseCifAtomCoords(structureText);
 }
 
-/** Map of "chain:resnum" -> Cα coordinate (first CA atom per residue). */
 export function extractResidueCAPoints(structureText: string, format: 'pdb' | 'cif'): Map<string, AtomCoord> {
   const points = new Map<string, AtomCoord>();
   for (const atom of parseStructureAtomCoords(structureText, format)) {
@@ -160,7 +155,6 @@ const STANDARD_AA = new Set([
 const STANDARD_NUC = new Set(['A','G','C','U','DA','DG','DC','DT']);
 const WATER_IONS = new Set(['HOH','WAT','H2O','NA','CL','MG','CA','K','ZN','FE','MN','CU','SO4','PO4','GOL','EDO','DMS']);
 
-/** Detect non-polymer small molecules in a structure — candidate binding pockets. */
 export function detectLigands(
   structureText: string,
   format: 'pdb' | 'cif'
@@ -173,7 +167,6 @@ export function detectLigands(
     if (STANDARD_AA.has(resName) || STANDARD_NUC.has(resName) || WATER_IONS.has(resName)) {
       continue;
     }
-    // Must have ≥6 heavy atoms to be a "small molecule" (filters out single ions)
     const key = `${atom.chainId}:${atom.residueName}:${atom.residue}`;
     let entry = byResidue.get(key);
     if (!entry) {
@@ -194,17 +187,15 @@ export function detectLigands(
   return [...byResidue.values()]
     .filter(l => l.atomCount >= 6)
     .sort((a, b) => b.atomCount - a.atomCount)
-    .slice(0, 5);  // top 5 by size
+    .slice(0, 5);
 }
 
-/** Compute a pocket box centered on a detected ligand. */
 export function computePocketBoxFromLigandAtoms(
   ligand: DetectedLigand
 ): PocketBox | null {
   return boundsOf(ligand.coords.map(c => ({ x: c[0], y: c[1], z: c[2] })));
 }
 
-/** Pocket box from picked residues (Cα centroid + span + padding). */
 export function computePocketBoxFromResiduePicks(
   structureText: string,
   format: 'pdb' | 'cif',
@@ -218,7 +209,6 @@ export function computePocketBoxFromResiduePicks(
   return boundsOf(coords);
 }
 
-/** Pocket box from a reference ligand structure (bounding box + padding). */
 export function computePocketBoxFromLigandStructure(
   ligandStructureText: string,
   format: 'pdb' | 'cif'
@@ -226,19 +216,11 @@ export function computePocketBoxFromLigandStructure(
   return boundsOf(parseStructureAtomCoords(ligandStructureText, format));
 }
 
-/** Observed identity of the dock target: file name plus loaded preview text length. */
 export interface PocketTargetSignature {
   name: string;
   length: number;
 }
 
-/**
- * Whether a pocket defined against the previous target must be invalidated. A
- * structure only counts as seen once its preview text actually loaded
- * (length > 0): restoring a saved task walks through {name, 0} while the 3D
- * preview is in flight, and treating that step as a change would wipe the box
- * persisted with the submission (the box submitted with a run must be remembered).
- */
 export function pocketTargetChanged(
   previous: PocketTargetSignature | null,
   next: PocketTargetSignature
@@ -252,11 +234,7 @@ export function pocketTargetChanged(
   return renamed || rebuilt;
 }
 
-/**
- * Wireframe box as a PDB string: 8 corner pseudo-atoms joined by 12 CONECT
- * edges. Loaded as a MolStar overlay structure, ball-and-stick rendering of
- * the bonds draws the box edges.
- */export function buildPocketBoxPdb(box: PocketBox): string {
+export function buildPocketBoxPdb(box: PocketBox): string {
   const hx = box.sizeX / 2;
   const hy = box.sizeY / 2;
   const hz = box.sizeZ / 2;
@@ -276,8 +254,6 @@ export function pocketTargetChanged(
     [1, 5], [2, 6], [3, 7], [4, 8]
   ];
 
-  // CONECT records: pair each atom with its neighbors.
-  // Build a map of atom serial -> list of bonded serials.
   const conectMap = new Map<number, number[]>();
   for (const [a, b] of edges) {
     if (!conectMap.has(a)) conectMap.set(a, []);
@@ -292,9 +268,6 @@ export function pocketTargetChanged(
     'COMPND    BOX'
   ];
 
-  // PDB fixed columns (1-based):
-  // record 1-6, serial 7-11, name 13-16, resName 18-20, chainID 22,
-  // resSeq 23-26, x 31-38, y 39-46, z 47-54
   corners.forEach(([x, y, z], i) => {
     const serial = i + 1;
     const name = `B${String(serial).padStart(3, '0')}`;
@@ -303,9 +276,7 @@ export function pocketTargetChanged(
     );
   });
 
-  // CONECT records — each line: CONECT + serial + bonded serials (max 4 per line)
   for (const [serial, bonded] of [...conectMap.entries()].sort((a, b) => a[0] - b[0])) {
-    // Split into chunks of 4 (PDB CONECT limit)
     for (let i = 0; i < bonded.length; i += 4) {
       const chunk = bonded.slice(i, i + 4);
       let conect = `CONECT${String(serial).padStart(5)}`;
@@ -316,18 +287,11 @@ export function pocketTargetChanged(
     }
   }
 
-  // Fingerprint for change detection
   lines.push(`REMARK   2 BOX ${box.centerX.toFixed(2)} ${box.centerY.toFixed(2)} ${box.centerZ.toFixed(2)} ${box.sizeX.toFixed(1)} ${box.sizeY.toFixed(1)} ${box.sizeZ.toFixed(1)}`);
   lines.push('END');
   return lines.join('\n');
 }
 
-/**
- * Auto pocket strategy for copilot-driven docking: box the co-crystallized ligand's site when
- * the target structure has one (that IS the binding pocket), else the whole protein (large
- * box, blind docking). Sizes are generous on purpose — a too-small box misses the site; a
- * large one only costs search time.
- */
 export function computeAutoPocketBox(
   structureText: string,
   format: 'pdb' | 'cif'
@@ -378,7 +342,6 @@ function inferElementFromAtomName(atomName: string): string {
   return letters.slice(0, 1).toUpperCase();
 }
 
-/** Rebuild HETATM records (no CONECT — Mol* infers bonds by distance) from a parsed structure. */
 function ligandToPdbRecords(structureText: string, format: 'pdb' | 'cif'): string {
   const fmt = (v: number): string => (Number.isFinite(v) ? v.toFixed(3) : '0.000');
   return parseStructureAtomCoords(structureText, format)
@@ -399,13 +362,6 @@ function ligandToPdbRecords(structureText: string, format: 'pdb' | 'cif'): strin
     .join('\n');
 }
 
-/**
- * One MolStar overlay slot must carry BOTH the reference ligand and the pocket
- * box wireframe, so the ligand stays visible once the box is drawn. Merged into
- * a single PDB text (box is always PDB); a cif ligand is rebuilt as HETATM
- * records. Returns '' unchanged inputs guard: empty ligand falls back to the
- * box alone.
- */
 export function combineLigandAndBoxOverlay(
   ligandText: string,
   ligandFormat: 'pdb' | 'cif',

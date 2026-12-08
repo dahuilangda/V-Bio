@@ -63,8 +63,6 @@ import {
   writeStoredCopilotOpen
 } from '../../components/copilot/copilotSessionState';
 
-// The modal drags in the whole Copilot chat UI; only its open state is read
-// during first render, so the component itself loads on first open.
 const ProjectCopilotModal = lazy(() => import('../../components/copilot/ProjectCopilotModal').then((m) => ({ default: m.ProjectCopilotModal })));
 import type { CopilotUploadedAttachment, CopilotAttachmentApplication } from '../../components/copilot/ProjectCopilotModal';
 
@@ -103,8 +101,6 @@ export function useProjectDetailWorkspaceView() {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [draft, locationSearch]);
 
-  // Stale-while-revalidate: keep the workspace mounted on a refetch of the
-  // same project; the placeholder is only for a genuinely new project.
   const projectId = String(runtime.projectId || '');
   if (!entryRoutingResolved || (loading && (!project || project.id !== projectId))) {
     const query = new URLSearchParams(locationSearch);
@@ -142,16 +138,12 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
   const { session } = useAuth();
 
 
-
   const copilotAvailable = useCopilotAvailability();
   const [headerStopRunPending, setHeaderStopRunPending] = useState(false);
   const [peptideSubmitConfirmOpen, setPeptideSubmitConfirmOpen] = useState(false);
-  // Locked from Confirm-click until the submit cycle completes or errors,
-  // so async validations before setSubmitting still show feedback.
   const [peptideConfirmSubmitting, setPeptideConfirmSubmitting] = useState(false);
   const [peptideConfirmSawSubmitting, setPeptideConfirmSawSubmitting] = useState(false);
   const [peptideConfirmErrorAtConfirm, setPeptideConfirmErrorAtConfirm] = useState<string | null>(null);
-  // Full blob fetch before the save dialog; the button shows progress.
   const [downloadingResult, setDownloadingResult] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(() => readStoredCopilotOpen({ contextType: 'task_detail', userId: session?.userId || null }));
   useEffect(() => {
@@ -338,9 +330,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
   useReloadBlockers(hasUnsavedChanges || submitting || saving);
 
 
-  // Clone & re-run: hydrate the draft from the task row's stored input options.
-  // Strip the URL param via the router (React Router ignores raw history writes)
-  // and keep deps primitive — runtime has a fresh identity every render.
   const clonedTaskRowId = new URLSearchParams(locationSearch).get('clone_task_row_id')?.trim() || '';
   const runtimeLoading = runtime.loading;
   const runtimeProjectId = runtime.projectId;
@@ -350,7 +339,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     if (!clonedTaskRowId || cloneHydratedRef.current === clonedTaskRowId) return;
     if (runtimeLoading || runtimeSubmitting) return;
     if (!project || project.id !== runtimeProjectId) return;
-    if (isLeadOptimizationWorkflow) return; // parity with the row-button gate
+    if (isLeadOptimizationWorkflow) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -367,7 +356,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
           backend: row.backend || prev.backend,
           inputConfig: {
             ...prev.inputConfig,
-            // full reproduction needs the task's components/constraints too
             components: Array.isArray(row.components) && row.components.length > 0
               ? row.components
               : prev.inputConfig.components,
@@ -387,8 +375,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       }
     })();
     return () => { cancelled = true; };
-    // deps 精意排除 runtime: 它每次渲染都是新对象, 放入会使 effect 无限重跑;
-    // setRunNotice 通过 navigate 后的重渲染自行刷新, 无需依赖。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clonedTaskRowId, runtimeLoading, runtimeSubmitting, project, runtimeProjectId,
       isLeadOptimizationWorkflow, setDraft, setWorkspaceTab, setError, navigate]);
@@ -550,7 +536,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
         const ligand = roleEntries.find((entry) => entry.role === 'ligand')?.attachment || null;
         if (target) onAffinityTargetFileChange(target.file);
         if (isAffinityWorkflow && ligand) onAffinityLigandFileChange(ligand.file);
-        // the editors and 3D preview only render on the Components tab
         if (isAffinityWorkflow && (target || ligand)) setWorkspaceTab('components');
         return;
       }
@@ -810,7 +795,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     [projectTasks]
   );
 
-  // HALO snapshot: candidates/rounds persisted on the task row by the run handlers.
   const leadOptHaloSnapshot = useMemo(() => {
     const row = preferredLeadOptSnapshotTask || requestedStatusTaskRow || statusContextTaskRow || activeResultTask || null;
     const confidence = asRecord(row?.confidence);
@@ -1088,11 +1072,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     setProteinTemplates,
     filterConstraintsByBackend
   });
-  // Peptide-design target context: the protein component owning the target
-  // chain (properties.target, falling back to the first protein chain) hosts
-  // the binding-pocket picker inside its component editor block — its uploaded
-  // structure enables the docking-style 3D box, otherwise the target sequence
-  // gets the constraint-style residue selection.
   const peptideTargetContext = useMemo(() => {
     const targetChain = String(draft.inputConfig.properties?.target || '').trim();
     const proteinChains = activeChainInfos.filter((info) => info.type === 'protein');
@@ -1254,7 +1233,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
 
     if (!screeningTaskRow?.id) return;
     const sourceProperties = (screeningTaskRow.properties || nextConfig.properties) as ProjectInputConfig['properties'];
-    // persist only the job records; the live draft may be unsaved
     const patchPayload = {
       properties: mergeTaskInputOptionsIntoProperties(sourceProperties, {
         virtualScreeningPredictions: normalizedRecords
@@ -1423,8 +1401,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     peptideChirality: draft.inputConfig.options.peptideChirality ?? 'l',
     peptideStructureMode: draft.inputConfig.options.peptideStructureMode ?? 'auto',
     peptideBinderLength: draft.inputConfig.options.peptideBinderLength ?? 20,
-    // display fallbacks mirror submission: a locked or unset range collapses
-    // to the legacy single length, never a 10-25 window
     peptideLengthMin: draft.inputConfig.options.peptideLengthMin
       ?? draft.inputConfig.options.peptideBinderLength ?? 20,
     peptideLengthMax: draft.inputConfig.options.peptideLengthMax
@@ -1538,7 +1514,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     navigate,
   });
 
-  // lead-opt runs from the panel's own Run button, not the header Run
   const effectiveRunDisabled = runDisabled || isLeadOptimizationWorkflow;
   const effectiveRunBlockedReason = isLeadOptimizationWorkflow
     ? 'Use the Run Optimization button in the Lead Optimization workspace.'
@@ -1566,22 +1541,18 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
 
   useEffect(() => {
     if (!peptideConfirmSubmitting) return;
-    // submit cycle finished (submitting rose and fell): close quietly
     if (peptideConfirmSawSubmitting && !submitting) {
       setPeptideConfirmSubmitting(false);
       setPeptideConfirmSawSubmitting(false);
       setPeptideSubmitConfirmOpen(false);
       return;
     }
-    // validation failure before submitting rose: close only for an error that
-    // appeared after the Confirm click, so a stale error can't close mid-validation
     if (!peptideConfirmSawSubmitting && error && error !== peptideConfirmErrorAtConfirm) {
       setPeptideConfirmSubmitting(false);
       setPeptideConfirmSawSubmitting(false);
       setPeptideSubmitConfirmOpen(false);
     }
   }, [peptideConfirmSubmitting, peptideConfirmSawSubmitting, submitting, error, peptideConfirmErrorAtConfirm]);
-
 
 
   const stagedProgressText = useMemo(
@@ -1618,7 +1589,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     if (isLeadOptimizationWorkflow) {
       return;
     }
-    // long GPU jobs: confirm the parameter summary + resource estimate first
     if (peptideSubmitSummary !== null) {
       setPeptideSubmitConfirmOpen(true);
       return;
@@ -1686,14 +1656,12 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       }
       const affinityBinding = asRecord(patch.affinityBinding);
       if (affinityBinding && typeof affinityBinding.enabled === 'boolean') {
-        // Enable/disable binding computation on the prediction task (the "Binding / Compute" checkbox).
         const wantEnabled = affinityBinding.enabled === true;
         if (wantEnabled && !canEnableAffinityFromWorkspace) {
           throw new Error('Cannot enable affinity: the task needs at least two components (a receptor and a ligand) before binding can be computed.');
         }
         setAffinityEnabledFromWorkspace(wantEnabled);
         if (wantEnabled) {
-          // Chain-ID assignment (target/ligand/binder) goes directly into the draft properties.
           const targetChain = readText(affinityBinding.target).trim();
           const ligandChain = readText(affinityBinding.ligand || affinityBinding.binder).trim();
           setDraft((prev) =>
@@ -1783,8 +1751,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
             const type = readText(raw.type).trim();
             const sequence = readText(raw.sequence).trim();
             if (!type || !sequence) return null;
-            // fill defaults the type requires but the planner may omit:
-            // ligand SMILES -> inputMethod 'smiles', protein useMsa false
             const isLigand = type === 'ligand';
             const inputMethod = readText(raw.inputMethod).trim() || (isLigand ? 'smiles' : undefined);
             return {
@@ -1832,8 +1798,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     }
     if (action.id === 'task_detail:apply_parameter_patch') {
       applyPatch();
-      // wait for the patched draft's render commit (double rAF), then save
-      // via the ref so the closure reads the patched values, not the stale draft
       await new Promise<void>((resolve) => {
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
       });
@@ -1847,7 +1811,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     if (action.id === 'task_detail:apply_structure_template') {
       if (!canEdit) throw new Error('This project is read-only for your account.');
       if (!isPredictionWorkflow) throw new Error('Structure templates are only supported for prediction tasks.');
-      // Identifier-first: the host builds the guaranteed-valid mmCIF URL from the entry id.
       const structurePdbId = String(action.payload?.structurePdbId || '').trim();
       const structureUrl = structurePdbId
         ? rcsbCifUrl(structurePdbId)
@@ -1878,7 +1841,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     if (action.id === 'task_detail:apply_docking_target_structure') {
       if (!canEdit) throw new Error('This project is read-only for your account.');
       if (!isAffinityWorkflow) throw new Error('Docking target structures are only supported for docking tasks.');
-      // Identifier-first: the host builds the guaranteed-valid mmCIF URL from the entry id.
       const structurePdbId = String(action.payload?.structurePdbId || '').trim();
       const structureUrl = structurePdbId
         ? rcsbCifUrl(structurePdbId)
@@ -1891,11 +1853,9 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
         : action.payload?.fileName;
       const { fileName, format, contentText } = await fetchValidatedStructure(structureUrl, targetFileName);
       const file = new File([contentText], fileName, { type: format === 'pdb' ? 'chemical/x-pdb' : 'chemical/x-cif' });
-      // onTargetFileChange resets ligand state including the SMILES; capture and restore it
       const ligandSmilesBefore = String(affinityLigandSmiles || '').trim();
       onAffinityTargetFileChange(file);
       if (ligandSmilesBefore) setAffinityLigandSmiles(ligandSmilesBefore);
-      // the target viewer and preview only live on the Components tab
       setWorkspaceTab('components');
       return 'Docking target structure applied. Switched to the Components tab — the 3D preview is being prepared.';
     }
@@ -1904,7 +1864,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       if (!isAffinityWorkflow) throw new Error('Docking ligand SMILES are only supported for docking tasks.');
       const smiles = String(action.payload?.smiles || '').trim();
       if (!smiles) throw new Error('No SMILES was provided.');
-      // SMILES is only consumed in dock mode; other modes require an uploaded ligand file
       const modeSwitched = affinityMode !== 'dock';
       if (modeSwitched) onAffinityModeChange('dock');
       setAffinityLigandSmiles(smiles);
@@ -1925,14 +1884,11 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
         throw new Error('No target structure is uploaded yet — apply the docking target first.');
       }
       const structureText = await affinityTargetFile.text();
-      // name first, content sniff second (shared policy)
       const format = resolveStructureFormat(affinityTargetFile.name, structureText);
       if (!format) throw new Error('The uploaded target file is not a .pdb, .ent, .cif or .mmcif structure.');
       if (mode !== 'auto' && mode !== 'protein') {
         throw new Error('mode must be "auto" (ligand pocket if present, else whole protein) or "protein".');
       }
-      // "auto": ligand pocket first, whole protein fallback; "protein":
-      // whole-protein box with heteroatoms stripped
       const chosen = computeAutoPocketBox(
         mode === 'protein' ? structureText.replace(/^HETATM.*$/gm, '') : structureText,
         format
@@ -1956,7 +1912,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       if (runDisabledRef.current) {
         throw new Error(runBlockedReasonRef.current || 'Current task cannot be submitted yet.');
       }
-      // surface the missing-pocket precondition here instead of letting submit silently no-op
       if (
         isAffinityWorkflow && affinityMode === 'dock' && !affinityDockPocket
         && !draft.inputConfig.options.affinityDockBlind
@@ -2004,7 +1959,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       navigate(`/projects/${project.id}/tasks`, { replace: true });
       return 'Task deleted.';
     }
-    // unknown actions must fail loudly, not record a false `applied` receipt
     throw new Error(`Unsupported Copilot task-detail action: ${action.id}`);
   }, [
     affinityDockPocket,
@@ -2110,7 +2064,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       },
       affinityUploads: isAffinityWorkflow
         ? {
-            // persisted uploads win over the transient File (hydrates only on the Components tab)
             targetFileName:
               runtime.affinityCurrentUploads?.target?.fileName || affinityTargetFile?.name || '',
             ligandFileName:
@@ -2331,14 +2284,11 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
               options: { ...prev.inputConfig.options, notifyEmail: notifyEmail || null }
             }
           }));
-          // typing an email here also saves it to the account for future runs
           const email = notifyEmail.trim();
           if (email && email !== (session?.email || '')) {
             updateProfile({ email }).catch(() => {
-              // profile save is auxiliary; options persist the address either way
             });
           }
-          // re-check blockers: close so the header can surface the current one
           if (runDisabled) {
             setPeptideSubmitConfirmOpen(false);
             return;

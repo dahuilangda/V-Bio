@@ -433,7 +433,6 @@ export function SharesPage() {
       }
       if (parsed.collapsedProjects) setCollapsedProjects(parsed.collapsedProjects);
     } catch {
-      // ignore malformed storage
     } finally {
       setPrefsHydrated(true);
     }
@@ -497,9 +496,6 @@ export function SharesPage() {
     return groupedProjects.slice(start, start + pageSize);
   }, [currentPage, groupedProjects, pageSize]);
 
-  // Render-time adjustment (not effects): reset to page 1 on filter change,
-  // clamp when the filtered total shrinks.
-  // https://react.dev/learn/you-might-not-need-an-effect#adjusting-some-state-when-a-prop-changes
   const filtersSignature = `${search}\u001f${directionFilter}\u001f${kindFilter}\u001f${accessFilter}\u001f${sortBy}\u001f${pageSize}`;
   const [prevFiltersSignature, setPrevFiltersSignature] = useState(filtersSignature);
   if (filtersSignature !== prevFiltersSignature) {

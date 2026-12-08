@@ -1,12 +1,4 @@
-"""Test skill: task_detail context — live skill registry surface.
-
-Covers build_task_detail_skill_definitions (the single live entry point for task-detail skills,
-including the per-workflow apply_parameter_patch schema) and infer_workflow_key. The former legacy
-build_task_submission_actions / sanitize_task_parameter_patch functions were production-dead — the
-harness path builds actions via build_confirmation_actions and the parameter constraints now live
-in _task_parameter_json_schema, enforced by the model-server grammar + harness audit — so they have
-been removed; their constraint semantics are now asserted here against the live schema.
-"""
+"""Test skill: task_detail context — live skill registry surface."""
 
 from __future__ import annotations
 
@@ -20,9 +12,7 @@ from management_api.copilot_capabilities import (
 
 
 class TestTaskDetailParameterPatchSchema(unittest.TestCase):
-    """task_detail: the live apply_parameter_patch skill schema encodes the per-workflow parameter
-    constraints (the model-server grammar enforces them at generation time; the harness re-validates).
-    Live successor to the former sanitize_task_parameter_patch legacy tests."""
+    """task_detail: the live apply_parameter_patch skill schema encodes the per-workflow parameter constraints"""
 
     def _patch_schema(self, workflow_key: str) -> Dict[str, Any]:
         definitions = {d.name: d for d in build_task_detail_skill_definitions(workflow_key)}
@@ -52,8 +42,6 @@ class TestTaskDetailParameterPatchSchema(unittest.TestCase):
 
     def test_affinity_exposes_mode(self):
         props = self._patch_schema("affinity")["properties"]
-        # dock leads the enum — it is the default docking mode; the description names it as
-        # default so the planner never invents unsupported calculation modes.
         self.assertEqual(props["affinityMode"]["enum"], ["dock", "score", "pose", "refine", "interface"])
         self.assertIn("DEFAULT mode", props["affinityMode"]["description"])
 
@@ -67,7 +55,6 @@ class TestStructureTemplateSkill(unittest.TestCase):
         definitions = {d.name: d for d in build_task_detail_skill_definitions("prediction")}
         self.assertIn("task_detail:apply_structure_template", definitions)
         schema = definitions["task_detail:apply_structure_template"].input_schema
-        # Identifier-first: pdbId (host builds the mmCIF URL) or an explicit cifUrl — one of the two.
         self.assertEqual(schema["required"], [])
         self.assertIn({"required": ["structurePdbId"]}, schema["anyOf"])
         self.assertIn({"required": ["structureUrl"]}, schema["anyOf"])
@@ -109,10 +96,7 @@ if __name__ == "__main__":
 
 
 class CapabilityBoundarySyncTests(unittest.TestCase):
-    """Sync guards: capability boundaries derive from single sources (schemas, workflow keys), so
-    adding / renaming / upgrading a feature keeps every surface in agreement. Each guard pins one
-    sync point so a drift fails here instead of in production planning.
-    """
+    """Sync guards: capability boundaries derive from single sources (schemas, workflow keys), so adding / renaming / upgrading a feature keeps every surface in agreement."""
 
     KNOWN_WORKFLOWS = {"prediction", "virtual_screening", "affinity", "peptide_design", "lead_optimization"}
 
@@ -138,14 +122,11 @@ class CapabilityBoundarySyncTests(unittest.TestCase):
         self.assertIn("task_detail:apply_docking_ligand_smiles", docking)
         self.assertNotIn("task_detail:apply_docking_target_structure", other)
         self.assertNotIn("task_detail:apply_docking_ligand_smiles", other)
-        # legacy affinity-named skills are gone everywhere
         for names in (docking, other):
             self.assertNotIn("task_detail:apply_affinity_target_structure", names)
             self.assertNotIn("task_detail:apply_affinity_ligand_smiles", names)
 
     def test_parameter_patch_description_enumerates_exactly_the_schema_keys(self):
-        # The description is DERIVED from the schema (single source) — it can never drift from the
-        # keys the audit actually accepts.
         for workflow in self.KNOWN_WORKFLOWS:
             definitions = {d.name: d for d in build_task_detail_skill_definitions(workflow)}
             patch = definitions.get("task_detail:apply_parameter_patch")
@@ -168,8 +149,7 @@ class CapabilityBoundarySyncTests(unittest.TestCase):
 
 
 class TestDockingPocketBoxSkill(unittest.TestCase):
-    """The dock-mode pocket requirement is a first-class skill: the host auto-derives the box
-    (co-crystallized ligand site, else whole protein), exposed only for the affinity workflow."""
+    """The dock-mode pocket requirement is a first-class skill: the host auto-derives the box (co-crystallized ligand site, else whole protein)"""
 
     def test_registered_for_affinity_only(self) -> None:
         affinity = {d.name for d in build_task_detail_skill_definitions("affinity")}
@@ -182,5 +162,4 @@ class TestDockingPocketBoxSkill(unittest.TestCase):
         skill = definitions["task_detail:set_docking_pocket_box"]
         self.assertEqual(skill.effect, "update")
         self.assertEqual(skill.input_schema["properties"]["mode"]["enum"], ["auto", "protein"])
-        # mode is optional: the host's 'auto' default is the smart path.
         self.assertEqual(skill.input_schema["required"], [])

@@ -107,22 +107,10 @@ export function ligandAtomNamesFromSmilesByElementOrder(smiles: string): string[
   return uniqueAtoms(atoms);
 }
 
-// Atom names for a JSME-drawn custom residue, mirroring the backend CCD builder
-// (run_single_prediction.py: _set_custom_ccd_atom_properties). Heavy atoms are numbered
-// {ELEMENT}{count} in SMILES order (ligandAtomNamesFromSmilesByElementOrder); the alpha
-// backbone — matched by AMINO_ACID_BACKBONE_SMARTS, the same pattern the backend
-// validates against — is then overridden to N/CA/C/O/OXT. SMILES is the single source
-// of truth: names are derived on demand, never persisted, so they cannot drift from the
-// backend CCD.
 const BACKBONE_ATOM_NAMES = ['N', 'CA', 'C', 'O', 'OXT'] as const;
-// Element each backbone slot (in SMARTS query order) must sit on: N, alpha-C, carboxyl-C, carbonyl-O, terminal-O.
 const BACKBONE_EXPECTED_ELEMENTS = ['N', 'C', 'C', 'O', 'O'] as const;
-// Amidated variant: the 5th backbone atom is the C-terminal amide nitrogen (NXT) instead of the
-// carboxyl hydroxyl oxygen. Mirrors the backend amide path in find_residue_backbone_topology.
 const BACKBONE_EXPECTED_ELEMENTS_AMIDATED = ['N', 'C', 'C', 'O', 'N'] as const;
 
-// Parses an RDKit get_substruct_match payload into the ordered atom-index tuple of the
-// first match (indices are in SMARTS query order).
 function parseBackboneMatch(raw: unknown): number[] | null {
   let value: unknown = raw;
   if (typeof value === 'string') {
@@ -159,15 +147,10 @@ export function customResidueAtomNamesFromSmiles(
   try {
     const baseNames = ligandAtomNamesFromSmilesByElementOrder(source);
     const numAtoms = typeof mol.get_num_atoms === 'function' ? mol.get_num_atoms() : 0;
-    // baseNames (heavy atoms in SMILES order) align 1:1 with RDKit atom indices only when
-    // the SMILES has no standalone explicit H; the count guard rejects the misaligned case.
     if (numAtoms <= 0 || numAtoms !== baseNames.length) return null;
 
     const names = [...baseNames];
 
-    // Manual backbone (user-clicked atoms): stamp N/CA/C/O/OXT at the given indices and skip the
-    // SMARTS heuristic, so the picker's atom names match the backend CCD (backbone letters +
-    // {ELEMENT}{count} sidechain).
     if (backboneOverride) {
       const slots: Array<[keyof CustomResidueBackbone, string]> = [
         ['n', 'N'],
@@ -206,8 +189,6 @@ export function customResidueAtomNamesFromSmiles(
       for (let slot = 0; slot < backboneNames.length; slot += 1) {
         const atomIdx = backbone[slot];
         if (!Number.isInteger(atomIdx) || atomIdx < 0 || atomIdx >= names.length) return null;
-        // Guard against a match returned out of query order: the slot's element prefix
-        // (read from its base name) must match the expected backbone element.
         if ((names[atomIdx].match(/^[A-Z]+/)?.[0] || '') !== expectedElements[slot]) return null;
         names[atomIdx] = backboneNames[slot];
       }
@@ -216,30 +197,21 @@ export function customResidueAtomNamesFromSmiles(
       try {
         query.delete();
       } catch {
-        /* query already disposed */
       }
     }
   } finally {
     try {
       mol.delete();
     } catch {
-      /* molecule already disposed */
     }
   }
 }
 
-// SMARTS for the 5 backbone atoms, in query order [N, CA, C, =O (carbonyl), O (hydroxyl)].
-// Mirrors the backend carboxyl pattern so a correct detection lines up with the backend's pick.
-// The α-nitrogen accepts any valence ([NH3+] protonated, [NH2] neutral, ring N …) to mirror the
-// backend find_residue_backbone_topology, which enumerates every N (atomicnum==7) regardless of
-// charge. The old [NX3] made JSME-drawn zwitterions ([NH3+]…[O-]) silently un-detectable.
 const CUSTOM_BACKBONE_DETECT_SMARTS = '[N;!$(NC=O)]-[C;X4]-[CX3](=[OX1])[OX1H0-,OX2H1]';
 const CUSTOM_BACKBONE_DETECT_SMARTS_AMIDATED = '[N;!$(NC=O)]-[C;X4]-[CX3](=[OX1])[NX3H2,NX3H1,NX4H2]';
 const AMINO_ACID_BACKBONE_SMARTS_AMIDATED = '[N;!$(NC=O)]-[C;X4]-C(=O)N';
 const BACKBONE_SLOT_ORDER = ['n', 'ca', 'c', 'o', 'oxt'] as const;
 
-// RDKit returns the list of matches in a few shapes across builds ({atoms: [[...]]}, a list of
-// lists, ...). Normalize to one list of index lists.
 function parseAllBackboneMatches(raw: unknown): number[][] {
   let value: unknown = raw;
   if (typeof value === 'string') {
@@ -270,11 +242,6 @@ function parseAllBackboneMatches(raw: unknown): number[][] {
   return [];
 }
 
-// Detect the backbone atoms for a custom residue. When `anchors` is supplied (atoms the user
-// already picked), the detection treats those as fixed: among all matches it prefers the one that
-// agrees with the most anchors, then forces the anchored slots to the user's atoms, so only the
-// unfilled slots are (re)detected. Returns null when no backbone is found, or when the SMILES has
-// explicit H (its atom indices would not line up with the backend).
 export function detectCustomResidueBackbone(
   rdkit: RDKitModule,
   smiles: string,
@@ -330,7 +297,6 @@ export function detectCustomResidueBackbone(
       }
       if (!best) return null;
       const result: CustomResidueBackbone = { n: best[0], ca: best[1], c: best[2], o: best[3], oxt: best[4] };
-      // The user's picks take priority: force the anchored slots to their atoms.
       if (anchors) {
         BACKBONE_SLOT_ORDER.forEach((slot) => {
           if (anchors[slot] !== undefined) result[slot] = anchors[slot] as number;
@@ -345,7 +311,6 @@ export function detectCustomResidueBackbone(
         try {
           query.delete();
         } catch {
-          /* query already disposed */
         }
       }
     }
@@ -353,14 +318,10 @@ export function detectCustomResidueBackbone(
     try {
       mol.delete();
     } catch {
-      /* molecule already disposed */
     }
   }
 }
 
-// Parse a V2000 molblock into a per-atom element array (indexed by RDKit atom idx). Used to check
-// that a manual backbone pick still lands on the right element after a SMILES edit, since atom
-// indices can shift when the structure changes.
 function readMolblockElements(mol: { get_molblock?: () => string }): string[] | null {
   const mb = typeof mol.get_molblock === 'function' ? mol.get_molblock() : '';
   if (!mb) return null;
@@ -386,10 +347,6 @@ function readMolblockElements(mol: { get_molblock?: () => string }): string[] | 
   return elements;
 }
 
-// Parse a V2000 molblock into a bond list (0-based atom indices; order 1=SINGLE, 2=DOUBLE,
-// 3=TRIPLE, 4=AROMATIC). Pairs with readMolblockElements so the frontend can mirror the backend's
-// neighbor-set + bond-order checks in residue_topology_from_backbone_override, which the RDKit JS
-// binding does not otherwise expose per-atom.
 function readMolblockBonds(mol: { get_molblock?: () => string }): Array<{ a: number; b: number; order: number }> | null {
   const mb = typeof mol.get_molblock === 'function' ? mol.get_molblock() : '';
   if (!mb) return null;
@@ -420,14 +377,6 @@ function readMolblockBonds(mol: { get_molblock?: () => string }): Array<{ a: num
   return bonds;
 }
 
-// Per-slot backbone errors for a manual override. Empty object = all checks pass. Mirrors the
-// backend residue_topology_from_backbone_override (custom_ccd_builder.py) check-for-check:
-// range, distinctness, per-slot element, C bonded to O+terminal, C=O double (amide: C-NXT single),
-// CA bonded to N or C. Collects every independent slot error so the editor can mark each wrong
-// pill; submit-time surfacing takes the first error in slot order (n→ca→c→o→oxt). Topology checks
-// are skipped when an atom they depend on has the wrong element, so a wrong element is reported
-// cleanly (and the first-error order matches the backend) instead of cascading into a bond error.
-// A parse failure or a heavy-atom/SMILES-index mismatch yields _parseError rather than passing.
 export type BackboneSlotErrors = Partial<Record<keyof CustomResidueBackbone, string>> & { _parseError?: string };
 
 const BACKBONE_PARSE_ERROR = 'Could not parse the backbone structure. Check the SMILES and try again.';
@@ -454,8 +403,6 @@ export function validateCustomResidueBackbone(
   try {
     const numAtoms = typeof mol.get_num_atoms === 'function' ? mol.get_num_atoms() : 0;
     if (numAtoms <= 0) return { _parseError: BACKBONE_PARSE_ERROR };
-    // Heavy-atom count must align with the SMILES-order index space the picker uses; a mismatch
-    // (e.g. an explicit H) means indices are off and any verdict would be wrong.
     if (numAtoms !== ligandAtomNamesFromSmilesByElementOrder(source).length) {
       return { _parseError: BACKBONE_PARSE_ERROR };
     }
@@ -476,14 +423,12 @@ export function validateCustomResidueBackbone(
     const inRange = (v: number) => Number.isInteger(v) && v >= 0 && v < numAtoms;
     const elementOf = (v: number) => (inRange(v) ? elements[v] : '');
 
-    // 1) Range (backend _slot_idx, lines 236-245).
     for (const slot of BACKBONE_SLOT_ORDER) {
       if (!inRange(idx[slot])) {
         errors[slot] = `Backbone ${labelOf(slot)} atom index is out of range (0..${numAtoms - 1}).`;
       }
     }
 
-    // 2) Distinctness (backend lines 252-253). Skip slots already flagged out of range.
     for (let i = 0; i < BACKBONE_SLOT_ORDER.length; i += 1) {
       for (let j = i + 1; j < BACKBONE_SLOT_ORDER.length; j += 1) {
         const s1 = BACKBONE_SLOT_ORDER[i];
@@ -494,7 +439,6 @@ export function validateCustomResidueBackbone(
       }
     }
 
-    // 3) Per-slot element (backend lines 255-272).
     if (!errors.n && elementOf(idx.n) !== 'N') errors.n = 'Backbone N must be a nitrogen atom.';
     if (!errors.ca && !['C', 'N'].includes(elementOf(idx.ca))) errors.ca = 'Backbone CA must be a carbon or nitrogen atom.';
     if (!errors.c && elementOf(idx.c) !== 'C') errors.c = 'Backbone C must be a carbon atom.';
@@ -523,22 +467,18 @@ export function validateCustomResidueBackbone(
       return null;
     };
 
-    // 4) C bonded to O and the terminal atom (backend lines 277-279).
     if (!errors.c && !errors.o && !errors.oxt) {
       const cNeighbors = neighborsOf(idx.c);
       if (!cNeighbors.has(idx.o) || !cNeighbors.has(idx.oxt)) {
         errors.c = 'Backbone C must bond to both O and the terminal atom (carboxyl/amide).';
       }
     }
-    // 5) C=O must be a double bond (backend lines 281-288).
     if (!errors.o && !errors.c && bondOrderBetween(idx.c, idx.o) !== 2) {
       errors.o = 'Backbone O must be a carbonyl oxygen (C=O double bond).';
     }
-    // 6) Under amidation, C-NXT must be a single bond (backend lines 290-294).
     if (amidated && !errors.oxt && !errors.c && bondOrderBetween(idx.c, idx.oxt) !== 1) {
       errors.oxt = 'With C-terminal amidation, C-NXT must be a single bond (amide C–N).';
     }
-    // 7) CA bonded to N or C (backend lines 298-300).
     if (!errors.ca && !errors.n && !errors.c) {
       const caNeighbors = neighborsOf(idx.ca);
       if (!caNeighbors.has(idx.n) && !caNeighbors.has(idx.c)) {
@@ -551,15 +491,10 @@ export function validateCustomResidueBackbone(
     try {
       mol.delete();
     } catch {
-      /* molecule already disposed */
     }
   }
 }
 
-// Keep only the manual backbone picks whose atom index is still in range AND still points at the
-// right element after a SMILES edit. Picks whose atom vanished or whose slot now sits on a
-// different element are dropped — so the user can keep editing the structure without their
-// selections being wiped or silently re-pointed at the wrong atom. Returns the validated subset.
 export function validateBackboneSlots(
   rdkit: RDKitModule,
   smiles: string,
@@ -600,7 +535,6 @@ export function validateBackboneSlots(
     try {
       mol.delete();
     } catch {
-      /* molecule already disposed */
     }
   }
 }
@@ -626,10 +560,6 @@ function atomOptionsForProteinResidue(
   const ccd = String(mod.ccd || '').trim().toUpperCase();
   const builtIn = BUILT_IN_MOD_BY_CCD.get(ccd);
   if (mod.inputMethod === 'jsme') {
-    // Names come solely from the drawn SMILES via RDKit — no hardcoded fallback. While
-    // RDKit loads (cached, already required by the 2D previews here) the residue exposes
-    // no atoms rather than wrong ones; BondAtomSelect keeps any saved selection across
-    // that transient empty state.
     const smiles = String(mod.smiles || '').trim();
     const atoms = rdkit && smiles ? customResidueAtomNamesFromSmiles(rdkit, smiles, mod.backbone, mod.cTerminalAmidated) : null;
     return { residueName: ccd || residue, atoms: atoms || [] };
@@ -715,6 +645,6 @@ export function generateCustomResidueCode(userId: string | null | undefined, smi
     code += alphabet[b % 36];
     b = Math.floor(b / 36);
   }
-  return code; // U + 6 alphanumeric chars
+  return code;
 }
 

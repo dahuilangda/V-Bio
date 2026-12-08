@@ -301,7 +301,6 @@ export function buildVirtualScreeningYaml(params: {
   proteinSequence?: string;
   rawInput: string;
   batchName?: string;
-  /** The library will be uploaded as a compounds_file part instead of inline YAML. */
   libraryFromFile?: boolean;
 }): {
   yaml: string;

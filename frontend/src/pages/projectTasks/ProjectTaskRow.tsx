@@ -30,8 +30,6 @@ interface ProjectTaskRowProps {
   mode: 'default' | 'lead_opt' | 'peptide';
   visibleMetricColumns: TaskMetricColumnKey[];
   isShareManagementAllowed: boolean;
-  /** Null when no row is renamed; non-editing rows receive '' so memo
-   *  comparison is not invalidated on every rename keystroke. */
   editingTaskNameId: string | null;
   editingTaskNameValue: string;
   savingTaskNameId: string | null;
@@ -39,7 +37,6 @@ interface ProjectTaskRowProps {
   deletingTaskId: string | null;
   terminatingTaskId: string | null;
   onOpenTask: (task: ProjectTask) => Promise<void> | void;
-  /** Clone & re-run: reload this task's stored parameters into the editor. Hidden when the row carries no stored options. */
   cloneTaskAction: (task: ProjectTask) => Promise<void> | void;
   canCloneTask: boolean;
   terminateTaskAction: (task: ProjectTask) => Promise<void> | void;
@@ -51,8 +48,6 @@ interface ProjectTaskRowProps {
   onEditingTaskNameValueChange: (value: string) => void;
 }
 
-// Memoized: the page re-renders on every poll tick and keystroke, and each
-// row hosts a ligand preview subtree; props are stable parent identities.
 function ProjectTaskRowImpl({
   row,
   mode,
@@ -105,8 +100,6 @@ function ProjectTaskRowImpl({
   const actionTitle = hasRuntimeTaskId ? 'Open this task result' : 'Open this draft snapshot for editing';
   const stateTone = taskStateTone(task.task_state);
 
-  // Raw engine tracebacks (celery UUIDs, file paths) are unreadable inline —
-  // collapse them behind a summary + expandable log instead.
   const isVerboseRunNote =
     stateTone === 'failure' &&
     (runNote.length > 220 || /Traceback|at \w+\(|\.py\(|exit code/i.test(runNote));

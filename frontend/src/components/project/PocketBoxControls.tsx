@@ -22,7 +22,6 @@ const CENTER_STEP = 1;
 const MIN_SIZE = 10;
 const MAX_SIZE = 40;
 
-/** Compute CA bounds once from protein for stable slider ranges. */
 function useProteinBounds(text: string, format: 'cif' | 'pdb') {
   return useMemo(() => {
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity, n = 0;
@@ -94,7 +93,6 @@ export function PocketBoxControls({
   const wireframeTimerRef = useRef<number | null>(null);
   const initialCenterRef = useRef<(DockPocket & { bounds: typeof bounds | null }) | null>(null);
 
-  // Drag state for floating panel
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState({ x: 0, y: 0 });
   const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number } | null>(null);
@@ -116,8 +114,6 @@ export function PocketBoxControls({
     dragRef.current = null;
   }, []);
 
-  // Auto-init at the first detected ligand, else protein center. initialCenterRef
-  // follows the current bounds so reset restores the NEW structure's center.
   useEffect(() => {
     if (!bounds) return;
     const defaults: DockPocket = {
@@ -149,7 +145,6 @@ export function PocketBoxControls({
     }
   }, [pocket, bounds, detectedLigands, onPocketChange]);
 
-  // Recompute from picked residues
   useEffect(() => {
     if (pickedResidues.length === 0) return;
     const box = computePocketBoxFromResiduePicks(proteinStructureText, proteinStructureFormat, pickedResidues);
@@ -162,13 +157,11 @@ export function PocketBoxControls({
         sizeY: Math.min(MAX_SIZE, Math.round(box.sizeY)),
         sizeZ: Math.min(MAX_SIZE, Math.round(box.sizeZ)),
         method: 'residues',
-        // Author-numbered picks ride along for explicit PocketPotential residue groups.
         residues: pickedResidues.map((pick) => `${pick.chainId}:${pick.residue}`).join(',')
       });
     }
   }, [pickedResidues, proteinStructureText, proteinStructureFormat, onPocketChange]);
 
-  // Debounced wireframe generation
   useEffect(() => {
     if (wireframeTimerRef.current !== null) {
       window.clearTimeout(wireframeTimerRef.current);
@@ -247,7 +240,6 @@ export function PocketBoxControls({
     { label: 'Z', cKey: 'centerZ' as const, sKey: 'sizeZ' as const, min: bounds.minZ, max: bounds.maxZ },
   ];
 
-  // Check which ligand (if any) the current pocket matches
   const activeLigandKey = pocket.method === 'ligand'
     ? detectedLigands.find(l => {
         const lb = computePocketBoxFromLigandAtoms(l);

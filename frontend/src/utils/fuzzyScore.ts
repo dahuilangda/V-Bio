@@ -1,11 +1,3 @@
-// Fuzzy matcher ported from Vercel cmdk's command-score (MIT, (c) Paco Coursey /
-// cmdk contributors — https://github.com/dip/cmdk, cmdk/src/command-score.ts).
-// Absorbed per the cmdk review decision: keep our hand-rolled mention menu, adopt its
-// scoring + a11y model instead of installing the package (the menu is caret-triggered
-// inline completion over ≤8 attachments — cmdk's 2-3k-item combobox model does not fit).
-//
-// Scoring contract: a continuous exact match scores 1; word-boundary jumps beat character
-// jumps; transpositions and case mismatches are penalized; 0 means "no match".
 
 const SCORE_CONTINUE_MATCH = 1;
 const SCORE_SPACE_WORD_JUMP = 0.9;
@@ -14,9 +6,6 @@ const SCORE_CHARACTER_JUMP = 0.17;
 const SCORE_TRANSPOSITION = 0.1;
 const PENALTY_SKIPPED = 0.999;
 const PENALTY_CASE_MISMATCH = 0.9999;
-// PENALTY_DISTANCE_FROM_START is part of cmdk's published scoring contract but unused by
-// the exported paths (kept out to satisfy noUnusedLocals; behavior identical to upstream).
-// const PENALTY_DISTANCE_FROM_START = 0.9;
 const PENALTY_NOT_COMPLETE = 0.99;
 
 const IS_GAP_REGEXP = /[\\\/_+.#"@\[\(\{&]/;
@@ -125,7 +114,6 @@ function commandScoreInner(
 }
 
 function formatInput(string: string): string {
-  // Normalize all valid space characters to plain spaces so they match each other.
   return string.toLowerCase().replace(COUNT_SPACE_REGEXP, ' ');
 }
 
@@ -139,9 +127,6 @@ export function fuzzyScore(string: string, abbreviation: string, aliases: string
   return commandScoreInner(string, abbreviation, formatInput(string), formatInput(abbreviation), 0, 0, {});
 }
 
-// Rank a candidate list by fuzzy score: non-matches (score 0) drop out, the rest sort by
-// score descending with a stable tie-break on the original order (cmdk keeps DOM order
-// for equal scores — the consumer's render order wins).
 export function fuzzyRank<T>(items: T[], query: string, keyOf: (item: T) => string): T[] {
   return items
     .map((item, index) => ({ item, index, score: fuzzyScore(keyOf(item), query) }))

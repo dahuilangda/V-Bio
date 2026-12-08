@@ -1,14 +1,4 @@
-"""A general computation/derivation skill category for the Copilot.
-
-The lookup skills fetch authoritative records; this category DERIVES values from them — grounding
-arithmetic the model would otherwise approximate from memory (e.g. the mean IC50 across activities
-returned by ``chembl.bioactivity``, the min pLDDT across ``alphafold.resolve`` hits). It is a new
-*kind* of read-only skill: pure local computation, no network, no code execution.
-
-Registered onto the shared read-skill registry (``OnlineDatabaseSkills``) so the harness treats a
-compute skill exactly like any other read skill — schema-audited, thread-pool-executed, its result
-available to the next round and to ``copilot_memory``.
-"""
+"""A general computation/derivation skill category for the Copilot."""
 
 from __future__ import annotations
 
@@ -24,8 +14,6 @@ def _coerce_number(item: Any) -> float | None:
         value = float(item)
     except (TypeError, ValueError):
         return None
-    # Reject NaN/Infinity — json.loads accepts them by default, but they would silently corrupt
-    # the aggregate (nan min/max/mean). JSON Schema's "number" doesn't permit them either.
     if value != value or value in (float("inf"), float("-inf")):
         return None
     return value
@@ -133,7 +121,6 @@ def register_compute_skills(skills: Any) -> None:
     )
 
 
-# Average residue masses (Da) for the 20 standard amino acids plus water for the chain termini.
 _RESIDUE_MASS_DA: Dict[str, float] = {
     "A": 71.0788, "R": 156.1875, "N": 114.1038, "D": 115.0886, "C": 103.1388,
     "E": 129.1155, "Q": 128.1307, "G": 57.0519, "H": 137.1411, "I": 113.1594,
@@ -182,7 +169,6 @@ def sequence_stats(arguments: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-# Canonical unit factors to mol/L. "uM" and "µM" both mean micromolar.
 _UNIT_FACTOR: Dict[str, float] = {
     "pm": 1e-12, "nm": 1e-9, "um": 1e-6, "µm": 1e-6, "mm": 1e-3, "m": 1.0,
 }

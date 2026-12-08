@@ -126,7 +126,6 @@ function getSelectionEntries(viewer: any): any[] {
     try {
       return Array.from(entries.values());
     } catch {
-      // continue
     }
   }
 
@@ -134,7 +133,6 @@ function getSelectionEntries(viewer: any): any[] {
     try {
       return Array.from(entries as Iterable<any>);
     } catch {
-      // continue
     }
   }
 
@@ -142,7 +140,6 @@ function getSelectionEntries(viewer: any): any[] {
     try {
       return Object.values(entries);
     } catch {
-      // continue
     }
   }
 
@@ -190,7 +187,6 @@ function parsePickFromSelectionManager(viewer: any): MolstarResiduePick | null {
       const parsed = parsePickFromEvent({ current: { loci } });
       if (parsed) return parsed;
     } catch {
-      // no-op
     }
   }
   return null;
@@ -513,7 +509,6 @@ function isPickDebugEnabled(): boolean {
     if (window.localStorage.getItem('vbio:molstar-pick-debug') === '1') return true;
     if (new URLSearchParams(window.location.search).has('molstarDebug')) return true;
   } catch {
-    // no-op
   }
   return false;
 }
@@ -695,7 +690,6 @@ export function subscribePickEvents(
     try {
       viewer?.plugin?.managers?.structure?.selection?.fromLoci?.('set', loci);
     } catch {
-      // no-op
     }
 
     const parsedFromManagers = parsePickFromFocusManager(viewer) ?? parsePickFromSelectionManager(viewer);

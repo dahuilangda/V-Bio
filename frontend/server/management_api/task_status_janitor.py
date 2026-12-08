@@ -1,18 +1,4 @@
-"""任务状态对账清扫器：不依赖页面打开的服务端定期对账。
-
-行状态对账原先是"页面打开并轮询到这些 id"才触发的自愈——没人重新打开的
-项目里，行会永远停留在 QUEUED/RUNNING（结果实际早已产出或随 worker 重启
-丢失）。本清扫器每 interval 秒扫描非终态且创建超过 stale_after 的行，
-按项目批量询问中心 API 的真实状态：
-
-- 中心返回终态（SUCCESS/FAILURE/REVOKED）→ reconcile_terminal_rows 推进行；
-- 中心报告 PENDING/UNKNOWN 且创建超过 lost_after → 标记 FAILURE
-  （at-most-once 语义下消息已随 worker 重启丢失，需重新提交）；
-- RUNNING → 不动（活跃任务）。
-
-多 gunicorn worker 用同主机 fcntl 锁互斥，重复扫描是幂等的。中心不可达
-时本轮跳过，下轮重试。
-"""
+"""任务状态对账清扫器：不依赖页面打开的服务端定期对账。"""
 
 from __future__ import annotations
 
@@ -67,7 +53,6 @@ class TaskStatusJanitor:
         self._stop.set()
 
     def _loop(self) -> None:
-        # 首轮延迟，避免与启动期的批量加载争抢
         self._stop.wait(self.interval_seconds)
         while not self._stop.is_set():
             started = time.monotonic()

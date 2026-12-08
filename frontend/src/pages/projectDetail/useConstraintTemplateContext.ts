@@ -27,9 +27,6 @@ type ConstraintTemplateOption = {
   content: string;
 };
 
-// The chain+residue the active endpoint slot (Atom 1/Atom 2) points at — bond → atom1/atom2,
-// contact → token1/token2, pocket → binder. This is exactly the selected tab's endpoint, with
-// no substitution; callers decide whether that endpoint is highlightable in a given view.
 function activeSlotEndpoint(
   constraint: PredictionConstraint,
   slot: 'first' | 'second'
@@ -205,11 +202,6 @@ export function useConstraintTemplateContext({
     setSelectedConstraintTemplateComponentId
   ]);
 
-  // The protein residue of the active endpoint slot, or null when the slot points at a
-  // non-protein chain (ligand). Ligands are absent from the protein-template 3D structure, so
-  // there is honestly nothing to highlight for them — no fallback to a different residue. The
-  // 3D simply has no active residue while a ligand endpoint is selected; the right-side 2D
-  // shows the ligand itself. This is the single source that drives the 'active' emphasis.
   const activeSlotHighlight = useMemo<MolstarResidueHighlight | null>(() => {
     if (!draft || !activeConstraintId) return null;
     const activeConstraint = draft.inputConfig.constraints.find((item) => item.id === activeConstraintId);
@@ -245,9 +237,6 @@ export function useConstraintTemplateContext({
         const chainInfo = chainInfoById.get(chainId);
         if (chainInfo && chainInfo.type !== 'protein') continue;
         const key = `${chainId}:${residue}`;
-        // Only the active slot's residue is 'active'; every other constraint residue is a
-        // plain (default) highlight, so the 3D can show the whole constraint without faking
-        // which endpoint is selected.
         const emphasis = isActiveConstraint && key === activeSlotKey ? 'active' : 'default';
         const existing = byKey.get(key);
         if (!existing) {

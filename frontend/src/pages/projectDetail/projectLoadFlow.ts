@@ -134,8 +134,6 @@ export async function loadProjectFlow(params: {
   const activeTaskId = (next.task_id || '').trim();
   const workflowDef = getWorkflowDefinition(next.task_type);
   const isPredictionLikeWorkflow = isPredictionLikeWorkflowKey(workflowDef.key);
-  // Docking keeps its stored backend (protenix default since creation) instead of
-  // forcing 'boltz', so the user's engine choice survives a reload.
   const normalizedBackend = workflowDef.key === 'affinity'
     ? normalizeAffinityBackend(next.backend)
     : normalizePredictionBackend(next.backend);

@@ -56,9 +56,6 @@ describe('detectStructureFormat', () => {
   });
 
   it('returns null for names with no structure extension', () => {
-    // The copilot layer hands out ONLY guaranteed-valid links (RCSB records carry cifUrl —
-    // mmCIF exists for every entry), so an extension-less or wrong-extension name is a
-    // contract error to surface, not something to guess or fall back from.
     expect(detectStructureFormat('9VO8')).toBeNull();
     expect(detectStructureFormat('notes.txt')).toBeNull();
     expect(detectStructureFormat('')).toBeNull();
@@ -90,7 +87,6 @@ describe('detectStructureTextFormat', () => {
   it('classifies cif FIRST when both markers are present — mmCIF atom rows also start with ATOM', () => {
     const mmCifWithAtomRows = 'data_x\n_atom_site.group_PDB\nATOM 1 N MET A 1 1.0 2.0 3.0\n';
     expect(detectStructureTextFormat(mmCifWithAtomRows)).toBe('cif');
-    // and that is exactly why the pdb-format atom-record gate alone cannot catch a mismatch:
     expect(structureTextHasAtomRecords(mmCifWithAtomRows, 'pdb')).toBe(true);
   });
 
@@ -161,8 +157,6 @@ describe('fetchValidatedStructure', () => {
 
   it('stamps the detected format onto a planner-supplied extension-less name (root cause of the dead docking chain)', async () => {
     vi.stubGlobal('fetch', stubFetch(CIF_BODY));
-    // "KLK1" as fileName + an RCSB .cif URL: the download succeeds, and the STORED name must
-    // carry the extension every downstream gate (preview, pocket box, submit) keys off.
     const result = await fetchValidatedStructure('https://files.rcsb.org/download/1FBJ.cif', 'KLK1');
     expect(result.format).toBe('cif');
     expect(result.fileName).toBe('KLK1.cif');
@@ -184,8 +178,6 @@ describe('fetchValidatedStructure', () => {
 
   it('lets the CONTENT win over a contradictory name — a .pdb-named mmCIF is restamped (the silent misparse trap)', async () => {
     vi.stubGlobal('fetch', stubFetch(CIF_BODY));
-    // mmCIF atom rows satisfy the pdb atom-record gate, so the name-only path would store an
-    // mmCIF body as X.pdb and break every column-based parser while Mol* hides the damage.
     const result = await fetchValidatedStructure('https://files.rcsb.org/download/1FBJ.cif', '1FBJ.pdb');
     expect(result.format).toBe('cif');
     expect(result.fileName).toBe('1FBJ.cif');
@@ -201,7 +193,6 @@ describe('fetchValidatedStructure', () => {
     vi.stubGlobal('fetch', stubFetch(CIF_BODY));
     expect((await fetchValidatedStructure('https://files.rcsb.org/download/1FBJ.cif', '')).fileName).toBe('1FBJ.cif');
     expect((await fetchValidatedStructure('https://files.rcsb.org/download/1FBJ.cif?download=1', '')).fileName).toBe('1FBJ.cif');
-    // extension-less name + query-carrying URL: the URL segment still resolves the format
     expect((await fetchValidatedStructure('https://files.rcsb.org/download/1FBJ.cif?download=1', 'KLK1')).fileName).toBe('KLK1.cif');
   });
 

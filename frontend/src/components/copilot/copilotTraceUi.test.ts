@@ -29,8 +29,8 @@ describe('readPlannerTrace', () => {
     const trace = readPlannerTrace([
       { round: 0, event: 'model_request' },
       { round: 1, event: 'terminal', detail: { state: 'complete' } },
-      { round: 2, event: '' }, // no event
-      { round: 1.5, event: 'x' }, // non-integer round
+      { round: 2, event: '' },
+      { round: 1.5, event: 'x' },
       null,
       'nope'
     ]);
@@ -43,9 +43,7 @@ describe('readPlannerTrace', () => {
 describe('formatTraceStep', () => {
   it('renders each lifecycle event as a descriptive user-facing phrase', () => {
     expect(formatTraceStep({ round: 0, event: 'model_request' })).toBe('Understanding your request');
-    // later rounds show refinement
     expect(formatTraceStep({ round: 1, event: 'model_request' })).toBe('Refining the plan');
-    // token counts are developer-only detail and must NOT surface to the user
     expect(formatTraceStep({ round: 0, event: 'model_request', detail: { usage: { input_tokens: 9272, output_tokens: 114 } } })).toBe('Understanding your request');
     expect(formatTraceStep({ round: 0, event: 'malformed_output' })).toBe('Reformatting response');
     expect(formatTraceStep({ round: 0, event: 'no_convergence' })).toContain('Could not settle');
@@ -67,11 +65,9 @@ describe('formatTraceStep', () => {
       event: 'skill_observations',
       detail: { observations: [{ skill: 'pubchem.search', ok: true, count: 2, successCount: 2 }, { skill: 'rcsb.resolve', ok: false, count: 1, successCount: 0 }] }
     });
-    // The source name (PubChem) is surfaced, not the full skill namespace (pubchem.search)
     expect(text).toContain('Pubchem');
     expect(text).toContain('2 result');
     expect(text).toContain('Rcsb unavailable');
-    // Full skill namespace with dot should NOT appear
     expect(text).not.toContain('.search');
     expect(text).not.toContain('.resolve');
   });
@@ -80,13 +76,12 @@ describe('formatTraceStep', () => {
 describe('collectCopilotMemory', () => {
   it('collects assistant observations from the session, chronological, capped, skipping other sessions/roles', () => {
     const messages: ProjectCopilotMessage[] = [
-      msg('assistant', 's1', [{ cid: '1' }, { cid: '2' }]), // older
+      msg('assistant', 's1', [{ cid: '1' }, { cid: '2' }]),
       msg('user', 's1', [{ cid: 'ignored-user' }]),
       msg('assistant', 'other', [{ cid: 'other-session' }]),
-      msg('assistant', 's1', [{ cid: '3' }]) // newer
+      msg('assistant', 's1', [{ cid: '3' }])
     ];
     const memory = collectCopilotMemory(messages, 's1');
-    // chronological order, only s1 assistant records, most-recent turn's record last
     expect(memory).toEqual([{ cid: '1' }, { cid: '2' }, { cid: '3' }]);
   });
 

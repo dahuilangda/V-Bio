@@ -79,10 +79,6 @@ export function ensureMolstarThemeOverrides() {
   document.head.appendChild(style);
 }
 
-// Overlay bookkeeping lives ON the viewer instance, not in module state: structure loads are
-// async and outlive their component, so during a tab/page switch an outgoing viewer's queued
-// loads interleave with an incoming viewer's — module-level refs let one viewer's begin/end
-// pair clobber the other's, and a later removeOverlayOnly then deleted the wrong nodes.
 interface OverlayTracking {
   refs: string[];
   before: Set<string> | null;
@@ -95,13 +91,11 @@ function overlayTrackingFor(viewer: any): OverlayTracking {
   return holder.__vbioOverlayTracking;
 }
 
-/** Call BEFORE loading the overlay — records existing refs (primary's). */
 export function beginOverlayLoad(viewer: any): void {
   const state = viewer?.plugin?.state?.data;
   overlayTrackingFor(viewer).before = state?.cells ? new Set(state.cells.keys()) : new Set();
 }
 
-/** Call AFTER loading the overlay — diffs to find ONLY the new overlay refs. */
 export function endOverlayLoad(viewer: any): void {
   const tracking = overlayTrackingFor(viewer);
   const state = viewer?.plugin?.state?.data;
@@ -115,7 +109,6 @@ export function endOverlayLoad(viewer: any): void {
   tracking.before = null;
 }
 
-/** Remove ONLY the overlay component's state nodes, preserving the primary. */
 export async function removeOverlayOnly(viewer: any): Promise<void> {
   const state = viewer?.plugin?.state?.data;
   if (!state?.cells || typeof state.build !== 'function') {
@@ -138,15 +131,11 @@ export async function removeOverlayOnly(viewer: any): Promise<void> {
   tracking.refs = [];
 }
 
-// Backwards-compatible aliases
 export function snapshotPrimaryLoaded(viewer?: any): void {
   if (!viewer) return;
   overlayTrackingFor(viewer).refs = [];
 }
 
-/**
- * Remove ALL loaded structures from the MolStar plugin state.
- */
 export async function clearViewerStructures(viewer: any): Promise<void> {
   const state = viewer?.plugin?.state?.data;
   if (!state?.cells || typeof state.build !== 'function') {
@@ -183,10 +172,6 @@ export async function loadStructure(
   if (clearBefore) {
     await clearViewerStructures(viewer);
   }
-  // gemmi-serialized PDB previews carry SEQRES whose non-standard caps (ACE etc.)
-  // break this Mol* build's polymer entity mapping — the whole protein then
-  // falls back to an all-atom ball-and-stick instead of cartoon. SEQRES is
-  // display-redundant here (Mol* derives the sequence from ATOM records).
   if (format === 'pdb' && /^SEQRES /m.test(text)) {
     text = text
       .split('\n')

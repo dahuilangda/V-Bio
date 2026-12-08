@@ -1,12 +1,4 @@
-"""Test skill: project_list context — live skill registry surface.
-
-Covers build_context_skill_definitions, the single live entry point that turns the declarative
-project-list action schemas into schema-backed planner skills. (The former legacy
-build_context_actions sanitizers were production-dead — /plan_actions proxies plan_turn and the
-harness path builds actions via build_confirmation_actions — and have been removed along with the
-host-page action model-driven plan_actions flows, which are covered by test_copilot_turn /
-test_copilot_protocol against the planner+harness contract.)
-"""
+"""Test skill: project_list context — live skill registry surface."""
 
 from __future__ import annotations
 
@@ -23,13 +15,11 @@ class TestProjectListSchemaGeneration(unittest.TestCase):
 
     def test_filter_actions(self):
         names = self._names()
-        # Duplicate filter shortcuts were consolidated into projects:update_view.
         self.assertIn("projects:update_view", names)
         self.assertIn("projects:clear_filters", names)
 
     def test_sort_actions(self):
         names = self._names()
-        # Sort shortcuts were consolidated into projects:update_view.
         self.assertIn("projects:update_view", names)
 
     def test_create_action(self):
@@ -39,8 +29,6 @@ class TestProjectListSchemaGeneration(unittest.TestCase):
         self.assertIn("projects:delete", self._names())
 
     def test_update_view_rejects_empty_payload(self):
-        # requires_any_payload is encoded as minProperties: an empty "change nothing" payload
-        # must fail the harness audit instead of producing a no-op confirmation.
         from management_api.copilot_skill_harness import CopilotSkillHarness
 
         class _EmptySkills:

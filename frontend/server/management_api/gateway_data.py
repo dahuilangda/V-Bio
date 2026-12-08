@@ -1,5 +1,4 @@
-"""Project data for the browser. The gateway turns the caller's session into a short-lived
-database identity; row-level security in the database decides which rows that identity reaches."""
+"""Project data for the browser."""
 
 from __future__ import annotations
 

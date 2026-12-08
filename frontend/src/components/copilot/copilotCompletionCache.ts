@@ -1,8 +1,3 @@
-/**
- * TTL cache for inline-completion results, keyed by the exact draft text
- * (plus context identity). Short TTL keeps suggestions tied to the
- * current conversation context.
- */
 const DEFAULT_TTL_MS = 30_000;
 const DEFAULT_CAP = 50;
 
@@ -33,7 +28,6 @@ export function createCompletionCache(
         entries.delete(key);
         return null;
       }
-      // Refresh recency for the LRU bound.
       entries.delete(key);
       entries.set(key, hit);
       return hit.ranked;

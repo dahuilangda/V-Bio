@@ -1,16 +1,4 @@
-"""Copilot evaluation suite — a scored, runnable quality gate for the planner + harness.
-
-A scored, repeatable quality gate: *dataset* (archetypal structural cases) + *scorer*
-(multi-dimensional, over both the final ``PlanAudit`` and the planner *trajectory*) +
-*metrics* (per-dimension pass rates) — outcome, state, tool-selection, efficiency and
-loop-health are reported separately, not collapsed into a single pass/fail.
-
-The suite evaluates the harness audit + grounding + trajectory layer (the ``harness`` in
-planner+skills+harness) against invariants the hand-written unit tests assert one-at-a-time. Every
-case is a *structural* planner situation — never a specific compound/protein — so the suite exercises
-the contract itself rather than memorized answers. Adding a case is one registry entry; CI can run
-``python -m management_api.copilot_eval`` as a gate.
-"""
+"""Copilot evaluation suite — a scored, runnable quality gate for the planner + harness."""
 
 from __future__ import annotations
 
@@ -33,8 +21,6 @@ from management_api.copilot_trace import (
 )
 
 
-# Skill names the eval harness provisions. The cases below reference only these, so the registry
-# stays general (it exercises planner structure, not any real database or host action).
 _READ_SKILL = "eval.read"
 _PATTERNED_SKILL = "eval.patterned"
 _WRITE_SKILL = "eval.write"
@@ -42,12 +28,7 @@ _GROUNDED_RECORD = {"accession": "EVAL1", "sequence": "MTESTSEQUENCE"}
 
 
 class _FakeSkills:
-    """Minimal read-only skills registry backing the eval harness (no network).
-
-    Register-capable so compute skills (and any future category) mount the same way as in the live
-    assistant. Provisions a plain read skill and one whose schema carries a ``pattern`` constraint,
-    so the eval covers the harness's pattern re-validation.
-    """
+    """Minimal read-only skills registry backing the eval harness (no network)."""
 
     def __init__(self) -> None:
         self.definitions: list[OnlineSkillDefinition] = []
@@ -130,13 +111,7 @@ def _turn(message: str, operations=None, questions=None, goal_steps=None) -> Dic
 
 @dataclass(frozen=True)
 class EvalCase:
-    """One archetypal planner scenario scored over its final ``PlanAudit``.
-
-    ``expect_rejected`` asserts the audit surfaces an issue; ``expect_state`` the derived turn state.
-    ``expect_skills`` / ``expect_operation_count`` add the tool-selection and efficiency dimensions
-    (the industry-standard agent-eval metrics) when set. ``active_outline`` simulates a locked
-    goal_steps outline for the direction-immutability cases.
-    """
+    """One archetypal planner scenario scored over its final ``PlanAudit``."""
 
     name: str
     description: str
@@ -200,11 +175,7 @@ class EvalReport:
 
 
 def score_audit(audit: PlanAudit, case: EvalCase) -> EvalCaseResult:
-    """Score a PlanAudit against a case's expectations across multiple dimensions.
-
-    General — works on any audit/case pair. Each PreparedOperation already carries its own
-    ``definition``, so tool-selection is derivable without a separate registry argument.
-    """
+    """Score a PlanAudit against a case's expectations across multiple dimensions."""
     selected_skills = {op.skill for op in audit.operations}
     has_issues = bool(audit.issues)
 
@@ -219,7 +190,6 @@ def score_audit(audit: PlanAudit, case: EvalCase) -> EvalCaseResult:
         dimensions.append(
             EvalDimension("state", audit.state == case.expect_state, f"state={audit.state}, expected={case.expect_state}")
         )
-    # Tool-selection accuracy: the planner picked exactly the expected skill set.
     if case.expect_skills:
         matches = selected_skills == set(case.expect_skills)
         dimensions.append(
@@ -229,7 +199,6 @@ def score_audit(audit: PlanAudit, case: EvalCase) -> EvalCaseResult:
                 f"selected={sorted(selected_skills)}, expected={sorted(case.expect_skills)}",
             )
         )
-    # Step efficiency: the plan uses the expected number of operations (no redundant work).
     if case.expect_operation_count >= 0:
         op_count = len(audit.operations)
         dimensions.append(
@@ -243,13 +212,6 @@ def score_audit(audit: PlanAudit, case: EvalCase) -> EvalCaseResult:
         ("state", audit.state),
     )
     return EvalCaseResult(case.name, all(dim.passed for dim in dimensions), tuple(dimensions), metrics)
-
-
-# ----------------------------------------------------------------------------------------------- #
-# Trajectory scoring — loop-health over the planner trace, not just the final audit.
-# Deterministic and CI-runnable: every case asserts an invariant over a synthetic
-# trajectory, so regressions surface before a live turn ever sees them.
-# ----------------------------------------------------------------------------------------------- #
 
 
 @dataclass(frozen=True)
@@ -290,8 +252,6 @@ def score_trajectory(case: TrajectoryCase) -> EvalCaseResult:
             f"reached={reached_terminal}, expected_terminal={case.expect_terminal}",
         )
     )
-    # A healthy loop must not spin on repeated rejections without progress. Allow some retries, but
-    # never a number approaching the round budget.
     rejected = sum(1 for event in events if event == TRACE_AUDIT_REJECTED)
     dimensions.append(
         EvalDimension("rejection_loop", rejected < case.max_rounds, f"audit_rejected={rejected}")
@@ -305,10 +265,7 @@ def score_trajectory(case: TrajectoryCase) -> EvalCaseResult:
     return EvalCaseResult(case.name, all(dim.passed for dim in dimensions), tuple(dimensions), metrics)
 
 
-# The registry: archetypal planner behaviors. Each is a structural situation, never a specific
-# compound/protein, so the suite exercises the contract itself rather than memorized answers.
 ARCHETYPAL_CASES: Tuple[EvalCase, ...] = (
-    # ── Round-3/4 hardening behaviors: the gate must catch their deletion. ──────────────
     EvalCase(
         "deferred_reference_same_round_read",
         "A write consuming a SAME-ROUND read via $fromObservation is deferred (pending_refs), not rejected.",
@@ -775,7 +732,6 @@ ARCHETYPAL_CASES: Tuple[EvalCase, ...] = (
 )
 
 
-# Trajectory registry: structural loop-health situations (no LLM needed — synthetic traces).
 TRAJECTORY_CASES: Tuple[TrajectoryCase, ...] = (
     TrajectoryCase(
         "healthy_read_then_complete",

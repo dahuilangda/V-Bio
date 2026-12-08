@@ -1,6 +1,4 @@
-"""The frontend carries no shared token. Every gateway route authorizes the signed-in session
-that travels with it, within the projects and tasks that user can reach; an API token stays
-bound to its project. These tests drive the real AuthService and handlers over an in-memory model."""
+"""The frontend carries no shared token."""
 
 from __future__ import annotations
 

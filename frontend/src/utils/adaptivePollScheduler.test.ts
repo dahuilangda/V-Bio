@@ -5,11 +5,6 @@ import {
   type AdaptivePollSchedulerEnv
 } from './adaptivePollScheduler';
 
-/**
- * Deterministic harness: a manual single-slot timer queue the test advances explicitly,
- * plus injectable visibility / random / clock. No fake timers needed — the scheduler only
- * ever keeps one pending timeout.
- */
 function createHarness(randomValue = 0) {
   let nowMs = 1_000_000;
   let visible = true;
@@ -45,7 +40,6 @@ function createHarness(randomValue = 0) {
     get hasPendingTimer() {
       return pending !== null;
     },
-    /** Advance the clock and fire every timer that comes due. */
     async advance(ms: number) {
       nowMs += ms;
       if (pending && nowMs >= pending.atMs) {
@@ -53,11 +47,9 @@ function createHarness(randomValue = 0) {
         pending = null;
         current.handler();
       }
-      // Let the tick chain settle (tick body + finally reschedule).
       await Promise.resolve();
       await Promise.resolve();
     },
-    /** Advance the clock without firing timers — simulates a throttled background tab. */
     elapse(ms: number) {
       nowMs += ms;
     },
@@ -78,7 +70,6 @@ interface HarnessOptions {
   hiddenIntervalMultiplier?: number;
   maxIntervalMs?: number;
   tickOnStart?: boolean;
-  /** `null` keeps returning the default intervals; a value pauses the chain once. */
   pauseIntervalsOnce?: boolean;
   tickResults?: Array<boolean | 'error'>;
 }
@@ -123,7 +114,7 @@ describe('applyEqualJitter', () => {
 
 describe('createAdaptivePollScheduler', () => {
   it('schedules the first tick at the jittered active interval', () => {
-    const harness = createHarness(0); // random=0 → delay = active/2
+    const harness = createHarness(0);
     const { scheduler } = createScheduler(harness, { activeMs: 5000 });
     scheduler.start();
     expect(harness.lastDelayMs).toBe(2500);
@@ -150,17 +141,13 @@ describe('createAdaptivePollScheduler', () => {
     });
     scheduler.start();
 
-    // Changed tick → stays active.
     await harness.advance(2500);
     expect(harness.lastDelayMs).toBe(2500);
-    // Two unchanged ticks → still active (threshold 3).
     await harness.advance(2500);
     await harness.advance(2500);
     expect(harness.lastDelayMs).toBe(2500);
-    // Third unchanged tick → next delay uses idleMs.
     await harness.advance(2500);
     expect(harness.lastDelayMs).toBe(6000);
-    // A changed tick resets to active.
     await harness.advance(6000);
     expect(harness.lastDelayMs).toBe(2500);
     scheduler.stop();
@@ -169,8 +156,6 @@ describe('createAdaptivePollScheduler', () => {
   it('never overlaps ticks and measures the next delay from completion', async () => {
     const harness = createHarness(0);
     const ticks: number[] = [];
-    // Ref indirection: the promise executor assigns it later, and TS narrowing cannot
-    // track assignments made inside callbacks.
     const releaseRef: { current: (() => void) | null } = { current: null };
     const gated = createAdaptivePollScheduler(
       {
@@ -189,14 +174,12 @@ describe('createAdaptivePollScheduler', () => {
     );
     gated.start();
     await harness.advance(2500);
-    expect(ticks).toHaveLength(1); // first tick started
-    // The tick is in flight (not yet released): the clock may not start another one.
+    expect(ticks).toHaveLength(1);
     await harness.advance(2500);
     expect(ticks).toHaveLength(1);
     releaseRef.current?.();
     await harness.advance(0);
-    expect(ticks).toHaveLength(1); // released, no extra tick
-    // Next delay is scheduled only after completion.
+    expect(ticks).toHaveLength(1);
     expect(harness.hasPendingTimer).toBe(true);
     gated.stop();
   });
@@ -210,7 +193,7 @@ describe('createAdaptivePollScheduler', () => {
     scheduler.start();
     harness.setVisible(false);
     await harness.advance(2500);
-    expect(harness.lastDelayMs).toBe(5000); // 5000 active ×2 hidden, equal-jittered to half
+    expect(harness.lastDelayMs).toBe(5000);
     harness.setVisible(true);
     scheduler.stop();
   });
@@ -222,14 +205,11 @@ describe('createAdaptivePollScheduler', () => {
     await harness.advance(0);
     expect(ticks).toHaveLength(1);
 
-    // Simulate a throttled background tab: the clock passes the pending deadline without
-    // the timer firing, then the user returns to the tab.
     harness.setVisible(false);
     harness.elapse(10000);
     harness.setVisible(true);
     await harness.advance(0);
-    expect(ticks).toHaveLength(2); // catch-up fired
-    // A second visibility event in the same visible period must not re-fire.
+    expect(ticks).toHaveLength(2);
     harness.fireVisibilityChange();
     await harness.advance(0);
     expect(ticks).toHaveLength(2);
@@ -242,7 +222,7 @@ describe('createAdaptivePollScheduler', () => {
     scheduler.start();
     await harness.advance(0);
     harness.setVisible(false);
-    harness.elapse(1000); // still fresh (1s < 5s active)
+    harness.elapse(1000);
     harness.setVisible(true);
     await harness.advance(0);
     expect(ticks).toHaveLength(1);
@@ -258,15 +238,15 @@ describe('createAdaptivePollScheduler', () => {
     });
     scheduler.start();
 
-    await harness.advance(2500); // error 1 → 5000×2 = 10000 → jittered 5000
+    await harness.advance(2500);
     expect(harness.lastDelayMs).toBe(5000);
-    await harness.advance(5000); // error 2 → 5000×4 = 20000 → jittered 10000
+    await harness.advance(5000);
     expect(harness.lastDelayMs).toBe(10000);
-    await harness.advance(10000); // error 3 → 5000×8 = 40000 → capped 30000 → jittered 15000
+    await harness.advance(10000);
     expect(harness.lastDelayMs).toBe(15000);
-    await harness.advance(15000); // error 4 → still capped → jittered 15000
+    await harness.advance(15000);
     expect(harness.lastDelayMs).toBe(15000);
-    await harness.advance(15000); // success → back to active
+    await harness.advance(15000);
     expect(harness.lastDelayMs).toBe(2500);
     scheduler.stop();
   });
@@ -281,7 +261,6 @@ describe('createAdaptivePollScheduler', () => {
     await harness.advance(0);
     expect(ticks).toHaveLength(1);
     expect(harness.hasPendingTimer).toBe(false);
-    // Visibility changes must not resurrect a paused chain.
     harness.setVisible(false);
     harness.setVisible(true);
     await harness.advance(0);

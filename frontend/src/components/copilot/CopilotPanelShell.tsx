@@ -1,9 +1,3 @@
-/**
- * The open-state panel shell of the copilot: floating/draggable panel frame,
- * header, error banner, history sidebar, settings panel, messages list and
- * plan-action card. Pure presentation; every value arrives via named prop
- * groups. The composer element is built by the modal and passed as `children`.
- */
 import type { Dispatch, PointerEvent as ReactPointerEvent, ReactNode, RefObject, SetStateAction } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import type { CopilotPlanAction, CopilotTraceStep, ProjectCopilotMessage, Session } from '../../types/models';
@@ -226,8 +220,7 @@ export function CopilotPanelShell({
         isSuppressedByOverlay
           ? { right: 24, bottom: 24 }
           : isMobileViewport
-            ? // Bind to visualViewport while the soft keyboard is open so the composer
-              // sits above it; when closed these reduce to the CSS full-screen rules.
+            ?
               visualViewportHeight != null
                 ? {
                     top: TOP_CHROME_PX + Math.max(0, visualViewportTop),

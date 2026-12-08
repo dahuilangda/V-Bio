@@ -45,8 +45,8 @@ describe('createCompletionCache', () => {
     const cache = createCompletionCache(60_000, 2);
     cache.put('a', ['1']);
     cache.put('b', ['2']);
-    cache.get('a'); // refresh a
-    cache.put('c', ['3']); // evicts b
+    cache.get('a');
+    cache.put('c', ['3']);
     expect(cache.get('a')).toEqual(['1']);
     expect(cache.get('b')).toBeNull();
     expect(cache.get('c')).toEqual(['3']);

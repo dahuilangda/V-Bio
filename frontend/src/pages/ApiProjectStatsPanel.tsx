@@ -1,4 +1,3 @@
-/** Project stats panel; all external refs parameterized (values, callbacks, normalizers, icons). */
 import { BarChart3, ChevronLeft, ChevronRight, Clock3, KeyRound, Search, ShieldCheck } from 'lucide-react';
 import { LoadingLine } from '../components/ui/Pending';
 import { formatIso } from './apiAccessHelpers';

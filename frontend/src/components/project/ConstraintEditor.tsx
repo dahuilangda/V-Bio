@@ -156,7 +156,6 @@ export function ConstraintEditor({
   const collapsedCount = useMemo(() => constraints.filter((item) => collapsedById[item.id]).length, [constraints, collapsedById]);
   const allCollapsed = constraints.length > 0 && collapsedCount === constraints.length;
 
-  // Render-time adjustment (not an effect): prune stale collapse flags when the list changes.
   const [prevConstraints, setPrevConstraints] = useState(constraints);
   if (constraints !== prevConstraints) {
     setPrevConstraints(constraints);
@@ -470,8 +469,6 @@ function ChainSelect({
   isDisabled: boolean;
   onChange: (value: string) => void;
 }) {
-  // A stored chain with no matching component is rendered as "missing" rather than
-  // silently swapping to the first option, which would hide the stale reference.
   const knownChainIds = new Set(chainInfos.map((info) => info.id));
   const isStaleChain = Boolean(value) && !knownChainIds.has(value);
   return (

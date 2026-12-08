@@ -1,7 +1,3 @@
-/**
- * Number input that commits on blur/Enter so draft typing
- * doesn't re-render the parent on every keystroke.
- */
 import { useEffect, useState, type ChangeEvent, type FocusEvent } from 'react';
 
 function clampCommittedNumber(value: number, minValue: number, maxValue: number, fallback: number, step?: number): number {

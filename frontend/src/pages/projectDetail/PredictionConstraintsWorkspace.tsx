@@ -62,8 +62,6 @@ function residue2DAtomLabels(component: InputComponent | undefined, row: { resid
   if (!component || !row) return [];
   const mods = modificationByPosition(component.modifications);
   const mod = mods.get(row.residue);
-  // JSME residues: row.atoms is already in RDKit depiction (atom-index) order,
-  // matching the SMILES used for the 2D — use directly
   if (mod?.inputMethod === 'jsme') return row.atoms;
 
   const ccd = String(mod?.ccd || row.residueName || '').trim().toUpperCase();
@@ -100,9 +98,6 @@ interface PickedResidueLike {
   atomName?: string;
 }
 
-// Left pane: chains as stacked sections — residue grids for protein/dna/rna, an atom
-// grid for ligands. Clicking aims the active endpoint and picks it; the right-side 2D
-// is the primary atom picker.
 function ConstraintChainPicker({
   components,
   atomOptionsByChain,
@@ -125,7 +120,6 @@ function ConstraintChainPicker({
   const activeComponents = components.filter((item) => cleanSequence(item.sequence));
   const chainInfos = buildChainInfos(activeComponents);
   const highlightKeys = new Set(highlightResidues.map((item) => `${item.chainId}:${item.residue}`));
-  // the active marker follows the endpoint slot (targetResidue), not the viewer click
   const activeKey = targetResidue ? `${targetResidue.chainId}:${targetResidue.residue}` : '';
   const pickedKey = pickedResidue ? `${pickedResidue.chainId}:${pickedResidue.residue}` : '';
   const selectedAtomKeys = new Set(
@@ -233,7 +227,6 @@ function ConstraintChainPicker({
   );
 }
 
-// Right pane: 2D depiction + atom grid for the target residue, plus bond endpoint chips.
 function ResidueAtomPicker({
   components,
   atomOptionsByChain,
@@ -259,8 +252,6 @@ function ResidueAtomPicker({
     selectedAtomRefs.map((item) => `${item.chainId}:${item.residue}:${String(item.atomName || '').trim().toUpperCase()}`)
   );
 
-  // driven by targetResidue (the active endpoint), not pickedResidue (viewer-click
-  // highlight only), so the 2D always tracks the endpoint being edited
   const selectedDetail = (() => {
     const selectedChainId = targetResidue?.chainId;
     if (!selectedChainId) return null;
@@ -274,7 +265,6 @@ function ResidueAtomPicker({
       const row = rows[0] || null;
       if (!row) return null;
       const smiles = component.inputMethod === 'ccd' ? '' : component.sequence || '';
-      // {ELEMENT}{count} labels keep the element visible and match the atom grid below
       const atomLabels = [...(row.atoms || [])];
       return { chain, component, row, smiles, atomLabels, isLigand: true };
     }
@@ -299,8 +289,6 @@ function ResidueAtomPicker({
               height={170}
               atomLabels={selectedDetail.atomLabels}
               highlightAtomIndices={selectedDetail.atomLabels.reduce<number[]>((acc, label, index) => {
-                // Ligand: label is a 1-based index, atom name lives at atoms[index].
-                // Protein: label is the atom name itself.
                 const atomName = selectedDetail.isLigand
                   ? selectedDetail.row.atoms[index] || ''
                   : String(label || '').trim().toUpperCase();
@@ -368,7 +356,6 @@ function ResidueAtomPicker({
   );
 }
 
-// Bond endpoint chips (Atom 1 / Atom 2): pick a chip to aim, then click a residue/atom.
 function BondEndpointTargets({
   activeBondEndpoints,
   activeConstraintPickSlot,
@@ -551,8 +538,6 @@ export function PredictionConstraintsWorkspace({
     };
   }, [constraints, activeConstraintId]);
 
-  // 2D display source from the active constraint + slot (bond → atom1/atom2,
-  // contact → token1/token2, pocket → binder); never falls back to pickedResidue
   const activeEndpointTarget = useMemo<{ chainId: string; residue: number } | null>(() => {
     if (!activeConstraintId) return null;
     const constraint = constraints.find((item) => item.id === activeConstraintId);
@@ -570,13 +555,11 @@ export function PredictionConstraintsWorkspace({
     return { chainId: constraint.binder, residue: 1 };
   }, [constraints, activeConstraintId, activeConstraintPickSlot]);
 
-  // a chip click only switches the slot; the 2D follows via activeEndpointTarget
   const handleEndpointActivate = (slot: 'first' | 'second') => {
     if (!activeBondEndpoints) return;
     onConstraintPickSlotFocus(activeBondEndpoints.id, slot);
   };
 
-  // endpoint chips render inside the constraint card; 2D + atom grid below the fields
   const bondEndpointTargets = activeBondEndpoints ? (
     <BondEndpointTargets
       activeBondEndpoints={activeBondEndpoints}

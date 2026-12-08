@@ -14,8 +14,6 @@ MGMT_LOG="${RUNTIME_DIR}/management_api.log"
 
 VBIO_FRONTEND_HOST="${VBIO_FRONTEND_HOST:-0.0.0.0}"
 VBIO_FRONTEND_PORT="${VBIO_FRONTEND_PORT:-5173}"
-# Loopback by default: the SPA reaches the API through the vite proxy on this host; binding
-# 0.0.0.0 would expose the (unauthenticated) copilot inference endpoints to the network.
 VBIO_MGMT_HOST="${VBIO_MGMT_HOST:-127.0.0.1}"
 VBIO_MGMT_PORT="${VBIO_MGMT_PORT:-5055}"
 VBIO_MGMT_WORKERS="${VBIO_MGMT_WORKERS:-2}"
@@ -186,7 +184,6 @@ load_frontend_env() {
     source "${VBIO_DIR}/.env"
     set +a
   fi
-  # 标准配置：configs/vbio.toml 导出为进程环境（真实环境变量优先）
   if [[ -f "${ROOT_DIR}/configs/vbio.toml" ]] && command -v python3 >/dev/null 2>&1; then
     # shellcheck disable=SC2046
     eval "$(
@@ -291,8 +288,6 @@ wait_for_management_api() {
 }
 
 start_frontend_prod() {
-  # The bundle is built while the running preview keeps serving it: the service is
-  # interrupted only for the switch, and a failed build leaves the current version up.
   echo "[V-Bio frontend] building..."
   (
     cd "${VBIO_DIR}"
@@ -302,9 +297,6 @@ start_frontend_prod() {
     stop_unit "V-Bio frontend" "${FRONTEND_UNIT}" "${FRONTEND_PID_FILE}"
   fi
   force_clear_listeners_on_port "${VBIO_FRONTEND_PORT}"
-  # An open tab keeps requesting the chunk files of the build it was loaded with, so the
-  # previous build's assets stay served until the app update guard reloads that tab.
-  # Anything older can no longer be reached by a tab that is still on its previous build.
   local prev_deploy
   prev_deploy="$(stat -c %Y "${VBIO_DIR}/dist-served/index.html" 2>/dev/null || echo 0)"
   (
@@ -416,8 +408,6 @@ case "${1:-start}" in
     stop_all
     ;;
   restart)
-    # Nothing running is stopped before the dependencies and the migrations have succeeded.
-    # The frontend is then switched by start_frontend_prod once the new bundle is built.
     start_dependencies
     stop_unit "management-api" "${MGMT_UNIT}" "${MGMT_PID_FILE}"
     start_services

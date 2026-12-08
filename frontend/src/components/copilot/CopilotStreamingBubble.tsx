@@ -1,6 +1,3 @@
-/**
- * In-flight assistant bubble — meta, plan checklist, steering inserts, live trace.
- */
 import { formatDateTime } from '../../utils/date';
 import { CopilotThinkingCard, PlanProgressList } from './CopilotMessageCards';
 import { readPlanProgress } from './copilotTraceUi';

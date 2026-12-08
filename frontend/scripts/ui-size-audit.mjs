@@ -1,12 +1,3 @@
-/**
- * Multi-viewport UI audit harness (own dev environment).
- *
- * Logs in via the local auth API, seeds the session into localStorage, then walks the key
- * pages (login / projects / task list per workflow / api access) at phone/tablet/desktop
- * sizes, capturing screenshots plus a horizontal-overflow report for layout review.
- *
- * Usage: node scripts/ui-size-audit.mjs [outDir]
- */
 import { chromium } from 'playwright-core';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -71,7 +62,6 @@ const run = async () => {
   await page.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded' });
   await page.evaluate((s) => localStorage.setItem('vbio_session', JSON.stringify(s)), session);
 
-  // Discover this user's projects from the page-rendered list.
   await page.goto(`${BASE}/projects`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(600);
   const cards = await page.locator('a[href^="/projects/"]').all();
@@ -84,7 +74,6 @@ const run = async () => {
     { name: 'login', path: '/login', sizes: SIZES },
     { name: 'projects', path: '/projects', sizes: SIZES },
   ];
-  // task lists for up to three projects; the api view needs a project whose workflow supports it
   for (const [i, path] of projectPaths.slice(0, 3).entries()) {
     targets.push({ name: `tasks-${i + 1}`, path: `${path}/tasks`, sizes: SIZES });
   }
@@ -99,9 +88,6 @@ const run = async () => {
     }
   }
 
-  // The ?view=api param only takes effect on projects whose workflow supports API access
-  // (prediction / virtual_screening / affinity); anything else renders the task list. Probe the
-  // audited projects until the API Access heading appears, so the screenshots show the builder.
   let apiTarget = null;
   await page.setViewportSize({ width: 1440, height: 900 });
   for (const path of projectPaths) {

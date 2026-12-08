@@ -1,4 +1,3 @@
-/** Single curl command card. Pure presentational. */
 import type { ReactNode } from 'react';
 import { Copy, Download } from 'lucide-react';
 import { InfoTip } from '../components/common/InfoTip';
@@ -10,15 +9,10 @@ interface CommandItemProps {
   isCopied: boolean;
   onCopy: () => void;
   copyLabel?: string;
-  /** Optional secondary action (e.g. download YAML). */
   extraAction?: { label: string; onClick: () => void };
-  /** Optional tooltip below the header. */
   hint?: string;
-  /** Optional tooltip next to the title. */
   titleTip?: string;
-  /** Disable the copy button. */
   isDisabled?: boolean;
-  /** Optional content between header and command (e.g. hint paragraphs). */
   children?: ReactNode;
 }
 

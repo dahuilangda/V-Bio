@@ -1,6 +1,4 @@
-"""Row-level security for signed-in users, run against a real PostgREST and PostgreSQL.
-It needs a stack created from init/init.sql: point VBIO_TEST_POSTGREST_URL at it and
-VBIO_TEST_JWT_SECRET_FILE at a file holding its PGRST_JWT_SECRET."""
+"""Row-level security for signed-in users, run against a real PostgREST and PostgreSQL."""
 
 from __future__ import annotations
 
@@ -59,7 +57,6 @@ class Stack:
 class DataRowSecurityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        # A stack installed from init.sql, then the migrations run.sh applies on every start.
         if MIGRATION_DATABASE_URL:
             from backend.monitoring.migration_runner import apply_migrations
 

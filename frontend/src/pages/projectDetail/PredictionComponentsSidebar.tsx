@@ -3,9 +3,7 @@ import { componentTypeLabel } from '../../utils/projectInputs';
 import type { InputComponent, PredictionConstraint, PredictionConstraintType, PredictionProperties } from '../../types/models';
 
 export interface PeptidePocketSidebarInfo {
-  /** One-line pocket state: "3 residues", "center + radius" or "whole surface". */
   summaryLabel: string;
-  /** Component hosting the pocket picker; clicking the row jumps to it. */
   targetComponentId: string | null;
 }
 
@@ -68,7 +66,6 @@ export interface PredictionComponentsSidebarProps {
   onSetAffinityComponentFromWorkspace: (role: 'target' | 'ligand', componentId: string | null) => void;
   affinityEnableDisabledReason: string;
   showAffinityComputeToggle?: boolean;
-  /** Peptide design: pocket summary + jump-to-target-component row. */
   peptidePocket?: PeptidePocketSidebarInfo | null;
 }
 

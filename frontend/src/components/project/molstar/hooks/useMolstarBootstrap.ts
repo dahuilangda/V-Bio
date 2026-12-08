@@ -21,7 +21,6 @@ function tryEnableSelection(viewer: any) {
       viewer?.plugin?.behaviors?.interaction?.selectionMode?.next?.(shouldEnableSelection);
     }
   } catch {
-    // no-op
   }
 }
 
@@ -127,14 +126,9 @@ export function useMolstarBootstrap({
         const bootStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
         const bootstrappedViewer = await bootstrapViewerHost(hostRef.current, showSequence);
         if (cancelled) {
-          // Unmount raced the bootstrap: the cleanup below already ran while viewerRef was
-          // still null, so its dispose was a no-op. Dispose here or the plugin leaks — every
-          // fast page switch that lands in this window strands one WebGL context, and a
-          // phone caps those at ~8-16 before the whole page freezes.
           try {
             bootstrappedViewer?.plugin?.dispose?.();
           } catch {
-            // no-op
           }
           return;
         }
@@ -144,7 +138,6 @@ export function useMolstarBootstrap({
         try {
           viewerRef.current?.plugin?.managers?.interactivity?.setProps?.({ granularity: interactionGranularity });
         } catch {
-          // no-op
         }
         tryEnableSelection(viewerRef.current);
         pickUnsubscribeRef.current = subscribePickEvents(
@@ -157,9 +150,6 @@ export function useMolstarBootstrap({
         );
         setReady(true);
 
-        // Watch for container size changes (e.g. CSS media queries on mobile) and tell Mol* to
-        // re-layout. Without this, the Mol* canvas keeps its initial desktop size when the
-        // container shrinks, making the structure invisible on mobile.
         const resizeTarget = hostRef.current;
         let resizeTimer: number | null = null;
         const doResize = () => {
@@ -169,20 +159,16 @@ export function useMolstarBootstrap({
             try {
               const plugin = viewerRef.current?.plugin;
               if (!plugin) return;
-              // Force Mol* to recalculate canvas dimensions from the host element's current size.
-              // handleResize reads layout.root.offsetWidth/Height and resizes the WebGL canvas.
               if (plugin.canvas3d && typeof plugin.canvas3d.handleResize === 'function') {
                 plugin.canvas3d.handleResize();
               }
               if (plugin.canvas3d && typeof plugin.canvas3d.requestResize === 'function') {
                 plugin.canvas3d.requestResize();
               }
-              // Re-trigger layout in case panels need to adjust.
               if (plugin.layout?.events?.update) {
                 plugin.layout.events.update.next(plugin.layout.current);
               }
             } catch {
-              // no-op — resize is best-effort
             }
           }, 100);
         };
@@ -190,11 +176,8 @@ export function useMolstarBootstrap({
         if (resizeTarget) {
           resizeObserver.observe(resizeTarget);
         }
-        // Fire an initial resize after a short delay — Mol* may have initialized before CSS
-        // media queries applied the correct container size (especially on mobile).
         window.setTimeout(doResize, 200);
         window.setTimeout(doResize, 800);
-        // Store cleanup on the cancel flag's closure
         const originalCleanup = cleanupRef.current;
         cleanupRef.current = () => {
           originalCleanup?.();
@@ -233,7 +216,6 @@ export function useMolstarBootstrap({
     try {
       viewerRef.current?.plugin?.managers?.interactivity?.setProps?.({ granularity: interactionGranularity });
     } catch {
-      // no-op
     }
   }, [interactionGranularity]);
 

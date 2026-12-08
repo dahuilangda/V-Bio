@@ -27,13 +27,6 @@ function resolveNonRegressiveTaskState(currentStateInput: unknown, incomingState
   return incomingState;
 }
 
-/**
- * True for Celery-style in-flight status copy ("Running…", "queued", "uploading dataset").
- * Used to tell runtime progress text apart from a real terminal summary: a row that claims
- * SUCCESS/FAILURE but still carries transient text needs one more status refresh before its
- * terminal message is trusted. Single source of truth — two diverging copies of this check
- * used to live in projectTaskRuntime and the runtime context.
- */
 export function isTransientRuntimeStatusText(value: unknown): boolean {
   const normalized = String(value || '').trim().toLowerCase();
   if (!normalized) return false;
@@ -60,10 +53,6 @@ export function readTaskRuntimeStatusText(status: Pick<TaskStatusResponse, 'stat
   const directMessage = info.message;
   if (typeof directStatus === 'string' && directStatus.trim()) return directStatus;
   if (typeof directMessage === 'string' && directMessage.trim()) return directMessage;
-  // Celery FAILURE meta carries the cause in exc_message (a single-element list
-  // when the meta came from update_state). Without this fallback the state name
-  // ("FAILURE") is all that reaches project_tasks.error_text, hiding the actual
-  // error from the task list.
   const excMessage = info.exc_message;
   if (Array.isArray(excMessage)) {
     const joined = excMessage.map((part) => String(part)).join('\n').trim();
@@ -135,12 +124,6 @@ export function inferTaskStateFromStatusPayload(
   return resolveNonRegressiveTaskState(currentStateInput, hinted);
 }
 
-/**
- * Terminal-state ordering used by task-row merge logic (a later state never
- * regresses to an earlier one). Identical to the local copies + maps that used
- * to live in useProjects, useProjectDetailRuntimeContext and
- * useProjectTasksDataLoader.
- */
 const TASK_STATE_PRIORITY: Record<string, number> = {
   DRAFT: 0,
   QUEUED: 1,

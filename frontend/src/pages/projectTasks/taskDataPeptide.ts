@@ -1053,13 +1053,6 @@ export {
   hasLeadOptPredictionRuntime
 };
 
-/**
- * True when any of the standard peptide-design progress sources carries candidate
- * rows (best_sequences / current_best_sequences / candidates). Shared by the task
- * list's row merging and the detail page's runtime snapshot merging — previously
- * byte-identical local copies in useProjectTasksDataLoader and
- * useProjectDetailRuntimeContext.
- */
 export function hasPeptideCandidateRows(value: unknown): boolean {
   const confidence = asRecord(value);
   if (Object.keys(confidence).length === 0) return false;
@@ -1075,11 +1068,6 @@ export function hasPeptideCandidateRows(value: unknown): boolean {
   );
 }
 
-/**
- * Pick the fresher confidence payload while never dropping peptide candidate rows:
- * an empty incoming payload keeps the previous one, and a payload that lost its
- * candidate rows never replaces one that still has them.
- */
 export function mergeConfidencePreservingPeptideCandidates(nextValue: unknown, prevValue: unknown): unknown {
   const next = asRecord(nextValue);
   const prev = asRecord(prevValue);

@@ -156,7 +156,6 @@ export function readTaskInputOptions(task: ProjectTask | null): Partial<Predicti
 }
 
 export function hasStoredTaskInputOptions(task: { properties?: unknown; confidence?: unknown } | null): boolean {
-  // confidence-recovered options count too (readTaskInputOptions merges both)
   return Object.keys(readTaskInputOptions(task as ProjectTask | null)).length > 0;
 }
 
@@ -573,9 +572,6 @@ export function mergeTaskSnapshotIntoConfig(baseConfig: ProjectInputConfig, task
   const taskOptions = readTaskInputOptions(task);
   const taskSeed = typeof task.seed === 'number' && Number.isFinite(task.seed) ? Math.max(0, Math.floor(task.seed)) : null;
 
-  // task-specific options are the primary source to prevent leakage between
-  // tasks; baseConfig.options is only the fallback for tasks without stored
-  // options (e.g. legacy tasks)
   const hasTaskOptions = Object.keys(taskOptions).length > 0;
   const optionsBase = hasTaskOptions ? {} : baseConfig.options;
 

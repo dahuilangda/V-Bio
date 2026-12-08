@@ -3,9 +3,6 @@ import { sanitizeProjectTaskWritePayload } from './taskDetail';
 import { _requireSingleRow, buildInFilter, request } from './rest';
 
 
-
-// 任务行写入与运行时/计数批量查询。
-
 export interface ProjectTaskRuntimeRow {
   id: string;
   project_id: string;
@@ -30,7 +27,6 @@ export async function listProjectTaskStatesByProjects(projectIds: string[]): Pro
   const normalizedIds = Array.from(new Set(projectIds.map((id) => id.trim()).filter(Boolean)));
   if (normalizedIds.length === 0) return [];
 
-  // Keep query strings bounded; very large `in (...)` filters can time out or exceed URL limits.
   const chunkSize = 150;
   const chunks: string[][] = [];
   for (let i = 0; i < normalizedIds.length; i += chunkSize) {

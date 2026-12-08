@@ -84,7 +84,6 @@ describe('summarizeCopilotTaskProperties — bounded lead-opt context contract',
   it('keeps the lead-opt projection small even with a full MMP snapshot', () => {
     const summary = summarizeCopilotTaskProperties(leadOptProperties());
     const serialized = JSON.stringify(summary);
-    // The raw snapshot is ~150k chars; the Copilot view must stay a bounded summary.
     expect(JSON.stringify(leadOptProperties()).length).toBeGreaterThan(100000);
     expect(serialized.length).toBeLessThan(8000);
 
@@ -98,7 +97,6 @@ describe('summarizeCopilotTaskProperties — bounded lead-opt context contract',
     const candidates = list.enumerated_candidates as Record<string, any>;
     expect(candidates.count).toBe(365);
     expect(candidates.top).toHaveLength(8);
-    // Render-only data (highlight atom indices) never reaches the Copilot.
     expect(JSON.stringify(candidates.top[0])).not.toContain('final_highlight_atom_indices');
     expect(candidates.top[0].smiles).toBeTruthy();
     expect(candidates.top[0].properties.molecular_weight).toBe(220.1);
@@ -109,11 +107,9 @@ describe('summarizeCopilotTaskProperties — bounded lead-opt context contract',
     expect(predictions.total).toBe(80);
     expect(predictions.success).toBe(40);
     expect(predictions.top.length).toBeLessThanOrEqual(8);
-    // SUCCESS records first, ranked by interface metric — the head sample is useful, not a clip.
     expect(predictions.top[0].state).toBe('SUCCESS');
     expect(predictions.top[0].smiles).toContain('c1ccccc1');
     expect(typeof predictions.top[0].pairIptm).toBe('number');
-    // Per-atom pLDDT arrays never reach the Copilot context.
     expect(JSON.stringify(predictions.top)).not.toContain('ligandAtomPlddts');
 
     const reference = state.reference_prediction_by_backend as Array<Record<string, any>>;

@@ -6,21 +6,14 @@ function normalizePlddt(value: number): number {
   return Math.max(0, Math.min(100, normalized));
 }
 
-// Faint highlight circle drawn on EVERY atom when the preview is interactive, so it doubles as a
-// click hit-target. Without it, implicit carbons (α-CA, carboxyl C, sidechain C) are unclickable:
-// RDKit depicts them only as bond junctions with no letter glyph and therefore no `atom-N` DOM
-// node for the hit-test to find. Atoms the caller already highlighted keep their own color.
 const INTERACTIVE_HIT_TARGET_COLOR: [number, number, number] = [0.98, 0.94, 0.86];
 const INTERACTIVE_HIT_TARGET_RADIUS = 0.34;
 
 function colorForConfidence(value: number): [number, number, number] {
   const v = normalizePlddt(value);
-  // AlphaFold confidence colors:
-  // very low: #FF7D45, low: #FFDB13, confident: #65CBF3, very high: #0053D6.
   if (v < 50) return [1.0, 0.49, 0.27];
   if (v < 70) return [1.0, 0.86, 0.07];
   if (v < 90) return [0.40, 0.80, 0.95];
-  // Slightly lighter than raw AF deep-blue for better 2D readability.
   return [0.16, 0.47, 0.9];
 }
 
@@ -52,7 +45,6 @@ function tryReadSmilesVariants(mol: { get_smiles?: (details?: string) => string 
       seen.add(value);
       candidates.push(value);
     } catch {
-      // Skip unsupported option payloads.
     }
   }
   return candidates;
@@ -245,7 +237,6 @@ export function renderLigand2DSvg(
       )
     : [];
   const resolved = buildPerAtomConfidenceWithMol(rdkit, atomConfidences, confidenceHint, sourceMol, {
-    // Keep backend-provided highlight indices on the exact same atom ordering.
     allowAlternateMol: explicitHighlightAtoms.length === 0
   });
   const mol = resolved.renderMol || sourceMol;
@@ -364,10 +355,6 @@ export function renderLigand2DSvg(
           }
         }
 
-        // Per-atom color override (e.g. a wrongly-assigned backbone atom painted red). Applied
-        // after the explicit/query highlight chain so it wins for those atoms, and before the
-        // interactive hit-target pass — which skips atoms already in the highlight set, so the
-        // override color is preserved.
         if (highlightAtomColorsOverride) {
           const overrideAtoms = Array.isArray(details.highlightAtoms)
             ? ([...details.highlightAtoms] as number[])

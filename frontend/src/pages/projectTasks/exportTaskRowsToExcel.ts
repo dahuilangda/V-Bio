@@ -14,22 +14,15 @@ interface ExportTaskRowsToExcelInput {
   project: Project;
   filteredRows: TaskListRow[];
   onProgress?: (info: { phase: Exclude<ExportProgressPhase, 'collecting'>; done: number; total: number }) => void;
-  /** Receives the server-side degradation notice (e.g. ligand images skipped). */
   onWarning?: (warning: string) => void;
-  /** Receives the export id once the server job exists (enables cancellation). */
   onSubmitted?: (exportId: string) => void;
-  /** Return true to abandon the export (component unmounted / project switched). */
   isCancelled?: () => boolean;
 }
 
-// Base 30 min, plus a per-row allowance — a 13k-row export with ligand images
-// legitimately takes tens of minutes on the worker.
 const EXPORT_POLL_BASE_MAX_MS = 30 * 60 * 1000;
 const EXPORT_POLL_MS_PER_ROW = 400;
 const EXPORT_POLL_MIN_INTERVAL_MS = 1500;
 const EXPORT_POLL_MAX_INTERVAL_MS = 10000;
-// success reported but the file is not readable: give the server this many
-// polls to catch up (volume lag), then fail loudly instead of spinning.
 const EXPORT_POLL_FILE_GRACE_POLLS = 10;
 const EXPORT_POLL_MAX_CONSECUTIVE_ERRORS = 5;
 const AFFINITY_EXPORT_FIELDS = [
@@ -60,19 +53,10 @@ function readAffinityExportPayload(task: ProjectTask): Record<string, number | n
 
 function normalizeAtomPlddts(values: number[] | null): number[] {
   if (!values || values.length === 0) return [];
-  // Filtering element-by-element would shift indices and misalign per-atom
-  // colors; if any entry is unusable, drop the whole series instead.
   if (values.some((value) => !Number.isFinite(value))) return [];
   return values.slice(0, 500).map((value) => Math.round(value * 10) / 10);
 }
 
-/**
- * Build the server-export payload purely from the (fully loaded) workspace
- * rows. ligandRenderSmiles / ligandRenderAtomPlddts / metrics are the exact
- * values the task table displays — no second data path, no re-fetch. The
- * server re-verifies runtime state and re-reads affinity from the result
- * archives, so the client never needs "fresher" copies of those.
- */
 function buildExportRowPayload(row: TaskListRow): TasksExcelExportRowPayload {
   const task = row.task;
   return {
@@ -83,8 +67,6 @@ function buildExportRowPayload(row: TaskListRow): TasksExcelExportRowPayload {
     backend_label: backendLabel(String(task.backend || '')),
     submitted_text: formatDateTime(task.submitted_at || task.created_at),
     duration_text: formatDuration(task.duration_seconds),
-    // Parity with the old client-side export: the SMILES/identifier column was
-    // always filled; only image rendering is gated on ligandIsSmiles.
     smiles: row.ligandRenderSmiles || row.ligandSmiles || '',
     atom_plddts: normalizeAtomPlddts(row.ligandRenderAtomPlddts),
     interface_label: row.metrics.interfaceMetricLabel || '',
@@ -107,8 +89,6 @@ async function pollUntilExportComplete(
   const startedAt = Date.now();
   const maxWaitMs = Math.max(EXPORT_POLL_BASE_MAX_MS, total * EXPORT_POLL_MS_PER_ROW);
   let consecutiveErrors = 0;
-  // Adaptive cadence: while `done` advances keep the UI snappy; when the job
-  // is quietly grinding, back off to keep request volume low on long exports.
   let intervalMs = EXPORT_POLL_MIN_INTERVAL_MS;
   let lastDone = -1;
   let fileGraceLeft = EXPORT_POLL_FILE_GRACE_POLLS;
@@ -169,8 +149,6 @@ export async function exportTaskRowsToExcel({
   if (filteredRows.length === 0) return;
   onProgress?.({ phase: 'submitting', done: 0, total: filteredRows.length });
 
-  // Zero re-fetching: the caller passes the COMPLETE filtered set (the page
-  // awaits the full list load first); submitting is the only network traffic.
   const payloadTasks = filteredRows.map((row) => buildExportRowPayload(row));
 
   const created = await createTasksExcelExport({

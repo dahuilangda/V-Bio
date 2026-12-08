@@ -131,7 +131,6 @@ def _env_int(name: str, default: int) -> int:
 COPILOT_TIMEOUT_SECONDS = _env_float("VBIO_COPILOT_TIMEOUT_SECONDS", 90.0)
 COPILOT_MAX_REQUEST_BYTES = _env_int("VBIO_COPILOT_MAX_REQUEST_BYTES", 524288)
 COPILOT_ENABLE_THINKING = os.environ.get("VBIO_COPILOT_ENABLE_THINKING", "").strip().lower() in {"1", "true", "yes", "on"}
-# Optional VBIO_COPILOT_COMPLETE_* overrides: a smaller model for per-keystroke completions.
 _COPILOT_COMPLETE_API_URL, _COPILOT_COMPLETE_API_KEY, _COPILOT_COMPLETE_MODEL = completion_config_from_env(os.environ.get)
 COPILOT_COMPLETE_API_URL = _COPILOT_COMPLETE_API_URL or COPILOT_API_URL
 COPILOT_COMPLETE_API_KEY = _COPILOT_COMPLETE_API_KEY or COPILOT_API_KEY
@@ -139,7 +138,6 @@ COPILOT_COMPLETE_MODEL = _COPILOT_COMPLETE_MODEL or COPILOT_MODEL
 COPILOT_COMPLETE_TIMEOUT_SECONDS = float(os.environ.get("VBIO_COPILOT_COMPLETE_TIMEOUT_SECONDS", "8"))
 COPILOT_COMPLETE_MAX_REQUEST_BYTES = int(os.environ.get("VBIO_COPILOT_COMPLETE_MAX_REQUEST_BYTES", "32768"))
 
-# Live Copilot state: runtime settings can change without a restart.
 _copilot_runtime_state: dict[str, bool] = {"configured": COPILOT_CONFIGURED}
 
 
@@ -148,7 +146,6 @@ def _copilot_is_configured() -> bool:
 
 
 def _copilot_is_completion_enabled() -> bool:
-    # copilot_completer is defined later in this module; Python resolves the name at call time.
     return _copilot_runtime_state["configured"] and bool(copilot_completer.chat_api_url and copilot_completer.chat_model)
 
 
@@ -161,7 +158,6 @@ def _check_settings_reload() -> None:
 
 
 JWT_CLIENTS_FILE = os.environ.get("VBIO_JWT_CLIENTS_FILE", "frontend/.run/jwt_clients.json").strip()
-# Must be set explicitly — never fall back to the runtime API token (it is public in the SPA).
 SESSION_SECRET = os.environ.get("VBIO_SESSION_SECRET", "").strip()
 if not SESSION_SECRET:
     logger.warning(
@@ -179,7 +175,6 @@ FORM_FIELDS_INTERNAL = {"project_id", "task_name", "task_summary", "operation_mo
 DEFAULT_PROTENIX_PREDICT_SEED = 42
 
 app = Flask(__name__)
-# Body cap scoped to copilot routes only — an app-wide MAX_CONTENT_LENGTH would reject /predict MSA uploads.
 
 
 @app.before_request
@@ -187,7 +182,6 @@ def _copilot_body_cap():
     if request.path.startswith("/vbio-api/copilot/"):
         declared = request.content_length
         if declared is None or declared > COPILOT_MAX_REQUEST_BYTES:
-            # None = chunked (no Content-Length) — read bounded and check actual size.
             if declared is None:
                 data = request.get_data(cache=True)
                 if len(data) > COPILOT_MAX_REQUEST_BYTES:
@@ -200,7 +194,6 @@ runtime_http = create_pooled_session(
     pool_connections=max(8, RUNTIME_HTTP_POOL_SIZE),
     pool_maxsize=max(8, RUNTIME_HTTP_POOL_SIZE),
 )
-# trust_env off: env-var proxies must not hijack internal calls; external proxying is per-call from settings.
 runtime_http.trust_env = False
 postgrest_http = create_pooled_session(
     pool_connections=max(4, POSTGREST_HTTP_POOL_SIZE),
@@ -438,14 +431,10 @@ def _safe_error(exc: Exception, *, default_msg: str = "Internal server error") -
     return default_msg
 
 
-# Password hashing
-# Format: scrypt$<n>$<r>$<p>$<salt_hex>$<hash_hex>. Legacy unsalted SHA-256 of
-# "username::password" is still verified and upgraded to scrypt on the next login.
-
-_SCRYPT_N = 16384  # CPU/memory cost (must be a power of 2)
-_SCRYPT_R = 8      # block size
-_SCRYPT_P = 1      # parallelism
-_SCRYPT_DKLEN = 32  # derived key length
+_SCRYPT_N = 16384
+_SCRYPT_R = 8
+_SCRYPT_P = 1
+_SCRYPT_DKLEN = 32
 
 
 def _hash_password_scrypt(password: str, *, salt: bytes | None = None) -> str:
@@ -464,7 +453,6 @@ def _verify_password(password: str, username: str, stored_hash: str) -> bool:
         return False
     parts = stored_hash.split("$")
     if len(parts) == 6 and parts[0] == "scrypt":
-        # Current format: scrypt$n$r$p$salt_hex$hash_hex
         try:
             n, r, p = int(parts[1]), int(parts[2]), int(parts[3])
             salt = bytes.fromhex(parts[4])
@@ -476,7 +464,6 @@ def _verify_password(password: str, username: str, stored_hash: str) -> bool:
             return hmac.compare_digest(dk, expected)
         except (ValueError, TypeError):
             return False
-    # Legacy format: unsalted SHA-256 of "username::password"
     legacy_expected = hashlib.sha256(f"{username}::{password}".encode("utf-8")).hexdigest()
     return hmac.compare_digest(legacy_expected, stored_hash)
 
@@ -495,7 +482,6 @@ task_status_janitor.start()
 
 @app.get("/vbio-api/healthz")
 def healthz() -> Tuple[Response, int]:
-    # Liveness only — internal topology (URLs) belongs behind the admin gate.
     return jsonify({"ok": True}), 200
 
 
@@ -576,7 +562,6 @@ def copilot_save_settings() -> Tuple[Response, int]:
     if forbidden:
         return forbidden
     payload = request.get_json(silent=True) or {}
-    # Validate scheme before persisting — prevents injecting non-HTTP schemes.
     try:
         if "proxy" in payload:
             payload["proxy"] = validate_proxy_url(str(payload.get("proxy") or ""))
@@ -585,10 +570,10 @@ def copilot_save_settings() -> Tuple[Response, int]:
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     try:
-        current = merge_and_save(payload)  # atomic read-modify-write under cross-process lock
+        current = merge_and_save(payload)
         apply_runtime_overrides(copilot_assistant, copilot_completer, current)
         _recompute_copilot_configured(current)
-        mark_settings_reloaded()  # prevent this worker from redundantly re-applying on next request
+        mark_settings_reloaded()
     except Exception as exc:
         logger.exception("Failed to save Copilot settings")
         return jsonify({"error": _safe_error(exc)}), 500
@@ -603,7 +588,6 @@ def copilot_test_settings() -> Tuple[Response, int]:
         return forbidden
     payload = request.get_json(silent=True) or {}
     saved = load_saved_settings()
-    # Proxy: form value as-is (empty = no proxy) — no fall back to the saved value.
     try:
         proxy = validate_proxy_url(str(payload.get("proxy") or "").strip())
         api_url = validate_api_url(
@@ -614,7 +598,6 @@ def copilot_test_settings() -> Tuple[Response, int]:
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     model = str(payload.get("model") or "").strip() or str(saved.get("model") or "").strip() or COPILOT_MODEL
-    # Empty form key → use the persisted key for the test.
     api_key = str(payload.get("api_key") or "").strip() or str(saved.get("api_key") or "").strip()
     try:
         results = test_connectivity(runtime_http, proxy=proxy, api_url=api_url, api_key=api_key, model=model)
@@ -624,7 +607,6 @@ def copilot_test_settings() -> Tuple[Response, int]:
     return jsonify(results), 200
 
 
-# Server-side auth surface (registration/profile/users/tokens)
 from management_api.auth_endpoints import (  # noqa: E402
     handle_admin_create_user,
     handle_admin_list_users,
@@ -714,7 +696,6 @@ def complete_local_login() -> Tuple[Response, int]:
             return jsonify({"error": "Invalid credentials"}), 401
         username = str(user.get("username") or "").strip().lower()
         stored_hash = str(user.get("password_hash") or "")
-        # Supports scrypt and legacy unsalted SHA-256 (auto-upgraded on next login).
         if not _verify_password(password, username, stored_hash):
             return jsonify({"error": "Invalid credentials"}), 401
         login_at = _utc_now_iso()
@@ -731,10 +712,6 @@ def complete_local_login() -> Tuple[Response, int]:
         logger.exception("Local login failed")
         return jsonify({"error": _safe_error(exc)}), 500
 
-
-# Forgot / reset password
-# Self-service reset: single-use hashed token (30 min TTL) emailed as a deep link.
-# Anti-enumeration: the request endpoint always answers 200 with the same body.
 
 _RESET_TOKEN_TTL_SECONDS = 30 * 60
 _RESET_REQUEST_COOLDOWN_SECONDS = 60
@@ -760,7 +737,6 @@ def _send_reset_email(to_email: str, username: str, token: str) -> bool:
     return send_plain_smtp(to_email, "[V-Bio] Password reset", "\n".join(body_lines))
 
 
-
 @app.post("/vbio-api/auth/forgot-password")
 def request_password_reset() -> Tuple[Response, int]:
     payload = request.get_json(silent=True) or {}
@@ -774,13 +750,11 @@ def request_password_reset() -> Tuple[Response, int]:
             return generic
         email = str(user.get("email") or "").strip()
         if not email or "@" not in email:
-            # No email on file: loud in logs, identical response to the client (anti-enumeration).
             logger.error("password reset for %s impossible: no email on file", user.get("username"))
             return generic
         now = datetime.now(timezone.utc).timestamp()
         last = user.get("reset_requested_at")
         if last is not None and now - float(last) < _RESET_REQUEST_COOLDOWN_SECONDS:
-            # Cooldown: the previous link stays valid (bombing cannot invalidate it).
             return generic
         token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -795,7 +769,6 @@ def request_password_reset() -> Tuple[Response, int]:
                 "reset_requested_at": now,
             },
         )
-        # Send off-path: SMTP is slow and must not create a timing side channel.
         threading.Thread(
             target=_send_reset_email,
             args=(email, str(user.get("username")), token),
@@ -829,13 +802,11 @@ def perform_password_reset() -> Tuple[Response, int]:
         postgrest_client.request(
             "PATCH",
             "app_users",
-            # Conditional on the token still matching: closes the two-parallel-resets TOCTOU.
             query={"id": f"eq.{row['id']}", "reset_token_hash": f"eq.{token_hash}"},
             payload={
                 "password_hash": _hash_password_scrypt(new_password),
                 "reset_token_hash": None,
                 "reset_token_expires": None,
-                # sessions issued before this moment are rejected from now on
                 "sessions_valid_after": datetime.now(timezone.utc).timestamp(),
             },
         )
@@ -856,7 +827,6 @@ def refresh_management_session() -> Tuple[Response, int]:
         user = _find_user_by_id(str(claims.get("sub") or ""))
         if not user or user.get("deleted_at"):
             return jsonify({"error": "Management user is no longer active"}), 401
-        # refresh token 沿用登录时 iat，改密即吊销整条链。
         if _session_stale_for_user(claims, user):
             return jsonify({"error": "Session expired by a password change; sign in again"}), 401
         username = str(user.get("username") or "")
@@ -906,7 +876,6 @@ def _require_jwt_admin() -> Tuple[Response, int] | None:
         claims = _verify_management_session(token)
     except PermissionError as exc:
         return jsonify({"error": str(exc)}), 403
-    # 本地账号受改密纪元约束；纯外部 JWT 身份无本地行，由签发方管理。
     try:
         user = _find_user_by_id(str(claims.get("sub") or ""))
     except Exception:
@@ -1042,7 +1011,6 @@ def update_jwt_client(client_id: str) -> Tuple[Response, int]:
         return jsonify({"error": "JWT client not found"}), 404
 
 
-
 @app.post("/vbio-api/admin/jwt-clients/<client_id>/token")
 def issue_jwt_client_token(client_id: str) -> Tuple[Response, int]:
     forbidden = _require_jwt_admin()
@@ -1127,7 +1095,6 @@ def copilot_turn() -> Tuple[Response, int]:
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     except Exception as exc:
-        # Non-convergence is already a normal state="failed" result; an exception here is a genuine fault.
         logger.exception("Copilot turn failed")
         return jsonify({"error": _safe_error(exc)}), 502
 
@@ -1149,12 +1116,8 @@ def copilot_stream() -> Response:
     username = str(payload.get("username") or "").strip()
     content = str(payload.get("content") or "").strip()
 
-    # Registered eagerly: the stream body runs lazily, so in-generator registration would miss early steers.
     turn_key = str(payload.get("turn_key") or "").strip()
     if turn_key:
-        # Client-pinned key (legacy path): eager registration so early steers land.
-        # Server-signed keys (no client key) register inside the generator before
-        # the control frame hands the key out — no leak window.
         register_steering(registry_key_for(user_id, turn_key))
         register_steering(f"{registry_key_for(user_id, turn_key)}::followup")
 
@@ -1195,7 +1158,6 @@ def copilot_steer() -> Tuple[Response, int]:
         return jsonify({"error": "turn_key and text are required."}), 400
     if len(text) > 4000:
         return jsonify({"error": "Steering text is too large."}), 413
-    # 与 stream 侧共用同一命名规则，否则早期 steer 落到孤儿队列。
     namespaced = registry_key_for(user_id, turn_key)
     is_follow_up = bool(payload.get("follow_up")) or namespaced.endswith("::followup")
     queued = (
@@ -1205,7 +1167,6 @@ def copilot_steer() -> Tuple[Response, int]:
     )
     if queued:
         return jsonify({"queued": True}), 200
-    # Unknown key (turn ended or never existed) or full queue — both honest, actionable.
     return jsonify({"queued": False, "error": "No in-flight turn with that key (it may have finished), or the steering queue is full."}), 409
 
 
@@ -1233,7 +1194,6 @@ def copilot_stop() -> Tuple[Response, int]:
 
 @app.post("/vbio-api/copilot/complete")
 def copilot_complete() -> Tuple[Response, int]:
-    # Best-effort: never blocks the composer; failures return an empty suggestion.
     forbidden, auth_user_id = _require_copilot_session()
     if forbidden:
         return forbidden
@@ -1252,9 +1212,8 @@ def copilot_complete() -> Tuple[Response, int]:
             user_id=auth_user_id,
             username=str(payload.get("username") or "").strip(),
         )
-        # ``suggestion`` = top-ranked suffix (legacy consumers); ``completions`` = ranked top-10.
         return jsonify({"suggestion": suggestion[0] if suggestion else "", "completions": suggestion}), 200
-    except Exception as exc:  # never 5xx — autocomplete must degrade silently to "no suggestion"
+    except Exception as exc:
         logger.debug("Copilot completion failed: %s", str(exc)[:300])
         return jsonify({"suggestion": "", "completions": []}), 200
 
@@ -1376,7 +1335,6 @@ register_lead_opt_routes(
 )
 
 
-# Gateway coverage for SPA runtime paths
 from management_api.gateway_runtime_index import handle_tasks_runtime_index  # noqa: E402
 
 
@@ -1410,9 +1368,7 @@ def gateway_data(relation: str) -> Tuple[Response, int]:
 
 @app.post("/vbio-api/api/affinity/preview")
 def affinity_preview() -> Tuple[Response, int]:
-    # Stateless structure preview (no task) — project-bound token, read-level.
     return gateway.forward_quick_multipart("/api/affinity/preview", "affinity_preview", require_submit=False)
-
 
 
 @app.post("/vbio-api/api/export/tasks_excel")
@@ -1449,7 +1405,6 @@ def export_tasks_excel_cancel(export_id: str) -> Tuple[Response, int]:
 def export_tasks_excel_download(export_id: str) -> Tuple[Response, int]:
     from urllib.parse import quote
 
-    # Binary passthrough (Content-Disposition preserved by build_flask_response).
     return gateway.forward_quick_get(
         f"/api/export/tasks_excel/{quote(export_id, safe='')}/download", "export_tasks_excel_download"
     )

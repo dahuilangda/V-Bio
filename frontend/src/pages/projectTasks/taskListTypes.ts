@@ -3,7 +3,6 @@ import type { WorkflowKey } from '../../utils/workflows';
 export type { MetricTone } from '../../utils/metricTone';
 
 
-/** Phases of the async server-side Excel export, in order. */
 export type ExportProgressPhase = 'collecting' | 'submitting' | 'exporting' | 'downloading';
 
 export interface ExportProgressInfo {
@@ -101,8 +100,6 @@ export interface TaskListRow {
   peptideStatusMessage: string;
 }
 
-/** Table chrome variant implied by the workflow filter: dedicated modes when a
- *  lead-opt/peptide workflow is selected (or is the project's only workflow). */
 export function deriveTaskTableMode(
   workflowFilter: TaskWorkflowFilter,
   workflowOptions: TaskWorkflowFilter[]

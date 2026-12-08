@@ -3,7 +3,6 @@ import { useMemo } from 'react';
 export interface PeptideCysSpectrumProps {
   lengthMin: number;
   lengthMax: number;
-  /** 1-based anchors per candidate length, or null when the layout cannot fit. */
   resolve: (length: number) => [number, number, number] | null;
   referenceLength?: number;
 }
@@ -14,13 +13,6 @@ const CYS_COLORS: Record<1 | 2 | 3, string> = {
   3: '#bf936a'
 };
 
-/**
- * Length-spectrum preview: one slim "candidate peptide" per length across the
- * configured [min, max] range, with the three Cys anchors plotted at their
- * relative positions. Shows at a glance how each layout mode responds to the
- * length range (rigid ring block riding the C-term, scaling ratios, or fixed
- * absolute positions that fall off short candidates).
- */
 export function PeptideCysSpectrum({
   lengthMin,
   lengthMax,

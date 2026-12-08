@@ -1,8 +1,3 @@
-/**
- * Static "API Docs" panel — the seven-step usage guide of the API access
- * page. Each step renders its guidance inline as an expandable entry; no
- * hidden tooltips.
- */
 import { Info } from 'lucide-react';
 import './ApiDocsPanel.css';
 

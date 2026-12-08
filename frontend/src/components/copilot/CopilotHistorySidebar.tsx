@@ -1,7 +1,3 @@
-/**
- * Chat session history sidebar.
- * Stateless; sessions are computed by the parent.
- */
 import { MessageSquarePlus, Trash2 } from 'lucide-react';
 import { formatDateTime } from '../../utils/date';
 

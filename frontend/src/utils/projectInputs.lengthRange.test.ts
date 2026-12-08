@@ -14,9 +14,6 @@ function peptideConfig(options: Record<string, unknown>): ProjectInputConfig {
 
 describe('normalizeProjectInputConfig length window', () => {
   it('keeps an open length range (min !== max) — the backend needs both keys for adaptive design', () => {
-    // Regression: the range keys used to be stripped here, so an open range
-    // silently submitted as a fixed default length and the sequence mask was
-    // dropped for length mismatch on the backend.
     const normalized = normalizeProjectInputConfig(
       peptideConfig({ peptideLengthMin: 8, peptideLengthMax: 12 })
     );

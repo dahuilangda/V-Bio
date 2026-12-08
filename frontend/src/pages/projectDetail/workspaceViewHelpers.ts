@@ -24,7 +24,6 @@ export function hasExplicitPeptideResiduePool(task: ProjectTask | null | undefin
 }
 
 
-
 export function readNestedObjectPath(payload: Record<string, unknown>, path: string): unknown {
   let current: unknown = payload;
   for (const token of path.split('.')) {
@@ -118,10 +117,6 @@ export function summarizeCopilotTask(task: ProjectTask | null | undefined) {
     components: summarizeCopilotComponents(task.components),
     constraints: summarizeCopilotConstraints(task.constraints),
     properties: summarizeCopilotTaskProperties(task.properties),
-    // Surface the ACTUAL metric values (not just key names) so the model can quote confidence /
-    // affinity numbers in an analysis. Scalars are kept verbatim; nested objects/arrays are kept as
-    // keys only (to bound payload size) — the scalar top-level fields (avgPlddt, iptm, pae, etc.)
-    // are the values a "analyze this task" answer needs.
     affinitySummary: summarizeMetricValues(affinity),
     confidenceSummary: {
       ...summarizeMetricValues(confidence),
@@ -130,15 +125,6 @@ export function summarizeCopilotTask(task: ProjectTask | null | undefined) {
   };
 }
 
-/**
- * Bounded projection of task.properties for the Copilot context. task.properties is host state,
- * but for lead-optimization tasks it embeds the FULL MMP result snapshot (hundreds of enumerated
- * candidates plus a per-candidate prediction map) — passing it raw made the page's context exceed
- * the model budget and the Copilot could not converse at all. Scalars and short strings pass
- * through; lead-opt keys get purpose-built summaries (stages, counts, selection, ranked head
- * samples); every other nested object reduces to its key names / counts. The full tables stay on
- * the page — the Copilot quotes the sample and the counts, never a machine-clipped tail.
- */
 export function summarizeCopilotTaskProperties(value: unknown): Record<string, unknown> {
   const properties = asRecord(value);
   if (Object.keys(properties).length === 0) return {};
@@ -277,13 +263,6 @@ function rankLeadOptPredictionRecordsForCopilot(
     }));
 }
 
-/**
- * Project a metrics object (confidence / affinity) into a bounded summary that keeps scalar VALUES
- * (numbers, booleans, short strings) alongside their keys, so the model can quote real metric
- * numbers in an analysis answer. Nested objects and arrays are reduced to their key names only to
- * bound the payload size — the scalar top-level fields carry the load-bearing numbers (avgPlddt,
- * iptm, ipTM, pAE, affinity scores, etc.).
- */
 function summarizeMetricValues(metrics: Record<string, unknown>, maxEntries = 32): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   let count = 0;
@@ -297,8 +276,6 @@ function summarizeMetricValues(metrics: Record<string, unknown>, maxEntries = 32
       out[key] = value;
       count += 1;
     } else if (typeof value === 'object') {
-      // Nested object/array: keep its keys so the model knows the structure, but not the full tree
-      // (could be large residue-level arrays). One entry for the key map.
       const nested = value as Record<string, unknown>;
       const keys = Array.isArray(nested) ? undefined : Object.keys(nested).slice(0, 12);
       out[key] = keys ? { keys } : { count: Array.isArray(nested) ? nested.length : 0 };
@@ -687,7 +664,6 @@ export function compactLigandAtomPlddts(values: unknown): number[] {
 }
 
 
-
 export function compactLeadOptPredictionRecord(value: LeadOptPredictionRecord): LeadOptPredictionRecord {
   const backend = normalizeLeadOptPredictionBackend(value.backend);
   const renderContract = pickPredictionRenderContract(value, null);
@@ -727,7 +703,6 @@ export function compactLeadOptPredictionMap(
     const backendFromRawKey = normalizeLeadOptPredictionBackend(normalizedRawKey);
     const parsedSmiles = readText(parsedKey.smiles).trim();
 
-    // Reference prediction map uses backend-only keys.
     if (!backendFromKey && backendFromRawKey && parsedSmiles.toLowerCase() === backendFromRawKey) {
       const compactRecord = compactLeadOptPredictionRecord({
         ...record,
@@ -740,7 +715,6 @@ export function compactLeadOptPredictionMap(
     }
 
     if (!parsedSmiles) continue;
-    // Candidate prediction map uses `backend::smiles` keys only.
     const backend = backendFromKey;
     if (!backend) continue;
     const key = buildLeadOptPredictionRecordKey(backend, parsedSmiles);
@@ -890,8 +864,6 @@ export function hasLeadOptHaloSnapshot(taskInput: unknown): boolean {
 export function pickPreferredLeadOptTask(projectTasks: ProjectTask[]): ProjectTask | null {
   let preferred: ProjectTask | null = null;
   for (const row of projectTasks) {
-    // HALO rows carry their results directly on confidence.lead_opt_halo and
-    // never populate the legacy mmp snapshot fields.
     const halo = hasLeadOptHaloSnapshot(row);
     const snapshot = resolveLeadOptSnapshotFromTask(row);
     if (!halo && Object.keys(snapshot).length === 0) continue;

@@ -320,8 +320,6 @@ export function useProjectResultDisplay({
 
   const predictionLigandPreview = useMemo(() => (shouldPreparePredictionLigandPreview
     ? selectedResultLigandSequence && isSequenceLigandType(selectedResultLigandComponentType || null) ? (
-        // Sequence ligands (designed peptides) render as the residue-circle
-        // preview; a RDKit 2D depiction is meaningless for them.
         <OverviewLigandSequencePreview
           sequence={selectedResultLigandSequence}
           residuePlddts={snapshotLigandResiduePlddts}
@@ -373,8 +371,6 @@ export function useProjectResultDisplay({
     affinityResultLigandSmiles,
     affinityResultLigandAtomPlddts: exactLigandConfidencePreview.atomPlddts,
     predictionLigandPreview,
-    // Property radar needs a real SMILES; a CCD-code ligand (e.g. ZBR) has
-    // none and would render an empty skeleton with all-dash pills.
     predictionLigandRadarSmiles: overviewPrimaryLigand.isSmiles ? predictionLigandPreviewSmiles : '',
     affinityDisplayStructureText,
     affinityDisplayStructureFormat,

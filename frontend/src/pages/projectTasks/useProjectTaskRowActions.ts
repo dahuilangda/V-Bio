@@ -23,8 +23,6 @@ interface UseProjectTaskRowActionsOptions {
   navigate: NavigateFunction;
   setError: Dispatch<SetStateAction<string | null>>;
   setTasks: Dispatch<SetStateAction<ProjectTask[]>>;
-  /** Server-confirmed row deletion entry point from the data loader: records the
-   *  tombstone so in-flight writers cannot merge the row back into the list. */
   removeTaskRow: (taskRowId: string) => void;
   terminateBackendTask: (taskId: string) => Promise<{ terminated?: boolean }>;
 }
@@ -319,7 +317,6 @@ export function useProjectTaskRowActions({
         );
       }
       if (runtimeState === 'QUEUED' || runtimeState === 'RUNNING') {
-        // runtimeTaskId 已在前置守卫保证非空
         const terminateResult = await terminateBackendTask(runtimeTaskId);
         if (terminateResult.terminated !== true) {
           throw new Error(
@@ -338,9 +335,6 @@ export function useProjectTaskRowActions({
         }
       }
       await deleteProjectTask(task.id);
-      // Tombstone + filter in one synchronous step: any writer still holding a
-      // pre-deletion snapshot (poll tick, pagination chunk, hydration) will drop
-      // the row instead of merging it back.
       removeTaskRow(task.id);
       if (editingTaskNameId === task.id) {
         setEditingTaskNameId(null);

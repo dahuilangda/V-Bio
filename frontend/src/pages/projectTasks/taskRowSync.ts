@@ -72,7 +72,6 @@ function isTransientRuntimeStatusText(value: unknown): boolean {
 type LeadOptTaskSummary = NonNullable<ReturnType<typeof readLeadOptTaskSummary>>;
 
 
-
 function hasFiniteMetric(value: unknown): boolean {
   return typeof value === 'number' && Number.isFinite(value);
 }
@@ -128,8 +127,6 @@ const LEADOPT_PREDICTION_RECORD_KEY_SEPARATOR = '::';
 
 interface SyncRuntimeTaskRowsOptions {
   priorityTaskRowIds?: string[];
-  // Per-instance round-robin cursors owned by the caller (useRef). Omitting them uses a fresh
-  // function-local holder that resets each call — acceptable for one-off invocations.
   runtimeStatusCursor?: { current: number };
   leadOptStatusCursor?: { current: number };
 }
@@ -279,7 +276,6 @@ function canPersistProjectChanges(project: Project | null | undefined): boolean 
 }
 
 
-
 function buildLeadOptPredictionRecordKey(backendInput: unknown, candidateSmilesInput: unknown): string {
   const backend = normalizeLeadOptPredictionBackend(backendInput);
   const smiles = String(candidateSmilesInput || '').trim();
@@ -317,7 +313,6 @@ function canonicalizeLeadOptPredictionMap(
     const parsedKey = parseLeadOptPredictionRecordKey(rawKey);
     const smiles = String(parsedKey.smiles || '').trim();
     if (!smiles) continue;
-    // Candidate map is strictly keyed by `backend::smiles`.
     const backend = normalizeLeadOptPredictionBackend(parsedKey.backend);
     if (!backend) continue;
     const canonicalKey = buildLeadOptPredictionRecordKey(backend, smiles);
@@ -660,7 +655,6 @@ async function reconcileLeadOptPredictionMapStates(
       changed = true;
     } catch (err) {
       console.error('Lead-opt prediction map state reconciliation failed; keeping existing state.', err);
-      // Keep existing state on transient status errors.
     }
   }
 
@@ -756,7 +750,6 @@ async function hydrateLeadOptPredictionMetricsFromResult(
       }
     } catch (err) {
       console.error('Lead-opt prediction result hydration failed; keeping current map.', err);
-      // Keep retrying on later sync cycles if result artifact is not ready yet.
     }
   }
 
@@ -1028,7 +1021,6 @@ export async function syncRuntimeTaskRows(
           leadOptChanged = true;
         } catch (err) {
           console.error('Lead-opt lightweight prediction status poll failed; keeping existing state.', err);
-          // Keep existing state on transient status errors.
         }
       }
     }
@@ -1302,12 +1294,6 @@ export async function syncRuntimeTaskRows(
         ? mergePeptidePreviewIntoProperties(runtimeTask.properties, runtimeConfidencePatch || runtimeTask.confidence)
         : null;
 
-    // Terminal/migration gating: only a state-machine change or terminal
-    // fields (completed_at/duration) land in the database. Progress text
-    // (status_text) and progress confidence change every poll cycle and stay
-    // in memory only — a PATCH would bump updated_at, making the changed
-    // check always true and pinning the poll at its fastest tier (the same
-    // loop was fixed in projectTaskRuntime.ts for the detail page).
     const stateMigrated =
       runtimeTask.task_state !== taskState ||
       (runtimeTask.error_text || '') !== errorText ||
@@ -1318,8 +1304,6 @@ export async function syncRuntimeTaskRows(
     const propertiesPatchIsTerminal = Boolean(runtimePropertiesPatch) && terminalBackfill;
     const taskNeedsPatch = stateMigrated || confidencePatchIsTerminal || propertiesPatchIsTerminal;
 
-    // Memory first: progress text and progress confidence always update the
-    // local row so the UI reflects them immediately.
     const localPatch: Partial<ProjectTask> = {
       task_state: taskState,
       status_text: statusText,
@@ -1358,8 +1342,6 @@ export async function syncRuntimeTaskRows(
         const nextTask = await persistProjectTaskPatch(runtimeTask, taskPatch);
         nextTaskRows = nextTaskRows.map((row) => (row.id === runtimeTask.id ? nextTask : row));
       } catch (error) {
-        // On DB failure keep the in-memory row: the UI still shows the latest
-      // state and the next migration persists it.
         nextTaskRows = nextTaskRows.map((row) => (row.id === runtimeTask.id ? localTask : row));
         console.error('[taskRowSync] Failed to persist runtime task patch.', {
           taskRowId: runtimeTask.id,
@@ -1389,7 +1371,6 @@ export async function syncRuntimeTaskRows(
           projectPatch.confidence = runtimeConfidencePatch;
         }
 
-        // Keep project header state in sync immediately; persistence is best-effort.
         nextProject = {
           ...nextProject,
           ...projectPatch
@@ -1511,7 +1492,6 @@ export async function syncInitialRuntimeTaskRows(
         nextTaskRows = nextTaskRows.map((row) => (row.id === runtimeTask.id ? nextTask : row));
       } catch (err) {
         console.error('Initial runtime task patch persistence failed; keeping local correction.', err);
-        // Keep local correction even if persistence temporarily fails.
       }
     }
 
@@ -1538,7 +1518,6 @@ export async function syncInitialRuntimeTaskRows(
           nextProject = await persistProjectPatch(nextProject, projectPatch);
         } catch (err) {
           console.error('Initial runtime project patch persistence failed; keeping local correction.', err);
-          // Keep local correction even if persistence temporarily fails.
         }
       }
     }
@@ -1570,13 +1549,10 @@ export async function hydrateTaskMetricsFromResultRows(
       if (hasLeadOptMmpOnlySnapshot(row)) return false;
       const workflowKey = resolveTaskWorkflowKey(row, projectRow.task_type || '');
       if (workflowKey === 'lead_optimization') {
-        // Lead-opt task list should not bulk-download result bundles on list open/refresh.
-        // Detailed artifacts are hydrated only when users open a concrete result task.
         resultHydrationDoneRef.current.add(taskId);
         return false;
       }
       if (workflowKey === 'peptide_design') {
-        // Peptide task rows already render from persisted runtime summary; avoid bulk result downloads on list refresh.
         resultHydrationDoneRef.current.add(taskId);
         return false;
       }
@@ -1623,7 +1599,6 @@ export async function hydrateTaskMetricsFromResultRows(
       if (resultHydrationDoneRef.current.has(taskId)) return false;
       if (resultHydrationInFlightRef.current.has(taskId)) return false;
       if (attempts >= 2) return false;
-      // mol1 历史行缺 pae_matrix（PAE 热图数据）时补一次解析
       const needsPaeMatrixHydration =
         backendValue === 'mol1' && attempts < 1 && !confidence?.pae_matrix;
       if (
@@ -1713,7 +1688,6 @@ export async function hydrateTaskMetricsFromResultRows(
       resultHydrationDoneRef.current.add(taskId);
     } catch (err) {
       console.error('Task result bundle hydration failed; keeping current rows.', err);
-      // Ignore transient parse/download failures; retry is bounded by attempt count.
     } finally {
       resultHydrationInFlightRef.current.delete(taskId);
     }

@@ -1,10 +1,4 @@
-"""Centralized Copilot planner prompt sections (single source of truth).
-
-All planner-facing English text lives here; copilot.py composes the system
-prompt from these sections via build_system_prompt(). Sections are pure
-English; replies follow the language the user writes in (LANGUAGE rule).
-Guidance sections are exposed progressively — see select_guidance_section_ids.
-"""
+"""Centralized Copilot planner prompt sections (single source of truth)."""
 
 ROLE = """
 You are V-Bio Copilot, an AI assistant for a structural biology platform.
@@ -177,15 +171,7 @@ def select_guidance_section_ids(
     context_type: str,
     copilot_conversation: dict | None,
 ) -> list:
-    """Return the guidance section ids this turn exposes.
-
-    Only HISTORY_STALENESS is conditional (and additive): it is exposed exactly when
-    the conversation spans multiple host pages — the condition that produced
-    stale-context replies ("copilot still thinks I am on the detail page"). All other
-    sections are load-bearing per an A/B harness run (tests/test_copilot_workflow_
-    environment.py: a slimmed prompt dropped target/sequence-by-name hits 9/9 -> 1/3)
-    and must never be gated.
-    """
+    """Return the guidance section ids this turn exposes."""
     ids = list(CORE_SECTION_IDS)
     recent = ((copilot_conversation or {}).get("recent_messages")) or []
     if any(

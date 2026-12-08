@@ -1,7 +1,3 @@
-/**
- * Plan-action confirmation card — one progressive-reveal step at a time.
- * Pure display, zero local state.
- */
 import type { CopilotPlanAction } from '../../types/models';
 import { Check, LoaderCircle, X } from 'lucide-react';
 import { planActionKey, formatActionSummary } from './copilotPlanHelpers';
@@ -22,7 +18,7 @@ export function CopilotPlanActionCard(p: CopilotPlanActionCardProps) {
   return (
 
             <div className="copilot-action-stack" aria-label="Pending confirmation step">
-              {/* The pending step has NOT executed, whatever the message above says. */}
+              {}
               <div className="copilot-plan-pending-hint">
                 Not run yet — it takes effect only after you click Apply; the returned receipt is the actual result.
               </div>

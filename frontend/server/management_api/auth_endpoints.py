@@ -368,7 +368,6 @@ def handle_create_token(gateway) -> Tuple[Any, int]:
     if not _user_can_manage_project_tokens(postgrest, user, projects[0]):
         return jsonify({"error": "Forbidden"}), 403
 
-    # 可选过期：auth_service 已按 expires_at 拒绝过期 token。
     expires_in_days_raw = payload.get("expires_in_days")
     expires_at_iso: Optional[str] = None
     if expires_in_days_raw is not None and str(expires_in_days_raw).strip() != "":
@@ -401,7 +400,6 @@ def handle_create_token(gateway) -> Tuple[Any, int]:
     )
     if not created:
         return jsonify({"error": "Failed to create the token."}), 500
-    # The plaintext is returned exactly once; the row stores only the hash.
     return jsonify({"token": created[0], "token_plain": token_plain}), 201
 
 

@@ -1,5 +1,4 @@
-"""A gateway double for route tests: the caller is a signed-in session that owns whatever
-it asks for. Tests about reachability pass their own task_store and task_access."""
+"""A gateway double for route tests: the caller is a signed-in session that owns whatever it asks for."""
 
 from __future__ import annotations
 

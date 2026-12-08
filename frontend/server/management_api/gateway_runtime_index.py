@@ -1,9 +1,4 @@
-"""Runtime index forward.
-
-`/tasks/runtime_index` on the runtime backend covers every worker's tasks across all
-projects. The gateway only lets through the ids the caller may reach: an API token's
-project, or the projects and shared tasks of the signed-in session.
-"""
+"""Runtime index forward."""
 from __future__ import annotations
 
 from typing import Any, Tuple
@@ -35,7 +30,6 @@ def handle_tasks_runtime_index(gateway: Any) -> Tuple[Response, int]:
             known_ids = set(gateway.task_store.list_project_task_ids(call.project_id))
         else:
             known_ids = gateway.auth_service.accessible_task_ids(call.token.session_user_id)
-        # Upstream field names: active_task_ids / reserved_task_ids / scheduled_task_ids.
         payload = {
             field: [tid for tid in _id_list(payload.get(field)) if tid in known_ids]
             for field in ("active_task_ids", "reserved_task_ids", "scheduled_task_ids")

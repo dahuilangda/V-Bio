@@ -188,7 +188,6 @@ export function resolvePairIptmForCandidate(
   const ligandHints: string[] = [];
   const chainOrderHints: string[] = [];
 
-  // Primary source for peptide design rows: candidate-level ipTM in results_summary/design_results.
   const directRowValue = normalizeIptm(
     firstFiniteMetric(row, [
       'pair_iptm_target_binder',
@@ -293,10 +292,8 @@ export function readPreferredInterfaceMetricForCandidate(
     if (ipsaeDom !== null) {
       return { value: ipsaeDom, label: 'ipSAE', source: 'ipsae' };
     }
-    // interface_metric carries its own label (IPSAE or IPTM).
     const interfaceMetric = normalizeIptm(firstFiniteMetric(payload, ['interface_metric', 'interfaceMetric']));
     if (interfaceMetric !== null) {
-      // Declared labels are normalized to uppercase before comparison.
       const label = firstNonEmptyText(payload, ['interface_metric_label', 'interfaceMetricLabel']).toUpperCase();
       if (label === 'IPTM') {
         return { value: interfaceMetric, label: 'ipTM', source: 'iptm' };
@@ -385,7 +382,6 @@ export function parseNumberList(value: unknown): number[] {
         const parsed = JSON.parse(token) as unknown;
         return parseNumberList(parsed);
       } catch {
-        // Fall through to split parsing.
       }
     }
     return token
@@ -730,9 +726,6 @@ export function resolvePeptideFocusChainId(
 }
 
 function normalizeResiduePlddtSeries(series: number[]): number[] {
-  // Design backends emit per-residue pLDDT either on the 0-100 scale or as
-  // 0-1 confidences. A mean of 94 must not render as "low confidence" orange
-  // just because its series arrived as 0.94 — rescale fractional series.
   if (series.length === 0) return series;
   const max = Math.max(...series);
   if (max > 0 && max <= 1.5) return series.map((value) => Math.round(value * 1000) / 10);
@@ -1139,7 +1132,6 @@ export function parseCandidateRows(
         .trim()
         .toUpperCase();
       const modifications = parsePeptideCandidateModifications(row, sequence.length);
-      // pLDDT of exactly 0 is a design-backend placeholder (never a real measurement) — treat as missing.
       const plddtRaw = firstFiniteMetric(row, ['plddt', 'binder_avg_plddt', 'ligand_mean_plddt', 'mean_plddt']);
       const plddt = normalizePlddt(plddtRaw === 0 ? null : plddtRaw);
       const interfaceMetric = readPreferredInterfaceMetricForCandidate(
@@ -1147,9 +1139,6 @@ export function parseCandidateRows(
         preferredTargetChainId,
         preferredLigandChainId
       );
-      // The backend's composite is the ranking truth (it may include pocket
-      // and liability terms the client cannot see). Recompute only for rows
-      // that predate a stored composite (live progress rows).
       const storedScore = firstFiniteMetric(row, [
         'composite_score',
         'compositeScore',
@@ -1157,7 +1146,6 @@ export function parseCandidateRows(
         'fitness',
         'objective'
       ]);
-      // ipSAE is read independently so the card shows pLDDT / ipTM / ipSAE side by side.
       const ipsaeRaw = firstFiniteMetric(row, ['ligand_ipsae_max', 'ligandIpsaeMax', 'ipsae_dom', 'ipsaeDom']);
       const ipsae = normalizeIptm(
         ipsaeRaw ?? (interfaceMetric.source === 'ipsae' ? interfaceMetric.value : null)
@@ -1348,10 +1336,6 @@ export function shouldUseLivePeptideRows(state: RuntimeState): boolean {
   return state === 'RUNNING' || state === 'QUEUED';
 }
 
-/**
- * Header-facing staged progress line, e.g. "Generation 3/6 · 45/128 candidates · ~35m left".
- * Returns null when the payload carries no stage information (non-peptide workflows).
- */
 export function buildStagedProgressText(statusInfo: Record<string, unknown>): string | null {
   const runtime = extractRuntimeContext({
     statusInfo,

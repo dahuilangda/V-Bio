@@ -15,8 +15,6 @@ describe('parseCandidateResiduePlddts scale normalization', () => {
   it('normalizes by-chain series read via residue_plddt_by_chain', () => {
     const row = { residue_plddt_by_chain: { B: [0.9, 0.72, 0.55] } };
     const series = parseCandidateResiduePlddts(row, 3, 'B');
-    // readResiduePlddtByChainSeries already normalizes its list (with float
-    // tail) — the assertion pins the scale, not the artifact digits.
     series.forEach((value, index) => expect(value).toBeCloseTo([90, 72, 55][index], 6));
   });
 });

@@ -1,7 +1,3 @@
-/**
- * Composer attachment tray — file chips with insert/remove actions.
- * Zero coupling: array + 2 callbacks (agent plan cut #7).
- */
 import { X } from 'lucide-react';
 import type { CopilotUploadedAttachment } from './ProjectCopilotModal';
 

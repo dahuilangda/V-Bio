@@ -18,9 +18,7 @@ export interface PeptideSubmitSummary {
 
 interface PeptideSubmitConfirmDialogProps {
   isOpen: boolean;
-  /** True while the submission promise is in flight: dialog stays open, actions locked. */
   isSubmitting: boolean;
-  /** Prefill for the optional completion-notification email. */
   defaultNotifyEmail: string;
   onCancel: () => void;
   onConfirm: (notifyEmail: string) => void;

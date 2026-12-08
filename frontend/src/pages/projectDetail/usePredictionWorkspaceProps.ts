@@ -88,7 +88,6 @@ interface UsePredictionWorkspacePropsInput {
   setAffinityComponentFromWorkspace: (role: 'target' | 'ligand', componentId: string | null) => void;
   affinityEnableDisabledReason: string;
   showAffinityComputeToggle?: boolean;
-  /** Peptide design: pocket state shown under Binding's Target select. */
   peptidePocket?: BuildPredictionComponentsSidebarParams['peptidePocket'];
 
 }

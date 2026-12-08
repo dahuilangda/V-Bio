@@ -26,7 +26,6 @@ def register_lead_opt_routes(
     def lead_optimization_pocket_overlay() -> Tuple[Response, int]:
         return pocket_overlay_handler()
 
-    # HALO generative optimization (mmpdb retrieval pipeline retired).
     @app.post("/vbio-api/api/lead_optimization/halo_optimize")
     def lead_optimization_halo_optimize() -> Tuple[Response, int]:
         return forward_quick_json("/api/lead_optimization/halo_optimize", "lead_opt_halo_optimize", require_submit=True)
@@ -37,8 +36,6 @@ def register_lead_opt_routes(
 
     @app.get("/vbio-api/api/lead_optimization/halo_status/<task_id>")
     def lead_optimization_halo_status(task_id: str) -> Tuple[Response, int]:
-        # Task-scoped read: the same task-in-project ownership check as every
-        # other task read, not the bare quick-get.
         return forward_task_read(
             task_id,
             "/api/lead_optimization/halo_status",

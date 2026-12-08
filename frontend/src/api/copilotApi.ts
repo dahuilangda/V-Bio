@@ -1,6 +1,5 @@
 import { API_HEADERS, managementApiUrl, managementSessionHeader, requestManagement } from './backendClient';
 
-// copilot 端点要求登录会话，存在会话时自动附带。
 function copilotSessionHeaders(): Record<string, string> {
   const token = managementSessionHeader();
   return token ? { 'X-VBio-Session': token } : {};
@@ -134,9 +133,6 @@ export async function getCopilotConfig(): Promise<CopilotConfig> {
   };
 }
 
-// ---------------------------------------------------------------------------
-//  Copilot runtime settings (proxy / LLM server / API key / model)
-// ---------------------------------------------------------------------------
 
 export interface CopilotSettingsView {
   proxy: string;
@@ -150,7 +146,6 @@ export interface CopilotTestSubResult {
   ok: boolean;
   detail: string;
   ms: number;
-  /** True when the sub-test was skipped because the field isn't configured (neutral, not a failure). */
   skipped?: boolean;
 }
 
@@ -224,10 +219,6 @@ export async function testCopilotSettings(
 const COPILOT_TURN_STATES = new Set(['continue', 'await_confirmation', 'needs_input', 'complete', 'failed']);
 const COPILOT_CONFIRMATION_EFFECTS = new Set(['create', 'update', 'delete', 'execute', 'navigate']);
 
-/**
- * Validate the planner trace defensively: it is observability, so a malformed trace must never
- * fail a turn — drop anything that is not a {round, event} object and return the clean tail.
- */
 export function parseCopilotTrace(value: unknown): CopilotTraceStep[] {
   if (!Array.isArray(value)) return [];
   const trace: CopilotTraceStep[] = [];
@@ -243,11 +234,6 @@ export function parseCopilotTrace(value: unknown): CopilotTraceStep[] {
   return trace;
 }
 
-/**
- * Validate structured planner questions defensively: a malformed question must never fail a turn.
- * Drop anything that is not a valid {text, kind, options?, allowOther?} object and return the clean
- * list. A choice question without at least two options is dropped; freeform/confirm need no options.
- */
 export function parseCopilotQuestions(value: unknown): CopilotPlannerQuestion[] {
   if (!Array.isArray(value)) return [];
   const VALID_KINDS = new Set(['choice', 'confirm', 'freeform']);
@@ -293,16 +279,11 @@ export interface CopilotTurnResult {
   state: 'continue' | 'await_confirmation' | 'needs_input' | 'complete' | 'failed';
   questions: CopilotPlannerQuestion[];
   planId: string;
-  /** Planner reasoning/audit trajectory. Observability only; never affects execution. */
   trace: CopilotTraceStep[];
-  /** Compact records retrieved this turn, carried forward as copilot_memory for follow-up turns. */
   observations: Record<string, unknown>[];
-  /** 终态计划进度（outline 步骤 + 已完成数）；无 outline 的回合为 null。 */
   plan: { steps: string[]; current: number; done: boolean } | null;
 }
 
-/** Validate a raw Copilot turn payload into a CopilotTurnResult, or throw with a concrete reason.
- * Shared by the buffered (/turn) and streaming (/stream) transports so both apply identical checks. */
 export function validateCopilotTurnPayload(payload: Record<string, unknown>): CopilotTurnResult {
   const content = String(payload.content || '').trim();
   const state = String(payload.state || '').trim();
@@ -439,11 +420,6 @@ function parseJsonSafe(value: string): unknown {
   }
 }
 
-/**
- * Stream a Copilot turn over SSE: ``onTrace`` fires for each planner trace step as it happens
- * (live reasoning/lookups), then the promise resolves with the validated terminal turn result.
- * Uses fetch + ReadableStream (not EventSource) because the request carries the session header.
- */
 export async function streamCopilotTurn(
   input: {
     contextType: string;
@@ -511,9 +487,6 @@ export async function streamCopilotTurn(
   const decoder = new TextDecoder();
   let buffer = '';
   let result: CopilotTurnResult | null = null;
-  // Idle-read timeout: SSE frames arrive every few seconds (model rounds + keepalives), so a
-  // long silence means a half-open connection. Bounding each read stops `sending` from hanging
-  // forever on a dead socket; the timeout fires per-read, so a healthy long turn never trips it.
   const STREAM_IDLE_TIMEOUT_MS = 180_000;
   let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let idleExpired = false;
@@ -542,7 +515,6 @@ export async function streamCopilotTurn(
       const parsed = parseSseFrame(frame);
       if (!parsed) continue;
       if (parsed.event === 'control') {
-        // Server-signed turn key: Stop/steer calls must target THIS turn.
         const control = (parseJsonSafe(parsed.data) as { turn_key?: string }) || {};
         const signed = String(control.turn_key || '').trim();
         if (signed && onTurnKey) onTurnKey(signed);
@@ -551,8 +523,6 @@ export async function streamCopilotTurn(
         if (step) onTrace(step);
       } else if (parsed.event === 'result') {
         result = validateCopilotTurnPayload((parseJsonSafe(parsed.data) as Record<string, unknown>) || {});
-        // The result is complete — stop reading now instead of waiting for the server to close
-        // the stream (an external abort in that tail window would discard a finished result).
         break;
       } else if (parsed.event === 'error') {
         const errorPayload = (parseJsonSafe(parsed.data) as { error?: string }) || {};
@@ -573,8 +543,6 @@ export async function streamCopilotTurn(
     reader.releaseLock();
   }
   if (!result) {
-    // A half-open connection (no data for the idle window) reads back as done — distinguish it
-    // from a server that closed the stream without sending a result; the two need different ops.
     if (idleExpired) {
       throw new Error(`Copilot stream timed out (no data for ${Math.round(STREAM_IDLE_TIMEOUT_MS / 1000)} s).`);
     }
@@ -584,11 +552,6 @@ export async function streamCopilotTurn(
 }
 
 
-/**
- * Fetch a short inline-completion suggestion for the in-progress draft. Best-effort: returns "" on
- * any failure (timeout, abort, non-ok, parse error) so the composer never blocks. Uses its own
- * short timeout and links an external AbortSignal so a newer keystroke can cancel an in-flight call.
- */
 export async function requestCopilotStop(input: { turnKey: string }): Promise<boolean> {
   try {
     const res = await fetch(managementApiUrl('/vbio-api/copilot/stop'), {
@@ -657,8 +620,6 @@ export async function requestCopilotCompletions(
       suggestion?: string;
       completions?: unknown;
     };
-    // Ranked top-10 when the backend sent them; the legacy single-suggestion shape wraps
-    // into a one-element list so both deployments behave identically.
     if (Array.isArray(payload.completions)) {
       return payload.completions.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
     }

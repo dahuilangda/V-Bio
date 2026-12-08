@@ -165,7 +165,6 @@ export function interactionResidueHighlights(
   for (const item of report.interactions) {
     const chain = String(item.reschain || item.resid.split(':')[0] || '').trim();
     const residue = Number(item.resnr);
-    // Number(null) === 0 would silently produce residue 0 — reject it.
     if (!chain || item.resnr == null || !Number.isFinite(residue) || residue <= 0) continue;
     const key = `${chain}:${residue}`;
     if (!unique.has(key)) {

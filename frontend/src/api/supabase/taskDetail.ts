@@ -2,9 +2,6 @@ import { ProjectTask } from '../../types/models';
 import { asObjectRecord, compactObjectRecord, parseBooleanToken, request } from './rest';
 
 
-
-// 单任务详情读取与上传元数据清洗。
-
 export async function getProjectTaskById(
   taskRowId: string,
   options?: {

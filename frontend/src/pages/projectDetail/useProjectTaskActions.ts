@@ -232,9 +232,6 @@ const saveDraft = useCallback(
     async (event?: FormEvent) => {
       event?.preventDefault();
       if (!project || !draft) return;
-      // Save-in-flight guard: the header button disables on `saving`, but the copilot
-      // auto-save paths call saveDraft directly — two overlapping saves both resolved
-      // 'no reusable row' and INSERTED duplicate draft rows.
       if (saveInFlightRef.current) return;
       saveInFlightRef.current = true;
 
