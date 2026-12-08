@@ -43,15 +43,6 @@ from core.alignment import (
     align_complex_init_coords,
     align_init_coords,
 )
-from core.constraints import (
-    compute_ccd_bond_bands,
-    resolve_entity_atom_rows,
-    compute_bond_contact_pairs,
-    compute_free_chain_tfg_constraints,
-    compute_ligand_covalent_bands,
-    compute_stereo_peptide_bonds,
-    compute_vdw_shell_constraints,
-)
 from core.ipsae import compute_ipsae_for_output
 from core.modes import SUPPORTED_MODES, built_in_config
 from core.interface_metrics import add_interface_metrics
@@ -99,7 +90,7 @@ def parse_args(argv=None):
                         "outputs appear in summary_confidence")
     p.add_argument("--low_vram", action="store_true")
     p.add_argument("--no_guidance", action="store_true",
-                   help="disable TFG guidance and contact injection")
+                   help="disable TFG guidance")
     p.add_argument("--blind_peptide", action="store_true",
                    help="peptide mode: peptide denoises from PURE NOISE "
                         "(receptor still pinned = blind inpainting). The "
@@ -121,8 +112,6 @@ def parse_args(argv=None):
     p.add_argument("--bond_pairs",
                    help="bicyclic bonds as 'chain:resnum:atom,chain:resnum:atom;...' "
                         "(peptide SG <-> linker anchor), e.g. 'B:1:SG,L:1:CD;B:9:SG,L:1:C1'")
-    p.add_argument("--bond_upper", type=float, default=1.5,
-                   help="TFG upper bound for the covalent bond pairs (A)")
     p.add_argument("--input_json",
                    help="peptide mode: Protenix input json prepared by the platform; "
                         "the complex then stages the receptor chains only")
@@ -454,23 +443,6 @@ def main(argv=None):
             dock_pin_npz = work_dir / "pin_mask.npz"
             np.savez(dock_pin_npz, pin=dock_ref_mask)
             os.environ["PROTENIX_PIN_MASK_PATH"] = str(dock_pin_npz)
-            lig_cov = (compute_ligand_covalent_bands(lig_rows, ligand_mol)
-                       if not args.no_guidance else None)
-            if lig_cov is not None:
-                lig_cov_npz = work_dir / "covalent_bonds.npz"
-                np.savez(
-                    lig_cov_npz,
-                    pair_index=lig_cov[0], upper=lig_cov[1], lower=lig_cov[2])
-                os.environ["PROTENIX_COVALENT_BONDS_PATH"] = str(lig_cov_npz)
-                log.info("dock mode: %d ligand covalent bond bands", len(lig_cov[1]))
-            # Pocket-guided docking (the same PocketPotential the peptide
-            # path uses, applied to the ligand's free atoms): the user's
-            # pocket guidance is handled separately:
-            # the            # ligand always samples the whole surface; the model's own
-            # docking prior locates the binding site
-            else:
-                log.info("dock mode: BLIND — ligand samples "
-                         "the whole surface")
             log.info("dock mode: native blind inpainting — pinned %d/%d "
                      "protein atoms, %d ligand atoms from noise",
                      int(dock_ref_mask.sum()), len(dock_ref_mask),

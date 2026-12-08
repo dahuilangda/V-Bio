@@ -567,17 +567,17 @@ def _pocket_term() -> dict[str, Any]:
 
 
 def protenix2dock_guidance(guidance_cfg):
-    """protenix2dock TFG activation: steric hardening on the constraints
-    side channel and pocket guidance when PROTENIX_POCKET_GUIDANCE is set.
-    The stock config ships guidance ``enable: False``; peptide/dock runs
-    write the inter-chain VDW constraints npz, whose presence activates a
-    gentle VinaSteric mu-gradient (projected channel EMPTY under energy-only
-    -- the projected pairs are the aromatic-ring boat mechanism).
+    """protenix2dock TFG activation: the constraint projections of the
+    constraints side channel and pocket guidance when PROTENIX_POCKET_GUIDANCE
+    is set. The stock config ships guidance ``enable: False``; peptide/dock
+    runs write the constraints npz, whose presence activates the guidance.
+
+    The constraints path acts through the projections alone. The energy
+    refinement moves x0 atom by atom, which damages covalent geometry, so it
+    stays off there.
 
     Env switches (checked in priority order):
       PROTENIX_POCKET_GUIDANCE=1  -- add the PocketPotential term
-      PROTENIX_TFG_ENERGY_ONLY=1 -- keep only the soft steric mu-gradient,
-        zero projected steps, zero injected pairs (the blind default)
       PROTENIX_DISABLE_TFG=1     -- force guidance.enable=False
     """
     has_pocket = _env_on("PROTENIX_POCKET_GUIDANCE")
@@ -593,42 +593,12 @@ def protenix2dock_guidance(guidance_cfg):
         )
     if disabled:
         return {**(guidance_cfg if isinstance(guidance_cfg, dict) else {}), "enable": False}
-    stereo = _env_on("PROTENIX_TFG_STEREO")
-    if not has_constraints:
-        if not isinstance(guidance_cfg, dict):
+    if not isinstance(guidance_cfg, dict):
+        if has_pocket and not has_constraints:
             raise RuntimeError(
                 "pocket guidance needs a guidance config, got "
                 f"{type(guidance_cfg).__name__}"
             )
-        out = dict(guidance_cfg)
-        out["enable"] = True
-        out["mu"] = max(float(out.get("mu") or 0.0), 0.3)
-        out["terms"] = {
-            **(out.get("terms") or {}), "PocketPotential": _pocket_term()}
-        return out
-    if _env_on("PROTENIX_TFG_ENERGY_ONLY"):
-        if not isinstance(guidance_cfg, dict):
-            return guidance_cfg
-        out = dict(guidance_cfg)
-        out["enable"] = True
-        out["mu"] = max(float(out.get("mu") or 0.0), 0.3)
-        out["steps"] = dict(out.get("steps") or {})
-        terms = {
-            "VinaStericPotential": {
-                "interval": 1, "weight": 0.3, "buffer": 0.15},
-        }
-        if stereo:
-            terms["StereoBondPotential"] = {"interval": 1, "weight": 1.0}
-        if has_pocket:
-            out["steps"]["projection_outer"] = 2
-            out["steps"]["projection_inner"] = 10
-            terms["PocketPotential"] = _pocket_term()
-        else:
-            out["steps"]["projection_outer"] = 0
-            out["steps"]["projection_inner"] = 0
-        out["terms"] = terms
-        return out
-    if not isinstance(guidance_cfg, dict):
         logger.warning(
             "protenix2dock: constraints side channel present but guidance "
             f"config is {type(guidance_cfg).__name__}; terms not activated"
@@ -636,24 +606,10 @@ def protenix2dock_guidance(guidance_cfg):
         return guidance_cfg
     augmented = dict(guidance_cfg)
     augmented["enable"] = True
-    augmented["mu"] = max(float(augmented.get("mu") or 0.0), 0.3)
-    augmented["steps"] = dict(augmented.get("steps") or {})
-    augmented["steps"]["projection_outer"] = max(
-        int(augmented["steps"].get("projection_outer") or 0), 5)
-    augmented["steps"]["projection_inner"] = max(
-        int(augmented["steps"].get("projection_inner") or 0), 30)
+    augmented["mu"] = 0.0 if has_constraints else max(float(augmented.get("mu") or 0.0), 0.3)
     terms = dict(augmented.get("terms") or {})
-    # Steric repulsion: moderate weight, no buffer so the overlap band
-    # carries gradient
-    terms["VinaStericPotential"] = {
-        "interval": 1,
-        "weight": 0.6,
-        "buffer": 0.0,
-    }
-    # peptide-bond omega planarity (feats injected with the constraints
-    # npz; X-Pro quadruples are simply absent, so cis-Pro stays legal)
-    if stereo:
-        terms["StereoBondPotential"] = {"interval": 1, "weight": 1.0}
+    if _env_on("PROTENIX_TFG_STEREO"):
+        terms["StereoBondPotential"] = {"interval": 1, "weight": 1.0, "buffer": 0.34906}
     if has_pocket:
         terms["PocketPotential"] = _pocket_term()
     augmented["terms"] = terms

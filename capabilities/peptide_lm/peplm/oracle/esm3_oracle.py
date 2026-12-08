@@ -227,7 +227,6 @@ def refill_candidate(sequence: str, parent_cif: Path, cfg: OracleConfig,
             "--input", f"{mount}/staged.pdb",
             "--peptide_chain", cfg.peptide_chain,
             *(["--bond_pairs", bond] if bond else []),
-            "--bond_upper", "2.2",
             # pocket mode removed from the engine; blind inpainting
             # localises via the model's own docking prior
         ]
@@ -293,7 +292,6 @@ def dock_candidate(sequence: str, cfg: OracleConfig, run_dir: Path,
             "--input", f"{mount}/staged.pdb",
             "--peptide_chain", cfg.peptide_chain,
             *(["--bond_pairs", bond] if bond else []),
-            "--bond_upper", "2.2",
             # peptide mode reads this as the ANCHOR-BOX radius: each binder
             # atom within R of the solvent-side anchor point (pocket
             # centroid + outward*8)

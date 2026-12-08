@@ -37,9 +37,6 @@ import torch
 
 from protenix.tfg.config import TFGConfig, validate_features
 
-# tail-of-schedule steps over which the emitted state's amide stereo
-# gets re-projected (engine.step emission lock)
-_EMISSION_LOCK_STEPS = 20
 from protenix.tfg.potentials import Potential
 from protenix.utils.logger import get_logger
 
@@ -90,11 +87,6 @@ class TFGEngine:
         self.device = device
         self.dtype = dtype
 
-        self._stereo_term = next(
-            (term for term in self.cfg.terms
-             if term.name == "StereoBondPotential"),
-            None,
-        )
         # Projection ordering is fixed; pre-sort once to avoid repeated Python
         # sorting overhead inside the diffusion loop.
         self._projection_terms_sorted = sorted(
@@ -520,6 +512,9 @@ class TFGEngine:
 
             # 3) projection
             x0_ref = x0.detach()
+            if "p2d_pin" in input_feature_dict:
+                fixed = input_feature_dict["p2d_pin"].unsqueeze(-1)
+                x0_ref = torch.where(fixed, input_feature_dict["p2d_ref"].to(x0_ref.dtype), x0_ref)
             x0_ref = x0_ref + self._project(
                 x0_ref, input_feature_dict, t=t, step_i=step_i
             )
@@ -549,61 +544,6 @@ class TFGEngine:
                 grad_x0 = torch.nan_to_num(
                     grad_x0, nan=0.0, posinf=_GRAD_LIMIT, neginf=-_GRAD_LIMIT
                 ).clamp(min=-_GRAD_LIMIT, max=_GRAD_LIMIT)
-                # Aromatic chi-subspace projection: re-express the
-                # gradient on each aromatic side chain (rows CA,CB,CG,
-                # side...) as a pure chi1/chi2 rotation -- the least-
-                # squares fit of the per-atom gradients onto the two
-                # torsion velocity fields. The steric push then TURNS the
-                # side chain out of the receptor instead of deforming the
-                # ring.
-                dofs = input_feature_dict.get("aro_dof")
-                if dofs is not None and dofs.numel() > 0:
-                    with torch.autocast("cuda", enabled=False):
-                        lead = grad_x0.shape[:-2]
-                        n_atom = grad_x0.shape[-2]
-                        g32 = grad_x0.float().reshape(-1, n_atom, 3)
-                        x32 = x0_ref.float().reshape(-1, n_atom, 3)
-                        for gi in range(dofs.shape[0]):
-                            rows = dofs[gi]
-                            rows = rows[rows >= 0]
-                            if rows.numel() < 4:
-                                continue
-                            ca, cb, cg = rows[0], rows[1], rows[2]
-                            ring = rows[3:]
-                            u1 = x32[:, cb] - x32[:, ca]
-                            u1 = u1 / u1.norm(dim=-1, keepdim=True).clamp(min=1e-8)
-                            u2 = x32[:, cg] - x32[:, cb]
-                            u2 = u2 / u2.norm(dim=-1, keepdim=True).clamp(min=1e-8)
-                            # torsion velocity fields, EXPLICITLY expanded to
-                            # identical shapes (torch.cross broadcasting
-                            # [F,1,3]x[F,m,3] silently made [F,m,3] values
-                            # for the [F,3] CG slot)
-                            m = int(ring.numel())
-                            u1e = u1[:, None, :].expand(-1, m, 3)
-                            u2e = u2[:, None, :].expand(-1, m, 3)
-                            e1 = torch.linalg.cross(
-                                u1e, x32[:, ring] - x32[:, ca, None, :], dim=-1)
-                            e2 = torch.linalg.cross(
-                                u2e, x32[:, ring] - x32[:, cb, None, :], dim=-1)
-                            gr = g32[:, ring]
-                            a11 = (e1 * e1).sum(dim=(1, 2))
-                            a12 = (e1 * e2).sum(dim=(1, 2))
-                            a22 = (e2 * e2).sum(dim=(1, 2))
-                            b1 = (e1 * gr).sum(dim=(1, 2))
-                            b2 = (e2 * gr).sum(dim=(1, 2))
-                            det = a11 * a22 - a12 * a12
-                            det = torch.where(
-                                det.abs() < 1e-12, torch.ones_like(det), det)
-                            chi1 = ((a22 * b1 - a12 * b2) / det)[:, None, None]
-                            chi2 = ((a11 * b2 - a12 * b1) / det)[:, None, None]
-                            # CB lies on the chi1 axis (zero velocity);
-                            # CG lies on the chi2 axis (chi1 only)
-                            g32[:, cb] = 0.0
-                            g32[:, cg] = torch.linalg.cross(
-                                u1, x32[:, cg] - x32[:, ca], dim=-1) \
-                                * chi1[:, 0]
-                            g32[:, ring] = e1 * chi1 + e2 * chi2
-                        grad_x0 = g32.reshape(grad_x0.shape).to(grad_x0.dtype)
                 x0_ref = x0_ref + grad_x0 * float(self.cfg.mu)
 
             # one-shot forensic dump: the refined x0 vs the state that
@@ -655,25 +595,6 @@ class TFGEngine:
             # chosen diffusion schedule.
             sigma = torch.sqrt(t_hat**2 - c_tau**2)
             x_work = x_next + sigma[..., None, None] * torch.randn_like(x_next)
-            # Emission-state stereo lock: the predictor-corrector update
-            # extrapolates PAST the (constraint-clean) x0 and re-injects
-            # noise, so amide planes can leave the trans basin after the
-            # x0-side projection already satisfied them -- reproducible
-            # omega ~120-160 deg shipped with last-step energy exactly 0.
-            # Over the tail of the schedule (noise floor reached) project
-            # the emitted state's stereo quadruples back inside the buffer.
-            if (
-                step_i >= num_diffusion_steps - _EMISSION_LOCK_STEPS
-                and self._stereo_term is not None
-                and "stereo_bond_index" in input_feature_dict
-            ):
-                # the step RETURNS x_next (the pre-noise Euler state), so
-                # the lock must amend x_next -- patching x_work here was
-                # silently discarded
-                x_next = x_next + self._stereo_term.project(
-                    x_next, input_feature_dict, t
-                )
-                x_work = x_next + sigma[..., None, None] * torch.randn_like(x_next)
             _nan_report("x_next", x_next)
             _nan_report("xt_shift", xt_shift)
             _nan_report("x0_ref_final", x0_ref)

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 _VENDOR = Path(__file__).resolve().parents[2] / "vendor" / "protenix-source"
-_GUIDANCE_KEYS = ("PROTENIX_POCKET_GUIDANCE", "PROTENIX_TFG_ENERGY_ONLY", "PROTENIX_TFG_CONSTRAINTS_PATH",
+_GUIDANCE_KEYS = ("PROTENIX_POCKET_GUIDANCE", "PROTENIX_TFG_CONSTRAINTS_PATH",
                   "PROTENIX_DISABLE_TFG", "PROTENIX_TFG_STEREO")
 
 
@@ -91,16 +91,23 @@ def test_pocket_features_group_every_binder_atom_by_pocket_residue():
 @pytest.mark.parametrize("env, terms, mu, projection", [
     ({}, ["VinaStericPotential"], 0.1, (2, 10)),
     ({"PROTENIX_POCKET_GUIDANCE": "1"}, ["PocketPotential", "VinaStericPotential"], 0.3, (2, 10)),
-    ({"PROTENIX_POCKET_GUIDANCE": "1", "PROTENIX_TFG_ENERGY_ONLY": "1",
-      "PROTENIX_TFG_CONSTRAINTS_PATH": "/etc/hostname"}, ["PocketPotential", "VinaStericPotential"], 0.3, (2, 10)),
-    ({"PROTENIX_TFG_ENERGY_ONLY": "1", "PROTENIX_TFG_CONSTRAINTS_PATH": "/etc/hostname"},
-     ["VinaStericPotential"], 0.3, (0, 0)),
+    ({"PROTENIX_TFG_CONSTRAINTS_PATH": "/etc/hostname"}, ["VinaStericPotential"], 0.0, (2, 10)),
+    ({"PROTENIX_TFG_CONSTRAINTS_PATH": "/etc/hostname", "PROTENIX_TFG_STEREO": "1"},
+     ["StereoBondPotential", "VinaStericPotential"], 0.0, (2, 10)),
+    ({"PROTENIX_POCKET_GUIDANCE": "1", "PROTENIX_TFG_CONSTRAINTS_PATH": "/etc/hostname"},
+     ["PocketPotential", "VinaStericPotential"], 0.0, (2, 10)),
 ])
-def test_pocket_guidance_adds_the_term_beside_the_sterics(monkeypatch, env, terms, mu, projection):
+def test_each_side_channel_shapes_the_guidance(monkeypatch, env, terms, mu, projection):
     guidance = _guidance(monkeypatch, **env)
     assert sorted(term.name for term in guidance.terms) == terms
     assert guidance.enable is bool(env) and guidance.mu == mu
     assert (guidance.projection_outer_steps, guidance.projection_inner_steps) == projection
+
+
+def test_the_peptide_bond_stereo_keeps_trans_amides_within_twenty_degrees(monkeypatch):
+    guidance = _guidance(monkeypatch, PROTENIX_TFG_CONSTRAINTS_PATH="/etc/hostname", PROTENIX_TFG_STEREO="1")
+    stereo = next(term for term in guidance.terms if term.name == "StereoBondPotential")
+    assert stereo.param_templates["buffer"] == pytest.approx(0.34906)
 
 
 def test_disabling_guidance_under_a_pocket_is_refused(monkeypatch):

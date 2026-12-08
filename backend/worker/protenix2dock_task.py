@@ -394,9 +394,6 @@ def protenix2dock_task(self, score_args: dict):
                 entry.extend(["--linker_chain", linker_chain, "--linker_ccd", linker_ccd])
             if bond_pairs:
                 entry.extend(["--bond_pairs", bond_pairs])
-            entry.extend([
-                "--bond_upper", str(float(score_args.get("bond_upper") or 2.2)),
-            ])
             if score_args.get("peptide_sequence"):
                 entry.extend(["--peptide_sequence", str(score_args["peptide_sequence"])])
             if score_args.get("score_only"):
