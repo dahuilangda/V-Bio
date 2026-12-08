@@ -5274,10 +5274,3 @@ def run_peptide_design_backend(
             }
         },
     )
-
-
-_PROTENIX_CCD_CIF = "components.cif"
-_PROTENIX_CCD_PKL = "components.cif.rdkit_mol.pkl"
-_PROTENIX_MERGED_CCD_FILES = (_PROTENIX_CCD_CIF, _PROTENIX_CCD_PKL)
-
-

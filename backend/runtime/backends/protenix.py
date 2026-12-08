@@ -268,19 +268,13 @@ class ProtenixBackend(ProtenixEngineBackend):
                 "请确认 PROTENIX_MODEL_DIR 与 PROTENIX_MODEL_NAME 配置正确。")
         protenix_common_cache_dir = os.path.abspath(str(PROTENIX_COMMON_CACHE_DIR).strip())
         os.makedirs(protenix_common_cache_dir, exist_ok=True)
-        protenix_common_cache_mount = protenix_common_cache_dir
-        if protenix_common_overlay_root is not None:
-            protenix_common_cache_mount = str(protenix_common_overlay_root / "common")
 
         runtime_task_id = str(ctx.task_id or os.environ.get("VBIO_TASK_ID") or "").strip()
         image, python_bin = docker_cmd.image_and_python()
         docker_command, task_container_name = docker_cmd.build_task_docker_skeleton(
             task_id=runtime_task_id, gpu_id=docker_cmd.assigned_gpu_id(), runtime_label="protenix")
         docker_cmd.protenix_runtime_mounts(
-            docker_command,
-            common_cache_dir=str(protenix_common_overlay_root / "common")
-            if protenix_common_overlay_root is not None else None,
-            source=(source_dir, container_app_dir))
+            docker_command, cache_overlay=protenix_common_overlay_root, source=(source_dir, container_app_dir))
         docker_command.extend([
             "--env", "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True",
             "--volume", f"{protenix_input_dir}:{_PROTENIX_INPUT_CONTAINER_DIR}",

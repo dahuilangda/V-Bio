@@ -216,14 +216,16 @@ def build_task_docker_skeleton(
 
 
 def protenix_runtime_mounts(
-    command: list[str], common_cache_dir: str | None = None, source: tuple[str, str] | None = None
+    command: list[str], cache_overlay=None, source: tuple[str, str] | None = None
 ) -> list[str]:
     """Append the standard protenix runtime mounts/env (model, caches, shm).
 
-    common_cache_dir replaces the shared CCD cache, e.g. with an overlay that
-    carries the job's custom residues. source is a (host, container) pair that
-    mounts the engine tree at its own container path and points PYTHONPATH
-    there; the repository mount is used otherwise.
+    cache_overlay is a directory of files that replace their namesakes in the
+    shared cache, such as the CCD files merged with the job's custom residues.
+    Each file is mounted over the shared cache, which stays one read-only
+    mount. source is a (host, container) pair that mounts the engine tree at
+    its own container path and points PYTHONPATH there; the repository mount is
+    used otherwise.
     """
     if not config.PROTENIX_MODEL_DIR:
         raise ValueError(
@@ -231,13 +233,16 @@ def protenix_runtime_mounts(
             "container with a literal 'None:/workspace/model:ro' volume")
     command.extend([
         "--volume", f"{config.PROTENIX_MODEL_DIR}:{config.PROTENIX_CONTAINER_MODEL_DIR}:ro",
-        "--volume", f"{common_cache_dir or config.PROTENIX_COMMON_CACHE_DIR}:/cache/common:ro",
+        "--volume", f"{config.PROTENIX_COMMON_CACHE_DIR}:/cache/common:ro",
         # rw：protenix2dock 回写共享 MSA 缓存
         "--volume", f"{config.VBIO_MSA_CACHE_DIR}:/data/msa_cache",
         "--volume", "/dev/shm:/dev/shm",
         "--env", f"PYTHONPATH={source[1] if source else REPO_MOUNT_CONTAINER + '/vendor/protenix-source'}",
         "--env", "PROTENIX_ROOT_DIR=/cache",
     ])
+    if cache_overlay is not None:
+        for path in sorted(Path(cache_overlay).iterdir()):
+            command.extend(["--volume", f"{path}:/cache/common/{path.name}:ro"])
     if source:
         command.extend(["--volume", f"{source[0]}:{source[1]}:ro"])
     # Writable whole-module cache: model construction takes ~80 s per task;

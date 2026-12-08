@@ -40,8 +40,6 @@ _PROTENIX_CCD_CIF = "components.cif"
 
 _PROTENIX_CCD_PKL = "components.cif.rdkit_mol.pkl"
 
-_PROTENIX_MERGED_CCD_FILES = (_PROTENIX_CCD_CIF, _PROTENIX_CCD_PKL)
-
 
 _PROTENIX_SUMMARY_CONF_RE = re.compile(r"_summary_confidence_sample_(\d+)\.json$", re.IGNORECASE)
 
@@ -788,8 +786,7 @@ def merge_custom_ccd_with_existing_cache(
     if not source_rdkit.is_file():
         raise FileNotFoundError(f"Missing Protenix CCD RDKit cache file: {source_rdkit}")
 
-    overlay_common = overlay_root / "common"
-    overlay_common.mkdir(parents=True, exist_ok=True)
+    overlay_root.mkdir(parents=True, exist_ok=True)
 
     custom_cif_text, custom_mols = build_custom_ccd_bundle(custom_molecules) if custom_molecules else ("", {})
     additions = [text for text in (custom_cif_text.strip(), extra_cif_text.strip()) if text]
@@ -799,7 +796,7 @@ def merge_custom_ccd_with_existing_cache(
     merged_cif_text = source_components.read_text(encoding="utf-8", errors="replace").rstrip()
     if additions:
         merged_cif_text = merged_cif_text + "\n" + "\n".join(additions) + "\n"
-    (overlay_common / _PROTENIX_CCD_CIF).write_text(merged_cif_text, encoding="utf-8")
+    (overlay_root / _PROTENIX_CCD_CIF).write_text(merged_cif_text, encoding="utf-8")
 
     merged_rdkit_mols: Dict[str, Chem.Mol] = {}
     try:
@@ -813,61 +810,8 @@ def merge_custom_ccd_with_existing_cache(
     merged_rdkit_mols.update(custom_mols)
     merged_rdkit_mols.update(extra_mols)
     Chem.SetDefaultPickleProperties(Chem.PropertyPickleOptions.AllProps)
-    with (overlay_common / _PROTENIX_CCD_PKL).open("wb") as handle:
+    with (overlay_root / _PROTENIX_CCD_PKL).open("wb") as handle:
         pickle.dump(merged_rdkit_mols, handle)
-
-    for source_item in source_common_dir.iterdir():
-        if source_item.name in _PROTENIX_MERGED_CCD_FILES:
-            continue
-        target_item = overlay_common / source_item.name
-        if target_item.is_symlink():
-            target_item.unlink()
-        try:
-            if source_item.is_dir():
-                if target_item.exists() and not target_item.is_dir():
-                    target_item.unlink()
-                try:
-                    # hf_hub is a multi-GB static tree whose snapshot entries are symlinks
-                    # into blobs/. A default copytree dereferences those symlinks and
-                    # duplicates every blob into each task's overlay, so hardlink the
-                    # files and keep the symlinks as symlinks instead.
-                    shutil.copytree(
-                        source_item,
-                        target_item,
-                        symlinks=True,
-                        copy_function=os.link,
-                        dirs_exist_ok=True,
-                    )
-                except OSError as link_err:
-                    # A partial first pass leaves hardlinks behind, and copyfile's
-                    # samefile guard then fails a plain re-copy on every linked
-                    # entry; start the fallback from a clean target instead.
-                    print(
-                        f"[WARN] Protenix common cache hardlink failed for "
-                        f"{source_item.name} ({link_err}); falling back to full copy",
-                        file=sys.stderr,
-                    )
-                    shutil.rmtree(target_item, ignore_errors=True)
-                    shutil.copytree(
-                        source_item, target_item, symlinks=True, dirs_exist_ok=True
-                    )
-            elif source_item.is_file():
-                if target_item.exists():
-                    if not target_item.is_file():
-                        raise RuntimeError(f"Overlay cache target is not a file: {target_item}")
-                    target_item.unlink()
-                try:
-                    os.link(source_item, target_item)
-                except OSError:
-                    shutil.copy2(source_item, target_item)
-            else:
-                continue
-        except Exception as exc:
-            raise RuntimeError(
-                f"Failed to materialize Protenix common cache entry in overlay: "
-                f"{source_item} -> {target_item}"
-            ) from exc
-
     return overlay_root
 
 def prepare_task_boltz_custom_mols_dir(

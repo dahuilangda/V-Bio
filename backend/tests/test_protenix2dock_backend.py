@@ -100,7 +100,7 @@ def _execute(tmp_path, monkeypatch, document, uploads, *, code=0, seed=42, chain
     monkeypatch.setattr(docker_cmd, "build_task_docker_skeleton",
                         lambda *, task_id, gpu_id, runtime_label, base_dir=None: (["docker", "run", "--gpus", f"device={gpu_id}"], "p2d-test"))
     monkeypatch.setattr(docker_cmd, "protenix_runtime_mounts",
-                        lambda command, common_cache_dir=None: command.extend(["--volume", f"{common_cache_dir or 'shared'}:/cache/common:ro"]))
+                        lambda command, cache_overlay=None: command.extend(["--volume", f"{cache_overlay or 'shared'}:/cache/common:ro"]))
     monkeypatch.setattr(docker_cmd, "image_and_python", lambda image=None: ("vbio-protenix-v2-runtime:2.0.0", "python"))
     common = tmp_path / "common"
     common.mkdir()
@@ -256,7 +256,7 @@ def test_modifications_pocket_and_cyclic_bond_reach_the_engine_through_the_prote
                                       "entity2": 2, "copy2": 1, "position2": 10, "atom2": "C"}]
     assert job["constraint"] == {"pocket": {"max_distance": 8.0, "binder_chain": {"entity": 2, "copy": 1},
                                             "contact_residues": [{"entity": 1, "copy": 1, "position": 2}]}}
-    assert f"{Path(_option(command, '--work_dir')).parent / 'common_overlay' / 'common'}:/cache/common:ro" in command
+    assert f"{Path(_option(command, '--work_dir')).parent / 'common_overlay'}:/cache/common:ro" in command
     assert receptor["unpairedMsaPath"].endswith("/_disabled.a3m") and binder["unpairedMsaPath"] == receptor["unpairedMsaPath"]
 
     import gemmi
@@ -324,7 +324,7 @@ def test_missing_structures_fail_even_when_the_engine_exits_zero(tmp_path, monke
     monkeypatch.setattr("backend.runtime.docker_exec.remove_container", lambda name: None)
     monkeypatch.setattr(docker_cmd, "build_task_docker_skeleton",
                         lambda *, task_id, gpu_id, runtime_label, base_dir=None: (["docker", "run"], "p2d-test"))
-    monkeypatch.setattr(docker_cmd, "protenix_runtime_mounts", lambda command, common_cache_dir=None: None)
+    monkeypatch.setattr(docker_cmd, "protenix_runtime_mounts", lambda command, cache_overlay=None: None)
     monkeypatch.setattr(docker_cmd, "image_and_python", lambda image=None: ("image", "python"))
     monkeypatch.setenv("VBIO_ASSIGNED_GPU_ID", "0")
 
@@ -460,7 +460,7 @@ def test_a_crashed_engine_run_still_removes_the_custom_residue_overlay(tmp_path,
     monkeypatch.setattr("backend.runtime.docker_exec.remove_container", lambda name: None)
     monkeypatch.setattr(docker_cmd, "build_task_docker_skeleton",
                         lambda *, task_id, gpu_id, runtime_label, base_dir=None: (["docker", "run"], "p2d-test"))
-    monkeypatch.setattr(docker_cmd, "protenix_runtime_mounts", lambda command, common_cache_dir=None: None)
+    monkeypatch.setattr(docker_cmd, "protenix_runtime_mounts", lambda command, cache_overlay=None: None)
     monkeypatch.setattr(docker_cmd, "image_and_python", lambda image=None: ("image", "python"))
     common = tmp_path / "common"
     common.mkdir()

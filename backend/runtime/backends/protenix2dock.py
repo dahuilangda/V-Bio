@@ -228,7 +228,7 @@ class Protenix2DockBackend(ProtenixEngineBackend):
                 stack.callback(shutil.rmtree, overlay_root, ignore_errors=True)
             return_code, tail_text, log_path, p2d_work = self._run_engine(
                 ctx, request, prep, scaffold, staged_complex, input_json, results_root, work_root,
-                str(overlay_root / "common") if overlay_root is not None else None)
+                overlay_root)
         if return_code != 0:
             raise RuntimeError(
                 f"Protenix2Dock Docker run failed with exit code {return_code}. "
@@ -258,7 +258,7 @@ class Protenix2DockBackend(ProtenixEngineBackend):
         )
 
     def _run_engine(self, ctx, request, prep, scaffold, staged_complex, input_json, results_root,
-                    work_root, common_cache_dir):
+                    work_root, cache_overlay):
         from backend.runtime.docker_exec import remove_container, run_docker_streaming
         from backend.worker import docker_cmd
 
@@ -268,7 +268,7 @@ class Protenix2DockBackend(ProtenixEngineBackend):
             task_id=runtime_task_id, gpu_id=docker_cmd.assigned_gpu_id(), runtime_label="protenix2dock")
         for host_dir in (work_root, results_root):
             command.extend(["--volume", f"{host_dir}:{host_dir}"])
-        docker_cmd.protenix_runtime_mounts(command, common_cache_dir=common_cache_dir)
+        docker_cmd.protenix_runtime_mounts(command, cache_overlay=cache_overlay)
         command.extend(docker_cmd.sanitize_docker_extra_args(
             shlex.split(str(config.PROTENIX_DOCKER_EXTRA_ARGS or ""))))
         if prep.payload[0].get("constraint"):
