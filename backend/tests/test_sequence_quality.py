@@ -10,7 +10,9 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import gemmi
 import pytest
+from Bio.SeqUtils import seq3
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PEPLM_ROOT = REPO_ROOT / "capabilities" / "peptide_lm"
@@ -201,34 +203,56 @@ class TestProposerFixes:
         assert [x[0] for x in kept] == [a, b, c]
 
 
+def _write_receptor(path: Path, count: int, first: int) -> str:
+    letters = "ACDEFGHIKLMNPQRSTVWY"
+    sequence = (letters * (count // len(letters) + 1))[:count]
+    names = seq3(sequence)
+    structure = gemmi.Structure()
+    model = gemmi.Model("1")
+    chain = gemmi.Chain("A")
+    for offset in range(count):
+        residue = gemmi.Residue()
+        residue.name = names[offset * 3:offset * 3 + 3].upper()
+        residue.seqid = gemmi.SeqId(first + offset, " ")
+        atom = gemmi.Atom()
+        atom.name, atom.element, atom.pos = "CA", gemmi.Element("C"), gemmi.Position(offset * 1.5, 0.0, 0.0)
+        residue.add_atom(atom)
+        chain.add_residue(residue)
+    model.add_chain(chain)
+    structure.add_model(model)
+    structure.write_pdb(str(path))
+    return sequence
+
+
 class TestPocketResiduesCentroid:
     """residue-list 口袋输入→质心→center 桥接(恢复前端 picker)。"""
 
-    BASE = {
-        "version": 1,
-        "sequences": [{"protein": {"id": "A", "sequence": "X" * 337}}],
-        "templates": [{
-            "pdb": "/tmp/2CE8_chainC_receptor.pdb",
-            "chain_id": "A", "target_chain_ids": ["A"],
-        }],
-    }
+    @pytest.fixture
+    def document(self, tmp_path) -> dict:
+        sequence = _write_receptor(tmp_path / "receptor.pdb", count=337, first=434)
+        return {
+            "version": 1,
+            "sequences": [{"protein": {"id": "A", "sequence": sequence}}],
+            "templates": [{"pdb": str(tmp_path / "receptor.pdb"), "chain_id": "A", "target_chain_ids": ["A"]}],
+        }
 
-    def test_centroid_resolves_and_translates(self):
+    def test_author_numbering_is_translated_to_sequence_positions(self, document):
         import backend.runtime.run_single_prediction as rsp
         options = {"peptidePocketResidues": "A:618,A:532,A:550,A:718",
                    "peptidePocketBox": 10}
-        author, seq_pos = rsp._pocket_contacts_for_staged_space(self.BASE, options, "A")
+        author, seq_pos = rsp._pocket_contacts_for_staged_space(document, options, "A")
         assert author == [("A", 618), ("A", 532), ("A", 550), ("A", 718)]
-        # WGP 沟残基 618 在 author 434..770 → seq 185
-        assert seq_pos[0] == ("A", 185)
+        assert seq_pos == [("A", 185), ("A", 99), ("A", 117), ("A", 285)]
 
-    def test_unresolvable_residue_fails_loud(self):
+    def test_unresolvable_residue_fails_loud(self, document):
         import backend.runtime.run_single_prediction as rsp
         options = {"peptidePocketResidues": "A:618,A:99999",
                    "peptidePocketBox": 10}
-        try:
-            rsp._pocket_contacts_for_staged_space(self.BASE, options, "A")
-            raised = False
-        except ValueError as exc:
-            raised = "A:99999" in str(exc)
-        assert raised, "未解析残基必须响亮失败"
+        with pytest.raises(ValueError, match="A:99999"):
+            rsp._pocket_contacts_for_staged_space(document, options, "A")
+
+    def test_author_numbering_needs_a_readable_template(self, document):
+        import backend.runtime.run_single_prediction as rsp
+        document["templates"][0]["pdb"] = "/nonexistent/receptor.pdb"
+        with pytest.raises(ValueError, match="uploaded target structure"):
+            rsp._pocket_contacts_for_staged_space(document, {"peptidePocketResidues": "A:618"}, "A")
