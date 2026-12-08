@@ -548,11 +548,12 @@ def compute_ccd_bond_bands(
     PairwiseDistancePotential ordering, angles then bonds last, so bond
     geometry wins the negotiation.
 
-    Detection is all-pairs within each free chain with a chemistry filter
-    (only element pairs that form bonds in biomolecular chemistry) so a
-    deformed input's accidental close contacts are not latched onto. Rest
-    length comes from the CCD template when the residue is standard, else
-    from the detected distance. Returns (pairs [M,2], upper, lower) or None.
+    Bonds come from the CCD component graph; a residue without an entry
+    falls back to distance detection inside that residue alone, so the
+    overlapping side chains of a reference placement are never read as
+    bonds. Rest length comes from the CCD template when the residue is
+    standard, else from the detected distance. Returns (pairs [M,2],
+    upper, lower) or None.
     """
     from core.sidechain import load_ccd_template
 
@@ -668,7 +669,8 @@ def compute_ccd_bond_bands(
         key = np.char.add(lo_e, hi_e)
         ok = np.isin(key, list(plausible))
         iu = np.triu_indices(len(rows), k=1)
-        keep = (d2[iu] <= cutoff2[iu]) & ok[iu]
+        same_residue = res_ids[rows][:, None] == res_ids[rows][None, :]
+        keep = (d2[iu] <= cutoff2[iu]) & ok[iu] & same_residue[iu]
         for a, b in zip(iu[0][keep], iu[1][keep]):
             i, j = rows[a], rows[b]
             key = (min(i, j), max(i, j))
@@ -873,7 +875,7 @@ def compute_ccd_bond_bands(
             clash_pairs.append([int(a), int(b)])
             clash_floors.append(2.4)
 
-    if not pairs:
+    if not pairs and not clash_pairs:
         return None
     keep = np.ones(len(pairs), dtype=bool)
     if rigid_rows:
@@ -887,7 +889,7 @@ def compute_ccd_bond_bands(
     angle_flags_all[angle_marks] = True
     pairs = [p for p, k in zip(pairs, keep) if k]
     rest = [v for v, k in zip(rest, keep) if k]
-    index = np.asarray(pairs, dtype=np.int64)
+    index = np.asarray(pairs, dtype=np.int64).reshape(-1, 2)
     rest_arr = np.asarray(rest, dtype=np.float32)
     angle_pair_flags = angle_flags_all[keep]
     widths = np.where(rest_arr < 0, np.float32(0.12), np.float32(band))

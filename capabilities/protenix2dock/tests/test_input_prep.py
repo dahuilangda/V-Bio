@@ -600,3 +600,33 @@ def test_ring_closure_pairs_leave_the_intra_chain_clash_floor():
     guarded = clash([])
     assert frozenset((9, 19)) in guarded and frozenset((9, 18)) in guarded
     assert guarded - clash(seam) == {frozenset(pair) for pair in seam}
+
+
+def _chemistry_bands(info, coords):
+    import numpy as np
+    from core.constraints import compute_ccd_bond_bands
+
+    index, upper, lower, *_ = compute_ccd_bond_bands(
+        info, coords, np.ones(len(info["asym"])), free_entities={1})
+    return {(min(int(a), int(b)), max(int(a), int(b))): (float(lo), float(up))
+            for (a, b), lo, up in zip(index, lower, upper)}
+
+
+def test_distance_detection_stays_inside_a_residue():
+    import numpy as np
+
+    info = {
+        "asym": np.array([1] * 7),
+        "res_id": np.array([1, 1, 1, 2, 2, 2, 2]),
+        "atom_names": np.array(["N", "CA", "CB", "N", "CA", "C", "O"]),
+        "comp_ids": np.array(["ALA"] * 3 + ["GLY"] * 4),
+        "elements": np.array(["N", "C", "C", "N", "C", "C", "O"]),
+        "asym_to_entity": {1: 1},
+    }
+    coords = np.array([
+        [0.0, 0.0, 0.0], [1.46, 0.0, 0.0], [2.50, 1.10, 0.0],
+        [2.60, 1.00, 0.0], [2.30, 0.90, 0.0], [2.20, 1.20, 0.0], [2.00, 1.30, 0.0]])
+
+    bands = _chemistry_bands(info, coords)
+
+    assert bands and all(info["res_id"][a] == info["res_id"][b] for a, b in bands)
