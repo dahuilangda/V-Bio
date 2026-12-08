@@ -1,8 +1,8 @@
 """TFG constraint builders for protenix2dock.
 
-Computes covalent bond/angle distance constraints, steric-shell
-pairs, bond contact pairs, and VDW shell constraints — all in the
-official TFG PairwiseDistancePotential array format.
+Computes covalent bond/angle distance constraints, steric-shell pairs and
+VDW shell constraints — all in the official TFG PairwiseDistancePotential
+array format.
 """
 from __future__ import annotations
 
@@ -10,17 +10,14 @@ import math
 from itertools import combinations
 from typing import Any
 
-import os
 import numpy as np
 
 import logging
 
 log = logging.getLogger("protenix2dock.core.constraints")
 
-from core.ccd import bond_graph
 from core.geometry_tables import (
     STD_AA_BONDS,
-    ideal_bond_length,
     ideal_bond_length_residue,
     ideal_bond_angle,
 )
@@ -29,24 +26,35 @@ from core.geometry_tables import (
 _STD_AA_BONDS = STD_AA_BONDS
 _ideal_bond_length_residue = ideal_bond_length_residue
 _ideal_bond_angle = ideal_bond_angle
+_BOND_BAND = 0.04
 
-# Rigid-ring atom sets (W/H/Y/F + PRO): intra-ring pairs beyond true bonds
-# become ANGLE-family bands pinned to the CCD ideal, keeping rings rigid
-# through the state projection (see the emission-site note for why
-# rings-only and not full-residue).
-_RING_ATOM_SETS: dict[str, tuple[tuple[str, ...], ...]] = {
-    "PHE": (("CG", "CD1", "CD2", "CE1", "CE2", "CZ"),),
-    "TYR": (("CG", "CD1", "CD2", "CE1", "CE2", "CZ"),),
-    "HIS": (("CG", "ND1", "CD2", "CE1", "NE2"),),
-    "TRP": (
-        ("CG", "CD1", "NE1", "CE2", "CD2"),            # pyrrole
-        ("CD2", "CE2", "CE3", "CZ3", "CH2", "CZ2"),    # benzene
-    ),
-    "PRO": (("N", "CA", "CB", "CG", "CD"),),
-}
-_RESIDUE_PAIR_BAND = 0.12
-_BACKBONE_ANGLE_BAND = 0.12
-_SIDECHAIN_ANGLE_BAND = 0.20
+def _enclosed_distance(info: dict[str, Any], first: int, centre: int, second: int) -> tuple[float, float]:
+    """Rest length and band of the distance enclosed by two bonds sharing ``centre``."""
+    asym = np.asarray(info["asym"])
+    res_id = np.asarray(info["res_id"])
+    comp_ids = np.asarray(info["comp_ids"])
+    elements = np.char.upper(np.asarray(info["elements"]).astype(str))
+    names = np.asarray(info["atom_names"]).astype(str)
+
+    def side(atom: int) -> tuple[str, str, str]:
+        residue = str(comp_ids[atom]).upper()
+        if int(asym[atom]) != int(asym[centre]) or int(res_id[atom]) != int(res_id[centre]):
+            residue = "ALL"
+        return residue, elements[atom], str(names[atom])
+
+    first_residue, first_element, first_name = side(first)
+    second_residue, second_element, second_name = side(second)
+    centre_element, centre_name = elements[centre], str(names[centre])
+    first_length = _ideal_bond_length_residue(
+        first_residue, first_element, centre_element, first_name, centre_name)
+    second_length = _ideal_bond_length_residue(
+        second_residue, centre_element, second_element, centre_name, second_name)
+    theta = _ideal_bond_angle(first_name, centre_name, second_name, str(comp_ids[centre]))
+    rest = math.sqrt(max(
+        first_length * first_length + second_length * second_length
+        - 2 * first_length * second_length * math.cos(math.radians(theta)), 0.25))
+    backbone = {first_name, centre_name, second_name} & {'N', 'CA', 'C', 'O'}
+    return rest, 0.12 if backbone else 0.20
 
 
 
@@ -58,7 +66,6 @@ def compute_free_chain_tfg_constraints(
     free_entities: set[int] | None = None,
     bond_band: float = 0.15,
     cyclic_chains: bool = False,
-    ring_pairs: list[list] | None = None,
 ) -> dict[str, np.ndarray] | None:
     """Bond and angle constraints for the free chains in official TFG format.
 
@@ -112,8 +119,7 @@ def compute_free_chain_tfg_constraints(
     lower: list[float] = []
     is_bond: list[int] = []
     is_angle: list[int] = []
-    closure_rows: list[int] = []
-    closure_atoms: set[int] = set()
+    projected_rows: list[int] = []
 
     for asym_v, rids in order.items():
         residues: list[tuple[int, str, dict[str, int]]] = []
@@ -124,7 +130,11 @@ def compute_free_chain_tfg_constraints(
 
         chain_bonds: set[tuple[int, int]] = set()
 
-        def bond(i: int, j: int, rest: float | None = None) -> None:
+        def constrained_by_features(i: int, j: int) -> bool:
+            return (asym[i] == asym[j] and res_id[i] == res_id[j]
+                    and _STD_AA_BONDS.get(str(comp_of[i]).upper()) is None)
+
+        def bond(i: int, j: int, rest: float | None = None, band: float = bond_band) -> None:
             key = (min(i, j), max(i, j))
             if key in chain_bonds:
                 return
@@ -135,10 +145,12 @@ def compute_free_chain_tfg_constraints(
                     res_comp, elements[i], elements[j],
                     atom_names[i], atom_names[j])
             index.append([i, j])
-            upper.append(rest + bond_band)
-            lower.append(max(rest - bond_band, 0.5))
+            upper.append(rest + band)
+            lower.append(max(rest - band, 0.5))
             is_bond.append(1)
             is_angle.append(0)
+            if not constrained_by_features(i, j):
+                projected_rows.append(len(index) - 1)
 
         # peptide amide bond length (Engh & Huber): NOT the generic C-N
         # single bond 1.47 — using 1.47 for backbone links leaves the
@@ -150,7 +162,7 @@ def compute_free_chain_tfg_constraints(
             if graph is not None:
                 for a, b in graph:
                     if a in atoms and b in atoms:
-                        bond(atoms[a], atoms[b])
+                        bond(atoms[a], atoms[b], band=_BOND_BAND)
             else:
                 names = sorted(atoms)
                 for x in range(len(names)):
@@ -170,25 +182,7 @@ def compute_free_chain_tfg_constraints(
                 # alpha-amino acid backbone: graph confirms this is standard
                 for a, b in (('N', 'CA'), ('CA', 'C'), ('C', 'O'), ('C', 'OXT')):
                     if a in atoms and b in atoms:
-                        bond(atoms[a], atoms[b])
-            if graph is not None and ring_pairs is not None:
-                rings = _RING_ATOM_SETS.get(comp)
-                if rings:
-                    from core.sidechain import load_ccd_template
-                    tpl = load_ccd_template(comp) or {}
-                    for ring in rings:
-                        members = [n for n in ring if n in atoms and n in tpl]
-                        for x in range(len(members)):
-                            for y in range(x + 1, len(members)):
-                                a, b = members[x], members[y]
-                                i, j = atoms[a], atoms[b]
-                                key = (min(i, j), max(i, j))
-                                if key in chain_bonds:
-                                    continue
-                                ideal = float(np.linalg.norm(tpl[a] - tpl[b]))
-                                ring_pairs[0].append([i, j])
-                                ring_pairs[1].append(ideal + _RESIDUE_PAIR_BAND)
-                                ring_pairs[2].append(max(ideal - _RESIDUE_PAIR_BAND, 0.5))
+                        bond(atoms[a], atoms[b], band=_BOND_BAND)
             # beta-amino acids (BALA) and other non-standard topologies:
             # the fallback distance detection above already found the real
             # bonds — a by-name CA-C here would crush a 2.48 A true
@@ -197,16 +191,14 @@ def compute_free_chain_tfg_constraints(
             c_atom = residues[pos][2].get('C')
             n_atom = residues[pos + 1][2].get('N')
             if c_atom is not None and n_atom is not None:
-                bond(c_atom, n_atom, rest=AMIDE)
+                bond(c_atom, n_atom, rest=AMIDE, band=_BOND_BAND)
         if cyclic_chains and len(residues) >= 3:
             c_last = residues[-1][2].get('C')
             n_first = residues[0][2].get('N')
             if c_last is not None and n_first is not None:
                 # true amide bond with the peptide rest length; flanking
                 # angles auto-generate from the neighbours pass below
-                bond(c_last, n_first, rest=AMIDE)
-                closure_atoms = {c_last, n_first}
-                closure_rows.append(len(index) - 1)
+                bond(c_last, n_first, rest=AMIDE, band=_BOND_BAND)
         # disulfide: CYS SG-SG within bonding distance is chemistry
         sg_atoms = [(rid, atoms['SG']) for rid, comp, atoms in residues
                     if comp == 'CYS' and 'SG' in atoms]
@@ -229,59 +221,31 @@ def compute_free_chain_tfg_constraints(
                 if key in seen:
                     continue
                 seen.add(key)
-                same_i = (int(asym[i]) == int(asym[shared])
-                          and int(res_id[i]) == int(res_id[shared]))
-                same_j = (int(asym[j]) == int(asym[shared])
-                          and int(res_id[j]) == int(res_id[shared]))
-                l1 = _ideal_bond_length_residue(
-                    str(comp_of[i]).upper() if same_i else 'ALL',
-                    elements[i], elements[shared],
-                    atom_names[i], atom_names[shared])
-                l2 = _ideal_bond_length_residue(
-                    str(comp_of[j]).upper() if same_j else 'ALL',
-                    elements[shared], elements[j],
-                    atom_names[shared], atom_names[j])
-                theta = _ideal_bond_angle(
-                    atom_names[i], atom_names[shared], atom_names[j],
-                    str(comp_of[shared]))
-                rest = math.sqrt(max(
-                    l1 * l1 + l2 * l2
-                    - 2 * l1 * l2 * math.cos(math.radians(theta)), 0.25))
+                rest, band = _enclosed_distance(info, i, shared, j)
                 index.append([key[0], key[1]])
-                is_backbone_angle = (
-                    {atom_names[key[0]], atom_names[shared], atom_names[key[1]]}
-                    & {'N', 'CA', 'C', 'O'})
-                band = 0.12 if is_backbone_angle else 0.20
                 upper.append(rest + band)
                 lower.append(max(rest - band, 0.5))
                 is_bond.append(0)
                 is_angle.append(1)
-                if shared in closure_atoms and (i in closure_atoms or j in closure_atoms):
-                    closure_rows.append(len(index) - 1)
+                if not constrained_by_features(i, j):
+                    projected_rows.append(len(index) - 1)
 
     for asym_v, rids in order.items():
-        chain_atoms = [(i, atom_names[i]) for i in range(len(asym))
+        chain_atoms = [i for i in range(len(asym))
                        if int(asym[i]) == asym_v and elements[i] != 'H']
         res_of = {i: int(res_id[i]) for i in range(len(asym)) if int(asym[i]) == asym_v}
-        covered = set()
-        for pair in index:
-            covered.add((min(pair[0], pair[1]), max(pair[0], pair[1])))
-        for x in range(len(chain_atoms)):
-            i, ni = chain_atoms[x]
-            for y in range(x + 1, len(chain_atoms)):
-                j, nj = chain_atoms[y]
-                if abs(res_of[i] - res_of[j]) < 2:
-                    continue  # same or adjacent: bonds/angles handle
+        covered = {(min(pair[0], pair[1]), max(pair[0], pair[1])) for pair in index}
+        for x, i in enumerate(chain_atoms):
+            for j in chain_atoms[x + 1:]:
+                if res_of[i] == res_of[j]:
+                    continue
                 if (min(i, j), max(i, j)) in covered:
-                    continue  # already constrained
-                d = float(np.linalg.norm(coords[i] - coords[j]))
-                if d < 3.2:
-                    # add repulsive band only for currently-close pairs
-                    index.append([i, j])
-                    upper.append(1e3)
-                    lower.append(3.0)  # heavy-atom non-bonded floor
-                    is_bond.append(0)
-                    is_angle.append(0)
+                    continue
+                index.append([i, j])
+                upper.append(1e3)
+                lower.append(3.0)
+                is_bond.append(0)
+                is_angle.append(0)
 
     if not index:
         return None
@@ -291,7 +255,7 @@ def compute_free_chain_tfg_constraints(
         "pairwise_distance_lower_bound": np.asarray(lower, dtype=np.float32),
         "pairwise_distance_is_bond": np.asarray(is_bond, dtype=np.float32),
         "pairwise_distance_is_angle": np.asarray(is_angle, dtype=np.float32),
-        "closure_rows": np.asarray(closure_rows, dtype=np.int64),
+        "projected_rows": np.unique(np.asarray(projected_rows, dtype=np.int64)),
     }
 
 
@@ -299,146 +263,108 @@ _PAIRWISE_KEYS = ("pairwise_distance_upper_bound", "pairwise_distance_lower_boun
                   "pairwise_distance_is_bond", "pairwise_distance_is_angle")
 
 
-def closure_pairs(constraints: dict[str, np.ndarray] | None) -> list[list[int]]:
-    """Atom rows of the ring-closure bond and its flanking angles."""
-    if constraints is None or len(constraints.get("closure_rows", ())) == 0:
+def projected_pairs(constraints: dict[str, np.ndarray] | None) -> list[list[int]]:
+    """Atom row pairs of the projected channel."""
+    if constraints is None or "projected_rows" not in constraints:
         return []
     index = np.asarray(constraints["pairwise_distance_index"])
-    return index[:, np.asarray(constraints["closure_rows"], dtype=np.int64)].T.tolist()
+    return index[:, np.asarray(constraints["projected_rows"], dtype=np.int64)].T.tolist()
 
 
-def restrict_to_closure(constraints: dict[str, np.ndarray] | None) -> int:
-    """Reduce the projected channel to the ring-closure bond and its flanking
-    angles; returns the number of pairs kept.
+def restrict_to_projected(constraints: dict[str, np.ndarray] | None) -> int:
+    """Keep the projected rows and every steric floor of a TFG channel; returns
+    the number of projected rows.
 
-    The blind peptide route must not project the free chain's full bond and
-    angle set (the minimum-norm solve buckles aromatic side-chain rings), but
-    the head-tail amide bond is backbone-only chemistry and has to stay a hard
-    constraint, or the ring never closes.
+    The blind peptide route projects the standard residues, the peptide links
+    and the declared chemistry of the free chain. A non-standard residue is
+    constrained as a whole by the featurizer and is not projected a second
+    time: two target sets for one pair tear the residue apart. Steric floors
+    stay because the engine reads its deep-burial guard from them.
     """
-    if constraints is None or "closure_rows" not in constraints:
+    if constraints is None or "projected_rows" not in constraints:
         return 0
-    rows = constraints.pop("closure_rows")
-    constraints["pairwise_distance_index"] = constraints["pairwise_distance_index"][:, rows]
+    rows = constraints.pop("projected_rows")
+    chemistry = constraints["pairwise_distance_is_bond"] + constraints["pairwise_distance_is_angle"]
+    keep = chemistry == 0
+    keep[rows] = True
+    constraints["pairwise_distance_index"] = constraints["pairwise_distance_index"][:, keep]
     for key in _PAIRWISE_KEYS:
-        constraints[key] = constraints[key][rows]
+        constraints[key] = constraints[key][keep]
     return int(len(rows))
 
 
-
-def compute_ligand_covalent_bands(
-    ligand_rows: np.ndarray,
-    ligand_mol: Any,
-    band: float = 0.12,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
-    """Ligand covalent bonds from the RDKit graph as hard-anchor bands.
-
-    Dock-mode counterpart of compute_covalent_bond_bands: the molecular
-    graph gives the exact topology (no distance heuristics) and the input
-    conformer the rest lengths. ligand_rows holds HEAVY-atom rows in order
-    (the assembled table carries no hydrogens, and the align contract
-    writes the conformer through those rows), so the molecule is stripped
-    to heavy atoms before its graph is read; a molecule whose heavy-atom
-    count does not match the rows has no valid row correspondence and is
-    rejected (the alignment drops the ligand in that case as well).
-    """
-    if ligand_rows is None or len(ligand_rows) == 0 or ligand_mol is None:
-        return None
-    from rdkit import Chem
-
-    mol = Chem.RemoveHs(ligand_mol) if any(
-        a.GetAtomicNum() == 1 for a in ligand_mol.GetAtoms()) else ligand_mol
-    if mol.GetNumAtoms() != len(ligand_rows):
-        return None
-
-    conf = mol.GetConformer()
-    pairs: list[list[int]] = []
-    rest: list[float] = []
-    for bond in mol.GetBonds():
-        i, j = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
-        p, q = conf.GetAtomPosition(i), conf.GetAtomPosition(j)
-        d = float(np.linalg.norm(np.array(p) - np.array(q)))
-        pairs.append([int(ligand_rows[i]), int(ligand_rows[j])])
-        rest.append(d)
-    if not pairs:
-        return None
-    index = np.asarray(pairs, dtype=np.int64)
-    upper = np.asarray(rest, dtype=np.float32) + float(band)
-    lower = np.maximum(np.asarray(rest, dtype=np.float32) - float(band), 0.5)
-    return index, upper, lower
-
-
-
-def compute_bond_contact_pairs(
+def add_declared_bonds(
+    constraints: dict[str, np.ndarray] | None,
     info: dict[str, Any],
-    bond_pairs: list[tuple[tuple[str, int, str], tuple[str, int, str]]],
-    upper: float,
-    staged_to_auto: dict[str, str] | None = None,
-) -> tuple[np.ndarray, np.ndarray] | None:
-    """Covalent bond pairs (peptide atom, linker atom) as TFG contacts.
+    bonds: list[tuple[int, int, float]],
+    bond_band: float = 0.15,
+) -> dict[str, np.ndarray] | None:
+    """Add declared covalent bonds to a TFG constraint set.
 
-    Pair indices resolve through the assembled-atom table in `info`
-    (returned by align_complex_init_coords) keyed by
-    (chain letter, residue ordinal, atom name) — chain letters are the
-    input.json auto ids ("A", "B", "C", ...) and residue ordinals are 1..n
-    positions within the staged chain (sequence order, not author seqid;
-    the production writer numbers the peptide 1..n). `staged_to_auto` maps
-    the staged complex chain names (what the caller's bond_pairs
-    references) to those auto letters; without it the pair chain letters
-    are assumed to already be auto letters.
-    The finite upper bound keeps the projection hard (the vendored TFG marks
-    these pairs as the angle category so clash logic cannot drop them).
+    ``bonds`` holds (atom row, atom row, rest length) for each bond. A bond,
+    the angles it encloses and every constraint inside a fully bonded residue
+    it touches join ``projected_rows``; a bond replaces the steric floor of
+    its own pair.
     """
-    asym = info["asym"]
-    res_id = info["res_id"]
-    atom_names = info["atom_names"]
-    asym_to_letter: dict[int, str] = {}
-    for value in asym:
-        v = int(value)
-        if v not in asym_to_letter:
-            asym_to_letter[v] = chr(ord("A") + len(asym_to_letter))
-    atom_key_of: dict[tuple[str, int, str], int] = {}
-    for i in range(len(asym)):
-        atom_key_of[(asym_to_letter[int(asym[i])], int(res_id[i]), atom_names[i])] = i
+    if not bonds:
+        return constraints
+    base = constraints or {}
+    columns = {
+        key: ([] if key not in base else np.asarray(base[key]).tolist())
+        for key in _PAIRWISE_KEYS
+    }
+    index = [] if "pairwise_distance_index" not in base else np.asarray(
+        base["pairwise_distance_index"]).T.tolist()
+    projected = set(
+        np.asarray(base["projected_rows"], dtype=np.int64).tolist()) if "projected_rows" in base else set()
+    rows = {(min(a, b), max(a, b)): position for position, (a, b) in enumerate(index)}
 
-    def _auto(ref: tuple[str, int, str]) -> tuple[str, int, str]:
-        if staged_to_auto is None:
-            return ref
-        chain = staged_to_auto.get(ref[0], ref[0])
-        return (chain, ref[1], ref[2])
+    def add(first: int, second: int, rest: float, band: float, bond: bool) -> None:
+        key = (min(first, second), max(first, second))
+        row = rows.get(key)
+        if row is None or (bond and not columns["pairwise_distance_is_bond"][row]):
+            values = (rest + band, max(rest - band, 0.5), int(bond), int(not bond))
+            if row is None:
+                row = rows[key] = len(index)
+                index.append(key)
+                for column, value in zip(_PAIRWISE_KEYS, values):
+                    columns[column].append(value)
+            else:
+                for column, value in zip(_PAIRWISE_KEYS, values):
+                    columns[column][row] = value
+        projected.add(row)
 
-    pairs: list[list[int]] = []
-    for a1, a2 in bond_pairs:
-        i1 = atom_key_of.get(_auto(a1))
-        i2 = atom_key_of.get(_auto(a2))
-        if i1 is None:
-            print(f"[Warning] bond atom {a1} not found in the assembled atom table")
-            continue
-        if i2 is None:
-            print(f"[Warning] bond atom {a2} not found in the assembled atom table")
-            continue
-        pairs.append([i1, i2])
-    if not pairs:
-        return None
-    index = np.asarray(pairs, dtype=np.int64)
-    elements = np.char.upper(np.asarray(info["elements"]).astype(str))
-    upper_arr = np.empty(len(pairs), dtype=np.float32)
-    for k, (i, j) in enumerate(pairs):
-        pair_elems = {elements[i], elements[j]}
-        if "BI" in pair_elems:
-            # Bi-S coordination ~2.55 A: the generic upper would fight the
-            # two-sided chemistry band (rest 2.55) every guided step
-            upper_arr[k] = max(float(upper), 2.9)
-        elif "S" in pair_elems or "SE" in pair_elems:
-            # thioether/selenoether C-S ~1.81, C-Se ~1.96: the flat
-            # upper over-compresses these by ~0.3 A every guided step
-            upper_arr[k] = max(float(upper), 2.1)
-        else:
-            upper_arr[k] = float(upper)
-    print(f"[Info] Bond TFG contacts prepared: {len(pairs)} pairs (upper={upper:.2f}A, "
-          f"S/Se-aware: {(upper_arr > upper).sum()} pairs widened).")
-    return index, upper_arr
+    neighbours: dict[int, set[int]] = {}
+    for position, (a, b) in enumerate(index):
+        if columns["pairwise_distance_is_bond"][position]:
+            neighbours.setdefault(a, set()).add(b)
+            neighbours.setdefault(b, set()).add(a)
+    touched: set[int] = set()
+    for first, second, rest in bonds:
+        add(first, second, rest, bond_band, True)
+        neighbours.setdefault(first, set()).add(second)
+        neighbours.setdefault(second, set()).add(first)
+        touched.update((first, second))
+    for centre in sorted(touched):
+        for first, second in combinations(sorted(neighbours[centre]), 2):
+            add(first, second, *_enclosed_distance(info, first, centre, second), False)
 
+    asym = np.asarray(info["asym"])
+    res_id = np.asarray(info["res_id"])
+    atom_residue = {row: (int(asym[row]), int(res_id[row])) for row in range(len(asym))}
+    bonded = set(neighbours)
+    for residue in {atom_residue[row] for row in touched}:
+        inside = [
+            position for position, (a, b) in enumerate(index)
+            if atom_residue[a] == residue and atom_residue[b] == residue]
+        atoms = {atom for position in inside for atom in index[position]}
+        if atoms and atoms <= bonded:
+            projected.update(inside)
+
+    merged = {key: np.asarray(value, dtype=np.float32) for key, value in columns.items()}
+    merged["pairwise_distance_index"] = np.asarray(index, dtype=np.int64).T
+    merged["projected_rows"] = np.asarray(sorted(projected), dtype=np.int64)
+    return merged
 
 
 def resolve_entity_atom_rows(
@@ -532,416 +458,6 @@ def compute_vdw_shell_constraints(
 
 
 
-def compute_ccd_bond_bands(
-    info: dict[str, Any],
-    coords: np.ndarray,
-    mask: np.ndarray,
-    free_entities: set[int] | None = None,
-    band: float = 0.04,
-    bonded_pairs: list[list[int]] | None = None,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
-    """Covalent geometry of the free chains as distance bands.
-
-    Bonds come from the CCD component graph; a residue without an entry falls
-    back to distance detection inside that residue alone, so the overlapping
-    side chains of a reference placement are never read as bonds. Rest
-    lengths come from the CCD template when it carries both atoms, else from
-    the detected distance. Every two bonds sharing an atom add a band for the
-    angle they enclose, at the backbone and side-chain widths of the TFG
-    angle constraints. Returns (pairs [M,2], upper, lower) or None.
-    """
-    from core.sidechain import load_ccd_template
-
-    asym = np.asarray(info["asym"])
-    asym_to_entity = info["asym_to_entity"]
-    elements = np.char.upper(np.asarray(info["elements"]).astype(str))
-    res_ids = np.asarray(info["res_id"])
-    comp_ids = np.asarray(info["comp_ids"])
-    atom_names = [str(a) for a in np.asarray(info["atom_names"]).astype(str)]
-
-    plausible = {"CC", "CN", "CO", "CS", "SS", "CP", "OP", "NP", "SP"}
-    aromatic_side = {"PHE", "TYR", "TRP", "HIS"}
-    aro_side_rows: set[int] = set()
-    for row in range(len(asym)):
-        if mask[row] <= 0:
-            continue
-        if free_entities is not None and asym_to_entity[int(asym[row])] not in free_entities:
-            continue
-        if str(comp_ids[row]).upper() in aromatic_side:
-            nm = atom_names[row].lstrip("0123456789")
-            if nm not in ("N", "CA", "C", "O", "OXT"):
-                aro_side_rows.add(row)
-    pairs: list[list[int]] = []
-    rest: list[float] = []
-    widths: dict[int, float] = {}
-    # chi-dof groups for the steric-gradient torsion projection (engine
-    # side): per aromatic residue, rows = [CA, CB, CG, <side-chain
-    # atoms>]. The TFG mu-gradient on those atoms is re-expressed as a
-    # pure chi1/chi2 rotation (least-squares onto the two torsion
-    # velocity fields) so the steric push turns the side chain instead
-    # of deforming the ring.
-    backbone_names = ("N", "CA", "C", "O", "OXT")
-    aro_dof_rows: list[list[int]] = []
-    dofs_by_residue: dict[tuple[int, int], list[int]] = {}
-    for row in range(len(asym)):
-        if row not in aro_side_rows and not (
-                str(comp_ids[row]).upper() in aromatic_side
-                and atom_names[row].lstrip("0123456789") in ("CA", "CB", "CG")
-                and mask[row] > 0
-                and (free_entities is None
-                     or asym_to_entity[int(asym[row])] in free_entities)):
-            continue
-        if mask[row] <= 0:
-            continue
-        if free_entities is not None and asym_to_entity[int(asym[row])] not in free_entities:
-            continue
-        comp = str(comp_ids[row]).upper()
-        if comp not in aromatic_side:
-            continue
-        nm = atom_names[row].lstrip("0123456789")
-        key = (int(asym[row]), int(res_ids[row]))
-        if nm in ("CA", "CB", "CG"):
-            dofs_by_residue.setdefault(key, {})[nm] = row
-        elif nm not in backbone_names:
-            dofs_by_residue.setdefault(key, {}).setdefault("side", []).append(row)
-    for key, d in dofs_by_residue.items():
-        if {"CA", "CB", "CG"} <= d.keys():
-            aro_dof_rows.append([d["CA"], d["CB"], d["CG"]] + d.get("side", []))
-    rows_by_asym: dict[int, list[int]] = {}
-    for i in range(len(asym)):
-        if mask[i] <= 0 or i in aro_side_rows:
-            continue
-        if free_entities is not None and asym_to_entity[int(asym[i])] not in free_entities:
-            continue
-        rows_by_asym.setdefault(int(asym[i]), []).append(i)
-
-
-    bonded: set[tuple[int, int]] = set()
-    link_bounds: dict[tuple[int, int], tuple[float, float]] = {}
-    for rows in rows_by_asym.values():
-        by_key: dict[tuple[int, str], int] = {}
-        for r in rows:
-            by_key[(int(res_ids[r]),
-                    atom_names[r].lstrip("0123456789"))] = r
-        res_nums = sorted({k[0] for k in by_key})
-        for ra, rb in zip(res_nums, res_nums[1:]):
-            if rb - ra != 1:
-                continue
-            c_atom = by_key.get((ra, "C"))
-            n_atom = by_key.get((rb, "N"))
-            if c_atom is None or n_atom is None:
-                continue
-            key = (min(c_atom, n_atom), max(c_atom, n_atom))
-            if key not in bonded:
-                bonded.add(key)
-                pairs.append([c_atom, n_atom])
-                rest.append(1.33)
-            link_pairs = (
-                (by_key.get((ra, "CA")), by_key.get((rb, "CA")), 2.85, 3.95),
-                (by_key.get((ra, "CA")), n_atom, 2.15, 2.62),
-                (c_atom, by_key.get((rb, "CA")), 2.15, 2.66),
-                (by_key.get((ra, "O")), n_atom, 2.20, 3.00),
-            )
-            for x, y, lo, up in link_pairs:
-                if x is None or y is None:
-                    continue
-                key = (min(x, y), max(x, y))
-                if key in bonded:
-                    continue
-                bonded.add(key)
-                pairs.append([x, y])
-                rest.append((lo + up) / 2.0)
-                link_bounds[key] = (lo, up)
-
-    for rows in rows_by_asym.values():
-        pts = np.asarray(coords[rows], dtype=np.float64)
-        elem = elements[rows]
-        d2 = ((pts[:, None, :] - pts[None, :, :]) ** 2).sum(-1)
-        is_s = elem == "S"
-        cutoff2 = np.where(is_s[:, None] | is_s[None, :], 2.15, 1.95) ** 2
-        lo_e = np.where(elem[:, None] < elem[None, :], elem[:, None], elem[None, :])
-        hi_e = np.where(elem[:, None] < elem[None, :], elem[None, :], elem[:, None])
-        key = np.char.add(lo_e, hi_e)
-        ok = np.isin(key, list(plausible))
-        iu = np.triu_indices(len(rows), k=1)
-        same_residue = res_ids[rows][:, None] == res_ids[rows][None, :]
-        keep = (d2[iu] <= cutoff2[iu]) & ok[iu] & same_residue[iu]
-        for a, b in zip(iu[0][keep], iu[1][keep]):
-            i, j = rows[a], rows[b]
-            key = (min(i, j), max(i, j))
-            if key in bonded:
-                continue  # 酰胺/链接构象带已注册, 距离启发不得覆盖
-            bonded.add(key)
-            ideal = None
-            if res_ids[i] == res_ids[j] and asym[i] == asym[j]:
-                tpl = load_ccd_template(str(comp_ids[i]).upper())
-                if tpl:
-                    ni = atom_names[i].lstrip("0123456789")
-                    nj = atom_names[j].lstrip("0123456789")
-                    if ni in tpl and nj in tpl:
-                        ideal = float(np.linalg.norm(tpl[ni] - tpl[nj]))
-            pairs.append([i, j])
-            rest.append(ideal if ideal is not None
-                        else float(np.linalg.norm(coords[i] - coords[j])))
-
-    rigid_rings = {
-        "PHE": (("CB", "CG", "CD1", "CD2", "CE1", "CE2", "CZ"),),
-        "TYR": (("CB", "CG", "CD1", "CD2", "CE1", "CE2", "CZ", "OH"),),
-        "HIS": (("CB", "CG", "ND1", "CD2", "CE1", "NE2"),),
-        "TRP": (("CB", "CG", "CD1", "NE1", "CE2", "CD2",
-                 "CE3", "CZ3", "CH2", "CZ2"),),
-    }
-    ring_sets = {
-        "PRO": (("N", "CA", "CB", "CG", "CD"),),
-    }
-    name_by_res: dict[tuple[int, int], dict[str, int]] = {}
-    for row in range(len(asym)):
-        if mask[row] <= 0:
-            continue
-        if free_entities is not None and asym_to_entity[int(asym[row])] not in free_entities:
-            continue
-        nm = atom_names[row].lstrip("0123456789")
-        name_by_res.setdefault(
-            (int(asym[row]), int(res_ids[row])), {})[nm] = row
-    # CCD bond-graph detection for free-chain residues: the distance
-    # heuristic above keys on the assembled INITIAL coordinates, which for a
-    # blind refine are dispersed well beyond any cutoff — under noise almost
-    # no covalent pair lands inside it, and the peptide would sample with no
-    # backbone bands at all. Bonds instead come from the CCD component bond
-    # table (complete for every standard residue, position-independent);
-    # residues without a CCD block keep the distance heuristic.
-    for (asym_id, res_num), names in name_by_res.items():
-        comp = None
-        for row in names.values():
-            comp = str(comp_ids[row]).upper()
-            break
-        if comp in aromatic_side:
-            continue
-        if not (1 <= len(names) <= 40):
-            continue
-        graph = bond_graph(comp)
-        if graph is None:
-            log.debug("ccd bond bands: no template for %s; "
-                      "distance heuristic only", comp)
-            continue
-        coords_by_name, bond_pairs = graph
-        for ni, nj in bond_pairs:
-            if ni not in names or nj not in names:
-                continue
-            i, j = names[ni], names[nj]
-            key = (min(i, j), max(i, j))
-            if key in bonded:
-                continue
-            bonded.add(key)
-            pairs.append([i, j])
-            if ni in coords_by_name and nj in coords_by_name:
-                rest.append(float(np.linalg.norm(
-                    coords_by_name[ni] - coords_by_name[nj])))
-            else:
-                rest.append(float(np.linalg.norm(coords[i] - coords[j])))
-
-    rigid_rows: list[list[int]] = []
-    rigid_coords: list[np.ndarray] = []
-    rigid_bb_rows: list[list[int]] = []
-    rigid_bb_coords: list[np.ndarray] = []
-    # Rigid templates + junction angle bands exist ONLY for the explicit
-    # rebuild mode (PROTENIX_AROMATIC_REBUILD=1). The default route hands
-    # aromatic side chains to the network entirely (see aro_side_rows) --
-    # constraints on those atoms degrade the network output.
-    rebuild_mode = os.environ.get(
-        "PROTENIX_AROMATIC_REBUILD", "").strip() in ("1", "true")
-    for (a, r), rnames in name_by_res.items():
-        comp = str(comp_ids[np.where(
-            (asym == a) & (res_ids == r))[0][0]]).upper()
-        tpl = load_ccd_template(comp) or {}
-        # rigid aromatic templates supersede any ring bands for this
-        # residue -- exact internal geometry AND planarity in one body
-        body_names: set[str] = set()
-        for group in rigid_rings.get(comp, ()) if rebuild_mode else ():
-            members = [n for n in group if n in rnames and n in tpl]
-            if len(members) < 4:
-                continue
-            # analytic rebuild frame: the network's N/CA/C anchors the
-            # template; chi1/chi2 are read from the network's current
-            # side chain each step (generator side)
-            bb = [rnames[n] for n in ("N", "CA", "C") if n in rnames]
-            if len(bb) != 3 or not all(n in tpl for n in ("N", "CA", "C")):
-                continue
-            rigid_rows.append([rnames[n] for n in members])
-            rigid_coords.append(
-                np.asarray([tpl[n] for n in members], dtype=np.float32))
-            rigid_bb_rows.append(bb)
-            rigid_bb_coords.append(np.asarray(
-                [tpl[n] for n in ("N", "CA", "C")], dtype=np.float32))
-            body_names.update(members)
-        # Junction ANGLE bands across the rigid-body boundary: the rigid
-        # replacement fits the template onto the network's ring placement
-        # (total-RMSD), which drags the anchor atom CG and leaves the
-        # CA-CB-CG / CB-CG-CD1 angles free to wander. Pin every
-        # body/non-body atom pair at template 1-3 distance (<= 2.8 A):
-        # these distances are INVARIANT to both chi1 (rotation about
-        # CA-CB) and chi2 (rotation about CB-CG), so the junction angles
-        # lock while both torsions stay fully network-owned. Also the
-        # backbone N-CB pair (angle N-CA-CB): without it the model's raw
-        # backbone-angle noise shows at exactly these residues.
-        # Angle pairs ride the regular bond width (band, +-0.04 A =
-        # ~+-2.5 deg) -- the ring pair marker (negative) is reserved for
-        # the +-0.12 planarisation width.
-        if body_names and rebuild_mode:
-            res_heavy = [n for n in rnames if n in tpl]
-            for xname in res_heavy:
-                if xname in body_names:
-                    continue          # x is outside, y inside -- each
-                for yname in res_heavy:   # boundary pair added once
-                    if yname not in body_names:
-                        if (xname, yname) != ("N", "CB"):
-                            continue    # outside-outside: only N-CB
-                    rx, ry = rnames[xname], rnames[yname]
-                    if (min(rx, ry), max(rx, ry)) in bonded:
-                        continue
-                    ideal13 = abs(float(np.linalg.norm(
-                        tpl[xname] - tpl[yname])))
-                    if ideal13 <= 2.8:
-                        pairs.append([rx, ry])
-                        rest.append(ideal13)
-        for ring in ring_sets.get(comp, ()):
-            members = [n for n in ring if n in rnames and n in tpl]
-            if len(members) < 4:
-                continue
-            for x in range(len(members)):
-                for y in range(x + 1, len(members)):
-                    ni, nj = members[x], members[y]
-                    ri, rj = rnames[ni], rnames[nj]
-                    if (min(ri, rj), max(ri, rj)) in bonded:
-                        continue
-                    pairs.append([ri, rj])
-                    rest.append(abs(float(np.linalg.norm(tpl[ni] - tpl[nj]))))
-                    widths[len(pairs) - 1] = _RESIDUE_PAIR_BAND
-
-    placed = {(min(pair), max(pair)) for pair in pairs}
-    neighbours: dict[int, set[int]] = {}
-    for a, b in bonded:
-        if res_ids[a] == res_ids[b] and asym[a] == asym[b]:
-            neighbours.setdefault(a, set()).add(b)
-            neighbours.setdefault(b, set()).add(a)
-    for centre in sorted(neighbours):
-        for i, j in combinations(sorted(neighbours[centre]), 2):
-            if (i, j) in placed:
-                continue
-            placed.add((i, j))
-            pairs.append([i, j])
-            ni = atom_names[i].lstrip("0123456789")
-            nj = atom_names[j].lstrip("0123456789")
-            backbone = ni in backbone_names and nj in backbone_names
-            widths[len(pairs) - 1] = _BACKBONE_ANGLE_BAND if backbone else _SIDECHAIN_ANGLE_BAND
-            template = load_ccd_template(str(comp_ids[i]).upper())
-            if ni in template and nj in template:
-                rest.append(float(np.linalg.norm(template[ni] - template[nj])))
-            else:
-                rest.append(float(np.linalg.norm(coords[i] - coords[j])))
-
-    # Inter-chain clash shell (separate return family so the sampler can
-    # project it BEFORE the chemistry bands -- the official angles, clash,
-    # bonds ordering; chemistry wins the negotiation).
-    receptor_rows = [
-        row for row in range(len(asym))
-        if mask[row] > 0 and elements[row] != "H"
-        and not (free_entities is None
-                 or asym_to_entity[int(asym[row])] in free_entities)
-    ]
-    free_rows = [
-        row for row in range(len(asym))
-        if mask[row] > 0 and elements[row] != "H"
-        and (free_entities is None
-             or asym_to_entity[int(asym[row])] in free_entities)
-    ]
-    clash_pairs: list[list[int]] = []
-    clash_floors: list[float] = []
-    if receptor_rows and free_rows:
-        # Full receptor x free-chain cross product, not a distance-filtered
-        # subset: blind inpainting discards the staged pose, so the chain
-        # may settle far from where the staging placed it and a
-        # staged-neighbourhood pair set would not cover the actual site.
-        for a in receptor_rows:
-            for b in free_rows:
-                clash_pairs.append([int(a), int(b)])
-                clash_floors.append(2.6)
-
-    res_ids = np.asarray(info["res_id"])
-    asym = np.asarray(info["asym"])
-    elements = np.char.upper(np.asarray(info["elements"]).astype(str))
-    # Intra-chain deep-burial guard: non-bonded heavy pairs |i-j|>=2 within a
-    # free chain stay above ~2.4 A (adjacent residues are valence-close and
-    # belong to the bond bands; SG-SG may bond and is excluded). A ring
-    # closure joins the terminal residues covalently: those pairs and their
-    # flanking angles belong to the bond bands, not to the clash floor.
-    bonded = {(min(a, b), max(a, b)) for a, b in (bonded_pairs or [])}
-    for _ia, a in enumerate(free_rows):
-        for _ib, b in enumerate(free_rows):
-            if _ib <= _ia:
-                continue
-            if asym[a] != asym[b]:
-                continue
-            if abs(int(res_ids[a]) - int(res_ids[b])) < 2:
-                continue
-            if (min(a, b), max(a, b)) in bonded:
-                continue
-            if elements[a] == "S" and elements[b] == "S":
-                continue
-            clash_pairs.append([int(a), int(b)])
-            clash_floors.append(2.4)
-
-    if not pairs and not clash_pairs:
-        return None
-    keep = np.ones(len(pairs), dtype=bool)
-    if rigid_rows:
-        row_sets = [set(r) for r in rigid_rows]
-        for pi, (a, b) in enumerate(pairs):
-            for rs in row_sets:
-                if a in rs and b in rs:
-                    keep[pi] = False
-                    break
-    index = np.asarray(pairs, dtype=np.int64).reshape(-1, 2)[keep]
-    rest_arr = np.asarray(rest, dtype=np.float32)[keep]
-    width_arr = np.asarray(
-        [widths.get(position, band) for position in range(len(pairs))], dtype=np.float32)[keep]
-    upper = rest_arr + width_arr
-    lower = np.maximum(rest_arr - width_arr, 0.5)
-    # link-conformation pairs carry their own asymmetric bounds (cis/trans
-    # both admissible) — override the symmetric default widths for them
-    for pi in range(index.shape[0]):
-        a, b = int(index[pi, 0]), int(index[pi, 1])
-        key = (min(a, b), max(a, b))
-        if key in link_bounds:
-            lower[pi], upper[pi] = link_bounds[key]
-    clash_index = (np.asarray(clash_pairs, dtype=np.int64)
-                   if clash_pairs else None)
-    clash_lower = (np.asarray(clash_floors, dtype=np.float32)
-                   if clash_pairs else None)
-    # rigid aromatic templates as padded arrays: ring_rows [R, K] (-1 pad),
-    # ring_coords [R, K, 3]; None when the free chains carry no aromatics
-    if rigid_rows:
-        k = max(len(rows) for rows in rigid_rows)
-        rr = np.full((len(rigid_rows), k), -1, dtype=np.int64)
-        rc = np.zeros((len(rigid_rows), k, 3), dtype=np.float32)
-        for ri, (rows, txyz) in enumerate(zip(rigid_rows, rigid_coords)):
-            rr[ri, :len(rows)] = rows
-            rc[ri, :len(txyz)] = txyz
-        rigid = (rr, rc, np.asarray(rigid_bb_rows, dtype=np.int64),
-                 np.asarray(rigid_bb_coords, dtype=np.float32))
-    else:
-        rigid = None
-    if aro_dof_rows:
-        kk = max(len(r) for r in aro_dof_rows)
-        ad = np.full((len(aro_dof_rows), kk), -1, dtype=np.int64)
-        for ai, rows in enumerate(aro_dof_rows):
-            ad[ai, :len(rows)] = rows
-        aro_dof = ad
-    else:
-        aro_dof = None
-    return index, upper, lower, clash_index, clash_lower, rigid, aro_dof
-
-
 def compute_stereo_peptide_bonds(
     info: dict[str, Any],
     mask: np.ndarray,
@@ -957,7 +473,7 @@ def compute_stereo_peptide_bonds(
 
     Distance-band proxies cannot see the twist: a 120-160 deg omega keeps
     both CA-CA and O-CA inside any sane band; only the true dihedral
-    constraint does (StereoBondPotential, 30 deg buffer).
+    constraint does (StereoBondPotential, trans within 20 deg).
     """
     asym = np.asarray(info["asym"])
     res_id = np.asarray(info["res_id"])

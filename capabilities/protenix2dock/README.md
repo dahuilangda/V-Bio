@@ -19,31 +19,38 @@ Boltz2Score schedule range (first-step noise = `16 × s_max` Å).
 
 ## Geometry constraints during diffusion
 
-Anchor-guided diffusion corrects individual atoms, which by itself can
-displace one atom off its residue while its bonded neighbours stay put.
-Three constraint families therefore ride the same damped-Jacobi distance
-projection after every diffusion step, and bonds project last (the ordering
-of the official `PairwiseDistancePotential`: angles first, bonds last):
+The peptide route keeps the receptor at its input pose by conditioning: the
+receptor atoms are reset to the input coordinates after every step and enter
+the denoiser at the current noise level, so the peptide is generated against a
+fixed target while the sampler itself stays the upstream one. Nothing rewrites
+the emitted state. Every constraint acts on the denoiser's x0 prediction inside
+the TFG engine, through the projections alone. The energy refinement stays off
+(`mu = 0`): it moves x0 atom by atom, which bends the covalent geometry of the
+peptide.
 
-1. Pocket anchor bands `[d−0.3, d+0.3]` hold the free chain near its
-   placed geometry.
-2. VDW clash floors `0.35 + 0.5·(ri+rj)` (no upper bound, official
-   `protenix.tfg.potentials` semantics) cover every receptor/free heavy-atom
-   pair within 8 Å, so an atom moved into the receptor surface is pushed
-   back out.
-3. Covalent bands cover the free chains. The per-step CCD bands take every
-   bond from the component graph and fall back to distance detection only
-   inside a residue without an entry, because the reference placement
-   overlaps neighbouring side chains. Every two bonds sharing an atom add a
-   band for the enclosed angle (±0.12 Å in the backbone, ±0.20 Å elsewhere),
-   so a clash push turns a residue or a torsion instead of collapsing an
-   angle. Corrections distribute through the bond network instead of
-   detaching atoms.
+1. Covalent chemistry. The featurizer constrains every non-standard residue as
+   a whole (RDKit distance bounds, torsions including the sp2 ring terms,
+   chiral centers, planar impropers). On top of that the capability supplies
+   the chain chemistry the featurizer leaves out: the standard residues, the
+   peptide bonds between residues and the declared bonds (`--bond_pairs`:
+   linker anchors, side-chain crosslinks; the head-tail closure is the same
+   kind of bond), each with the angles it encloses. A pair never carries two
+   target sets.
+2. Chirality. A center the denoiser puts on the wrong side is restored by
+   mirroring its smallest off-backbone substituent branch, an exact isometry:
+   the backbone and the amide planes stay where they are. A center without
+   such a branch keeps the upstream linearized projection.
+3. Deep burial. A free atom closer than 2.6 Å to a receptor atom or to another
+   residue of its chain is moved out on the degrees of freedom of its covalent
+   graph: the rigid motion of a free chain and the rotation about its single
+   bonds outside every ring. Each step is applied as an exact rigid rotation,
+   so bond lengths and bond angles are untouched. `core/topology.py` derives the
+   graph from the chemical components and the declared bonds and ships it with
+   the constraints; `protenix/tfg/motion.py` consumes it. A chain bonded to
+   the receptor turns only about that bond. The packing band above 2.6 Å
+   belongs to the denoiser.
 
-The same bond set also enters the TFG soft channel with `is_bond=1`, so the
-denoiser's x0 prediction is constrained by the same chemistry. In dock mode
-the ligand's bonds come from the RDKit molecular graph instead of distance
-detection.
+`--no_guidance` disables the TFG engine; the receptor stays pinned.
 
 ## Interface metrics (`--interface_chains`)
 
@@ -158,9 +165,8 @@ per epoch on a single card).
    - `PROTENIX_INIT_COORDS_PATH`: diffusion starts from the aligned input
      coordinates instead of pure noise; rows with mask 0 start from noise.
    - `PROTENIX_PIN_MASK_PATH`: per-step receptor fixing (true inpainting).
-   - `PROTENIX_TFG_CONSTRAINTS_PATH`, `PROTENIX_TFG_CONTACTS_PATH`,
-     `PROTENIX_CCD_BOND_BANDS_PATH`, `PROTENIX_CLASH_SHELL_PATH`: the
-     geometry constraints described above.
+   - `PROTENIX_TFG_CONSTRAINTS_PATH`: the TFG constraints and the covalent
+     graph of the free atoms described above.
    - `PROTENIX_POCKET_GUIDANCE=1`: the json `constraint.pocket` block steers
      the binder (soft-min potential plus a rigid localisation projection;
      `protenix/tfg/potentials.py::PocketPotential`).
