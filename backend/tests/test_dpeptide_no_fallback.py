@@ -298,7 +298,7 @@ def test_resolve_msa_no_server_writes_query_only(tmp_path):
     assert text.strip() == f">query\n{seq}"
 
 
-def test_resolve_msa_tiered_cache_names(tmp_path):
+def test_resolve_msa_tiered_cache_names(tmp_path, monkeypatch):
     from core import input_prep as ip
     calls = {}
 
@@ -306,7 +306,7 @@ def test_resolve_msa_tiered_cache_names(tmp_path):
         calls["mode"] = msa_mode
         return f">query\n{sequence}\n>101\n{sequence}\n"
 
-    ip._fetch_msa_from_server = fake_fetch
+    monkeypatch.setattr(ip, "_fetch_msa_from_server", fake_fetch)
     seq20 = "ACDEFGHIKLMNPQRSTVWY"
     p1 = ip.resolve_msa(seq20, "B", tmp_path / "cache", "http://x",
                         tmp_path / "msa1", msa_mode="auto")
