@@ -35,6 +35,16 @@ def test_docker_failure_uses_the_last_traceback_in_the_log(tmp_path):
     assert "ValueError: second" in message and "ValueError: first" not in message
 
 
+def test_docker_failure_names_a_broken_host_gpu_stack():
+    mismatch = "nvidia-container-cli: initialization error: nvml error: driver/library version mismatch: unknown"
+    cdi = ("OCI runtime create failed: could not apply required modification to OCI specification: "
+           "failed to inject CDI devices: unresolvable CDI devices runtime.nvidia.com/gpu=0: unknown")
+
+    diagnosis = docker_cmd.readable_docker_failure_diagnosis(125, mismatch)
+    assert "驱动与内核模块版本不一致" in diagnosis and "重启主机前无法启动新的 GPU 容器" in diagnosis
+    assert "GPU 设备注入失败" in docker_cmd.readable_docker_failure_diagnosis(125, cdi)
+
+
 def test_docker_failure_without_a_traceback_or_log_still_reports_exit_code_and_hint(tmp_path):
     missing = tmp_path / "absent.log"
 
