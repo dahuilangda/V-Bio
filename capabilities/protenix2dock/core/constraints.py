@@ -45,6 +45,8 @@ _RING_ATOM_SETS: dict[str, tuple[tuple[str, ...], ...]] = {
     "PRO": (("N", "CA", "CB", "CG", "CD"),),
 }
 _RESIDUE_PAIR_BAND = 0.12
+_BACKBONE_ANGLE_BAND = 0.12
+_SIDECHAIN_ANGLE_BAND = 0.20
 
 
 
@@ -538,22 +540,15 @@ def compute_ccd_bond_bands(
     band: float = 0.04,
     bonded_pairs: list[list[int]] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
-    """Free-chain covalent bonds as tight rest-length bands.
+    """Covalent geometry of the free chains as distance bands.
 
-    The CCD component templates define the rest length of every bond in a
-    standard residue; the sampler moves atoms one at a time, so without
-    this each steric adjustment can dislodge an atom off its residue
-    instead of distributing through the bond network. The bands ride a damped-Jacobi projection applied
-    after the guidance channels each step -- the official
-    PairwiseDistancePotential ordering, angles then bonds last, so bond
-    geometry wins the negotiation.
-
-    Bonds come from the CCD component graph; a residue without an entry
-    falls back to distance detection inside that residue alone, so the
-    overlapping side chains of a reference placement are never read as
-    bonds. Rest length comes from the CCD template when the residue is
-    standard, else from the detected distance. Returns (pairs [M,2],
-    upper, lower) or None.
+    Bonds come from the CCD component graph; a residue without an entry falls
+    back to distance detection inside that residue alone, so the overlapping
+    side chains of a reference placement are never read as bonds. Rest
+    lengths come from the CCD template when it carries both atoms, else from
+    the detected distance. Every two bonds sharing an atom add a band for the
+    angle they enclose, at the backbone and side-chain widths of the TFG
+    angle constraints. Returns (pairs [M,2], upper, lower) or None.
     """
     from core.sidechain import load_ccd_template
 
@@ -578,7 +573,7 @@ def compute_ccd_bond_bands(
                 aro_side_rows.add(row)
     pairs: list[list[int]] = []
     rest: list[float] = []
-    angle_marks: list[int] = []  # indices into pairs of junction ANGLE pairs
+    widths: dict[int, float] = {}
     # chi-dof groups for the steric-gradient torsion projection (engine
     # side): per aromatic residue, rows = [CA, CB, CG, <side-chain
     # atoms>]. The TFG mu-gradient on those atoms is re-expressed as a
@@ -809,7 +804,6 @@ def compute_ccd_bond_bands(
                     if ideal13 <= 2.8:
                         pairs.append([rx, ry])
                         rest.append(ideal13)
-                        angle_marks.append(len(pairs) - 1)
         for ring in ring_sets.get(comp, ()):
             members = [n for n in ring if n in rnames and n in tpl]
             if len(members) < 4:
@@ -821,8 +815,30 @@ def compute_ccd_bond_bands(
                     if (min(ri, rj), max(ri, rj)) in bonded:
                         continue
                     pairs.append([ri, rj])
-                    rest.append(-abs(float(np.linalg.norm(
-                        tpl[ni] - tpl[nj]))))   # negative = ring pair marker
+                    rest.append(abs(float(np.linalg.norm(tpl[ni] - tpl[nj]))))
+                    widths[len(pairs) - 1] = _RESIDUE_PAIR_BAND
+
+    placed = {(min(pair), max(pair)) for pair in pairs}
+    neighbours: dict[int, set[int]] = {}
+    for a, b in bonded:
+        if res_ids[a] == res_ids[b] and asym[a] == asym[b]:
+            neighbours.setdefault(a, set()).add(b)
+            neighbours.setdefault(b, set()).add(a)
+    for centre in sorted(neighbours):
+        for i, j in combinations(sorted(neighbours[centre]), 2):
+            if (i, j) in placed:
+                continue
+            placed.add((i, j))
+            pairs.append([i, j])
+            ni = atom_names[i].lstrip("0123456789")
+            nj = atom_names[j].lstrip("0123456789")
+            backbone = ni in backbone_names and nj in backbone_names
+            widths[len(pairs) - 1] = _BACKBONE_ANGLE_BAND if backbone else _SIDECHAIN_ANGLE_BAND
+            template = load_ccd_template(str(comp_ids[i]).upper())
+            if ni in template and nj in template:
+                rest.append(float(np.linalg.norm(template[ni] - template[nj])))
+            else:
+                rest.append(float(np.linalg.norm(coords[i] - coords[j])))
 
     # Inter-chain clash shell (separate return family so the sampler can
     # project it BEFORE the chemistry bands -- the official angles, clash,
@@ -885,17 +901,12 @@ def compute_ccd_bond_bands(
                 if a in rs and b in rs:
                     keep[pi] = False
                     break
-    angle_flags_all = np.zeros(len(pairs), dtype=bool)
-    angle_flags_all[angle_marks] = True
-    pairs = [p for p, k in zip(pairs, keep) if k]
-    rest = [v for v, k in zip(rest, keep) if k]
-    index = np.asarray(pairs, dtype=np.int64).reshape(-1, 2)
-    rest_arr = np.asarray(rest, dtype=np.float32)
-    angle_pair_flags = angle_flags_all[keep]
-    widths = np.where(rest_arr < 0, np.float32(0.12), np.float32(band))
-    rest_arr = np.abs(rest_arr)
-    upper = rest_arr + widths
-    lower = np.maximum(rest_arr - widths, 0.5)
+    index = np.asarray(pairs, dtype=np.int64).reshape(-1, 2)[keep]
+    rest_arr = np.asarray(rest, dtype=np.float32)[keep]
+    width_arr = np.asarray(
+        [widths.get(position, band) for position in range(len(pairs))], dtype=np.float32)[keep]
+    upper = rest_arr + width_arr
+    lower = np.maximum(rest_arr - width_arr, 0.5)
     # link-conformation pairs carry their own asymmetric bounds (cis/trans
     # both admissible) — override the symmetric default widths for them
     for pi in range(index.shape[0]):

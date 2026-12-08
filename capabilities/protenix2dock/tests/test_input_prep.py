@@ -630,3 +630,59 @@ def test_distance_detection_stays_inside_a_residue():
     bands = _chemistry_bands(info, coords)
 
     assert bands and all(info["res_id"][a] == info["res_id"][b] for a, b in bands)
+
+
+def test_bond_angles_take_their_rest_length_from_the_component_template():
+    import numpy as np
+    from core.sidechain import load_ccd_template
+
+    names = ["N", "CA", "C", "O", "CB"]
+    info = {
+        "asym": np.array([1] * 5),
+        "res_id": np.ones(5, dtype=int),
+        "atom_names": np.array(names),
+        "comp_ids": np.array(["ALA"] * 5),
+        "elements": np.array([name[0] for name in names]),
+        "asym_to_entity": {1: 1},
+    }
+    template = load_ccd_template("ALA")
+    coords = np.array([template[name] for name in names])
+
+    def span(pair, width):
+        rest = float(np.linalg.norm(template[pair[0]] - template[pair[1]]))
+        return pytest.approx((rest - width, rest + width))
+
+    bands = _chemistry_bands(info, coords)
+
+    assert bands[(0, 1)] == span(("N", "CA"), 0.04)
+    assert bands[(0, 2)] == span(("N", "C"), 0.12)
+    assert bands[(1, 3)] == span(("CA", "O"), 0.12)
+    assert bands[(0, 4)] == span(("N", "CB"), 0.20)
+    assert bands[(2, 4)] == span(("C", "CB"), 0.20)
+
+
+def test_ring_pairs_keep_their_band_and_take_no_angle_band():
+    import numpy as np
+    from core.sidechain import load_ccd_template
+
+    names = ["N", "CA", "CB", "CG", "CD"]
+    info = {
+        "asym": np.array([1] * 5),
+        "res_id": np.ones(5, dtype=int),
+        "atom_names": np.array(names),
+        "comp_ids": np.array(["PRO"] * 5),
+        "elements": np.array([name[0] for name in names]),
+        "asym_to_entity": {1: 1},
+    }
+    template = load_ccd_template("PRO")
+    coords = np.array([template[name] for name in names])
+
+    def span(pair, width):
+        rest = float(np.linalg.norm(template[pair[0]] - template[pair[1]]))
+        return pytest.approx((rest - width, rest + width))
+
+    bands = _chemistry_bands(info, coords)
+
+    assert bands[(0, 3)] == span(("N", "CG"), 0.12)
+    assert bands[(1, 4)] == span(("CA", "CD"), 0.12)
+    assert bands[(0, 2)] == span(("N", "CB"), 0.12)

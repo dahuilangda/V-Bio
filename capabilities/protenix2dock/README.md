@@ -31,12 +31,13 @@ of the official `PairwiseDistancePotential`: angles first, bonds last):
    `protenix.tfg.potentials` semantics) cover every receptor/free heavy-atom
    pair within 8 Å, so an atom moved into the receptor surface is pushed
    back out.
-3. Covalent bond bands `[d−0.12, d+0.12]` cover every bond of the free
-   chains, detected on the assembled atom table (the coordinates the
-   sampler actually updates, including atoms rebuilt from CCD reference
-   geometry) by all-pairs search with element-aware cut-offs (1.95 Å, 2.15 Å
-   for sulfur pairs) and an element-pair plausibility filter. Corrections
-   distribute through the bond network as torsion changes instead of
+3. Covalent bands cover the free chains. The per-step CCD bands take every
+   bond from the component graph and fall back to distance detection only
+   inside a residue without an entry, because the reference placement
+   overlaps neighbouring side chains. Every two bonds sharing an atom add a
+   band for the enclosed angle (±0.12 Å in the backbone, ±0.20 Å elsewhere),
+   so a clash push turns a residue or a torsion instead of collapsing an
+   angle. Corrections distribute through the bond network instead of
    detaching atoms.
 
 The same bond set also enters the TFG soft channel with `is_bond=1`, so the

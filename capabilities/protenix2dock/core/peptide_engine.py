@@ -381,7 +381,7 @@ def write_engine_state(
                 os.environ.setdefault("PROTENIX_CLASH_SHELL_PROJECT", "1")
         np.savez(band_path, **band_payload)
         os.environ["PROTENIX_CCD_BOND_BANDS_PATH"] = str(band_path)
-        log.info("CCD chemistry bands: %d bonds+rings + %d rigid aromatic "
+        log.info("CCD chemistry bands: %d bonds, angles and rings + %d rigid aromatic "
                  "templates", len(chemistry_upper),
                  int(rigid_rings[0].shape[0]) if rigid_rings is not None else 0)
         if clash_pairs is not None:
