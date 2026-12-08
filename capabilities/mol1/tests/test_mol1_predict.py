@@ -186,10 +186,23 @@ def test_template_manifest_paths_resolve_next_to_the_manifest(tmp_path):
     assert jobs[0]["sequences"][1]["proteinChain"]["templatesPath"] == str(tmp_path / "entity_00.json")
 
 
-def test_template_manifest_must_match_exactly_one_group_per_entity(tmp_path):
+def test_template_manifest_leaves_entities_without_templates_alone(tmp_path):
     manifest = tmp_path / "manifest.json"
-    manifest.write_text(json.dumps([{"target_chain_ids": ["Z"], "path": "entity_00.json"}]))
-    with pytest.raises(ValueError, match="templates match 0 groups"):
+    manifest.write_text(json.dumps([{"target_chain_ids": ["C"], "path": "entity_00.json"}]))
+
+    jobs = _jobs()
+    attach_templates(jobs, manifest)
+
+    assert "templatesPath" not in jobs[0]["sequences"][0]["proteinChain"]
+    assert jobs[0]["sequences"][1]["proteinChain"]["templatesPath"] == str(tmp_path / "entity_00.json")
+
+
+def test_template_manifest_refuses_an_entity_covered_by_two_groups(tmp_path):
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps([
+        {"target_chain_ids": ["A"], "path": "entity_00.json"},
+        {"target_chain_ids": ["B"], "path": "entity_01.json"}]))
+    with pytest.raises(ValueError, match=r"templates match 2 groups for chains \['A', 'B'\]"):
         attach_templates(_jobs(), manifest)
 
 
