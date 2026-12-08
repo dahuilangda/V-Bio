@@ -26,8 +26,15 @@ ATOM      8  O   GLY A 242      17.020  15.000   9.551  1.00 20.00           O
 TER
 END
 """
-_PDB_TWO_CHAINS = _PDB_OFFSET.replace("END\n", "") + _PDB_OFFSET.replace(
-    "ASN A 241", "ALA B 241").replace("GLY A 242", "VAL B 242")
+def _pdb_chain(chain: str, residues: tuple[str, str]) -> str:
+    text = _PDB_OFFSET.replace("ASN A 241", f"{residues[0]} A 241").replace("GLY A 242", f"{residues[1]} A 242")
+    return text.replace(" A 241", f" {chain} 241").replace(" A 242", f" {chain} 242").replace("END\n", "")
+
+
+_PDB_CHAINS_AB = _pdb_chain("A", ("ASN", "GLY")) + _pdb_chain("B", ("ALA", "VAL")) + "END\n"
+_PDB_CHAINS_CD = _pdb_chain("C", ("ASN", "GLY")) + _pdb_chain("D", ("ALA", "VAL")) + "END\n"
+_TWO_TARGETS = ("version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: NG\n"
+                "  - protein:\n      id: B\n      sequence: AV\n")
 _DOCUMENT = "version: 1\nsequences:\n  - protein:\n      id: T\n      sequence: NG\n"
 
 
@@ -107,16 +114,48 @@ def test_a_target_without_sequence_takes_it_from_the_template(tmp_path):
 
 
 def test_targets_with_different_sequences_each_take_their_own_template_chain(tmp_path):
-    document = ("version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: NG\n"
-                "  - protein:\n      id: B\n      sequence: AV\n")
-    upload = _upload(content=_PDB_TWO_CHAINS, targets=("A", "B"), template_chain_id="['A', 'B']")
+    upload = _upload(content=_PDB_CHAINS_AB, targets=("A", "B"), template_chain_id=["A", "B"])
 
-    _, bundle = build_templates(document, [upload], str(tmp_path))
+    _, bundle = build_templates(_TWO_TARGETS, [upload], str(tmp_path))
 
     assert [(payload["target_chain_ids"], payload["template_chain_id"], payload["queryIndices"], payload["templateIndices"])
             for payload in bundle.payloads] == [(["A"], "A", [0, 1], [0, 1]), (["B"], "B", [0, 1], [0, 1])]
     assert bundle.document == [{"cif": bundle.payloads[0]["cif_path"], "author_pdb": bundle.payloads[0]["author_path"],
                                 "chain_id": ["A", "B"]}]
+
+
+def test_template_chains_listed_for_several_targets_pair_up_in_order(tmp_path):
+    upload = _upload(content=_PDB_CHAINS_CD, targets=("A", "B"), template_chain_id=["C", "D"])
+
+    _, bundle = build_templates(_TWO_TARGETS, [upload], str(tmp_path))
+
+    assert [(payload["target_chain_ids"], payload["template_chain_id"], payload["templateSequence"])
+            for payload in bundle.payloads] == [(["A"], "C", "NG"), (["B"], "D", "AV")]
+
+
+def test_a_single_named_template_chain_serves_every_target(tmp_path):
+    upload = _upload(content=_PDB_CHAINS_CD, targets=("A", "B"), template_chain_id="C")
+
+    _, bundle = build_templates(_TWO_TARGETS, [upload], str(tmp_path))
+
+    assert [(payload["target_chain_ids"], payload["template_chain_id"]) for payload in bundle.payloads] == [
+        (["A"], "C"), (["B"], "C")]
+
+
+def test_template_chain_ids_survive_the_submission_metadata_as_a_list():
+    from backend.services.common_utils import extract_template_meta_from_yaml
+
+    document = ("templates:\n"
+                "  - cif: a.cif\n    chain_id: [A, B]\n    template_id: [C, D]\n"
+                "  - pdb: b.pdb\n    chain_id: A\n    template_id: E\n"
+                "  - pdb: d.pdb\n    chain_id: A\n    template_id: \"['C', 'D']\"\n"
+                "  - pdb: c.pdb\n    chain_id: A\n")
+
+    meta = extract_template_meta_from_yaml(document)
+
+    assert {name: entry["template_chain_id"] for name, entry in meta.items()} == {
+        "a.cif": ["C", "D"], "b.pdb": ["E"], "d.pdb": ["C", "D"], "c.pdb": None}
+    assert meta["a.cif"]["target_chain_ids"] == ["A", "B"]
 
 
 def test_targets_sharing_a_sequence_share_one_template(tmp_path):
@@ -129,7 +168,7 @@ def test_targets_sharing_a_sequence_share_one_template(tmp_path):
 
 def test_a_target_without_sequence_takes_it_from_its_own_template_chain(tmp_path):
     document = "version: 1\nsequences:\n  - protein:\n      id: A\n  - protein:\n      id: B\n"
-    upload = _upload(content=_PDB_TWO_CHAINS, targets=("A", "B"), template_chain_id="['A', 'B']")
+    upload = _upload(content=_PDB_CHAINS_CD, targets=("A", "B"), template_chain_id=["C", "D"])
 
     processed, bundle = build_templates(document, [upload], str(tmp_path))
 

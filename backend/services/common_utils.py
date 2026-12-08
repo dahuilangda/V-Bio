@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import json
 import threading
 import time
@@ -114,6 +115,15 @@ def normalize_chain_id_list(value: Any) -> list[str]:
     return [normalized] if normalized else []
 
 
+def template_chain_id_list(value: Any) -> list[str]:
+    if isinstance(value, str) and value.strip().startswith("["):
+        try:
+            value = ast.literal_eval(value.strip())
+        except (SyntaxError, ValueError):
+            pass
+    return normalize_chain_id_list(value)
+
+
 class ProteinMsaMode(str, Enum):
     EXTERNAL = "external"
     DISABLED = "disabled"
@@ -201,7 +211,7 @@ def extract_template_meta_from_yaml(yaml_content: str) -> Dict[str, Dict]:
         )
         metadata_by_file[file_name] = {
             'format': fmt,
-            'template_chain_id': str(template_chain_id).strip() if template_chain_id else None,
+            'template_chain_id': template_chain_id_list(template_chain_id) or None,
             'target_chain_ids': target_chain_ids,
         }
     return metadata_by_file

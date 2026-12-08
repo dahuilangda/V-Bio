@@ -20,6 +20,7 @@ from backend.runtime.backends.base import (
 )
 from backend.runtime.backends.protenix import ProtenixEngineBackend
 from backend.runtime.backends.request import PredictionRequest
+from backend.services.common_utils import template_chain_id_list
 from capabilities.protenix2dock.core.structure import polymer_chain
 
 SAMPLE_NAME = "protenix2dock_peptide"
@@ -44,8 +45,8 @@ def _template_sequence(upload: dict) -> str:
     fmt = str(upload.get("format") or "").lower()
     text = base64.b64decode(upload.get("content_base64") or "").decode("utf-8", errors="replace")
     sequences = extract_chain_sequences_from_structure(text, fmt)
-    chain_id = str(upload.get("template_chain_id") or "") or next(iter(sequences), "")
-    return sequences.get(chain_id, "")
+    chain_ids = template_chain_id_list(upload.get("template_chain_id")) or list(sequences)[:1]
+    return sequences.get(chain_ids[0], "") if chain_ids else ""
 
 
 def _check_receptor_sequence(chain_id: str, query: str, template: str) -> None:
@@ -175,7 +176,8 @@ class Protenix2DockBackend(ProtenixEngineBackend):
             if chain_id in templated:
                 raise UserInputError(f"链 {chain_id} 对应了多个模板。")
             templated[chain_id] = (
-                str(upload.get("file_name")), str(upload.get("template_chain_id") or ""), _template_sequence(upload))
+                str(upload.get("file_name")), tuple(template_chain_id_list(upload.get("template_chain_id"))),
+                _template_sequence(upload))
         _check_scaffold(request, templated)
 
     def execute(self, request: PredictionRequest, ctx: BackendRunContext) -> None:

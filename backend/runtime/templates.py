@@ -11,7 +11,7 @@ from typing import Dict, List, Optional, Tuple
 import gemmi
 import yaml
 
-from backend.services.common_utils import normalize_chain_id_list
+from backend.services.common_utils import normalize_chain_id_list, template_chain_id_list
 from backend.runtime.constraints_pipeline import (
     build_alignment_indices,
     build_chain_sequence_map,
@@ -645,13 +645,6 @@ def _dump(yaml_data: dict) -> str:
     return yaml.safe_dump(yaml_data, sort_keys=False, default_flow_style=False, allow_unicode=True)
 
 
-def _first(value) -> Optional[str]:
-    if isinstance(value, (list, tuple)):
-        value = value[0] if value else None
-    text = str(value or "").strip()
-    return text or None
-
-
 def _protein_chain_ids(protein: dict) -> List[str]:
     ids = protein.get("id") or protein.get("chain_id") or []
     return [str(item) for item in (ids if isinstance(ids, list) else [ids])]
@@ -678,7 +671,7 @@ def _template_sources(declared: List[dict], uploads: List[dict], work_dir: str) 
             "name": path.name,
             "format": "pdb" if path_key == "pdb" else "cif",
             "text": resolved.read_text(),
-            "template_chain_id": _first(entry.get("template_id") or entry.get("template_chain_id")),
+            "template_chain_ids": template_chain_id_list(entry.get("template_id") or entry.get("template_chain_id")),
             "target_chain_ids": normalize_chain_id_list(entry.get("chain_id")),
             "author_path": str(resolved.resolve()),
             "document": {**entry, path_key: str(resolved.resolve())},
@@ -693,16 +686,17 @@ def _template_sources(declared: List[dict], uploads: List[dict], work_dir: str) 
             "name": name,
             "format": str(upload.get("format") or ("pdb" if suffix == ".pdb" else "cif")).lower(),
             "text": raw.decode("utf-8", errors="replace"),
-            "template_chain_id": _first(upload.get("template_chain_id")),
+            "template_chain_ids": template_chain_id_list(upload.get("template_chain_id")),
             "target_chain_ids": normalize_chain_id_list(upload.get("target_chain_ids")),
             "content": raw,
         })
     return sources
 
 
-def _template_chain_for(chain_id: str, declared: Optional[str], chain_sequences: Dict[str, str]) -> str:
-    if declared in chain_sequences:
-        return declared
+def _template_chain_for(index: int, chain_id: str, declared: List[str], chain_sequences: Dict[str, str]) -> str:
+    named = [item for item in declared if item in chain_sequences]
+    if named:
+        return named[index % len(named)]
     if chain_id in chain_sequences:
         return chain_id
     return next(iter(chain_sequences))
@@ -741,8 +735,8 @@ def build_templates(yaml_content: str, template_inputs: Optional[List[dict]], wo
         author_path = source.get("author_path") or str(raw_path)
 
         template_chains = {
-            chain_id: _template_chain_for(chain_id, source["template_chain_id"], chain_sequences)
-            for chain_id in targets}
+            chain_id: _template_chain_for(index, chain_id, source["template_chain_ids"], chain_sequences)
+            for index, chain_id in enumerate(targets)}
         chains: Dict[str, Tuple[Path, str, str]] = {}
         for template_chain_id in dict.fromkeys(template_chains.values()):
             structure_path = raw_path

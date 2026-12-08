@@ -71,7 +71,7 @@ Each template is described by one entry in the document's `templates` list: `pdb
 
 - `capabilities` reports whether an engine takes templates as `features.template`, and how the platform delivers one as `template_mode`: `document` writes it into the engine input, `payload` hands the engine the mmCIF with its residue mapping, `none` rejects it at submission. A supplied template is never filtered by the engine.
 - An engine may narrow its abilities for one workflow. `capabilities` returns the base declaration as top-level `features` and `constraints`, and any narrower declaration as `features_by_workflow[workflow]` and `constraints_by_workflow[workflow]`. When an entry exists for the workflow you submit, it replaces the base one.
-- One template entry carries one protein chain. A structure with several chains needs one entry per chain used. An entry that names several chains is also accepted: each chain takes the file's chain of the same id when there is one, and every distinct target sequence is aligned on its own.
+- One template entry carries one protein chain. A structure with several chains needs one entry per chain used. An entry may also list several chains on both sides: they pair up in order, one `template_id` chain serves every listed chain, and each distinct target sequence is aligned on its own.
 - Every target chain must be a protein chain of the document. A target without a sequence receives the template sequence; otherwise the template is aligned to the target.
 - A file that cannot be read, carries no protein chain or names an unknown chain is rejected. Nothing is dropped without an error.
 
