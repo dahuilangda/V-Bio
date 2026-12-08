@@ -1,11 +1,4 @@
-"""protenix2dock celery task: six-mode protein-ligand workflow on the
-Protenix engine, submitted through the V-Bio task system.
-
-Routes: `/api/boltz2score` with `backend=protenix` (frontend gateway
-forwards the multipart form verbatim). The capability is registered as
-`protenix2dock` but consumes the existing `cap.protenix.*` queues so the
-protenix GPU worker picks it up after a restart (new task function).
-"""
+"""protenix2dock celery task: six-mode protein-ligand workflow on the Protenix engine, submitted through the V-Bio task system."""
 
 from __future__ import annotations
 
@@ -59,7 +52,6 @@ logger = logging.getLogger(__name__)
 
 P2D_SCRIPT = "/workspace/vbio/capabilities/protenix2dock/protenix2dock.py"
 VALID_P2D_MODES = {"score", "pose", "refine", "interface", "dock", "peptide"}
-# The engine docks blind (whole-surface search) and takes no pocket guidance.
 POCKET_KEYS = frozenset({
     "center_x", "center_y", "center_z", "size_x", "size_y", "size_z",
     "pocket_residues", "pocket_ligand_content", "pocket_ligand_filename",
@@ -69,10 +61,7 @@ _STAGE_RE = re.compile(r"INFO protenix2dock: (.+)")
 
 
 def _coerce_opt_bool(value: Any) -> bool | None:
-    """Tri-state bool: True/False from common encodings, None if absent/unparseable.
-
-    Form fields arrive as strings, so "false" must not fall through as truthy.
-    """
+    """Tri-state bool: True/False from common encodings, None if absent/unparseable."""
     if value is None:
         return None
     if isinstance(value, bool):
@@ -88,15 +77,7 @@ def _coerce_opt_bool(value: Any) -> bool | None:
 
 
 def _resolve_low_vram(score_args: dict) -> bool:
-    """low_vram: ONLY an explicit user request enables it (default off).
-
-    The engine's default mode (fp32 trunk, cuequivariance kernels, all
-    diffusion samples batched) is markedly faster but needs roughly double the
-    memory of low_vram — a ~2150-token complex on a 24 GB card measured as
-    the OOM boundary. Policy: no silent
-    performance/precision degradation; an OOM on an undersized card surfaces
-    loudly instead. Pass low_vram=true explicitly to opt in.
-    """
+    """low_vram: ONLY an explicit user request enables it (default off)."""
     requested = _coerce_opt_bool(score_args.get("low_vram"))
     return bool(requested)
 
@@ -132,9 +113,6 @@ def _build_protenix2dock_command(
     command.extend(["--volume", f"{task_temp_dir}:{task_temp_dir}"])
     protenix_runtime_mounts(command)
 
-    # The affinity checkpoint lives on the HOST; this worker may not share its
-    # mount namespace, so mount unconditionally — a stale path surfaces as a
-    # load error inside the task container.
     affinity_ckpt = str(getattr(config, "PROTENIX2DOCK_AFFINITY_CKPT", "") or "").strip()
     if affinity_ckpt:
         command.extend(["--volume", f"{affinity_ckpt}:{affinity_ckpt}:ro"])
@@ -152,13 +130,7 @@ def _build_protenix2dock_command(
 
 
 def _write_dpeptide_contract(task_id: str, score_args: dict, output_dir: str, peptide_chain: str) -> None:
-    """dpeptide design-loop contract: mirror the boltz2 dpeptide task layout
-    ({contract_dir}/out/confidence.json + per-model json/cif pairs with
-    an iptm key) so the design-loop orchestrator polls and selects the
-    best sample without knowing which engine produced it."""
-    # The design loop polls {task_tmp}/out/confidence.json where
-    # task_tmp = .../dpeptide_task_<celery id>; build the contract in
-    # that exact location.
+    """dpeptide design-loop contract: mirror the boltz2 dpeptide task layout"""
     contract_root = str(task_storage().scratch.task_dir(task_id, "dpeptide_task", unique=False))
     out_root = os.path.join(contract_root, "out")
     tag = str(score_args.get("staged_filename") or "d_space_staged").strip() or "staged"
@@ -166,13 +138,11 @@ def _write_dpeptide_contract(task_id: str, score_args: dict, output_dir: str, pe
     os.makedirs(structure_dir, exist_ok=True)
     scored = []
     scored_meta = []
-    # engine layout: <output>/<sample_name>/seed_<seed>/predictions/
-    #   <sample_name>_sample_<i>.cif + <..>_summary_confidence_sample_<i>.json
     for cif_path in glob.glob(
         os.path.join(output_dir, "**", "predictions", "*_sample_*.cif"),
         recursive=True,
     ):
-        stem = os.path.basename(cif_path)[:-4]  # strip ".cif"
+        stem = os.path.basename(cif_path)[:-4]
         base, _, sample = stem.rpartition("_sample_")
         conf_meta = os.path.join(
             os.path.dirname(cif_path),
@@ -189,21 +159,12 @@ def _write_dpeptide_contract(task_id: str, score_args: dict, output_dir: str, pe
                 "file %s", conf_meta, exc_info=True)
             continue
         iptm = float(payload.get("iptm") or 0.0)
-        # No sample filtering: every produced sample ships; ranking by
-        # the model's own confidence (below) orders them. A collapsed
-        # sample simply sorts last — selection is the engine's
-        # confidence, not a discard rule.
         model_path = os.path.join(structure_dir, f"{tag}_model_{sample}.cif")
         shutil.copyfile(cif_path, model_path)
         conf_json = os.path.join(
             structure_dir, f"confidence_{tag}_model_{sample}.json")
         with open(conf_json, "w", encoding="utf-8") as fh:
             json.dump({**payload, "iptm": iptm}, fh)
-        # Per-sample ipSAE alongside the per-sample cif: the design
-        # loop re-picks the shipped sample by geometry (engagement,
-        # clashes), which may differ from the best-by-iptm sample —
-        # without this copy its interface numbers describe a
-        # different sample's coordinates.
         ips_src = os.path.join(
             os.path.dirname(cif_path), f"{base}_ipsae_sample_{sample}.json")
         if os.path.exists(ips_src):
@@ -216,8 +177,6 @@ def _write_dpeptide_contract(task_id: str, score_args: dict, output_dir: str, pe
                     "dpeptide contract: per-sample ipsae copy failed for %s",
                     ips_src, exc_info=True)
         scored.append((iptm, model_path))
-        # remember the engine predictions dir + sample base for the
-        # per-sample ipsae lookup after the best sample is chosen
         scored_meta.append((os.path.dirname(cif_path), model_path, base))
     if not scored:
         raise RuntimeError(
@@ -229,20 +188,8 @@ def _write_dpeptide_contract(task_id: str, score_args: dict, output_dir: str, pe
     payload = {"iptm": best_iptm, "structure_dir": structure_dir,
                "best_cif": best_path, "docked_mode": "fixed",
                "engine": "protenix-v2",
-               # execution echo: the design loop compares this against
-               # what it requested — a missing/mismatched echo means
-               # the worker task code predates the flag (stale worker
-               # process) and silently dropped it, which is exactly the
-               # 2026-09-04 demo failure (blind refine downgraded to a
-               # clashing staged-local refine, every candidate
-               # chirality-rejected).
                "blind_peptide": bool(score_args.get("blind_peptide"))}
     try:
-        # IPSAE for the best sample: the engine writes
-        # {sample_name}_ipsae_sample_{n}.json next to its own
-        # predictions (the copied fixed/<tag>/ dir holds only the
-        # copies this loop made, so globbing THERE never matched).
-        # The source predictions dir rides on the scored tuple.
         best_entry = next(
             (row for row in scored_meta if row[1] == best_path), None)
         if best_entry is not None:
@@ -266,8 +213,6 @@ def _write_dpeptide_contract(task_id: str, score_args: dict, output_dir: str, pe
             if meta:
                 lig_plddt = meta.get("ligand_plddt_mean")
                 if isinstance(lig_plddt, (int, float)):
-                    # the design loop expects per-chain values on the
-                    # 0-1 scale (it multiplies by 100)
                     payload["chain_mean_plddt"] = {peptide_chain: float(lig_plddt)}
                 payload["ligand_ipsae_max"] = meta.get("ligand_ipsae_max")
                 payload["ipsae_dom"] = meta.get("ipsae_dom")
@@ -283,8 +228,6 @@ def _write_dpeptide_contract(task_id: str, score_args: dict, output_dir: str, pe
 
 @celery_app.task(
     bind=True, name="backend.worker.tasks.protenix2dock_task",
-    # Transient-infrastructure retry: refine tasks take 2-10 min, so the
-    # longer backoff gives the GPU time to drain before retrying
     autoretry_for=TRANSIENT_ERRORS,
     retry_backoff=60,
     retry_backoff_max=900,
@@ -321,10 +264,6 @@ def protenix2dock_task(self, score_args: dict):
         os.makedirs(work_dir, exist_ok=True)
 
         msa_server_url = str(getattr(config, "MSA_SERVER_URL", "") or "").strip()
-        # The per-task engine container mounts the shared MSA cache at
-        # /data/msa_cache (docker_cmd.protenix_runtime_mounts maps the
-        # host's shared cache there), so the CLI path must use the
-        # CONTAINER-side name.
 
         entry: list[str] = [
             "--mode", requested_mode,
@@ -341,8 +280,6 @@ def protenix2dock_task(self, score_args: dict):
         if _resolve_low_vram(score_args):
             entry.append("--low_vram")
 
-        # Persist uploaded inputs (route forwards file CONTENTS, matching the
-        # boltz2score task contract).
         protein_content = score_args.get("protein_file_content")
         if protein_content:
             protein_file = os.path.join(
@@ -371,16 +308,10 @@ def protenix2dock_task(self, score_args: dict):
 
         peptide_chain = str(score_args.get("peptide_chain") or "B").strip()
         if requested_mode == "peptide":
-            # Receptor-fixed peptide inpainting from a staged complex.
             entry.extend(["--peptide_chain", peptide_chain])
             linker_chain = str(score_args.get("linker_chain") or "").strip()
             linker_ccd = str(score_args.get("linker_ccd") or "SEZ").strip().upper()
             bond_pairs = str(score_args.get("bond_pairs") or "").strip()
-            # linker topology (bicyclic SG<->linker) and intra-peptide bonds
-            # (cyclic head-tail N-C) both ride --bond_pairs; only the former
-            # carries a linker chain entity. When the caller didn't label
-            # the linker chain, derive it from any cross-chain bond ref:
-            # the staged linker rides the chain letter AFTER the peptide.
             if not linker_chain and bond_pairs and ";" in bond_pairs:
                 refs = [r for r in bond_pairs.replace(";", ",").split(",") if ":" in r]
                 for ref in refs:
@@ -399,8 +330,6 @@ def protenix2dock_task(self, score_args: dict):
             if score_args.get("score_only"):
                 entry.append("--score_only")
             if score_args.get("blind_peptide"):
-                # blind inpainting route: peptide denoises from pure noise
-                # (receptor stays pinned) with the full noise schedule
                 entry.append("--blind_peptide")
 
         target_chain = str(score_args.get("target_chain") or "").strip()
@@ -430,8 +359,6 @@ def protenix2dock_task(self, score_args: dict):
         )
         tracker.register_process(process.pid)
 
-        # Stream stdout for heartbeats; the CLI logs pipeline stage lines
-        # ("INFO protenix2dock: <message>") plus periodic progress markers.
         tail_lines: list[str] = []
 
         def _handle_output(line: str) -> None:
@@ -457,7 +384,6 @@ def protenix2dock_task(self, score_args: dict):
             kill_process_group(process)
             raise
         process.wait()
-        # stdout and stderr are merged into one pipe, so the tail is reported once.
         output_tail = "\n".join(tail_lines)
 
         if process.returncode != 0:
@@ -473,9 +399,6 @@ def protenix2dock_task(self, score_args: dict):
             _write_dpeptide_contract(task_id, score_args, output_dir, peptide_chain)
 
         output_archive_path = os.path.join(task_temp_dir, task_storage().results.archive_name(task_id))
-        # Archive layout uses the `protenix/output/` prefix: the frontend result
-        # bundle parser's protenix branch keys on that path (summary-confidence
-        # sample selection + structure matching + plddt/ipTM/IPSAE display).
         with zipfile.ZipFile(output_archive_path, "w") as zipf:
             for root, _dirs, files in os.walk(output_dir):
                 for fname in sorted(files):

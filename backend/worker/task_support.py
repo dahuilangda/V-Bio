@@ -1,6 +1,4 @@
-"""Helpers shared by the Celery task modules: progress tracking, cancellation,
-GPU wait registration, runtime container cleanup, subprocess streaming, the
-central result upload and workspace cleanup."""
+"""Helpers shared by the Celery task modules: progress tracking, cancellation, GPU wait registration, runtime container cleanup"""
 
 from __future__ import annotations
 
@@ -342,8 +340,7 @@ def stream_process_output(
 
 
 class ResultUploadError(DomainError):
-    """All upload attempts failed. The local archive is then the ONLY copy of a
-    finished GPU run's output — fail loudly, never silently."""
+    """All upload attempts failed."""
 
 
 def _archive_persisted_on_central_api(task_id: str, filename: str) -> bool:
@@ -358,13 +355,7 @@ def _archive_persisted_on_central_api(task_id: str, filename: str) -> bool:
 
 
 def upload_result_to_central_api(task_id: str, local_file_path: str, filename: str) -> dict:
-    """
-    Uploads a local file to the centralized API server — the only delivery
-    path for a finished GPU run's results. Transient failures (5xx,
-    connection/read errors) retry with exponential backoff; 4xx responses are
-    permanent and fail immediately. A 2xx with a non-JSON body counts as
-    success.
-    """
+    """Uploads a local file to the centralized API server — the only delivery path for a finished GPU run's results."""
     upload_url = f"{config.CENTRAL_API_URL}/upload_result/{task_id}"
     headers = {'X-API-Token': config.VBIO_API_TOKEN}
     logger.info(f"Task {task_id}: Starting upload from '{local_file_path}' to '{upload_url}'.")
@@ -378,7 +369,7 @@ def upload_result_to_central_api(task_id: str, local_file_path: str, filename: s
                     upload_url,
                     files=files,
                     headers=headers,
-                    timeout=(10, 300)  # (connection timeout, read timeout)
+                    timeout=(10, 300)
                 )
             response.raise_for_status()
             try:
@@ -419,10 +410,7 @@ def upload_result_to_central_api(task_id: str, local_file_path: str, filename: s
 
 
 def notify_task_terminal(args: dict, task_id: str, state: str, kind: str) -> None:
-    """Optional completion email (notify_email at submit).
-
-    Plain module function on purpose: celery decorators bind self.
-    """
+    """Optional completion email (notify_email at submit)."""
     email = str(args.get("notify_email") or "").strip()
     if not email:
         return

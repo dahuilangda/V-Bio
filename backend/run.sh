@@ -4,7 +4,6 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DOCKER_DIR="${ROOT_DIR}/deploy/docker"
 
-# 标准配置（configs/vbio.toml）→ env_file 层；栈 env 在后覆盖容器接线值。
 generate_vbio_env() {
   mkdir -p "${DOCKER_DIR}"
   if [[ -f "${ROOT_DIR}/configs/vbio.toml" ]]; then
@@ -296,9 +295,6 @@ expand_targets() {
   for target in "${TARGETS[@]}"; do
     case "${target}" in
       all)
-        # redis 不随 bulk restart 重启: redis 是基础设施, 重启会断联所有
-        # 进程的 TCP 连接(设计父任务/候选/GRPO 全部死)。仅显式
-        # `run.sh restart redis` 才触碰。首次部署用 `run.sh start all`。
         expanded+=(esm3)
         if [[ "${ACTION}" == "restart" || "${ACTION}" == "stop" ]]; then
           expanded+=(central cpu "${GPU_PROFILES[@]}")

@@ -1,9 +1,4 @@
-"""protenix2dock affinity-head training task.
-
-Runs capabilities/protenix2dock/train_affinity.py inside the Protenix
-runtime image. Sharded epochs via --resume_ckpt: each shard persists a
-checkpoint the next resumes from. Route: POST /api/affinity_train.
-"""
+"""protenix2dock affinity-head training task."""
 
 from __future__ import annotations
 
@@ -50,7 +45,6 @@ _TRAIN_SCRIPT = "/workspace/vbio/capabilities/protenix2dock/train_affinity.py"
 _TRAIN_DATA_ROOT = config.AFFINITY_TRAINING_DATA_ROOT
 _MSA_CACHE_DIR = "/data/msa_cache"
 
-# [progress] epoch=0/4 sample=10/1000 step=11 loss=1.2345
 _PROGRESS_RE = re.compile(
     r"\[progress\] epoch=(\d+)/(\d+) sample=(\d+)/(\d+) step=(\d+) loss=([\d.eE+-]+)"
 )
@@ -58,10 +52,7 @@ _PROGRESS_RE = re.compile(
 
 @celery_app.task(bind=True, name="backend.worker.tasks.affinity_train_task", acks_late=False)
 def affinity_train_task(self, train_args: dict):
-    """acks_late=False on purpose: a training shard can run for days under a
-    24h broker visibility timeout, and the redelivered copy would start a
-    second run whose container name evicts the first. At-most-once delivery
-    with --resume_ckpt is the only safe mode for this task."""
+    """acks_late=False on purpose: a training shard can run for days under a 24h broker visibility timeout"""
     task_id = self.request.id
     redis_client = get_redis_client()
     tracker = TaskProgressTracker(task_id, redis_client)
@@ -87,9 +78,6 @@ def affinity_train_task(self, train_args: dict):
         work_dir = train_args.get("work_dir") or os.path.join(task_temp_dir, "work")
         os.makedirs(work_dir, exist_ok=True)
 
-        # Inputs live on the HOST and are mounted into the training container;
-        # this worker container may not share those mounts, so no existence
-        # checks here — the training entry validates inside its container.
         index_csv = train_args.get("index_csv") or os.path.join(_TRAIN_DATA_ROOT, "curated_300k/train.csv")
         val_csv = train_args.get("val_csv") or os.path.join(_TRAIN_DATA_ROOT, "curated_300k/val.csv")
 
@@ -142,7 +130,6 @@ def affinity_train_task(self, train_args: dict):
         )
         tracker.register_process(process.pid)
 
-        # Stream stdout for progress heartbeats (training logs [progress] lines).
         last_progress = ""
         tail_lines: list[str] = []
 

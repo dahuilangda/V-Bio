@@ -1,13 +1,4 @@
-"""De novo binder single-sequence MSA seeding (2026-09-19 incident fix).
-
-Design tasks deliberately run de novo peptides single-sequence (no homologs),
-but the engine-side resolve_msa falls through to the MSA server on a cache
-miss — under GPU contention that fetch waits behind the refine wave itself
-(circular hold: refine holds a GPU while waiting for an MSA that needs a
-free GPU), burning the 30-min poll timeout per candidate. Seeding a
-query-only a3m under the exact engine cache key turns the miss into the
-official N_msa=1 contract without touching the server.
-"""
+"""De novo binder single-sequence MSA seeding (2026-09-19 incident fix)."""
 
 from __future__ import annotations
 

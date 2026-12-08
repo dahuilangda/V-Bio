@@ -1,6 +1,4 @@
-"""Shared docker command skeleton for GPU task containers: naming/labels,
-nvidia runtime, shm sizing, GPU pinning, repo mount, env basics. Engine
-builders compose on top."""
+"""Shared docker command skeleton for GPU task containers: naming/labels, nvidia runtime, shm sizing, GPU pinning, repo mount, env basics."""
 
 from __future__ import annotations
 
@@ -16,9 +14,6 @@ from backend.core import config
 
 REPO_MOUNT_CONTAINER = "/workspace/vbio"
 
-# 私有 runtime 镜像不会存在于任何公共 registry;docker run 遇到缺失镜像会先尝试
-# pull(数秒到数分钟,registry 不可达时更久),期间 GPU 租约被空占,最终报出的
-# exit 125 对用户不可读。预检把这类失败收敛为亚秒级、带构建指引的业务错误。
 IMAGE_PRECHECK_TIMEOUT_SECONDS = 30
 
 
@@ -116,7 +111,6 @@ def readable_docker_failure_diagnosis(return_code: int, tail_text: str) -> str:
     return ""
 
 
-
 def engine_extra_args(raw: str) -> list[str]:
     return sanitize_docker_extra_args(shlex.split(raw or ""))
 
@@ -139,16 +133,12 @@ def docker_failure(engine: str, return_code: int, tail_text: str, log_path, hint
 
 
 def ensure_image(image: str, *, timeout_seconds: int = IMAGE_PRECHECK_TIMEOUT_SECONDS) -> None:
-    """Fail fast when the runtime image is absent locally.
-
-    Raises RuntimeError with an actionable message; never pulls (runtime images
-    are built/loaded from this repository, not registries).
-    """
+    """Fail fast when the runtime image is absent locally."""
     resolved = str(image or "").strip()
     if not resolved:
         raise RuntimeError("运行时镜像名未配置，无法启动 Docker 任务。")
     if not shutil.which("docker"):
-        return  # 无 docker CLI 的环境交给实际执行路径报错
+        return
     try:
         probe = subprocess.run(
             ["docker", "image", "inspect", resolved, "--format", "{{.Id}}"],
@@ -221,15 +211,7 @@ def build_task_docker_skeleton(
 def protenix_runtime_mounts(
     command: list[str], cache_overlay=None, source: tuple[str, str] | None = None
 ) -> list[str]:
-    """Append the standard protenix runtime mounts/env (model, caches, shm).
-
-    cache_overlay is a directory of files that replace their namesakes in the
-    shared cache, such as the CCD files merged with the job's custom residues.
-    Each file is mounted over the shared cache, which stays one read-only
-    mount. source is a (host, container) pair that mounts the engine tree at
-    its own container path and points PYTHONPATH there; the repository mount is
-    used otherwise.
-    """
+    """Append the standard protenix runtime mounts/env (model, caches, shm)."""
     if not config.PROTENIX_MODEL_DIR:
         raise ValueError(
             "PROTENIX_MODEL_DIR is not configured; refusing to build a "
@@ -237,7 +219,6 @@ def protenix_runtime_mounts(
     command.extend([
         "--volume", f"{config.PROTENIX_MODEL_DIR}:{config.PROTENIX_CONTAINER_MODEL_DIR}:ro",
         "--volume", f"{config.PROTENIX_COMMON_CACHE_DIR}:/cache/common:ro",
-        # rw：protenix2dock 回写共享 MSA 缓存
         "--volume", f"{config.VBIO_MSA_CACHE_DIR}:/data/msa_cache",
         "--volume", "/dev/shm:/dev/shm",
         "--env", f"PYTHONPATH={source[1] if source else REPO_MOUNT_CONTAINER + '/vendor/protenix-source'}",
@@ -248,8 +229,6 @@ def protenix_runtime_mounts(
             command.extend(["--volume", f"{path}:/cache/common/{path.name}:ro"])
     if source:
         command.extend(["--volume", f"{source[0]}:{source[1]}:ro"])
-    # Writable whole-module cache: model construction takes ~80 s per task;
-    # the pickled module loads in seconds.
     module_cache_dir = str(getattr(config, "PROTENIX_MODULE_CACHE_DIR", "") or "").strip()
     if module_cache_dir:
         container_dir = "/cache/module_cache"

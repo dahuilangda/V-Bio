@@ -1,9 +1,4 @@
-"""Digest-batching behavior for task notification emails (mailer).
-
-The Redis interaction is exercised through a minimal in-memory fake so the
-window/queue semantics (SET NX EX claim, RPUSH/LRANGE/DEL drain) are tested
-without a live broker; SMTP sending is mocked.
-"""
+"""Digest-batching behavior for task notification emails (mailer)."""
 from __future__ import annotations
 
 import json
@@ -108,7 +103,6 @@ class DigestWindowTests(unittest.TestCase):
 
     def test_events_within_window_do_not_reschedule(self):
         scheduled = self._enqueue(5)
-        # exactly ONE flush scheduled for the whole window; 5 queued events
         self.assertEqual(len(scheduled), 1)
         self.assertEqual(len(self.fake.lists["vbio:notify:pending:user@example.com"]), 5)
 
@@ -124,7 +118,6 @@ class DigestWindowTests(unittest.TestCase):
         self.assertIn("task-0", body)
         self.assertIn("task-2", body)
         self.assertIn("15-minute window", body)
-        # queue drained
         self.assertNotIn("vbio:notify:pending:user@example.com", self.fake.lists)
 
     def test_flush_empty_queue_sends_nothing(self):

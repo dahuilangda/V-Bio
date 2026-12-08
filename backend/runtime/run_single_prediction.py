@@ -1,4 +1,3 @@
-# run_single_prediction.py
 import sys
 import os
 import json
@@ -100,7 +99,7 @@ def validate_af3_database_files(database_dir: str) -> None:
     ]
 
     allowed_seq_pattern = re.compile(r"^[A-Za-z\-\.*?]+$")
-    max_lines_scan = AF3_VALIDATE_MAX_LINES  # scan early part; set to 0 to scan full file
+    max_lines_scan = AF3_VALIDATE_MAX_LINES
 
     for filename in required_files:
         path = Path(database_dir) / filename
@@ -130,7 +129,7 @@ def validate_af3_database_files(database_dir: str) -> None:
                     stripped = line.strip()
                     if not stripped:
                         continue
-                    if stripped.startswith(">"):  # header line
+                    if stripped.startswith(">"):
                         header_seen = True
                         continue
                     if not header_seen:
@@ -167,7 +166,6 @@ AF3_VALIDATE_MAX_LINES = int(AF3_VALIDATE_MAX_LINES) if AF3_VALIDATE_MAX_LINES e
 
 def resolve_low_vram(predict_args: Optional[Dict[str, Any]]) -> bool:
     return coerce_bool((predict_args or {}).get("low_vram"))
-
 
 
 def _structure_candidate_priority(name: str, base_priority: int, jobname: str) -> int:
@@ -790,8 +788,6 @@ def merge_custom_ccd_with_existing_cache(
 
     custom_cif_text, custom_mols = build_custom_ccd_bundle(custom_molecules) if custom_molecules else ("", {})
     additions = [text for text in (custom_cif_text.strip(), extra_cif_text.strip()) if text]
-    # Contract-check appended blocks before the overlay is written: a header-only loop or
-    # undefined bond atom must fail here with the CCD named, never during GPU featurization.
     validate_ccd_additions(*additions)
     merged_cif_text = source_components.read_text(encoding="utf-8", errors="replace").rstrip()
     if additions:
@@ -867,13 +863,7 @@ def _embed_custom_ccd_into_yaml(yaml_content: str, molecules: list) -> str:
 
 
 def main():
-    """
-    Main function to run a single prediction based on arguments provided in a JSON file.
-    The JSON file should contain the necessary parameters for the prediction, including:
-    - output_archive_path: Path where the output archive will be saved.
-    - yaml_content: YAML content as a string that will be written to a temporary file.
-    - Other parameters that will be passed to the predict function as command-line arguments.
-    """
+    """Main function to run a single prediction based on arguments provided in a JSON file."""
     if len(sys.argv) != 2:
         print("Usage: python -m backend.runtime.run_single_prediction <args_file_path>")
         sys.exit(1)
@@ -934,7 +924,7 @@ def main():
                         except RuntimeError:
                             raise
                         except Exception:
-                            return  # 取消检查 best-effort:redis 故障不打断等卡
+                            return
 
                     worker_gpu_id = worker_acquire_gpu_fn(
                         task_id=worker_task_id,

@@ -57,8 +57,8 @@ class ResultCleanupTest(unittest.TestCase):
         just_within = self.root / f"{_make_task_uuid()}_results.zip"
         boundary.write_bytes(b"")
         just_within.write_bytes(b"")
-        _set_mtime(boundary, 90 + 0.5)      # 老于保留期
-        _set_mtime(just_within, 90 - 0.5)   # 新于保留期
+        _set_mtime(boundary, 90 + 0.5)
+        _set_mtime(just_within, 90 - 0.5)
 
         purge_stale_task_results(retention_days=90, results_base_dir=self.root,
                                  active_task_ids=set(), dry_run=False)
@@ -137,8 +137,8 @@ class ResultCleanupTest(unittest.TestCase):
         keep_beyond_grace = runtime_tmp / f"dpeptide_keep_{_make_task_uuid()}_cand_003"
         keep_within_grace.mkdir(parents=True)
         keep_beyond_grace.mkdir(parents=True)
-        _set_mtime(keep_within_grace, 100)   # 超过 90 天保留期,但在 30 天宽限内
-        _set_mtime(keep_beyond_grace, 200)   # 远超保留期+宽限,应回收
+        _set_mtime(keep_within_grace, 100)
+        _set_mtime(keep_beyond_grace, 200)
 
         stats = purge_stale_task_results(retention_days=90, results_base_dir=self.root,
                                          active_task_ids=set(), dry_run=False)
@@ -224,7 +224,6 @@ class ResultCleanupTest(unittest.TestCase):
                                          active_task_ids=set(), dry_run=True)
 
         self.assertTrue(old_zip.exists(), "dry-run 不应删除任何文件")
-        # dry-run 的 deleted_* 是"将删除"的候选计数，freed_bytes 是预计释放量
         self.assertEqual(stats.deleted_files, 1)
         self.assertGreaterEqual(stats.freed_bytes, 4096)
 
@@ -236,7 +235,6 @@ class ResultCleanupTest(unittest.TestCase):
         self.assertEqual(stats.deleted_dirs, 0)
 
     def test_active_task_protection_leaks_tmp(self) -> None:
-        # _runtime_tmp 下属于活动任务的泄漏目录也应受保护
         active_id = _make_task_uuid()
         leaked = self.root / "_runtime_tmp" / f"p2d_task_{active_id}"
         leaked.mkdir(parents=True)

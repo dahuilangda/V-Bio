@@ -26,8 +26,8 @@ from peplm.dpeptide.pipeline import flip_product  # noqa: E402
 rsp = importlib.import_module("backend.runtime.run_single_prediction")
 
 FIXTURES = PEPLM_ROOT / "tests" / "fixtures"
-NATIVE = FIXTURES / "3LNJ_native.pdb"        # L-MDM2 (+) + L-PMI renamed (+)
-MIRROR = FIXTURES / "3LNJ_mirror.pdb"        # exact x->-x: both chains flip sign
+NATIVE = FIXTURES / "3LNJ_native.pdb"
+MIRROR = FIXTURES / "3LNJ_mirror.pdb"
 
 
 class TestDTargetPreparation:
@@ -72,24 +72,16 @@ class TestProductChiralityGate:
         return flip_product(MIRROR, out)
 
     def test_passes_for_flipped_mirror_complex(self, product_pdb):
-        # 3LNJ_mirror is the modeling-space complex: D-target(-)+L-pep(+);
-        # one flip restores L-target(+)+D-pep(-).
         gate = rsp._assert_product_chirality(product_pdb)
         assert gate["receptor_config"] == "L"
         assert gate["peptide_config"] == "D"
 
     def test_exact_reference_roundtrip(self, product_pdb):
-        # the flip of the mirror complex restores NATIVE coordinates exactly;
-        # matching is by residue number (chain names are not stable keys)
         gate = rsp._assert_product_chirality(product_pdb,
                                              reference_structure_path=NATIVE)
         assert gate["receptor_vs_input_rmsd"] < 0.01
 
     def test_rejects_unflipped_mirror_complex(self, tmp_path):
-        # The un-flipped modeling complex (D-receptor + L-peptide) violates
-        # the product contract (receptor must be L, peptide D). Since
-        # 2026-09-04 the gate is a HARD per-residue rejection — mean-volume
-        # telemetry silently passed mixed chirality.
         with pytest.raises(RuntimeError, match="receptor not all-L|peptide not all-D"):
             rsp._assert_product_chirality(MIRROR)
 
@@ -107,9 +99,6 @@ class TestProductChiralityGate:
         assert gate["receptor_vs_input_rmsd"] > 1.0
 
 
-
-
-
 def _build_ll_complex(tmp_path: Path) -> Path:
     """Minimal native L-L complex fixture: L-receptor slice + L-peptide whose
     three Cys SGs form a non-coplanar triangle + an SEZ linker residue."""
@@ -125,7 +114,7 @@ def _build_ll_complex(tmp_path: Path) -> Path:
     rng = np.random.default_rng(5)
     tri = np.array([[30 + 2.917 * math.cos(-2 * math.pi * k / 3),
                      2.917 * math.sin(-2 * math.pi * k / 3), 0.5] for k in range(3)])
-    tri_atoms = ["SG"] * 3  # anchor proxy for this fixture
+    tri_atoms = ["SG"] * 3
     for num in range(1, 21):
         res = gemmi.Residue()
         res.name = "CYS" if num in (1, 9, 20) else "ALA"
@@ -165,7 +154,6 @@ def _build_ll_complex(tmp_path: Path) -> Path:
     return out
 
 
-
 class TestRingEngineRestriction:
     """Constrained rings are Protenix-only: boltz2's bond feature is a soft
     prior and breaks ring bonds under diffusion; TFG enforces them."""
@@ -176,12 +164,8 @@ class TestRingEngineRestriction:
         return normalize_peptide_backend(backend), normalize_peptide_design_mode(design_mode)
 
     def test_boltz_rings_are_rejected_by_production_guard(self):
-                # exercise the actual guard inside run_peptide_design_backend by
-        # calling the same comparison it performs
         backend, mode = self._assert_backend("boltz", "bicyclic")
         assert mode == "bicyclic"
-        # the guard itself lives inside run_peptide_design_backend; verify the
-        # normalization chain the guard relies on keeps boltz != protenix
         assert backend != "protenix"
 
     def test_protenix_rings_pass_normalization(self):

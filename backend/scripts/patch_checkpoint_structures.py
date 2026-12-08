@@ -1,17 +1,5 @@
 #!/usr/bin/env python3
-"""Backfill dead d_space_refined paths in a peptide-design checkpoint.
-
-Checkpoint rows reference per-attempt tmp paths that get cleaned; after a
-checkpoint transplant the export would ship structureless rows. Re-anchors
-each dead path to the refine task's persisted output under
-_runtime_tmp/dpeptide_task_* (survives cleanup), matched by peptide sequence
-plus a target-sequence guard so another campaign's identically-named peptide
-can never satisfy the match. Among the matching dirs the newest wins; within
-it the highest-ipTM sample ships (a row stands for its best refine).
-
-Usage: patch_checkpoint_structures.py <checkpoint.json> <since ISO> <target_seq_prefix>
-Writes <checkpoint.json>.patched.
-"""
+"""Backfill dead d_space_refined paths in a peptide-design checkpoint."""
 import datetime
 import glob
 import json
@@ -63,7 +51,7 @@ def main():
 
     dirs = [d for d in glob.glob(f"{BASE}/dpeptide_task_*")
             if datetime.datetime.utcfromtimestamp(os.path.getmtime(d)) >= since]
-    dirs.sort(key=os.path.getmtime, reverse=True)  # newest first
+    dirs.sort(key=os.path.getmtime, reverse=True)
     print(f"scanning {len(dirs)} refine dirs since {since}")
 
     by_seq = {}
@@ -83,7 +71,7 @@ def main():
                 continue
             rec = next((s for s in seqs.values() if len(s) > 40), "")
             if not rec.startswith(target_prefix):
-                continue  # another campaign's identical peptide — reject
+                continue
             samples = []
             for cj in glob.glob(sdir + "/confidence_*.json"):
                 try:
@@ -95,7 +83,7 @@ def main():
                 except Exception:
                     pass
             if samples and pep not in by_seq:
-                by_seq[pep] = max(samples)  # newest dir, highest-iptm sample
+                by_seq[pep] = max(samples)
         except Exception:
             pass
         if n % 100 == 0:

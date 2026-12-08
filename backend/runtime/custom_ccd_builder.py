@@ -1,14 +1,4 @@
-"""Custom-residue CCD (Chemical Component Definition) builder.
-
-Extracted from backend/runtime/run_single_prediction.py. This module contains the
-pure CCD-construction helpers that turn user-drawn SMILES into mmCIF
-``data_<CCD>`` blocks suitable for AF3 / Protenix / Boltz: backbone topology
-detection, atom naming, 3D embedding, and cif serialization.
-
-Functions that touch task-specific filesystem / runtime state (the Protenix
-common-cache overlay and the Boltz per-task mols dir) remain in
-run_single_prediction.py and import the builders from here.
-"""
+"""Custom-residue CCD (Chemical Component Definition) builder."""
 import re
 import sys
 from pathlib import Path
@@ -20,9 +10,6 @@ from rdkit.Chem import AllChem, Descriptors, rdMolDescriptors
 from backend.core.errors import UserInputError
 
 
-# SMARTS for a peptide-linkable backbone: N - C(alpha, tetrahedral) - C(=O)[O|N].
-# Used by _custom_ccd_has_amino_acid_backbone to detect whether a custom residue
-# already carries a canonical amino-acid backbone.
 CUSTOM_RESIDUE_BACKBONE_SMARTS = "[NX3;!$(NC=O)]-[C;X4]-C(=O)[O,N]"
 
 
@@ -116,9 +103,6 @@ def _is_amide_like_nitrogen(mol: Chem.Mol, atom_idx: int) -> bool:
 
 
 def find_residue_backbone_topology(mol: Chem.Mol, *, amidated: bool = False) -> Dict[str, Any]:
-    # Amidated residues terminate in -C(=O)NH2 (an amide) instead of -C(=O)OH (a carboxyl). The
-    # match is still a 3-tuple (carbon, carbonyl-O, terminal-atom) where the terminal atom is O
-    # for carboxyl or N for amide, so the downstream scoring heuristic below is shared verbatim.
     terminal_smarts = "[CX3](=[OX1])[NX3H2,NX3H1,NX4H2]" if amidated else "[CX3](=O)[OX1H0-,OX2H1]"
     terminal_pattern = Chem.MolFromSmarts(terminal_smarts)
     if terminal_pattern is None:
@@ -201,8 +185,6 @@ def _set_custom_ccd_atom_properties(mol: Chem.Mol, *, kind: str, residue_topolog
         if len(name) > 4:
             raise ValueError(f"Custom CCD atom name exceeds 4 characters: {name}")
         _set_atom_name(atom, name)
-        # Bool prop (not a "0"/"1" string): RDKit GetPropsAsDict() parses numeric strings
-        # back to ints, which would break the reader. Bool round-trips cleanly.
         atom.SetBoolProp("leaving_atom", False)
 
     if kind != "residue":
@@ -221,8 +203,6 @@ def _set_custom_ccd_atom_properties(mol: Chem.Mol, *, kind: str, residue_topolog
     _set_atom_name(mol.GetAtomWithIdx(o_idx), "O")
     terminal = mol.GetAtomWithIdx(oxt_idx)
     if amidated:
-        # C-terminal amide: the terminal atom is nitrogen (NXT), which is NOT a leaving atom — it
-        # is part of the -CONH2 terminus (PDB convention, e.g. CCD 9AT/ZZJ). leaving_atom stays "0".
         _set_atom_name(terminal, "NXT")
     else:
         _set_atom_name(terminal, "OXT")
@@ -252,10 +232,7 @@ def strip_leaving_atoms(mol: Chem.Mol) -> Chem.Mol:
 
 
 def residue_topology_from_backbone_override(mol: Chem.Mol, backbone: Dict[str, int], *, amidated: bool = False) -> Dict[str, Any]:
-    """Resolve a residue_topology from a user-supplied manual backbone assignment (0-based
-    heavy-atom indices). Authoritative and validated: every slot's element and the carboxyl
-    chemistry must match, else raise — never silently fall back to the topology heuristic.
-    `mol` here is pre-AddHs (heavy atoms only), matching the 2D depiction index space."""
+    """Resolve a residue_topology from a user-supplied manual backbone assignment (0-based heavy-atom indices)."""
     if not isinstance(backbone, dict):
         raise ValueError("Custom residue backbone override must be an object.")
 
@@ -289,17 +266,12 @@ def residue_topology_from_backbone_override(mol: Chem.Mol, backbone: Dict[str, i
         raise ValueError("Backbone C must be a carbon atom.")
     if _atomic_num(o_idx) != 8:
         raise ValueError("Backbone O must be the carbonyl oxygen atom.")
-    # The terminal (5th) slot is the carboxyl hydroxyl oxygen (OXT) by default, or the C-terminal
-    # amide nitrogen (NXT) when amidated — both bond to the carbonyl carbon C.
     if amidated:
         if _atomic_num(oxt_idx) != 7:
             raise ValueError("C 端酰胺化模式下，第 5 个骨架槽位（NXT）必须是氮原子。")
     elif _atomic_num(oxt_idx) != 8:
         raise ValueError("Backbone OXT must be an oxygen atom.")
 
-    # C must be the carbonyl carbon: bonded to both O and the terminal atom, with O the carbonyl
-    # (C=O). For carboxyl, the terminal OXT is the leaving hydroxyl (C-OH); for amide, NXT is a
-    # single-bonded terminal nitrogen (C-N) that is NOT a leaving atom.
     c_neighbors = {b.GetOtherAtomIdx(c_idx) for b in mol.GetAtomWithIdx(c_idx).GetBonds()}
     if o_idx not in c_neighbors or oxt_idx not in c_neighbors:
         raise ValueError("Backbone C must be directly bonded to both O and the terminal atom (carboxyl/amide carbon).")
@@ -320,7 +292,6 @@ def residue_topology_from_backbone_override(mol: Chem.Mol, backbone: Dict[str, i
                     raise ValueError("C 端酰胺化模式下，C-NXT 必须是单键（酰胺 C-N 单键）。")
                 break
 
-    # CA must connect the backbone (bonded to N or C), matching the topology heuristic's path.
     ca_neighbors = {b.GetOtherAtomIdx(ca_idx) for b in mol.GetAtomWithIdx(ca_idx).GetBonds()}
     if n_idx not in ca_neighbors and c_idx not in ca_neighbors:
         raise ValueError("Backbone CA must be bonded to N or C.")
@@ -330,8 +301,6 @@ def residue_topology_from_backbone_override(mol: Chem.Mol, backbone: Dict[str, i
         "c_idx": c_idx,
         "o_idx": o_idx,
         "oxt_idx": oxt_idx,
-        # path[1:-1] is consumed by _set_custom_ccd_atom_properties to name CA; sidechain atoms
-        # beyond CA keep their {ELEMENT}{count} names, matching the frontend picker exactly.
         "path": [n_idx, ca_idx, c_idx],
     }
 
@@ -342,8 +311,6 @@ def build_custom_ccd_mol(smiles: str, *, kind: str = "residue", backbone: Option
         raise ValueError("RDKit failed to parse custom CCD SMILES.")
     Chem.SanitizeMol(mol)
     if kind == "residue":
-        # A manual backbone override (user-clicked atoms) is authoritative and validated; the
-        # topology heuristic is only a fallback when no override is supplied.
         residue_topology = (
             residue_topology_from_backbone_override(mol, backbone, amidated=amidated)
             if backbone else find_residue_backbone_topology(mol, amidated=amidated)
@@ -360,8 +327,6 @@ def build_custom_ccd_mol(smiles: str, *, kind: str = "residue", backbone: Option
     try:
         AllChem.UFFOptimizeMolecule(mol)
     except Exception as exc:
-        # Embedding already succeeded; UFF is geometry refinement only, so a failure leaves an
-        # unoptimized (but valid) conformer. Log it so a malformed custom CCD stays traceable.
         print(f"⚠️ UFF optimization failed for custom CCD SMILES ({smiles}): {exc}", file=sys.stderr)
     for conformer in mol.GetConformers():
         conformer.SetProp("name", "Ideal")
@@ -382,9 +347,6 @@ def _custom_ccd_mol_to_cif_block(
     label: str = "",
     base_residue: str = "",
 ) -> str:
-    # A CCD component is one connected chemical species; dot-disconnected SMILES
-    # fragments (e.g. "CC.CC") or ion pairs must fail loudly instead of producing a
-    # chemically meaningless component that downstream parsers will mishandle.
     fragment_count = len(Chem.GetMolFrags(mol))
     if fragment_count != 1:
         raise ValueError(
@@ -447,10 +409,6 @@ def _custom_ccd_mol_to_cif_block(
             continue
         atom_name = atom.GetPropsAsDict().get("name") or atom.GetSymbol().upper()
         pos = conf.GetAtomPosition(atom.GetIdx())
-        # leaving_atom is a canonical bool (set via SetBoolProp): True marks a leaving atom
-        # (e.g. OXT on a non-amidated C-terminus). Ligand/linker Mols carry no such prop, so
-        # absence means "not a leaving atom". Any other type is a programming error — in
-        # particular a "0"/"1" string, which GetPropsAsDict() silently parses back to an int.
         leaving_flag = atom.GetPropsAsDict().get("leaving_atom")
         if isinstance(leaving_flag, bool):
             leaving = "Y" if leaving_flag else "N"
@@ -469,10 +427,6 @@ def _custom_ccd_mol_to_cif_block(
         Chem.BondType.TRIPLE: "TRIP",
         Chem.BondType.AROMATIC: "SING",
     }
-    # mmCIF chem_comp contract (as consumed by biotite/Protenix get_component): a
-    # _chem_comp_bond category may be ABSENT entirely (single-ion convention, cf. NA/ZN in
-    # the official components.cif) or present with >=1 row. A header-only empty loop is
-    # invalid and crashes downstream deserialization, so it must never be emitted.
     bond_rows: List[str] = []
     for bond in mol.GetBonds():
         atom1 = bond.GetBeginAtom()
@@ -485,7 +439,7 @@ def _custom_ccd_mol_to_cif_block(
     heavy_atom_count = sum(1 for atom in mol.GetAtoms() if atom.GetSymbol().upper() not in {"H", "D"})
     if not bond_rows:
         if heavy_atom_count == 1:
-            pass  # Single-atom component (e.g. BS3 = Bi3+): omit the bond category per PDB convention.
+            pass
         elif heavy_atom_count == 0:
             raise ValueError(f"Custom CCD {ccd} contains no heavy atoms.")
         else:
@@ -523,9 +477,7 @@ def _custom_ccd_mol_to_cif_block(
 
 
 def build_ligand_ccd_mmcif(ccd: str, mol: Chem.Mol, label: str = "") -> str:
-    """Emit a NON-POLYMER ligand CCD mmcif from a Mol whose atoms carry a 'name' prop
-    (e.g. a Boltz CCD-cache Mol). Same format as custom-residue mmcif so AF3 (userCCD) and
-    Protenix (CCD overlay) resolve the ligand identically to Boltz's own CCD."""
+    """Emit a NON-POLYMER ligand CCD mmcif from a Mol whose atoms carry a 'name' prop (e.g."""
     return _custom_ccd_mol_to_cif_block(ccd, mol, kind="ligand", label=label)
 
 
@@ -551,9 +503,7 @@ def append_custom_residues_ccd_from_molecules(
     temp_dir: str,
     prefix: str,
 ) -> None:
-    """Re-build the custom-residue CCD mmcif from the (already normalized/merged) molecule list
-    and add it to the archive. Used by backends whose archive is assembled in a different scope
-    from where the bundle was first built."""
+    """Re-build the custom-residue CCD mmcif from the (already normalized/merged) molecule list and add it to the archive."""
     if not custom_molecules:
         return
     cif_text, _ = build_custom_ccd_bundle(custom_molecules)

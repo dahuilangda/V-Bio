@@ -1396,7 +1396,7 @@ def _dpeptide_predict_target_structure(
         f"      sequence: {sequence}\n"
     )
 
-    from backend.worker.tasks import predict_task  # same entry used by routes
+    from backend.worker.tasks import predict_task
 
     try:
         _cached = str(msa_cache_path(sequence, "auto"))
@@ -1811,14 +1811,7 @@ def _relax_staged_bicyclic_strain(
         bond_lo, bond_hi = 2.20, 2.90
     else:
         bond_lo, bond_hi = 1.75, 2.05
-    """In-place strain relief of a staged bicyclic complex (host, numpy).
-
-    Damped-Jacobi projection of every Cys-SG <-> linker-anchor pair into
-    [bond_lo, bond_hi] (moving only the two bonded atoms, per-atom step
-    capped), the same projection for the linker's anchor-neighbor bonds to
-    their CCD lengths, and a CA-CB bond renormalization of the peptide. The
-    refine must start from a chemically sound ring, not a strained one.
-    """
+    """In-place strain relief of a staged bicyclic complex (host, numpy)."""
     st = gemmi.read_structure(str(staged_path))
     st.setup_entities()
     polymer = sorted(
@@ -4073,7 +4066,7 @@ def run_peptide_design_backend(
                     f"{len(_screened)} (ESM3 likelihood top half)",
                     file=sys.stderr)
             except Exception:
-                pass  # ranking is advisory; an encoder hiccup must not kill the run
+                pass
         _n_killed = len(generation_candidates) - len(_screened)
         if _n_killed > 0:
             print(

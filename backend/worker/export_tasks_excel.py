@@ -1,23 +1,4 @@
-"""Asynchronous task-list Excel export.
-
-The browser used to build this workbook client-side (ExcelJS + RDKit-WASM),
-which stalls the UI and re-downloads every task row when a project has many
-tasks. The export now runs as a Celery task on the CPU worker:
-
-* the API server only receives a compact, pre-rendered row payload and returns
-  an export id immediately;
-* the worker refreshes each row's runtime state from Celery/Redis/result
-  archives so the exported "State" column reflects the server-side truth, not
-  the possibly stale row in the browser;
-* affinity metrics are re-read from the result archive when the task row
-  carries none, so the exported indicator set is complete;
-* progress counters live in Redis (`ExportJobStore`) and the finished workbook
-  is downloaded from the API server, guaranteeing a complete file transfer.
-
-Heavy deps (openpyxl, rdkit, pillow) are imported lazily inside the task so
-workers whose images do not carry them can still import this module (and thus
-register the task) without crashing at startup.
-"""
+"""Asynchronous task-list Excel export."""
 from __future__ import annotations
 
 import io
@@ -45,30 +26,14 @@ EXPORT_IMAGE_WIDTH_PX = 220
 EXPORT_IMAGE_HEIGHT_PX = 132
 EXPORT_IMAGE_ROW_HEIGHT_PT = round(EXPORT_IMAGE_HEIGHT_PX * 72 / 96)
 EXPORT_ATOM_PLDDT_LIMIT = 500
-# Affinity JSON members are a few KB; the cap bounds decompression of a corrupt
-# or maliciously large member before json.loads (mirrors SCREENING_JSON_MAX_BYTES).
 EXPORT_AFFINITY_MEMBER_MAX_BYTES = 8 * 1024 * 1024
-# openpyxl rejects these in cell values AND they corrupt sheet-name XML if left
-# in the title — strip them everywhere text enters the workbook.
 _EXPORT_ILLEGAL_XLSX_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
-# Runtime task ids are Celery UUIDs; anything else would also be interpolated
-# into result-archive globs (find_result_archive), so reject foreign shapes.
 _EXPORT_TASK_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9\-_.]{0,118}$")
-# Result archive files are named "<uuid>_<suffix>.zip"; a fixed-width UUID
-# prefix lets one directory listing serve every per-row lookup as a dict hit.
 _ARCHIVE_NAME_UUID_PREFIX = re.compile(r"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})_.+\.zip$")
 
 
 class ExportArchiveIndex:
-    """One listdir of the results directory replaces the per-task glob scan.
-
-    A 13k-row export used to run find_result_archive (several exists() calls
-    plus one glob over the whole directory) for EVERY row — quadratic IO on the
-    worker. The index answers "which archive belongs to task X" with dict
-    lookups; only the rare multi-archive tie-break stats the matching files.
-    Archives created AFTER construction are invisible until note_archive() is
-    called (used for tasks observed finishing mid-export).
-    """
+    """One listdir of the results directory replaces the per-task glob scan."""
 
     _CANDIDATE_SUFFIXES = tuple(ResultsArea.archive_suffix(kind) for kind in ResultsArea.ARCHIVE_KINDS)
 
@@ -88,12 +53,7 @@ class ExportArchiveIndex:
                 )
 
     def find_archive(self, task_id: str) -> Optional[str]:
-        """Archive file name for the task, or None. UUID-shaped ids only.
-
-        Candidate priority mirrors find_result_archive: the canonical
-        <id>_results.zip family first, then the newest <id>_*.zip — so the
-        export reads the same archive every other surface resolves.
-        """
+        """Archive file name for the task, or None."""
         normalized = str(task_id or '').strip().lower()
         names = self._by_task.get(normalized)
         if not names:
@@ -161,7 +121,7 @@ EXCEL_COLUMNS: Tuple[Tuple[str, float], ...] = (
     ("SMILES", 42),
     ("Ligand 2D (Confidence Color)", 36),
 )
-IMAGE_COLUMN_INDEX = len(EXCEL_COLUMNS)  # 1-based worksheet column of the image
+IMAGE_COLUMN_INDEX = len(EXCEL_COLUMNS)
 
 
 class _UploadFolderShim:
@@ -227,9 +187,6 @@ def normalize_export_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         row: Dict[str, Any] = {}
         for field, limit in EXPORT_TEXT_FIELD_LIMITS.items():
             row[field] = _clean_text(raw_row.get(field), limit)
-        # A task_id containing glob metacharacters would make the result-archive
-        # lookup (f"{task_id}_*.zip") match foreign archives; blank it instead so
-        # the row degrades to "Draft" rather than importing another task's data.
         if row["task_id"] and not _EXPORT_TASK_ID_PATTERN.match(row["task_id"]):
             row["task_id"] = ""
         if row["row_id"] and not _EXPORT_TASK_ID_PATTERN.match(row["row_id"]):
@@ -260,19 +217,13 @@ def normalize_export_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "export_id": _clean_text(payload.get("export_id"), 80),
         "project_name": project_name,
-        # Set by the API server from the authenticated caller; carried so the
-        # owner survives when this worker has to recreate a lost job record.
         "owner": str(payload.get("owner") or ""),
         "tasks": rows,
     }
 
 
 def _refresh_runtime_state(task_id: str, archive_index: "ExportArchiveIndex") -> Tuple[str, str]:
-    """Authoritative server-side state for a runtime task, mirroring /status logic.
-
-    Returns a (state_token, note) tuple where state_token is one of
-    QUEUED/RUNNING/SUCCESS/FAILURE/REVOKED ("" when unknown).
-    """
+    """Authoritative server-side state for a runtime task, mirroring /status logic."""
     if not task_id:
         return "", ""
     archive_service = _get_archive_service()
@@ -309,13 +260,9 @@ def _refresh_runtime_state(task_id: str, archive_index: "ExportArchiveIndex") ->
         if token:
             return "RUNNING", str(tracker_status.get("details") or "Task is running.")
 
-    # Mirror /status: a live heartbeat (task_status key expired but the worker is
-    # still beating) proves the task is running, not queued.
     if state == "PENDING" and not heartbeat:
         return "QUEUED", "Task is waiting in the queue."
 
-    # Mirror /status's failure-hint scan for non-terminal states: PROGRESS/STARTED
-    # meta carrying failure wording must not be exported as "Running".
     if isinstance(info, dict):
         candidate_message = str(
             info.get("status") or info.get("message") or ""
@@ -398,7 +345,6 @@ def read_affinity_from_archive(task_id: str, archive_index: "ExportArchiveIndex"
     affinity = _coerce_affinity_dict(payload)
     if not affinity:
         return {}
-    # Some backends nest the scalars one level down.
     if not any(field in affinity for field in AFFINITY_FLOAT_FIELDS):
         for nested_key in ("affinity", "result", "prediction", "data"):
             nested = _coerce_affinity_dict(affinity.get(nested_key))
@@ -442,7 +388,6 @@ def _fallback_metrics_from_archive(
 
 
 def _confidence_color(value: float) -> Tuple[float, float, float]:
-    # AlphaFold confidence palette, matching the client-side renderer.
     if value < 50:
         return (1.0, 0.49, 0.27)
     if value < 70:
@@ -456,13 +401,7 @@ _RDKIT_DRAWING_AVAILABLE: Optional[bool] = None
 
 
 def _rdkit_drawing_available() -> bool:
-    """RDKit's Cairo drawer needs system X libraries (libXrender/libXext/libX11).
-
-    Slim worker images may lack them; ligand images are cosmetic, so their
-    absence must degrade to image-less exports instead of failing the workbook.
-    Importing the module is not enough — the backend only breaks at drawer
-    CONSTRUCTION, so probe by instantiating a 1x1 Cairo drawer once.
-    """
+    """RDKit's Cairo drawer needs system X libraries (libXrender/libXext/libX11)."""
     global _RDKIT_DRAWING_AVAILABLE
     if _RDKIT_DRAWING_AVAILABLE is None:
         try:
@@ -591,15 +530,10 @@ def build_tasks_excel_workbook(
         if state_token == "FAILURE" and state_note:
             LOGGER.debug("Export row %s (task %s) state FAILURE: %s", row.get("row_id"), task_id, state_note)
         if task_id and state_token == "SUCCESS" and not archive_index.find_archive(task_id):
-            # Task finished while this export was running — its archive
-            # postdates the index snapshot. One targeted lookup (rare) keeps
-            # enrichment correct for exactly these rows.
             late_archive = _get_archive_service().find_result_archive(task_id)
             if late_archive:
                 archive_index.note_archive(task_id, late_archive)
 
-        # Enrich from the result archive whenever ANY indicator is missing — the
-        # archive is the authoritative source; payload values only fill gaps.
         affinity: Dict[str, float] = dict(row.get("affinity") or {})
         if task_id and any(affinity.get(field) is None for field in AFFINITY_FLOAT_FIELDS):
             for field, value in read_affinity_from_archive(task_id, archive_index).items():
@@ -649,8 +583,6 @@ def build_tasks_excel_workbook(
         ]
         for column_index, value in enumerate(values, start=1):
             if isinstance(value, str) and _EXPORT_ILLEGAL_XLSX_CHARS.search(value):
-                # Defense in depth: normalization already strips these, but a direct
-                # caller must not be able to abort the whole workbook with one cell.
                 value = _EXPORT_ILLEGAL_XLSX_CHARS.sub("", value)
             worksheet.cell(row=excel_row_number, column=column_index, value=value)
 
@@ -678,8 +610,6 @@ def export_tasks_excel_task(self, payload: dict):
         ttl_seconds=int(getattr(config, "EXPORT_JOB_TTL_SECONDS", 48 * 3600)),
     )
     started_at = time.time()
-    # The export_id becomes a file path component and a Redis key — only the
-    # 32-hex ids the API server generates are acceptable (fail fast otherwise).
     if not re.fullmatch(r"[a-f0-9]{32}", export_id):
         LOGGER.error("Rejected export payload with invalid export_id %r.", export_id)
         return {"status": "failure", "error": "Invalid export_id."}
@@ -696,13 +626,7 @@ def export_tasks_excel_task(self, payload: dict):
         _cleanup_expired_export_files(
             config.EXPORTS_BASE_DIR, int(getattr(config, "EXPORT_FILE_TTL_SECONDS", 48 * 3600))
         )
-        # One directory listing serves every per-row archive lookup in this
-        # export; construction failure (unreadable results dir) fails the
-        # export honestly instead of stranding a running job.
         archive_index = ExportArchiveIndex(config.RESULTS_BASE_DIR)
-        # The API server creates the job record before dispatch; self-create
-        # only if the record vanished (Redis flush) so status updates never
-        # silently no-op against a missing record.
         if store.load(export_id) is None:
             store.create(
                 export_id=export_id,
@@ -725,8 +649,6 @@ def export_tasks_excel_task(self, payload: dict):
         )
         warning = ""
         if smiles_rows > 0 and rendered_images == 0:
-            # Image rendering is cosmetic; a workbook whose ligands cannot be
-            # depicted must still be delivered instead of failing every other row.
             warning = (
                 f"Ligand 2D rendering failed for all {smiles_rows} SMILES rows; "
                 "the workbook was produced without ligand images."
@@ -734,8 +656,6 @@ def export_tasks_excel_task(self, payload: dict):
             LOGGER.warning("Excel export %s: %s", export_id, warning)
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         file_name = f"{_sanitize_file_stem(normalized['project_name'])}_tasks_{timestamp}.xlsx"
-        # Atomic publish: write + rename so a concurrent download (or an
-        # acks_late redelivery re-running this task) never reads a partial file.
         file_path = os.path.join(config.EXPORTS_BASE_DIR, f"{export_id}.xlsx")
         tmp_path = f"{file_path}.tmp"
         with open(tmp_path, "wb") as handle:

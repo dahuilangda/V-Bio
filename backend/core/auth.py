@@ -3,7 +3,6 @@ import re
 from typing import Optional
 
 
-# Header through which the management gateway names the signed-in user behind a request it forwards.
 SUBMITTER_HEADER = "X-VBio-Submitter"
 _SUBMITTER_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 

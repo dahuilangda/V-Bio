@@ -51,8 +51,6 @@ def test_user_rittac_yaml_form():
 def test_ccd_code_not_treated_as_smiles():
     assert extract_ligand_smiles_list({"sequences": [{"ligand": "ATP"}]}) == []
     assert extract_ligand_smiles_list({"sequences": [{"ligand": "L01"}]}) == []
-    # 全大写短串即使能解析成 SMILES 也按 CCD 处理（误判方向保守：退回有界
-    # 坐标感知路径）。
     assert extract_ligand_smiles_list({"sequences": [{"ligand": "CCO"}]}) == []
 
 
@@ -84,5 +82,4 @@ def test_whitespace_and_blank_ligand_ignored():
 
 
 def test_lowercase_short_smiles_accepted():
-    # 小写芳香原子是大写 CCD 不会出现的形态
     assert extract_ligand_smiles_list({"sequences": [{"ligand": "c1ccn"}]}) == ["c1ccn"]

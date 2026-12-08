@@ -1,12 +1,4 @@
-"""Contract tests for custom CCD blocks appended to Protenix components.cif.
-
-Ground truth: biotite ``structure.io.pdbx.convert.get_component`` (Protenix's CCD
-reader) accepts a category that is absent entirely (single-ion entries like NA/ZN in
-the official RCSB components.cif) or present with >=1 data row; a header-only loop
-raises ``biotite.DeserializationError`` ("Array must contain at least one element").
-Regression context: task 79332a4f died on exactly that shape for the BS3 (Bi3+)
-bicyclic linker CCD.
-"""
+"""Contract tests for custom CCD blocks appended to Protenix components.cif."""
 from __future__ import annotations
 
 import sys

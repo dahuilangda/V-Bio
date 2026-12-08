@@ -1,8 +1,4 @@
-"""Unit tests for boltz2score request validation (routes/affinity.py).
-
-Covers the dock-pocket field validation (finiteness/magnitude, axis grouping, exactly-one
-method) and the ligand_smiles_map contract — the guards added after the 2026-17 deep review.
-"""
+"""Unit tests for boltz2score request validation (routes/affinity.py)."""
 from __future__ import annotations
 
 import sys

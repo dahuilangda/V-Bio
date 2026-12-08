@@ -1,13 +1,4 @@
-"""MSA 软保留与租约最短租龄保护。
-
-覆盖三块逻辑（均在 gpu_manager.py）：
-
-1. 租约最短租龄：MSA 租约（owner 形如 ``colabfold_msa:<pid>:<epoch>``）在心跳建立
-   前的窗口内不得被 reconcile 回收，否则会产生双租约；超龄且心跳消失的照常回收。
-2. 长任务持有者统计与 MSA 等待方统计：owner 分类、陈旧等待条目的自愈清理。
-3. 软保留让位判定与 acquire 循环中的让位行为：存在存活 MSA 等待方且长任务持卡
-   达到上限时，新的 acquire 不弹卡、等待后重试；MSA 无等待方时零开销放行。
-"""
+"""MSA 软保留与租约最短租龄保护。"""
 from __future__ import annotations
 
 import sys
@@ -32,11 +23,7 @@ def _msa_owner(age_seconds: float = 0.0) -> str:
 
 
 class _FakeRedis:
-    """gpu_manager 所用 Redis 子集的内存实现。
-
-    eval 仅实现本模块实际使用的两段 Lua：条件 HDEL（reclaim/release 路径）与
-    条件 HSET 认领（acquire 路径），其余脚本一律抛错以防测试悄悄走错分支。
-    """
+    """gpu_manager 所用 Redis 子集的内存实现。"""
 
     def __init__(self) -> None:
         self.lists: dict[str, list[str]] = {}
@@ -44,11 +31,9 @@ class _FakeRedis:
         self.zsets: dict[str, dict[str, float]] = {}
         self.keys: dict[str, str] = {}
 
-    # --- kv ---
     def exists(self, key: str) -> int:
         return 1 if key in self.keys else 0
 
-    # --- list ---
     def lrange(self, key: str, start: int, end: int) -> list[str]:
         return self.lists.get(key, [])[start : end + 1 if end >= 0 else None]
 
@@ -62,7 +47,6 @@ class _FakeRedis:
             return None
         return (key, queue.pop(0))
 
-    # --- hash ---
     def hgetall(self, key: str) -> dict[str, str]:
         return dict(self.hashes.get(key, {}))
 
@@ -77,7 +61,6 @@ class _FakeRedis:
         self.hashes.setdefault(key, {})[str(field)] = str(value)
         return 1
 
-    # --- zset ---
     def zadd(self, key: str, mapping: dict[str, float]) -> int:
         table = self.zsets.setdefault(key, {})
         for member, score in mapping.items():
@@ -110,7 +93,6 @@ class _FakeRedis:
             del table[member]
         return len(stale)
 
-    # --- lua ---
     def eval(self, script: str, numkeys: int, *args):
         if "hget" in script and "hdel" in script:
             if "rpush" in script and numkeys == 2:
@@ -144,11 +126,6 @@ def fake_redis() -> _FakeRedis:
 def no_celery(monkeypatch):
     monkeypatch.setattr(gpu_manager, "_collect_live_celery_task_ids", lambda: set())
     monkeypatch.setattr(gpu_manager, "_read_task_state", lambda task_id: "PENDING")
-
-
-# ---------------------------------------------------------------------------
-# 1. 租约最短租龄
-# ---------------------------------------------------------------------------
 
 
 def test_msa_owner_lease_age_parses_epoch_and_rejects_other_formats():
@@ -192,11 +169,6 @@ def test_reconcile_still_reclaims_dead_celery_task(fake_redis, no_celery, monkey
     assert len(result["released"]) == 1
 
 
-# ---------------------------------------------------------------------------
-# 2. 持有者 / 等待方统计
-# ---------------------------------------------------------------------------
-
-
 def test_count_long_task_lease_holders_excludes_msa_owners(fake_redis):
     fake_redis.hashes[gpu_manager.config.GPU_IN_USE_HASH_KEY] = {
         "0": CELERY_OWNER,
@@ -217,11 +189,6 @@ def test_count_live_msa_waiters_excludes_stale_entries(fake_redis):
     assert gpu_manager.count_live_msa_waiters(fake_redis) == 1
     gpu_manager._prune_stale_waiters(fake_redis, gpu_manager.config.GPU_MSA_WAITING_ZSET_KEY)
     assert fake_redis.zcard(gpu_manager.config.GPU_MSA_WAITING_ZSET_KEY) == 1
-
-
-# ---------------------------------------------------------------------------
-# 3. 软保留判定与 acquire 让位
-# ---------------------------------------------------------------------------
 
 
 def test_reservation_blocks_only_past_holder_limit(fake_redis, monkeypatch):
@@ -275,11 +242,7 @@ def test_acquire_gpu_yields_then_acquires(fake_redis, monkeypatch):
 
 
 def test_acquire_gpu_rechecks_reservation_after_pop(fake_redis, monkeypatch):
-    """弹卡后复核：预检通过但弹卡时闸门已转阻塞，卡放回队尾而非认领。
-
-    覆盖闸门检查与 BLPOP 之间的登记窗口——没有该复核，MSA 等待方会被人已
-    在 BLPOP 中排队的长任务插队，软保留失效。
-    """
+    """弹卡后复核：预检通过但弹卡时闸门已转阻塞，卡放回队尾而非认领。"""
     fake_redis.rpush(gpu_manager.config.GPU_POOL_KEY, 3)
     rpush_calls: list[tuple] = []
     original_rpush = fake_redis.rpush
@@ -310,7 +273,6 @@ def test_acquire_gpu_timeout_reports_timeout(fake_redis, monkeypatch):
     monkeypatch.setattr(gpu_manager, "get_redis_client", lambda: fake_redis)
     monkeypatch.setattr(gpu_manager, "msa_reservation_blocks", lambda client, task_id: (False, ""))
     monkeypatch.setattr(gpu_manager.time, "sleep", lambda seconds: None)
-    # blpop 永远为空且 reconcile 短路 → 循环由 deadline 终止
     monkeypatch.setattr(gpu_manager, "_run_throttled_reconcile", lambda client, task_id, last: last)
 
     with pytest.raises(TimeoutError):

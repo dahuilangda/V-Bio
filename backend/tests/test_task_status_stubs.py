@@ -1,8 +1,4 @@
-"""版本存根与批量状态端点：增量轮询两阶段的契约测试。
-
-ver 稳定性契约是核心：状态未变 → ver 不变（前端跳过完整拉取）；
-状态/归档变化 → ver 变化（前端仅对变化 id 拉全量）。
-"""
+"""版本存根与批量状态端点：增量轮询两阶段的契约测试。"""
 from __future__ import annotations
 
 import os
@@ -19,7 +15,6 @@ from backend.routes.task import register_task_routes
 
 class StubRouteTestBase(unittest.TestCase):
     def _register(self, *, archive_path: str | None, tracker_status=None, heartbeat=None, celery_state: str = 'PENDING') -> Flask:
-        # AsyncResult.state 触发 celery backend 读取；桩成固定 state 让单测不依赖 Redis
         fake_result = mock.Mock()
         fake_result.state = celery_state
         async_result_patch = mock.patch('backend.routes.task.AsyncResult', return_value=fake_result)
@@ -28,7 +23,6 @@ class StubRouteTestBase(unittest.TestCase):
 
         app = Flask(__name__)
         app.config['UPLOAD_FOLDER'] = tempfile.gettempdir()
-        # 默认关掉快照缓存，让每个用例聚焦自己的契约；TTL 契约单独验证
         app.config['STATUS_STUB_TTL_SECONDS'] = 0
         register_task_routes(
             app,
@@ -69,7 +63,6 @@ class StatusStubTests(StubRouteTestBase):
         client = app.test_client()
         before = self._stubs(client, ['t-1'])[0]['ver']
 
-        # 模拟 tracker 进度推进：换一个全新 app（同一闭包形状，不同 tracker 返回）
         app2 = self._register(
             archive_path=None,
             tracker_status={'status': 'RUNNING', 'details': '60%'},

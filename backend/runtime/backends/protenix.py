@@ -49,11 +49,7 @@ def stage_msa(
     msa_dir: Path,
     container_dir: str,
 ) -> tuple[dict[str, str], bool]:
-    """Copy the chain alignments into msa_dir and point the payload at container_dir.
-
-    Returns the host path of every alignment, for the archive, and whether the
-    job uses MSA at all.
-    """
+    """Copy the chain alignments into msa_dir and point the payload at container_dir."""
     from backend.runtime.af3_adapter import safe_filename
     from backend.runtime.protenix_adapter import apply_protein_msa_paths
     from backend.services.common_utils import ProteinMsaMode

@@ -7,7 +7,6 @@ from typing import Any, Callable, Dict, Iterable
 CAPABILITY_QUEUE_PREFIX = "cap"
 CAPABILITY_QUEUE_PRIORITIES = ("high", "default")
 
-# Capability names are intentionally stable because they are encoded in queue names.
 KNOWN_CAPABILITIES: tuple[str, ...] = (
     "boltz2",
     "alphafold3",
@@ -70,8 +69,6 @@ _CAPABILITY_ALIASES = {
     "tasks_excel_export": "export",
 }
 
-# protenix2dock runs on the protenix worker (same runtime image); its tasks
-# consume the existing cap.protenix.* queues so the worker needs no env change.
 _CAPABILITY_QUEUE_HOST = {
     "protenix2dock": "protenix",
 }
@@ -212,11 +209,7 @@ def capability_from_prediction_backend(backend: str | None) -> str:
     normalized = normalize_capability(str(backend or "").strip().lower())
     if normalized in {"boltz2", "alphafold3", "protenix", "nesso",
                       "protenix2dock", "mol1", "rfd4", "esmfold2"}:
-        # protenix2dock parents (D-peptide loop) run on the protenix worker,
-        # which has the docker CLI for its conformer sub-steps.
         return normalized
-    # normalize_capability only maps alias-table values; mol1dock is not
-    # there, so check the raw token. Legacy mol1dock rows rejoin as mol1.
     raw = str(backend or "").strip().lower()
     if raw in {"mol1dock", "mol-1-dock"}:
         return "mol1"
@@ -411,7 +404,6 @@ def build_worker_capability_snapshot(*, celery_app) -> Dict[str, Any]:
                 "reserved": False,
                 "scheduled": False,
             },
-            # Estimate only; if one worker serves multiple capabilities, totals overlap.
             "executed_tasks_total_estimate": 0,
             "executed_by_task_name_estimate": {},
         }
@@ -590,7 +582,6 @@ def build_worker_capability_snapshot(*, celery_app) -> Dict[str, Any]:
             "cpu_slots_total": total_cpu_slots,
         },
         "workers": workers,
-        # Alias kept for dashboard naming consistency.
         "servers": workers,
         "capabilities": capability_summary,
     }

@@ -32,7 +32,6 @@ class BicyclicCandidateYamlTests(unittest.TestCase):
         )
 
     def test_bonds_hit_explicit_anchor_positions(self):
-        # Cys at 0-based 2/7/11 -> bonds reference 1-based residues 3/8/12
         text = self._build("AWCGHIKCLMNCQ", cys_positions=[2, 7, 11])
         bonds = _bonds(text)
         self.assertEqual(len(bonds), 3)
@@ -44,7 +43,6 @@ class BicyclicCandidateYamlTests(unittest.TestCase):
                          [["L", 1, "C1"], ["L", 1, "C2"], ["L", 1, "CD"]])
 
     def test_extra_cys_outside_anchors_is_not_bonded(self):
-        # stray Cys at position 5 stays free; only the anchors bond
         text = self._build("AWCGHCKCLMNCQ", cys_positions=[2, 7, 11])
         bonds = _bonds(text)
         self.assertEqual(sorted(bond[0] for bond in bonds),
@@ -55,7 +53,7 @@ class BicyclicCandidateYamlTests(unittest.TestCase):
             self._build("AWCGHIKCLMNAQ", cys_positions=[2, 7, 11])
 
     def test_scan_fallback_still_requires_three_cys(self):
-        text = self._build("CWAGHIKCLMNCP")  # auto mode: no explicit anchors
+        text = self._build("CWAGHIKCLMNCP")
         self.assertEqual(len(_bonds(text)), 3)
         with self.assertRaisesRegex(ValueError, "exactly 3 cysteine"):
             self._build("CWAGHIKXLMNAP")
@@ -94,10 +92,6 @@ class BicyclicCandidateYamlTests(unittest.TestCase):
         self.assertEqual(mods["XYZ"], 6)
 
     def test_supported_linkers_are_product_form_only(self):
-        # Registry linkers carry three distinct arm atoms. ZBR = mesitylene
-        # (TBMB product form), SEZ/29N are protenix-only product forms. BS3's
-        # symmetric "BI" arm cannot express three distinct bonds and is not a
-        # registered bicyclic linker.
         self.assertEqual(sorted(BICYCLIC_LINKER_ATOM_MAP), ["29N", "SEZ", "ZBR"])
         for code, atoms in BICYCLIC_LINKER_ATOM_MAP.items():
             self.assertEqual(len(atoms), 3, code)
@@ -115,9 +109,7 @@ def _identity_resolve(length, fixed, cys_positions, cys_layout):
 
 
 class RunnerGateImportTests(unittest.TestCase):
-    """The finalize path calls plddt_gate_for_chirality at runtime; a missing
-    import only surfaces in live tasks. Import-time reachability is the
-    cheap guard."""
+    """The finalize path calls plddt_gate_for_chirality at runtime; a missing import only surfaces in live tasks."""
 
     def test_plddt_gate_for_chirality_reachable_in_runner(self):
         from backend.runtime import run_single_prediction as runner
@@ -151,7 +143,6 @@ class StampBicyclicCysteinesTests(unittest.TestCase):
         self.assertEqual(stamped.count("C"), 3)
         for pos in anchors:
             self.assertEqual(stamped[pos], "C")
-        # stamped output passes the candidate YAML builder unchanged
         text = self._build_yaml(stamped)
         self.assertEqual(len(_bonds(text)), 3)
 
@@ -171,7 +162,6 @@ class StampBicyclicCysteinesTests(unittest.TestCase):
         mask = "C" + "X" * 13 + "C"
         stamped, anchors = self._stamp(
             "CGKRDKRGKRNPAK" + "C", sequence_mask=mask)
-        # masked C at index 0 and 14 kept; stamp resolves interior anchor
         self.assertEqual(stamped[0], "C")
         self.assertEqual(stamped[14], "C")
         self.assertEqual(len(anchors), 3)

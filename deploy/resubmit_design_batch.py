@@ -1,15 +1,5 @@
 #!/usr/bin/env python3
-"""Resubmit peptide-design tasks, reusing the existing project_tasks rows.
-
-DANGER: submit ONLY the tasks that actually need it. Resubmitting healthy
-tasks double-dispatches them (the old celery task keeps running as an orphan
-burning GPU and starving the D route's target predictions).
-
-Filter examples:
-  python3 deploy/resubmit_design_batch.py --chirality d        # all D tasks
-  python3 deploy/resubmit_design_batch.py --name-substr CtBP1  # by name
-  python3 deploy/resubmit_design_batch.py --list               # dry run
-"""
+"""Resubmit peptide-design tasks, reusing the existing project_tasks rows."""
 from __future__ import annotations
 
 import argparse

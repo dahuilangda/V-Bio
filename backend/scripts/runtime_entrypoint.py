@@ -61,10 +61,6 @@ def _resolve_cpu_worker_concurrency(cli_concurrency: str | None) -> int:
         value = 0
 
     if value <= 0:
-        # cap prefork children: 128 forks of a heavy module invite silent
-        # child deaths (observed: long tasks redelivered via acks_late and
-        # restarted from generation 1); 32 saturates the CPU-bound work
-        # anyway since candidate subtasks run on GPU workers
         value = min(detected_cores, 32)
     value = min(value, detected_cores)
     return max(1, value)
@@ -84,9 +80,6 @@ def _resolve_worker_queues(worker_type: str, raw_capabilities: str, include_high
 
 def run_api() -> None:
     workers = _resolve_gunicorn_workers()
-    # Loopback by default (F1): the SPA reaches the runtime through the authenticated
-    # management gateway; binding 0.0.0.0 exposed the unauthenticated runtime to the network.
-    # Set VBIO_RUNTIME_BIND=0.0.0.0 only for deployments where the gateway runs elsewhere.
     bind_host = str(os.environ.get("VBIO_RUNTIME_BIND") or "127.0.0.1").strip() or "127.0.0.1"
     _exec_or_die(
         [
@@ -109,11 +102,7 @@ def run_monitor() -> None:
 
 
 def _preflight_docker_capabilities(logger, raw_capabilities: str) -> None:
-    """启动预检:nvidia runtime 与 capability 所需镜像的存在性。
-
-    只告警不阻断——配置退化时 worker 崩溃循环会让任务无人消费;缺失镜像的
-    任务提交后由 ensure_image 提供可读报错并快速失败。
-    """
+    """启动预检:nvidia runtime 与 capability 所需镜像的存在性。"""
     try:
         info = subprocess.run(
             ["docker", "info", "--format", "{{json .Runtimes}}"],
@@ -184,9 +173,6 @@ def run_gpu_worker() -> None:
         in_use_count,
     )
 
-    # 常驻池自愈：周期 reconcile 清理孤儿租约 + 孤儿任务容器巡检。以独立进程运行，
-    # 因为本进程随后 execvpe 为 celery，线程无法存活。放在全部校验之后——
-    # 校验失败提前退出时不能遗留无人管的维护进程。
     LOGGER.info("Starting GPU pool maintenance process...")
     subprocess.Popen([sys.executable, "-m", "gpu_manager", "maintain"])
 

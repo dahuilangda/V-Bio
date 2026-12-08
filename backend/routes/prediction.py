@@ -84,8 +84,6 @@ def _merge_prediction_properties_into_yaml(
     if not merged:
         property_entries.insert(0, entry)
 
-    # boltz2 只在存在「首个 key 为 'affinity' 的独立 property」时才计算亲和力；
-    # 同级 affinity 布尔值会被忽略。AF3/Protenix 的解析同样以该写法为准。
     if bool(properties.get('affinity')):
         ligand_chain = str(entry.get('ligand') or entry.get('binder') or '').strip()
         has_affinity_property = any(
@@ -134,11 +132,7 @@ def _yaml_has_ligand_annotation(yaml_content: str, payload: Optional[dict] = Non
 
 
 def _validate_yaml_ligands(yaml_content: str, payload: Optional[dict] = None) -> Optional[str]:
-    """Reject ligand SMILES that cannot be processed.
-
-    Bare ions are translated to CCD before validation; remaining failures
-    (unparseable SMILES, disconnected salts) are input errors.
-    """
+    """Reject ligand SMILES that cannot be processed."""
     data = payload
     if data is None:
         try:
@@ -226,11 +220,7 @@ def register_prediction_routes(
     capability_from_prediction_backend: Callable[[str], str],
 ) -> None:
     def _check_tenant_quota(tenant_id: str) -> Optional[tuple]:
-        """Per-tenant daily submission quota backed by Redis.
-
-        Returns (response, status_code) on rejection or None (= allowed).
-        Fails open on Redis errors; application bugs propagate.
-        """
+        """Per-tenant daily submission quota backed by Redis."""
         import redis as redis_module
         from datetime import date
 
@@ -239,7 +229,6 @@ def register_prediction_routes(
         today = date.today().strftime("%Y%m%d")
         max_daily = int(getattr(config_module, "TENANT_MAX_DAILY", 50))
         if max_daily <= 0:
-            # Explicitly disabled; never touches Redis in this mode.
             return None
 
         try:
@@ -285,8 +274,6 @@ def register_prediction_routes(
     def handle_predict():
         logger.info('Received prediction request.')
 
-        # The gateway names the signed-in user of the requests it forwards. A direct caller is
-        # keyed by a hash of its token, which keeps the secret out of Redis keys.
         import hashlib as _hashlib
         try:
             submitter = read_submitter(request.headers)
@@ -322,8 +309,6 @@ def register_prediction_routes(
         except yaml.YAMLError as exc:
             return jsonify({'error': f'Invalid YAML: {exc}'}), 400
 
-        # 同一请求多处校验共用一次解析；内容被改写（properties 合并、
-        # 化合物合并）后刷新，避免同一 yaml 反复 safe_load
         yaml_payload: Optional[dict] = None
 
         def _refresh_payload() -> None:
@@ -394,9 +379,6 @@ def register_prediction_routes(
             backend = 'protenix2dock' if requested_workflow in {'peptide_design'} else 'protenix'
         if backend in {'nesso1', 'nesso-1'}:
             backend = 'nesso'
-        # Docking engines (D-peptide capable) map onto the full predictors at
-        # the engine level (target predicted first when not uploaded); they
-        # differ only in workflow gating.
         if backend in {'boltz2dock', 'boltz-2-dock'}:
             return jsonify({'error': "Backend 'boltz2dock' 已下线；肽设计请使用 Protenix2Dock。"}), 400
         elif backend in {'protenix2dock', 'protenix-2-dock'}:
@@ -404,8 +386,6 @@ def register_prediction_routes(
                 return jsonify({'error': "Backend 'protenix2dock' is only available for the prediction, peptide_design and lead_optimization workflows."}), 400
             backend = 'protenix2dock'
         elif backend in {'mol1', 'mol-1'}:
-            # mol-1-constraint 支持 pocket（SITE 条件）：口袋块由 runtime
-            # 透传给 mol1_predict；直接提交的口袋编号按输入序列全序位置解释
             backend = 'mol1'
         elif backend in {'mol1dock', 'mol-1-dock'}:
             return jsonify({'error': "Backend 'mol1dock' 已下线；肽设计请使用 Protenix2Dock。"}), 400
@@ -439,7 +419,6 @@ def register_prediction_routes(
                 logger.error("Failed to read compounds_file: %s. Client IP: %s", exc, request.remote_addr)
                 return jsonify({'error': "Failed to read compounds_file. Ensure it's a valid UTF-8 text file."}), 400
             try:
-                # Library files replace inline compounds here; validation stays in the normalizer.
                 yaml_content = merge_screening_compounds_file_into_yaml(yaml_content, compounds_text)
                 _refresh_payload()
             except ValueError as exc:
@@ -482,7 +461,6 @@ def register_prediction_routes(
                     )
                 use_msa_server = False
         else:
-            # Nesso consumes protein sequences directly and has no MSA input contract.
             if use_msa_server:
                 logger.info(
                     'Force use_msa_server=False for backend=%s: no MSA input '
@@ -505,8 +483,6 @@ def register_prediction_routes(
                             'error': 'peptide_design_options must be a JSON object.',
                         }), 400
                 except json.JSONDecodeError as exc:
-                    # A silently-ignored options blob would run the GPU job on
-                    # defaults the user never chose.
                     return jsonify({
                         'error': f'Invalid peptide_design_options JSON: {exc}',
                     }), 400
@@ -689,9 +665,6 @@ def register_prediction_routes(
                     'backend': backend,
                 }), 400
 
-        # Initial peptide structure for mode-anchored design; uploaded in the
-        # target's coordinate frame, it switches the D-route to reference-pose
-        # anchoring.
         peptide_structure_input = None
         if workflow == 'peptide_design':
             uploaded_pep = request.files.get('peptide_structure_file')
@@ -735,10 +708,6 @@ def register_prediction_routes(
             peptide_target_chain = str(request.form.get('peptide_design_target_chain', '')).strip()
             if peptide_target_chain:
                 predict_args['peptide_design_target_chain'] = peptide_target_chain
-            # Candidate subtasks ride the DEFAULT queue: peptide design runs
-            # for hours, and a high-priority claim would starve short user
-            # jobs (single structure predictions) behind hundreds of
-            # candidates. Short jobs keep the high lane.
             subtask_selection = select_queue_for_capability(subtask_capability, 'default')
             predict_args['peptide_subtask_queue'] = str(subtask_selection.get('queue') or '').strip()
             if peptide_structure_input:
@@ -748,8 +717,6 @@ def register_prediction_routes(
         if custom_ccd_molecules:
             predict_args['custom_ccd_molecules'] = custom_ccd_molecules
         if backend == 'rfd4' or proposer_uses_rfd4:
-            # rfd4_spec: 完整条件 spec 透传（motif 条件化生成）；
-            # 缺省时由 runtime 按靶标自动生成固定 binder spec
             rfd4_spec = str(request.form.get('rfd4_spec') or '').strip()
             if rfd4_spec:
                 try:

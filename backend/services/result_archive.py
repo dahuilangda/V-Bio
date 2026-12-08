@@ -148,7 +148,6 @@ class ResultArchiveService:
         if not directory:
             raise FileNotFoundError('Result upload directory is not configured.')
 
-        # Primary path: resolve by files on disk first, so result reads do not depend on Celery/Redis health.
         archive_name = self.find_result_archive(task_id)
         if archive_name:
             self.logger.debug('Resolved result archive for task %s directly from disk: %s', task_id, archive_name)
@@ -164,7 +163,6 @@ class ResultArchiveService:
 
             return filename, filepath
 
-        # Fallback path: use Celery metadata when disk scan cannot locate the archive.
         try:
             task_result = AsyncResult(task_id, app=self.celery_app)
             task_ready = bool(task_result.ready())
@@ -632,9 +630,6 @@ class ResultArchiveService:
                     if affinity_candidates:
                         include.append(sorted(affinity_candidates, key=lambda item: (len(item), item))[0])
             elif is_af3:
-                # the viewer must show the sample the metrics were computed
-                # from — derive the trio from the extractor's best sample,
-                # with the legacy name heuristics as fallback.
                 af3_samples = self._prediction_samples(src_zip, names)
                 af3_best = self._best_sample(
                     [c for c in af3_samples if c.get('cif')]) if af3_samples else None
@@ -660,8 +655,6 @@ class ResultArchiveService:
                 if confidences:
                     include.append(confidences)
             elif any(name.lower().endswith('halo_results.json') for name in names):
-                # HALO lead-optimization run artifacts: the structured
-                # halo_results.json is the whole deliverable (structureless).
                 halo_file = next(
                     (name for name in names if name.lower().endswith('halo_results.json')),
                     None,
@@ -739,9 +732,6 @@ class ResultArchiveService:
                 include.append(ipsae)
 
             if not include:
-                # Surface the engine's own error log (e.g. protenix2dock writes
-                # ERR/*.txt when the runtime crashed internally) so the caller
-                # sees the real failure instead of a generic 500.
                 err_detail = ''
                 for err_name in sorted(name for name in names if '/err/' in f"/{name}".lower()):
                     try:
@@ -770,8 +760,6 @@ class ResultArchiveService:
                     if member_name.lower().endswith('.json'):
                         payload = _sanitize_json_bytes(payload)
                     out_zip.writestr(member_name, payload)
-                # Result-view metrics (interface Sc, MSA depth, downsampled
-                # PAE) the SPA cannot derive from the slim archive itself.
                 try:
                     compact = self._extract_compact_prediction_metrics_from_zip(source_zip_path)
                 except Exception:  # noqa: BLE001 — view archive must build even without metrics
@@ -837,7 +825,6 @@ class ResultArchiveService:
             self.logger.warning('Failed to check worker liveness for task %s: %s', task_id, exc)
             return None
 
-    # 历史别名：与 _normalize_plddt_value 同实现，保留调用点不动
     _normalize_01_or_100 = _normalize_plddt_value
 
     def _extract_off_diagonal_extreme(self, value: Any, *, pick: str) -> Optional[float]:
@@ -917,13 +904,11 @@ class ResultArchiveService:
             values = [self._normalize_01_or_100(item) for item in self._collect_finite_floats(raw_values, limit=max_atoms)]
             return values[:max_atoms]
 
-        # Preferred explicit ligand-level arrays.
         for key in ('ligand_atom_plddts', 'ligand_atom_plddt'):
             values = normalize_values(payload.get(key))
             if values:
                 return values
 
-        # AF-style confidences usually expose global atom arrays + chain ids.
         atom_values_raw = payload.get('atom_plddts') or payload.get('atom_plddt')
         chain_values_raw = payload.get('atom_chain_ids')
         if not isinstance(atom_values_raw, list) or not isinstance(chain_values_raw, list):
@@ -948,7 +933,6 @@ class ResultArchiveService:
         total_atoms = sum(len(values) for values in per_chain.values())
         if not ligand_values or total_atoms <= 0:
             return []
-        # Guard against selecting a full protein chain when chain typing is ambiguous.
         if len(ligand_values) > max_atoms and (len(ligand_values) / float(total_atoms)) > 0.45:
             self.logger.debug(
                 'Skip ligand atom pLDDT extraction due to ambiguous chain split: %s (%d/%d)',
@@ -1100,16 +1084,7 @@ class ResultArchiveService:
 
     @staticmethod
     def _prediction_samples(src_zip, names: list) -> list:
-        """Backend-aware discovery of per-sample artifacts in a result archive.
-
-        Every structure-prediction backend ships, per diffusion sample: a
-        model cif, a PAE carrier (token-level full_data json, AF3 token-level
-        confidences json, or a Boltz token-level pae npz), and a scalar
-        confidence summary. Layouts differ; this normalizes the discovery into
-        one shape. Summaries are parsed eagerly (small); PAE/full_data
-        payloads are NOT — consumers fetch them for the chosen sample, so a
-        multi-sample archive never pays for more than one PAE parse.
-        """
+        """Backend-aware discovery of per-sample artifacts in a result archive."""
         samples: list = []
         used = set()
 
@@ -1120,7 +1095,6 @@ class ResultArchiveService:
                         return n
             return None
 
-        # 1) mol1/esmfold2/protenix: <prefix>summary_confidence_sample_<i>.json
         for name in names:
             base = os.path.basename(name)
             if 'summary_confidence_sample_' not in base or not base.endswith('.json'):
@@ -1144,7 +1118,6 @@ class ResultArchiveService:
                 'full_name': full, 'pae_name': full, 'pae_kind': 'json',
             })
 
-        # 2) alphafold3: <dir>/summary_confidences.json + confidences.json + model.cif
         for name in names:
             base = os.path.basename(name)
             if base != 'summary_confidences.json':
@@ -1165,8 +1138,6 @@ class ResultArchiveService:
                 'full_name': conf, 'pae_name': conf, 'pae_kind': 'json',
             })
 
-        # 3) boltz: confidence_data_model_<i>.json + pae_data_model_<i>.npz
-        #    + data_model_<i>.cif, paired within the conf's own directory.
         confs = [n for n in names
                  if os.path.basename(n).startswith('confidence_data_model_')
                  and n.endswith('.json') and n not in used]
@@ -1212,9 +1183,7 @@ class ResultArchiveService:
 
     @staticmethod
     def _zip_ranking_scores(src_zip, names: list) -> Dict[str, float]:
-        """Full-precision per-sample ranks from ranking_scores.csv — af3
-        rounds the summary ranking_score to 2 decimals, which ties distinct
-        samples and can pick a different one than the displayed structure."""
+        """Full-precision per-sample ranks from ranking_scores.csv — af3 rounds the summary ranking_score to 2 decimals"""
         csv_name = next((n for n in names
                          if os.path.basename(n).lower() == 'ranking_scores.csv'), None)
         if not csv_name:
@@ -1298,7 +1267,7 @@ class ResultArchiveService:
         for ch in structure[0]:
             for res in ch:
                 if res.name.strip() in _BOLTZ_WATER_RESNAMES:
-                    continue  # PAE carriers carry no water tokens
+                    continue
                 info = gemmi.find_tabulated_residue(res.name)
                 polymer = (info is not None
                            and (info.is_amino_acid() or info.is_nucleic_acid())
@@ -1332,8 +1301,6 @@ class ResultArchiveService:
         if ranking is not None:
             out['ranking_score'] = ranking
         if plddt is not None:
-            # boltz stores 0-1; mol1 stores 0-100. Keep native scale; the
-            # frontend normalizes.
             out['plddt'] = plddt
         for k in ('has_clash', 'fraction_disordered'):
             v = payload.get(k)
@@ -1392,7 +1359,6 @@ class ResultArchiveService:
             asym = None
         n0 = arr.shape[0]
         down = max(1, -(-n0 // 134))
-        # Numpy downsample before materializing Python floats.
         matrix = arr[::down, ::down].round(2).tolist()
         bounds = []
         if asym:
@@ -1830,7 +1796,7 @@ class ResultArchiveService:
                 b = _np.frombuffer(seq.encode('ascii', errors='ignore'),
                                    dtype=_np.uint8)
                 if len(b) != cols:
-                    continue  # non-conforming row (non-ascii or ragged)
+                    continue
                 kept += 1
                 gaps = b == ord('-')
                 gap_counts += gaps
@@ -1867,7 +1833,6 @@ class ResultArchiveService:
                         or os.path.basename(name).lower() in {'confidences.json', 'affinity_data.json'}
                     )
                 ]
-                # Fall back to peptide design results_summary.json when no confidence files exist.
                 if not json_candidates:
                     summary_name = next(
                         (n for n in names if os.path.basename(n).lower() == 'results_summary.json'),
@@ -1888,7 +1853,6 @@ class ResultArchiveService:
                         continue
                     if not isinstance(payload, dict):
                         continue
-                    # Handle peptide design results_summary.json: extract from best candidate row.
                     if os.path.basename(name).lower() == 'results_summary.json':
                         top_results = payload.get('top_results') or payload.get('best_sequences')
                         if isinstance(top_results, list) and top_results:
@@ -2008,8 +1972,6 @@ class ResultArchiveService:
                     for alias in ('complex_pde', 'complex_pae', 'pae'):
                         if self._to_finite_float(merged.get(alias)) is None:
                             merged[alias] = pair_pae
-                # Downsampled PAE matrix + MSA depth + interface Sc for the
-                # results view; each is additive and must not sink the merge.
                 try:
                     pae_block = self._extract_compact_pae_from_zip(src_zip)
                     if pae_block:
@@ -2045,8 +2007,6 @@ class ResultArchiveService:
                     if samples:
                         best = self._best_sample(samples)
                         normalized = self._sample_confidence(best['summary'])
-                        # af3 rounds the summary ranking_score to 2 decimals;
-                        # the csv row carries the full precision.
                         csv_rank = best.get('csv_rank')
                         if csv_rank is not None:
                             normalized['ranking_score'] = float(csv_rank)
@@ -2131,6 +2091,5 @@ class ResultArchiveService:
             self._compact_metrics_cache[cache_key] = copy.deepcopy(parsed)
         result = copy.deepcopy(parsed)
         if not include_pae_matrix:
-            # ~100 KB; only the results view consumes it, via the view archive.
             result.pop('pae_matrix', None)
         return result

@@ -143,8 +143,6 @@ class ScreeningLibraryParserTests(unittest.TestCase):
         self.assertEqual(compounds[0]["name"], "阿司匹林")
 
     def test_leading_tab_row_matches_ts_field_semantics(self) -> None:
-        # The TS parser splits the untrimmed line, so a leading tab makes the first
-        # (smiles) column empty and the row must be rejected, not shifted.
         with self.assertRaisesRegex(ValueError, "Line 2: SMILES is missing."):
             parse_screening_compounds_file("CCO\tname1\n\tCCN\tname2\n")
 

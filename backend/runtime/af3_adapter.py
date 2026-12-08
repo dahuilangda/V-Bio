@@ -232,7 +232,6 @@ class AF3Preparation:
     query_msa_modes: List[ProteinMsaMode]
 
 
-
 def _engine_chain_id(chain_id: str) -> str:
     from backend.runtime.backends.af3 import Af3Backend
 
@@ -507,7 +506,7 @@ def _normalize_a3m_content(a3m_text: str) -> str:
         line = line.strip()
         if not line:
             continue
-        if line.startswith(">"):  # header line
+        if line.startswith(">"):
             if header is not None:
                 entries.append((header, "".join(seq_chunks)))
             header = line

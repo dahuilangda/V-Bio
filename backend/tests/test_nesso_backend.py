@@ -77,7 +77,6 @@ def _register_test_app(
     return app, predict_task
 
 
-
 class _EnsureImageStubMixin:
     """本文件只测 nesso 编排逻辑;镜像存在性预检由
     test_docker_ensure_image.py 单独覆盖,这里统一打桩隔离真实 docker 状态。"""

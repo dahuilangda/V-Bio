@@ -69,15 +69,7 @@ def _pick_structure_name_from_archive(zip_path: str) -> str:
 
 def _sync_project_task_terminal_state(task_id: str, zip_path: str, logger_,
                                       compact_metrics: Optional[Dict[str, Any]] = None) -> None:
-    """Mirror terminal state into project_tasks when the row exists.
-
-    API-submitted tasks have no browser session to backfill completed_at /
-    structure_name; the upload endpoint is the one server-side point that
-    observes real completion, so the write happens here. compact_metrics
-    merges into confidence so task rows carry the result-view metrics even
-    without a browser visit. Best-effort: failures are logged and ignored so
-    the upload itself never fails.
-    """
+    """Mirror terminal state into project_tasks when the row exists."""
     database_url = os.environ.get("VBIO_MONITOR_DATABASE_URL", "").strip()
     if not database_url:
         return
@@ -170,10 +162,7 @@ def _sync_project_task_worker_lost(task_id: str, message: str, logger_) -> None:
 
 
 def _sync_project_task_design_candidates(task_id: str, zip_path: str, logger_) -> None:
-    """Store peptide-design candidates into project_tasks.confidence so the
-    results workspace renders them without a browser session. Mirrors the
-    designer UI write path: candidates live under
-    confidence.peptide_design.candidates. Best-effort, never raises."""
+    """Store peptide-design candidates into project_tasks.confidence so the results workspace renders them without a browser session."""
     database_url = os.environ.get("VBIO_MONITOR_DATABASE_URL", "").strip()
     if not database_url:
         return
@@ -213,7 +202,6 @@ def _sync_project_task_design_candidates(task_id: str, zip_path: str, logger_) -
                     return
                 current = (row[0] or "").strip()
                 if current not in ("", "{}", "null"):
-                    # Merge so server-written metric keys survive.
                     cur.execute(
                         "UPDATE project_tasks SET confidence = COALESCE(confidence, '{}'::jsonb) "
                         "|| jsonb_build_object('peptide_design', jsonb_build_object("
@@ -273,26 +261,11 @@ def register_task_routes(
             info['message'] = status_text
         response['info'] = info
 
-    # Completed-task archives are read on every status poll; the frontend task
-    # list batches up to 256 task IDs per poll. Cache the parsed summary and
-    # member list keyed on (path, mtime_ns, size) so repeated polls are memory
-    # reads, and a re-uploaded archive invalidates itself via its new stat.
-    # Eviction is FIFO (a bounded cache that over-evicts under scan pressure is
-    # still correct). SNAPSHOTS ARE SHARED ACROSS REQUESTS: treat the returned
-    # design_summary/names as read-only — in-place edits would leak between
-    # callers.
     _archive_snapshot_cache: Dict[Tuple[str, int, int], Dict[str, Any]] = {}
     _archive_snapshot_cache_max = 256
 
     def _archive_snapshot(archive_name: str) -> Optional[Dict[str, Any]]:
-        """(design_summary, zip member names, chain-pLDDT cache) per archive.
-
-        The snapshot is shared across request threads (see the eviction note
-        below): consumers must treat it as read-only. `_chain_means_by_name`
-        is the one lazily-filled entry — worst case two threads compute the
-        same structure's means concurrently and one result overwrites the
-        other with an identical value.
-        """
+        """(design_summary, zip member names, chain-pLDDT cache) per archive."""
         directory = app.config['UPLOAD_FOLDER']
         filepath = os.path.join(directory, secure_filename(archive_name))
         try:
@@ -314,11 +287,6 @@ def register_task_routes(
             return None
         snapshot = {'design_summary': design_summary, 'names': names, '_chain_means_by_name': {}}
         if len(_archive_snapshot_cache) >= _archive_snapshot_cache_max:
-            # /status/batch reads this cache from a thread pool: a concurrent
-            # evictor can pop the same first key (KeyError) or resize the dict
-            # mid-iteration (RuntimeError). Skipping one eviction is harmless —
-            # once at max+1 every insert retries eviction, so the cache stays
-            # bounded — while an unhandled error here 500s single-task status.
             try:
                 _archive_snapshot_cache.pop(next(iter(_archive_snapshot_cache)), None)
             except RuntimeError:
@@ -335,11 +303,7 @@ def register_task_routes(
     def _archive_chain_mean_plddt_cached(
         snapshot: Dict[str, Any], filepath: str, structure_name: str
     ) -> Dict[str, float]:
-        """Per-chain mean pLDDT of the archive's display structure.
-
-        Cached per snapshot so repeated status polls of the same completed
-        task stop re-opening the zip and re-scanning B-factors (the hot path
-        for the task list's periodic status batch)."""
+        """Per-chain mean pLDDT of the archive's display structure."""
         cache = snapshot.setdefault('_chain_means_by_name', {})
         cached = cache.get(structure_name)
         if cached is not None:
@@ -361,12 +325,7 @@ def register_task_routes(
         return means
 
     def _archive_completed_info(task_id: str, archive_name: str) -> Dict[str, Any]:
-        """Build the completed-task info block from durable storage.
-
-        The on-disk archive is the source of truth so /status stays independent
-        of redis/celery metadata retention. The archive is read through the
-        stat-keyed snapshot cache; one zip open serves every field.
-        """
+        """Build the completed-task info block from durable storage."""
         info: Dict[str, Any] = {
             'status': 'Task completed successfully.',
             'result_file': archive_name,
@@ -380,9 +339,6 @@ def register_task_routes(
                 candidate_list = design_summary.get('best_sequences')
                 top_results = candidate_list if isinstance(candidate_list, list) else []
             best_row = _as_record(top_results[0]) if isinstance(top_results, list) and top_results else {}
-            # The rank-1 row can ship structureless (checkpoint-resumed exports
-            # legitimately lose early-gen structures to tmp cleanup); resolve a
-            # structure name that ACTUALLY exists in the archive.
             names = snapshot['names'] if snapshot else []
             structure_name = peptide_archive_layout.pick_display_structure(top_results, names)
             iterations = summary.get('iterations')
@@ -398,8 +354,6 @@ def register_task_routes(
                 'progress_percent': 100,
                 'status_message': 'Task completed.',
             }
-            # Top-level confidences describe the best-ranked candidate so the
-            # UI never shows placeholder zeros.
             for src_key, dst_key in (
                 ('iptm', 'iptm'),
                 ('pair_iptm', 'pair_iptm'),
@@ -464,8 +418,6 @@ def register_task_routes(
         return response
 
     def _build_task_status_response(task_id: str) -> Dict[str, Any]:
-        # Finished tasks are served from the on-disk archive (source of truth);
-        # Celery is consulted only for tasks without one.
         archive_name = find_result_archive(task_id)
         if archive_name:
             design_summary = _read_archive_design_summary(archive_name)
@@ -547,17 +499,11 @@ def register_task_routes(
                 if isinstance(info, Exception)
                 else (info if isinstance(info, dict) else {'message': str(info)})
             )
-            # Celery stores exc_message as a single-element list when the FAILURE
-            # meta comes from update_state(). Left as a list, clients that surface
-            # info.status/info.message fall through to the state name and the real
-            # cause never reaches project_tasks.error_text (rows showing just
-            # "FAILURE"). Flatten it and mirror it into message for those readers.
             info_payload = response['info']
             if isinstance(info_payload, dict):
                 exc_message = info_payload.get('exc_message')
                 if isinstance(exc_message, (list, tuple)):
                     info_payload['exc_message'] = '\n'.join(str(part) for part in exc_message)
-                # message 缺失时用 exc_message 兜底(status 只是状态名, 无详情)
                 if not str(info_payload.get('message') or '').strip():
                     exc_text = str(info_payload.get('exc_message') or '').strip()
                     if exc_text:
@@ -649,11 +595,6 @@ def register_task_routes(
         logger.debug('Received status request for task ID: %s', task_id)
         return jsonify(build_task_status_response(task_id))
 
-    # ── 版本存根（增量轮询第一阶段）──────────────────────────────────────
-    # 每任务一个轻量指纹（state + tracker + 归档 mtime 的哈希），不读归档
-    # result payload、不做 compact_metrics 聚合——这两项是 /status/batch
-    # 每任务成本的大头。契约：状态未变 → ver 不变，前端据此跳过完整拉取。
-    # 快照按 task_id 短 TTL 缓存，多客户端在同一 TTL 窗口内共享一次读取。
     _stub_snapshot_cache: Dict[str, tuple] = {}
     _STUB_SNAPSHOT_TTL_SECONDS = 2.0
 
@@ -718,9 +659,6 @@ def register_task_routes(
         trimmed_task_ids = unique_task_ids[:limit]
         logger.debug('Received batch status request for %s task IDs.', len(trimmed_task_ids))
 
-        # Per-task degradation contract: a task whose status read fails comes
-        # back as state='UNKNOWN' instead of failing the whole batch — callers
-        # treat unknown states like the pre-existing non-terminal buckets.
         def _status_or_error(task_id: str) -> Dict[str, Any]:
             try:
                 return build_task_status_response(task_id)
@@ -729,21 +667,7 @@ def register_task_routes(
                 return {'task_id': task_id, 'state': 'UNKNOWN', 'info': {}}
 
         def _compact(status: Dict[str, Any]) -> Dict[str, Any]:
-            """Compact a batch status entry for the polling hot path.
-
-            NOTE: the frontend's getTaskStatus(single) also routes through
-            this endpoint as a length-1 batch, so compacting here applies to
-            every frontend status read. That is safe today — candidate rows
-            reach the UI from result-bundle hydration, the polling merge
-            strips candidate rows, and RUNNING tasks carry their candidates
-            in progress.* (untouched here) — but any future consumer that
-            needs the FULL candidate list must call this endpoint with the
-            compaction disabled or read the result bundle. A 24-row peptide
-            candidate list is ~35KB of the ~41KB per-task payload; the batch
-            keeps 1 row for opportunistic previews. lead_opt_metrics is a
-            byte-identical duplicate of compact_metrics — readers fall back
-            to compact_metrics, so the duplicate is dropped here too.
-            """
+            """Compact a batch status entry for the polling hot path."""
             info = status.get('info')
             if not isinstance(info, dict):
                 return status
@@ -756,14 +680,9 @@ def register_task_routes(
                 compact_info['peptide_design'] = compact
             return {**status, 'info': compact_info}
 
-        # Each status read is I/O-bound (archive zip stat/reads, redis, tracker).
-        # The task list polls batches of 32-256 IDs, so fan the reads out
-        # instead of serializing them; failures degrade to a per-task error
-        # entry instead of failing the whole batch.
         if len(trimmed_task_ids) == 1:
             statuses = [_compact(_status_or_error(trimmed_task_ids[0]))]
         else:
-            # 模块级常驻池：轮询高频，逐请求建池只会增加线程抖动
             statuses = [_compact(s) for s in _STATUS_BATCH_POOL.map(_status_or_error, trimmed_task_ids)]
         body = jsonify({'statuses': statuses})
         etag = 'W/"' + hashlib.sha1(body.get_data()).hexdigest()[:16] + '"'
@@ -826,11 +745,6 @@ def register_task_routes(
 
         download_name = f'{task_id}_view_results.zip'
         logger.info('Serving view result archive for task %s: %s', task_id, view_path)
-        # View archives are re-requested whenever the user reopens a task or
-        # revisits a candidate: honor conditional requests so an unchanged
-        # view archive answers 304 instead of a full re-download. The view
-        # cache keys on the source archive's stat, so its mtime changes when
-        # results change — a stale client cache self-invalidates.
         return send_file(
             view_path,
             as_attachment=True,
@@ -866,8 +780,6 @@ def register_task_routes(
                     return jsonify({
                         'error': 'Result archive does not contain nesso/screening.json; only virtual-screening tasks produce a screening ranking.',
                     }), 404
-                # Cap decompressed member size: a crafted member could otherwise
-                # decompress to gigabytes in memory.
                 if archive.getinfo(member).file_size > SCREENING_JSON_MAX_BYTES:
                     logger.error(
                         'nesso/screening.json for task %s exceeds %d bytes.',
@@ -896,8 +808,6 @@ def register_task_routes(
     @app.route('/upload_result/<task_id>', methods=['POST'])
     @require_api_token
     def upload_result_from_worker(task_id):
-        # Worker-authenticated only: an unauthenticated caller could forge
-        # '<task_id>_results.zip' and flip a QUEUED task to SUCCESS.
         logger.info('Received file upload request from worker for task ID: %s', task_id)
 
         if 'file' not in request.files:

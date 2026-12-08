@@ -1,9 +1,4 @@
-"""Two-round run of the HALO small-molecule design loop on CPU.
-
-The prior is trained in-test on a small combinatorial library, so the loop
-(propose, filter, oracle scoring, surrogate, GRPO update) runs end to end
-without platform assets.
-"""
+"""Two-round run of the HALO small-molecule design loop on CPU."""
 from __future__ import annotations
 
 import json
@@ -141,10 +136,8 @@ class HaloIterationLoopTests(unittest.TestCase):
                 log=lambda *_: None,
             )
 
-            # The loop really iterated: both rounds landed in rounds.jsonl.
             rounds_log = [json.loads(line) for line in (run_dir / "rounds.jsonl").read_text().splitlines() if line.strip()]
             self.assertEqual([entry["round"] for entry in rounds_log], [1, 2])
-            # The pretrained agent was updated by RL in both rounds.
             for entry in rounds_log:
                 self.assertGreater(int(entry["oracle_calls"]), 0)
 
@@ -154,7 +147,6 @@ class HaloIterationLoopTests(unittest.TestCase):
             self.assertTrue((run_dir / "candidates.csv").exists())
             self.assertEqual(json.loads((run_dir / "config.json").read_text())["asset_dir"], str(_halo_assets()))
 
-            # Peptide-style progress streamed: scoring phase + round events + done.
             stages = [event["stage"] for event in events]
             self.assertIn("init", stages)
             self.assertIn("loop", stages)

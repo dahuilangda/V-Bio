@@ -1,8 +1,4 @@
-"""标准配置文件契约：代码读取的每个部署配置键必须在模板中登记。
-
-configs/vbio.example.toml 是配置键目录（唯一事实源）。新增 os.environ.get
-而模板缺失会在此失败——防止配置面发散回"到处翻代码找 env"的状态。
-"""
+"""标准配置文件契约：代码读取的每个部署配置键必须在模板中登记。"""
 from __future__ import annotations
 
 import re
@@ -16,9 +12,6 @@ KEY_RE = re.compile(r"""os\.environ\.get\(\s*["']([A-Z_][A-Z_0-9]*)["']""")
 SUBSCRIPT_RE = re.compile(r"""os\.environ\[\s*["']([A-Z_][A-Z_0-9]*)["']\s*\]""")
 GETENV_RE = re.compile(r"""os\.getenv\(\s*["']([A-Z_][A-Z_0-9]*)["']""")
 
-# 运行期注入键：worker/子进程启动时写入，非部署配置。
-# CELERY_WORKER_*/HOSTNAME 由入口脚本按实例生成；VBIO_API_URL 由任务代码
-# 从 config 派生后注入子进程。
 RUNTIME_INJECTED = {
     "VBIO_TASK_ID",
     "VBIO_PARENT_TASK_ID",
@@ -145,7 +138,6 @@ def test_loader_round_trip_and_precedence(tmp_path, monkeypatch):
     assert "VBIO_API_TOKEN=tok-1" in body
     assert "SMTP_SSL=0" in body
 
-    # 真实环境优先：已存在的键不出现在 export 输出
     monkeypatch.setenv("VBIO_API_TOKEN", "live-overrides")
     result = subprocess.run(
         [sys.executable, str(loader), "--file", str(config), "--export"],

@@ -1,6 +1,4 @@
-"""Dependency-free plain-text SMTP sender shared by the backend mailer and
-the frontend management API. Reads config straight from the environment so
-no heavy import leaks into the management API process. Never raises."""
+"""Dependency-free plain-text SMTP sender shared by the backend mailer and the frontend management API."""
 from __future__ import annotations
 
 import logging
@@ -26,7 +24,7 @@ def frontend_base_url() -> str:
 
 
 def send_plain_smtp(to_email: str, subject: str, body: str) -> bool:
-    """Send one plain-text email. Returns True on success; never raises."""
+    """Send one plain-text email."""
     if not smtp_configured():
         logger.warning("SMTP not configured; dropping email to %s", to_email)
         return False

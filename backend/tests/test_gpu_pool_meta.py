@@ -1,8 +1,4 @@
-"""GPU pool metadata: total VRAM recorded at init, read at task time.
-
-The pool metadata hash is the only source the runtime consults — there is no
-task-time hardware probing and no fallback.
-"""
+"""GPU pool metadata: total VRAM recorded at init, read at task time."""
 from __future__ import annotations
 
 import sys
@@ -61,7 +57,6 @@ def test_write_gpu_meta_upserts_only_missing_devices(monkeypatch):
     monkeypatch.setattr(gpu_manager, "get_redis_client", lambda: stub)
 
     gpu_manager._write_gpu_meta(stub, [0, 1])
-    # GPU 0 already had metadata — never re-probed, never overwritten.
     assert probe_calls == [1]
     assert stub.hash == {"0": "81920", "1": "24564"}
 

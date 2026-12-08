@@ -117,7 +117,6 @@ def normalize_celery_event(event: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 class MonitorCollector:
-    # 达到次数上限仍无法解码/入库的 stream 消息按死信丢弃，避免阻塞消费循环。
     MAX_MESSAGE_ATTEMPTS = 5
 
     def __init__(self, store: MonitorStore, redis_client: Any) -> None:
@@ -290,9 +289,6 @@ class MonitorCollector:
                     result_stats.deleted_files, result_stats.deleted_dirs, msa_stats.deleted_files,
                     (result_stats.freed_bytes + msa_stats.freed_bytes) / (1024 ** 3),
                 )
-            # monitor_events grows without bound (every project_tasks write
-            # projects an event); rows older than 60 days have no readers, so
-            # prune them in batches on the same GC cycle.
             try:
                 pruned = self.store.prune_events(retention_days=60)
                 if pruned:
@@ -316,7 +312,7 @@ class MonitorCollector:
         self._start_receiver()
         next_lease_sweep = time.monotonic()
         next_reclaim = time.monotonic() + (self.reclaim_idle_ms / 1000.0)
-        next_result_gc = time.monotonic()  # 启动后立即触发首轮
+        next_result_gc = time.monotonic()
         next_msa_sweep = time.monotonic()
         while not self._stop.is_set():
             try:

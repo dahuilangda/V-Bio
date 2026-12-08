@@ -113,8 +113,6 @@ def _to_ligand_smiles(mol: Any) -> str:
         mol_no_h = Chem.RemoveHs(Chem.Mol(mol), sanitize=False)
     except Exception:
         mol_no_h = Chem.Mol(mol)
-    # Keep atom traversal close to input atom order so per-atom confidence can
-    # map to 2D atoms deterministically in the UI.
     smiles = Chem.MolToSmiles(mol_no_h, canonical=False, rootedAtAtom=0)
     if not smiles:
         raise AffinityPreviewError("Failed to derive ligand SMILES from uploaded ligand file.")
@@ -480,9 +478,6 @@ def build_affinity_preview(
         structure.setup_entities()
         _ensure_polymer_sequences(structure)
 
-        # Keep the same visual behavior as direct uploads in prediction workflow:
-        # no-ligand preview returns original target text/format;
-        # combined preview prefers target's native format.
         target_structure_format = "pdb" if protein_suffix in {".pdb", ".ent"} else "cif"
         target_structure_text = protein_text
         ligand_structure_text = ""
@@ -498,7 +493,6 @@ def build_affinity_preview(
                     "affinity_preview_target_only",
                 )
             except Exception:
-                # Keep backward-compatible behavior if polymer extraction fails.
                 target_structure_text = protein_text
 
         if has_ligand and ligand_chain_ids:

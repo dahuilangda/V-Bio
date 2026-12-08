@@ -1,19 +1,4 @@
-"""Regression tests for the NVML-blind docker fallback in GPU admission.
-
-Long-running GPU worker containers lose NVML initialization after host cgroup
-reloads ("Failed to initialize NVML: Unknown Error") while CUDA still works.
-Before the fallback, `_gpu_admission_check` optimistically admitted every GPU
-in that state — handing tasks a GPU already filled by an out-of-pool training
-job, which then died with CUDA OOM at model load. These tests pin the fallback
-semantics:
-
-- compute-apps query gets the docker probe when local nvidia-smi fails;
-- admission rejects a GPU the probe reports as occupied;
-- admission still admits when the probe reports a quiet GPU;
-- the release path (`_wait_gpu_memory_reclaimed` / `_query_gpu_used_memory_mib`
-  default) never triggers docker probes — the probe sees whole-GPU usage
-  including foreign processes, so enabling it there would strand leases.
-"""
+"""Regression tests for the NVML-blind docker fallback in GPU admission."""
 
 from __future__ import annotations
 
@@ -81,12 +66,7 @@ def test_admission_admits_quiet_gpu(monkeypatch, blind_local_nvidia_smi):
 
 
 def test_release_path_never_docker_probes(monkeypatch, blind_local_nvidia_smi):
-    """_query_gpu_used_memory_mib default (release path) must stay blind-tolerant.
-
-    The docker probe counts foreign processes' memory as well; using it in the
-    release path would make _wait_gpu_memory_reclaimed retain leases forever on
-    GPUs that host any out-of-pool process (real reclaim threshold never met).
-    """
+    """_query_gpu_used_memory_mib default (release path) must stay blind-tolerant."""
     calls = []
     monkeypatch.setattr(
         gpu_manager, "_nvidia_smi_query_via_docker",

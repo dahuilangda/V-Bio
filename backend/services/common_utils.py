@@ -61,11 +61,7 @@ def json_object_body(req) -> Optional[dict]:
 
 
 def coerce_bool(value: Any, default: bool = False) -> bool:
-    """Type-rich bool parser for task/payload values (bool, int, float, str).
-
-    Single source of truth shared by the Celery worker and the prediction subprocess so
-    flags like low_vram resolve identically in both. Unknown strings fall back to ``default``.
-    """
+    """Type-rich bool parser for task/payload values (bool, int, float, str)."""
     if value is None:
         return default
     if isinstance(value, bool):
@@ -229,9 +225,6 @@ def load_progress(redis_key: str, *, get_redis_client_fn, logger) -> Optional[Di
         return None
 
 
-# The Celery inspect broadcast costs ~1s round-trip; on the submit path that was a fixed
-# latency tax on every /predict and /api/boltz2score. Cache probe results briefly — queue
-# topology changes on the scale of minutes, not seconds.
 _WORKER_QUEUE_CACHE_SECONDS = 5.0
 _worker_queue_probe_cache: Dict[str, Tuple[float, bool]] = {}
 _worker_queue_cache_lock = threading.Lock()
@@ -256,19 +249,13 @@ def has_worker_for_queue(queue_name: str, *, celery_app, logger) -> bool:
                         _worker_queue_probe_cache[queue_name] = (time.monotonic(), result)
                     return result
         if active_queues:
-            # Workers answered; none of them serves this queue — a confirmed absence.
             result = False
             with _worker_queue_cache_lock:
                 _worker_queue_probe_cache[queue_name] = (time.monotonic(), result)
             return result
-        # No worker answered at all: confirmed empty cluster, keep the honest False.
         with _worker_queue_cache_lock:
             _worker_queue_probe_cache[queue_name] = (time.monotonic(), False)
         return False
     except Exception as exc:
-        # A probe FAILURE (broker/Celery blip) is not evidence of "no worker" — returning
-        # False here misreported healthy clusters as offline and 503-rejected legitimate
-        # submits. Be permissive: the task queues in Redis and runs when a worker picks
-        # it up. Not cached, so the next submit re-probes.
         logger.warning('Failed to inspect Celery worker queues (allowing enqueue): %s', exc)
         return True

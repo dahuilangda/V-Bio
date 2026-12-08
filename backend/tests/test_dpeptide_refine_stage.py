@@ -1,11 +1,4 @@
-"""Dispatch semantics of the per-candidate GPU refine stage executor.
-
-The design loop's D-pocket/L-pocket/D-plain routes all dispatch one
-protenix2dock refine per candidate; _run_dpeptide_refine_stage dispatches
-every refine immediately (the shared GPU pool + worker concurrency are the
-only bounds) and finalizes each candidate as its refine lands. A
-per-candidate failure must reject only that candidate.
-"""
+"""Dispatch semantics of the per-candidate GPU refine stage executor."""
 from __future__ import annotations
 
 import time
@@ -72,7 +65,6 @@ def test_all_refines_dispatch_immediately(monkeypatch):
 
         return finalize
 
-    # No orchestrator window: every context dispatches before any lands.
     contexts = [
         {"name": f"cand-{i}", "dispatch": make_dispatch(f"cand-{i}")}
         for i in range(3)
@@ -109,7 +101,6 @@ def test_dispatch_free_contexts_finalize_first_without_dispatch(monkeypatch):
         finalize_context=lambda ctx: finalized.append(ctx["name"]),
         poll_interval=0.01,
     )
-    # The no-refine candidate finalizes without occupying a GPU task at all.
     assert finalized[0] == "no-refine"
     assert sorted(finalized) == ["no-refine", "with-refine"]
 

@@ -1,10 +1,4 @@
-"""单原子双环链接器锚点重建(BS3=Bi)与锚点自碰撞门禁。
-
-模型对单原子配体没有化学先验,可能把 Bi 埋进肽骨架(生产事故:Bi 距
-Asp13 N 0.81 A 而 Bi-SG 键长全部合格)。修复 = 确定性重建:从三个匹配的
-Cys-SG 的三角形外夹角中心以 Bi-S rest 长度(2.55 A)重摆锚点,选对自身肽
-清空更大的一侧,再做锚点+SG 的受限微松弛;门禁同时检查键长与锚点自碰撞。
-"""
+"""单原子双环链接器锚点重建(BS3=Bi)与锚点自碰撞门禁。"""
 from __future__ import annotations
 
 import sys
@@ -30,10 +24,7 @@ def _build_bicyclic_test_structure(
     anchor_name: str = "BI",
     anchor_element: str = "Bi",
 ) -> None:
-    """最小双环复合物: 链 A=受体(1 残基), 链 B=3×Cys 肽, 链 L=单原子链接器。
-
-    锚点初始位置由 anchor_offset 指定(远离/埋入均可构造)。
-    """
+    """最小双环复合物: 链 A=受体(1 残基), 链 B=3×Cys 肽, 链 L=单原子链接器。"""
     st = gemmi.Structure()
     st.add_model(gemmi.Model("1"))
     model = st[0]
@@ -96,15 +87,12 @@ def _build_bicyclic_test_structure(
 
 
 def _triangle_points() -> list[np.ndarray]:
-    # 外向三角形: 三个 SG 朝 +z 张开; xy 半径 1.5, 锚点在 (0,0,2.0) 时
-    # Bi-S = sqrt(1.5^2+2.0^2) = 2.5 A(理想配位窗口内)
     return [np.array([1.5, 0.0, 0.0]), np.array([-0.75, 1.3, 0.0]), np.array([-0.75, -1.3, 0.0])]
 
 
 def test_rebuild_places_anchor_at_rest_length_outside(tmp_path):
     sg = _triangle_points()
     path = tmp_path / "bicyclic.pdb"
-    # 锚点初始在远离 SG 的一角(模型乱放)
     _build_bicyclic_test_structure(path, anchor_offset=np.array([8.0, 8.0, 8.0]), sg_points=sg)
 
     info = rsp.rebuild_single_atom_linker_anchor(path)
@@ -121,13 +109,11 @@ def test_rebuild_moves_buried_anchor_out_of_backbone(tmp_path):
     sg = _triangle_points()
     centroid = np.mean(sg, axis=0)
     path = tmp_path / "buried.pdb"
-    # 锚点埋在三角形中心下方、贴着一个 SG 的 CB 侧(骨架形态)
     _build_bicyclic_test_structure(
         path, anchor_offset=centroid + np.array([0.0, 0.0, -0.5]), sg_points=sg)
 
     info = rsp.rebuild_single_atom_linker_anchor(path)
     assert info is not None
-    # 修复后清空显著改善且键长入带
     assert info["self_clash_min_a"] >= 2.0, info
     assert all(2.2 <= d <= 2.9 for d in info["anchor_sg_a"]), info
 
@@ -143,7 +129,6 @@ def test_rebuild_skips_multi_atom_linker(tmp_path):
         anchor_name="CD",
         anchor_element="C",
     )
-    # SEZ 有额外原子才算多原子——这里只有 1 个重原子,补一个邻居原子
     st = gemmi.read_structure(str(path))
     for chain in st[0]:
         for residue in chain:
@@ -163,10 +148,8 @@ def test_bond_report_flags_buried_anchor(tmp_path):
     sg = _triangle_points()
     centroid = np.mean(sg, axis=0)
     path = tmp_path / "buried_gate.pdb"
-    # 锚点直接压在受体原子旁(0.5 A) —— 门禁必须判自碰撞
     _build_bicyclic_test_structure(
         path, anchor_offset=sg[0] + np.array([0.4, 0.0, 0.0]), sg_points=sg)
-    # 把锚点旁放一个受体重原子制造 <2.0 A 接触
     st = gemmi.read_structure(str(path))
     res = st[0]["A"][0]
     near = gemmi.Atom()

@@ -1,14 +1,4 @@
-"""Routes for asynchronous task-list Excel exports.
-
-POST   /api/export/tasks_excel                  -> dispatch Celery export job (202 + export_id)
-GET    /api/export/tasks_excel/<id>/status      -> {status, total, done, error, file_name, file_ready}
-GET    /api/export/tasks_excel/<id>/download    -> the finished .xlsx (streamed from disk)
-
-The export job itself runs on the CPU worker via the `cap.export.default`
-queue so large exports never block API requests or the browser. An export
-belongs to the signed-in user who requested it: only that user may follow,
-cancel or download it.
-"""
+"""Routes for asynchronous task-list Excel exports."""
 from __future__ import annotations
 
 import os
@@ -145,12 +135,7 @@ def register_export_routes(
         return os.path.join(config_module.EXPORTS_BASE_DIR, f"{export_id}.xlsx")
 
     def _resolve_job_status(job: Dict[str, Any], export_id: str) -> Dict[str, Any]:
-        """Store status with Celery-state reconciliation.
-
-        FAILURE/REVOKED surface a dead export instead of endless polling; SUCCESS
-        plus an on-disk file recovers a finished export whose final Redis write
-        was lost (Redis blip during a long-running export).
-        """
+        """Store status with Celery-state reconciliation."""
         job = dict(job)
         status = str(job.get("status") or "queued")
         if status in {"queued", "running"}:
@@ -225,11 +210,8 @@ def register_export_routes(
             return refusal
         status = str(job.get("status") or "queued")
         if status in {"success", "failure"}:
-            # Terminal already — idempotent no-op.
             return jsonify({"export_id": export_id, "status": status, "cancelled": False}), 200
 
-        # Real cancellation: revoke (and terminate) the Celery task so the CPU
-        # worker stops building instead of burning the slot to completion.
         celery_task_id = str(job.get("celery_task_id") or "").strip()
         if celery_task_id:
             try:
@@ -276,8 +258,6 @@ def register_export_routes(
             download_name=download_name,
             max_age=0,
         )
-        # secure_filename is ASCII-only and strips the (often Chinese) project name;
-        # send the original as an RFC 5987 filename* so browsers keep the full name.
         try:
             from urllib.parse import quote as _url_quote
 

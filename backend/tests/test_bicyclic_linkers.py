@@ -18,8 +18,6 @@ class TestLinkerRegistry:
         assert BICYCLIC_LINKER_ATOM_MAP == bcl.atom_map()
 
     def test_arms_exist_in_ccd_bundle(self):
-        # every registered arm atom must exist in the linker_ccd bundle's
-        # atom table and participate in at least one bond
         import gemmi
         for code, linker in bcl.LINKERS.items():
             blk = gemmi.cif.read(
@@ -38,7 +36,6 @@ class TestLinkerRegistry:
             bcl.get_linker("NOPE")
 
     def test_bs3_not_registered(self):
-        # symmetric arm ("BI" x3) cannot express three distinct covalent bonds
         with pytest.raises(ValueError, match="BS3"):
             bcl.get_linker("BS3")
 
@@ -66,7 +63,6 @@ class TestBinderExtraction:
         return "\n".join(lines + rows) + "\n"
 
     def test_unknown_residue_rejected(self):
-        # silent ALA mapping would shift every downstream mod/bond position
         with pytest.raises(ValueError, match="unrecognized residues"):
             rb.binder_from_cif_text(self._cif(["CYS", "XYZ", "CYS", "GLY", "CYS", "CYS"]))
 
@@ -90,9 +86,6 @@ class TestBinderExtraction:
 
 
 def test_linker_bundle_has_descriptor_category():
-    # AF3's CCD parser unconditionally reads _pdbx_chem_comp_descriptor;
-    # bundles lacking it crash featurization (the SEZ KeyError lesson).
-    # ZBR is the only linker injected into AF3 and its bundle must carry it.
     blk = gemmi.cif.read(
         str(Path(rb.__file__).parent / "linker_ccd" / "ZBR.cif")).sole_block()
     assert blk.find_value("_chem_comp.id") == "ZBR"

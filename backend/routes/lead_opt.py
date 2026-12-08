@@ -38,8 +38,6 @@ def register_lead_opt_routes(
         input_mol = Chem.MolFromSmiles(smiles)
         if not input_mol:
             return jsonify({'error': 'Invalid SMILES for fragment preview.'}), 400
-        # Keep the original parsed graph: atom indices must match fragment
-        # selections and downstream variable_spec indices.
         mol = input_mol
         atom_bonds: List[List[int]] = []
         seen_bonds: set[tuple[int, int]] = set()
@@ -235,7 +233,6 @@ def register_lead_opt_routes(
                 'variable_rank': 0.0,
             })
 
-        # Keep meaningful fragments for clickable map and MMP variable selection.
         fragments = [
             item
             for item in fragments

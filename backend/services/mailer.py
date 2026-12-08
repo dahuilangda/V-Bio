@@ -126,11 +126,7 @@ def send_task_notification(
     project_id: str | None = None,
     detail: str = "",
 ) -> bool:
-    """Record a task terminal event for the recipient.
-
-    With batching the event joins the digest window, otherwise sends
-    immediately. Never raises: the compute result is already durable.
-    """
+    """Record a task terminal event for the recipient."""
     if not is_valid_notify_email(to_email):
         logger.warning("notify_email %r for task %s is malformed; dropped",
                        to_email, task_id)
@@ -142,8 +138,6 @@ def send_task_notification(
                 task_kind=task_kind, project_id=project_id)
             return True
         except Exception:
-            # 入队失败不触碰 pending 列表：事件带时间戳无法精确回删，
-            # 残留事件由 marker TTL 自愈；直接走即时发送兜底。
             logger.error("digest enqueue failed for %s; sending directly",
                          to_email, exc_info=True)
     return _send_task_email_direct(
@@ -160,7 +154,7 @@ def _send_task_email_direct(
     project_id: str | None = None,
     detail: str = "",
 ) -> bool:
-    """Send one completion/failure notification. Returns True on success."""
+    """Send one completion/failure notification."""
     if not _smtp_configured():
         logger.warning(
             "notify_email requested for task %s but SMTP is not configured "

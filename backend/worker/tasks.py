@@ -71,8 +71,6 @@ _ensure_repo_root_on_path()
 
 logger = logging.getLogger(__name__)
 
-# Subprocess timeout defaults; peptide workflows can disable hard timeouts to
-# survive queue contention.
 PEPTIDE_CANDIDATE_SUBPROCESS_TIMEOUT = int(
     getattr(config, "PEPTIDE_CANDIDATE_SUBPROCESS_TIMEOUT_SECONDS", 0) or 0
 )
@@ -238,8 +236,6 @@ def _build_gpu_docker_python_command(
         command.extend(["--volume", f"{host_cache_dir}:{container_cache_dir}"])
         command.extend(["--env", f"BOLTZ_CACHE={container_cache_dir}"])
 
-    # MSA cache lives on the big /data partition so container writable layers
-    # stop accumulating ~MB-sized .a3m files.
     msa_cache_host = str(getattr(config, "VBIO_MSA_CACHE_DIR", "") or "").strip()
     if msa_cache_host:
         try:
@@ -260,13 +256,7 @@ def _build_gpu_docker_python_command(
 
 
 def _should_skip_large_result_file(file_name: str) -> bool:
-    """Skip heavy PAE/PDE matrices the UI never reads.
-
-    The Boltz writer emits pae_*/pde_*.npz per diffusion sample (~4 MB each,
-    ~2/3 of the archive); every consumer reads PAE/PDE summaries from the
-    confidence JSON instead. pldt_*.npz stay (a few KB each). ``*_data_``
-    prefixes are kept for archives from older writers.
-    """
+    """Skip heavy PAE/PDE matrices the UI never reads."""
     lower = file_name.lower()
     if not lower.endswith(".npz"):
         return False
@@ -315,11 +305,7 @@ def _read_float_metric(value: Any) -> Optional[float]:
 
 
 def _gpu_pool_device_count() -> int:
-    """Authoritative GPU-pool size (valid devices registered at pool init).
-
-    The pool is what schedules candidate subtasks; a missing/empty pool is
-    a hard error, not a guess.
-    """
+    """Authoritative GPU-pool size (valid devices registered at pool init)."""
     from gpu_manager import get_gpu_status as get_gpu_status_fn
 
     return int((get_gpu_status_fn() or {}).get("valid_count") or 0)
@@ -464,8 +450,7 @@ def _normalize_prediction_workflow(raw_workflow: Any) -> str:
 
 
 def _resolve_rfd4_parent_subprocess_timeout(predict_args: dict) -> int:
-    """RFD4 strategy parent: stems (NCAA x length) x per-run generation budget,
-    plus the verify-dispatch tail. Unrelated to the ESM3 wave formula."""
+    """RFD4 strategy parent: stems (NCAA x length) x per-run generation budget, plus the verify-dispatch tail."""
     options = predict_args.get('peptide_design_options')
     if not isinstance(options, dict):
         options = {}
@@ -483,7 +468,7 @@ def _resolve_rfd4_parent_subprocess_timeout(predict_args: dict) -> int:
     ncaa_raw = options.get('peptideNcaaCcds') or options.get('peptide_ncaa_ccds') or []
     ncaa_count = len(ncaa_raw.split(',')) if isinstance(ncaa_raw, str) and ncaa_raw.strip() else len(ncaa_raw) if isinstance(ncaa_raw, list) else 0
     stems = max(1, (ncaa_count or 1)) * max(1, len_hi - len_lo + 1)
-    per_run_budget = 2 * 3600  # run_rfd4_backend --timeout-min 120
+    per_run_budget = 2 * 3600
     estimated = stems * per_run_budget + 1800
     resolved = max(SUBPROCESS_TIMEOUT, estimated)
     logger.info(
@@ -503,7 +488,6 @@ def _resolve_peptide_parent_subprocess_timeout(predict_args: dict) -> int:
     safe_population = max(1, population_size if isinstance(population_size, int) else 16)
     total_candidates = safe_iterations * safe_population
 
-    # 候选子任务全量入队，由 GPU 池调度：波次只取决于池的设备数这一个权威值。
     pool_devices = _gpu_pool_device_count()
     if pool_devices <= 0:
         raise RuntimeError(
@@ -620,11 +604,7 @@ def _write_smiles_to_sdf(smiles: str, out_path: str) -> None:
 
 
 def _trim_sdf_to_first_valid_molecule(path: str) -> bool:
-    """Keep only the first valid molecule in an SDF file.
-
-    Returns True when the file was rewritten (multiple valid molecules were
-    present), else False.
-    """
+    """Keep only the first valid molecule in an SDF file."""
     normalized_path = str(path or "").strip()
     if not normalized_path or not normalized_path.lower().endswith(".sdf"):
         return False
@@ -713,18 +693,7 @@ def flush_notification_digest(to_email: str) -> None:
 
 @celery_app.task(bind=True, acks_late=False)
 def predict_task(self, predict_args: dict):
-    """
-    Launch an isolated prediction subprocess: GPU management, subprocess
-    timeout control, progress tracking, and authenticated result upload.
-
-    acks_late=False on purpose: peptide-design parents run for DAYS while the
-    broker visibility timeout is 24h — late-ack multi-day tasks are therefore
-    GUARANTEED redelivered mid-run/after completion, and the duplicate process
-    races the original: it re-exports from checkpoints whose tmp paths were
-    cleaned, ships hollow/dissociated zips over finished ones, and marks
-    finished tasks FAILURE. At-most-once + manual resubmit (checkpointed) is
-    the only safe delivery mode for this task.
-    """
+    """Launch an isolated prediction subprocess: GPU management, subprocess timeout control, progress tracking, and authenticated result upload."""
     gpu_id = -1
     gpu_acquired_at = 0.0
     task_capability = ""
@@ -739,7 +708,6 @@ def predict_task(self, predict_args: dict):
     subprocess_timeout = SUBPROCESS_TIMEOUT
 
     try:
-        # 初始化进度跟踪器
         redis_client = get_redis_client()
         raise_if_task_cancelled(redis_client, task_id)
         tracker = TaskProgressTracker(task_id, redis_client)
@@ -752,8 +720,6 @@ def predict_task(self, predict_args: dict):
             peptide_options.get('peptideProposerBackend')
             or peptide_options.get('peptide_proposer_backend') or 'esm3'
         ).strip().lower()
-        # RFD4 strategy generates inside the parent task: it needs a GPU like
-        # any prediction, unlike the ESM3 loop whose heavy work runs per candidate.
         is_peptide_design = normalized_workflow == 'peptide_design'
         low_vram = coerce_bool(predict_args.get("low_vram"), False)
         if normalized_workflow == 'peptide_design':
@@ -807,12 +773,10 @@ def predict_task(self, predict_args: dict):
 
         proc_env = os.environ.copy()
         if is_peptide_design:
-            # Parent peptide workflow only orchestrates candidate workers.
             proc_env.pop("CUDA_VISIBLE_DEVICES", None)
             proc_env.pop("VBIO_ASSIGNED_GPU_ID", None)
         else:
             proc_env["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
-            # Host GPU index for nested docker runtimes so they don't fall back to GPU 0.
             proc_env["VBIO_ASSIGNED_GPU_ID"] = str(gpu_id)
         proc_env["VBIO_TASK_ID"] = task_id
         raise_if_task_cancelled(redis_client, task_id)
@@ -856,7 +820,6 @@ def predict_task(self, predict_args: dict):
             start_new_session=True
         )
         
-        # 注册进程ID用于监控
         tracker.register_process(process.pid)
 
         progress_stop_event = threading.Event()
@@ -873,9 +836,6 @@ def predict_task(self, predict_args: dict):
                         if status_text:
                             tracker.update_status("running", status_text, payload=runtime_meta)
                         try:
-                            # progress thread runs outside the task request
-                            # context, so update_state needs the task id
-                            # passed explicitly
                             self.update_state(
                                 state='PROGRESS', meta=runtime_meta,
                                 task_id=task_id)
@@ -993,7 +953,6 @@ def predict_task(self, predict_args: dict):
         logger.error(f"Task {task_id} failed: {e}", exc_info=True)
         if output_archive_path and os.path.exists(output_archive_path):
             quarantine_result_archive(task_id, output_archive_path)
-        # 父任务失败时撤销已排队候选，避免空跑 GPU 推理。
         if is_peptide_design:
             try:
                 revoked = _revoke_registered_peptide_subtasks(task_id, terminate=True)
@@ -1041,10 +1000,6 @@ def predict_task(self, predict_args: dict):
 
 @celery_app.task(
     bind=True, name="tasks.peptide_candidate_worker_task",
-    # Transient-infrastructure retry: network/timeout failures get backoff
-    # with jitter (prevents GPU-pool thundering herd). Application errors
-    # fail fast; acks_late + reject_on_worker_lost handle worker-crash
-    # requeue instead.
     autoretry_for=TRANSIENT_ERRORS,
     retry_backoff=30,
     retry_backoff_max=600,
@@ -1054,13 +1009,7 @@ def predict_task(self, predict_args: dict):
     reject_on_worker_lost=True,
 )
 def peptide_candidate_worker_task(self, worker_payload: dict):
-    """
-    Execute one peptide-design candidate as an independent Celery task.
-    GPU allocation is handled inside backend.runtime.run_single_prediction worker mode.
-    """
-    # Poison-pill guard: reject_on_worker_lost requeues with retries
-    # unchanged, so max_retries never increments on the crash-requeue path.
-    # Track delivery attempts and abort after 4 to stop the loop.
+    """Execute one peptide-design candidate as an independent Celery task."""
     redelivery_key = f"vbio:redelivery:{self.request.id}"
     try:
         guard_redis = get_redis_client()
@@ -1075,15 +1024,9 @@ def peptide_candidate_worker_task(self, worker_payload: dict):
     except RuntimeError:
         raise
     except redis.RedisError:
-        # Redis unreachable: guard disabled for this delivery; the counter
-        # TTL bounds the exposure window.
         logger.warning("redelivery guard unavailable (Redis unreachable) for %s",
                        self.request.id)
 
-    # Parent-plan cancellation: queued candidates must not start (and burn a
-    # GPU slot for hours) for a plan the user already cancelled. The payload
-    # carries the parent task id; the marker is the same task_cancelled:<id>
-    # key terminate_task_runtime writes for the parent.
     candidate_lock_held = False
     parent_task_id = str((worker_payload or {}).get("parent_task_id") or "").strip()
     if parent_task_id:
@@ -1099,12 +1042,6 @@ def peptide_candidate_worker_task(self, worker_payload: dict):
             logger.warning("Candidate %s: parent cancel-marker check failed; starting anyway.",
                            self.request.id[:8])
 
-    # Single-run lock: acks_late + 24h visibility means a candidate that sits
-    # queued >24h (GPU pool contention) is redelivered while the first delivery
-    # may still be running/starting — two processes racing on one candidate_dir.
-    # The lock trades crash-requeue recovery for double-run prevention; the
-    # parent surfaces a missing candidate result honestly, and 24h bounds any
-    # leak. Released in the finally below on normal completion.
     candidate_lock_key = f"vbio:cand-lock:{self.request.id}"
     try:
         lock_redis = get_redis_client()
@@ -1208,8 +1145,6 @@ def peptide_candidate_worker_task(self, worker_payload: dict):
         "archive_path": archive_path,
         "candidate_dir": candidate_dir,
     }
-
-
     
 
 @celery_app.task(
@@ -1234,9 +1169,6 @@ def boltz2score_task(self, score_args: dict):
         tracker.start_heartbeat()
         tracker.update_status("starting", "Initializing Boltz2Score task")
 
-        # Fail before GPU allocation: dock builds the ligand from SMILES, and
-        # an empty SMILES would only fail deep inside the container after
-        # the GPU is reserved.
         if str(score_args.get('mode') or 'dock').strip().lower() == 'dock' and not str(score_args.get('ligand_smiles') or '').strip():
             raise RuntimeError("dock mode requires a non-empty ligand_smiles.")
 
@@ -1284,8 +1216,6 @@ def boltz2score_task(self, score_args: dict):
 
             ligand_file_path = os.path.join(task_temp_dir, ligand_filename)
             if staging_mode == 'dock':
-                # dock mode: the capability generates the 3-D conformer from
-                # SMILES itself; no ligand file is staged.
                 ligand_file_path = None
             elif has_ligand_file_input:
                 with open(ligand_file_path, 'w', encoding='utf-8') as f:
@@ -1343,15 +1273,11 @@ def boltz2score_task(self, score_args: dict):
         )
         requested_mode = str(score_args.get('mode') or 'dock').strip().lower()
         if requested_mode not in {'score', 'pose', 'refine', 'interface', 'dock'}:
-            # The route validates modes; an unknown mode here means route/worker
-            # drift or a task enqueued outside the API — fail instead of
-            # silently running as 'score'.
             raise ValueError(
                 f"Unsupported boltz2score mode {requested_mode!r}; "
                 "expected one of score/pose/refine/interface/dock."
             )
         compute_ipsae = coerce_bool(score_args.get('compute_ipsae'), False)
-        # boltz2score 推理必须走 MSA server（历史开关已失效，恒为 True）
         use_msa_server = True
         msa_server_url = str(getattr(config, "MSA_SERVER_URL", "") or "").strip()
         if not msa_server_url:
@@ -1372,10 +1298,6 @@ def boltz2score_task(self, score_args: dict):
             else BOLTZ2SCORE_DEFAULT_DIFFUSION_SAMPLES
         )
 
-        # 非 score 模式的扩散参数由 capabilities 的 MODE_CONFIGS 提供
-        # （benchmark 验证配置）。score-only 默认 sampling_steps=1 一旦透传，
-        # 会触发 Karras sigma 调度除零（sigma 表全 NaN → SVD error 3）；
-        # 这些模式只在用户显式指定时才覆盖。
         defer_diffusion_defaults = requested_mode != 'score'
 
         def _resolve_diffusion_arg(key: str, default: Any) -> Any:
@@ -1417,8 +1339,6 @@ def boltz2score_task(self, score_args: dict):
             "--num_workers", "0",
             "--mode", requested_mode,
         ]
-        # 扩散参数为 None（未显式指定）时不传，让 capabilities 落到各模式
-        # 验证配置，而不是被 CLI 的 score-only 默认覆盖。
         if recycling_steps is not None:
             boltz2score_entry.extend(["--recycling_steps", str(recycling_steps)])
         if sampling_steps is not None:
@@ -1611,8 +1531,6 @@ def boltz2score_task(self, score_args: dict):
         return final_meta
 
     except Ignore:
-        # Cancellation checkpoints raise Ignore — it must propagate untouched,
-        # else a cancelled task reads as FAILURE in /status.
         raise
 
     except Exception as e:
@@ -1644,8 +1562,6 @@ def boltz2score_task(self, score_args: dict):
             logger.info(f"Task {task_id}: Cleanup completed")
 
 
-# Register sibling task modules so Celery workers (whose include list is this
-# module only) know every task defined outside tasks.py.
 from backend.worker.export_tasks_excel import export_tasks_excel_task  # noqa: E402,F401
 from backend.worker import protenix2dock_task  # noqa: E402,F401
 from backend.worker import affinity_train_task  # noqa: E402,F401

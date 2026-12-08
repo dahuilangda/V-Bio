@@ -54,13 +54,11 @@ _monitor_store_lock = threading.Lock()
 _monitor_store: MonitorStore | None = None
 app = Flask(__name__)
 app.config['UPLOAD_FOLDER'] = config.RESULTS_BASE_DIR
-# Cap request bodies so oversized uploads are rejected before being fully buffered.
 app.config['MAX_CONTENT_LENGTH'] = config.MAX_UPLOAD_BYTES
 
 
 @app.before_request
 def _exempt_worker_result_uploads():
-    # worker 归档超普通上传上限；按请求设置（app.config 为进程级，并发下有竞态）。
     if request.path.startswith('/upload_result/'):
         request.max_content_length = config.WORKER_RESULT_UPLOAD_MAX_BYTES
     else:
@@ -69,12 +67,10 @@ def _exempt_worker_result_uploads():
 
 @app.errorhandler(413)
 def _request_entity_too_large(_error):
-    # Default 413 body is HTML; API clients expect JSON.
     return jsonify({
         'error': f'Request body exceeds the upload limit ({config.MAX_UPLOAD_BYTES} bytes).'
     }), 413
 
-# Frontend calls this API directly from the browser; permissive CORS by default.
 _cors_origins_raw = os.environ.get("VBIO_CORS_ALLOW_ORIGINS", "*").strip()
 if _cors_origins_raw == "*":
     _cors_origin_allowlist = None
@@ -87,7 +83,6 @@ def _resolve_cors_origin() -> str:
         return origin or "*"
     if origin and origin in _cors_origin_allowlist:
         return origin
-    # Not allowlisted: no ACAO header, browser blocks the response.
     return ""
 
 def _apply_cors_headers(response):
@@ -130,7 +125,6 @@ result_archive_service = ResultArchiveService(
     logger=logger,
     get_redis_client_fn=get_redis_client,
 )
-
 
 
 def require_api_token(f):
@@ -266,9 +260,7 @@ register_export_routes(
 register_capabilities_routes(app, require_api_token=require_api_token, logger=logger)
 
 
-
 if __name__ == '__main__':
-    # For production, use a WSGI server like Gunicorn/uWSGI instead of app.run().
     debug = os.environ.get('FLASK_DEBUG', '').lower() in {'1', 'true', 'yes'}
     logger.info("Starting Flask API server (debug=%s)...", debug)
     app.run(host='0.0.0.0', port=5000, debug=debug)

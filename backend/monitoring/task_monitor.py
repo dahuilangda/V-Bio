@@ -25,7 +25,6 @@ class TaskMonitor:
         self.logger = logger
         self.docker_cmd_timeout_seconds = docker_cmd_timeout_seconds
         self.redis_client = get_redis_client()
-
     
     
     def _find_task_processes(self, task_id: str) -> List[Dict]:
@@ -71,8 +70,6 @@ class TaskMonitor:
                             'cpu_percent': proc.cpu_percent(),
                         })
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    # PID vanished/restricted is expected; corrupt task_process blobs
-                    # propagate to the outer handler.
                     pass
         except Exception as exc:
             self.logger.error('查找进程时出错: %s', exc)
@@ -116,8 +113,6 @@ class TaskMonitor:
                 'mount_sources': [str(item.get('Source') or '') for item in mounts if isinstance(item, dict)],
             }
         except Exception as exc:
-            # "No such container" is expected; anything else (daemon down,
-            # malformed output) gets logged.
             if 'No such container' not in str(exc):
                 self.logger.warning('docker inspect failed for %s: %s', container_id, exc)
             return None
@@ -268,14 +263,7 @@ class TaskMonitor:
         return result
 
     def _cancel_active_msa_tickets(self, task_id: str) -> List[str]:
-        """撤销以 task_id 登记的进行中 MSA ticket,释放 colabfold 侧 GPU search。
-
-        仅覆盖以该 task_id 经 VBIO_TASK_ID 登记的 ticket;肽候选的 ticket 登记
-        在候选自身 id 下,由 _revoke_peptide_subtasks 逐个调用本方法覆盖。
-        服务端 DELETE 会 SIGKILL search 进程组,其租约由 wrapper 心跳过期 +
-        gpu_manager 维护周期在分钟级自愈回收。全程 best-effort;撤销失败的
-        ticket 保留登记,便于下次 terminate 重试。
-        """
+        """撤销以 task_id 登记的进行中 MSA ticket,释放 colabfold 侧 GPU search。"""
         cancelled: List[str] = []
         try:
             key = f"msa_tickets:{task_id}"
@@ -409,6 +397,5 @@ class TaskMonitor:
         result['ok'] = bool(result['celery_revoked']) and not has_active_runtime and not has_failures
 
         return result
-
     
     

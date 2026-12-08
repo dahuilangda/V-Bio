@@ -48,7 +48,6 @@ class DeliveryMode(str, Enum):
     NONE = "none"
 
 
-
 def _referenced_ccd_codes(request: PredictionRequest) -> set[str]:
     codes = {normalize_ccd_code(m.ccd) for entity in request.entities for m in entity.modifications}
     codes |= {normalize_ccd_code(c) for entity in request.entities for c in entity.ccd}

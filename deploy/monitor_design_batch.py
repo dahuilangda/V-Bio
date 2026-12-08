@@ -34,9 +34,6 @@ for name, state, tid in rows:
     gen = f"{p.get('current_generation', '-')}/{p.get('total_generations', '-')}"
     done = p.get("status_message", "").split(":")[-1].strip()[:14] or "-"
     if not p and name.split("-")[1].startswith("D"):
-        # D route: the target-prediction stage precedes the design loop, so
-        # peptide_progress.json only appears at gen1 — show the prep state
-        # instead of a bare dash.
         out = subprocess.run(
             ["docker", "exec", "vbio-cpu-worker", "sh", "-c",
              f"ls -d /data/boltz_central_results/_runtime_tmp/boltz_task_{tid}*/d_target_prep 2>/dev/null | head -1"],
@@ -48,7 +45,6 @@ for name, state, tid in rows:
     metric = ""
     if seqs:
         b = seqs[0]
-        # progress rows carry "score" (not composite_score)
         val = b.get("score") or b.get("composite_score") or 0
         metric = (f"{b.get('interface_metric_label')}:"
                   f"{(b.get('interface_metric') or 0):.3f} best={val:.3f}")

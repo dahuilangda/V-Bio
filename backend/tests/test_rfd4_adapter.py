@@ -13,7 +13,6 @@ from backend.runtime import rfd4_adapter as rb
 RUNTIME_DIR = Path(rb.__file__).resolve().parent
 SEED = "AARFKVWW"
 
-# canonical mmcif atom_site columns; gemmi needs these to build a Structure
 CIF_TAGS = ["group_PDB", "id", "type_symbol", "label_atom_id", "label_alt_id",
             "label_comp_id", "label_asym_id", "label_entity_id", "label_seq_id",
             "pdbx_PDB_ins_code", "Cartn_x", "Cartn_y", "Cartn_z", "occupancy",
@@ -57,8 +56,6 @@ def _bond_violations(residues, limit=4.0):
 
 class TestChirality:
     def test_bridge_residues_are_l_form(self):
-        # CB reference atom must be the same-residue C: alternating/degenerate
-        # triple products would mean D-amino staging geometry
         import numpy as np
         anchors, sez = rb.load_anchor_skeleton(RUNTIME_DIR, "ZBR")
         residues, _sez, _letters, bonds = build()
@@ -74,7 +71,6 @@ class TestChirality:
         assert signs and all(s > 0.5 for s in signs), signs
 
     def test_too_wide_span_rejected_fast(self):
-        # a span beyond per-residue reach must fail before the optimizer runs
         anchors, sez = rb.load_anchor_skeleton(RUNTIME_DIR, "ZBR")
         stretched = {1: dict(anchors[1]), 2: dict(anchors[2]), 3: dict(anchors[3])}
         stretched[1]["C"] = anchors[1]["C"] + np.array([40.0, 0.0, 0.0])
@@ -111,12 +107,10 @@ class TestSkeleton:
         assert set(atoms) == {"N", "CA", "C", "O", "CB1", "CB2"}
 
     def test_too_short_rejected(self):
-        # closure ring = 2 residues, below the hard floor
         with pytest.raises(ValueError, match="length too short"):
             build(length=13)
 
     def test_closure_gate_rejected(self, monkeypatch):
-        # dynamic gate: a bond stalled far from ideal must raise
         import numpy as np
 
         def stalled(*_args, **_kwargs):
@@ -162,7 +156,7 @@ class TestCombinedAndSpec:
     def test_combined_and_spec(self, tmp_path):
         residues, sez, _letters, _bonds = build()
         target = tmp_path / "t.cif"
-        rows = [cif_atom(1, "N", "N", "GLY", "B", 1, 0, 0, 0)]  # collides with peptide B
+        rows = [cif_atom(1, "N", "N", "GLY", "B", 1, 0, 0, 0)]
         rows += [cif_atom(2 + i, "N", "N", "GLY", "D", seq, 1, 1, 1)
                  for i, seq in enumerate(range(1, 82), start=0)]
         write_cif(target, rows)
@@ -176,15 +170,12 @@ class TestCombinedAndSpec:
         spec = yaml.safe_load(rb.build_spec("stem", len(SEED), True, 15, chains, cent))["stem"]
         assert spec["contig"] == "B1-15, /0, C1, /0, A1-1, /0, D1-81"
         cond = spec["conditions"]
-        # YAML parses the bare key `true` as boolean
         cseq = [c["select"] for c in cond["C_SEQ"][True]]
         assert "sel('B/*/1')" in cseq and "sel('B/*/[2-9]')" in cseq
         assert "sel('B/*/10')" in cseq and "sel('B/*/11')" in cseq
         assert "sel('B/*/15')" in cseq
         assert not any(s in cseq for s in ("sel('B/*/12')", "sel('B/*/13')", "sel('B/*/14')"))
         assert any("B/CYS/*/SG" in c["select"] for c in cond["C_CRD"][True])
-        # target backbone is rigid-body only: absolute coords in C_CRD would
-        # conflict with the coordinate group ("modify C_CRD first")
         assert not any("A/*/*/[N,CA,C,O]" in c["select"] for c in cond["C_CRD"][True])
         assert any("A/*/*/[N,CA,C,O]" in c["select"] for c in cond["C_CRDGRP"][1])
 
@@ -208,7 +199,6 @@ class TestBinderExtraction:
         assert binder == "CALCGC"
         assert mods == [{"position": 3, "ccd": "NLE", "baseResidue": "L"}]
         assert cys == [1, 4, 6]
-
 
 
 def test_combined_template_input(tmp_path):

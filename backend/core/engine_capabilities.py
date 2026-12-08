@@ -1,9 +1,4 @@
-"""Engine capability matrix loader.
-
-Single source of truth: configs/engine_capabilities.json at the repo root.
-Frontend imports the same file; this module is the backend reader. The file
-must exist — a missing matrix is a deployment error, not a fallback case.
-"""
+"""Engine capability matrix loader."""
 from __future__ import annotations
 
 import json

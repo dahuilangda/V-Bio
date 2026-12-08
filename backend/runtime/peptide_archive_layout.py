@@ -1,12 +1,4 @@
-"""Pure helpers for peptide-design result archive layout.
-
-The archive layout knowledge (rank_NN structure files, results_summary.json /
-design_results.json members, per-chain mean pLDDT from B-factors) previously
-lived as private Flask closures in routes/task.py and as inline regexes in the
-frontend parser. This module is the single backend source of truth: pure
-functions over a zip member-name list, no Flask and no I/O, so both the status
-routes and maintenance scripts can share one tested implementation.
-"""
+"""Pure helpers for peptide-design result archive layout."""
 
 from __future__ import annotations
 
@@ -14,11 +6,6 @@ import os
 import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-# structures/rank_01.pdb — written by the peptide design export loop. The
-# frontend parser's DESIGN_RANK_RE matches a BROADER family (rank_NN followed
-# by any separator, any extension) because it also resolves in-progress
-# samples; the backend gate here deliberately accepts only the shipped
-# rank_NN.pdb|cif|mmcif archive members.
 RANK_STRUCTURE_RE = re.compile(r'(?:^|/)rank_(\d+)\.(?:pdb|cif|mmcif)$', re.IGNORECASE)
 
 SUMMARY_MEMBER = 'results_summary.json'
@@ -72,16 +59,7 @@ def _row_structure_name(row: Any) -> str:
 
 
 def pick_display_structure(top_results: List[Any], names: Iterable[str]) -> str:
-    """Choose the structure base name the UI should open for a design archive.
-
-    Resolution order:
-      1. The best-ranked row's structure_name, when that file is in the archive.
-      2. The first ranked row whose structure_name exists — rank 1 legitimately
-         ships structureless after a checkpoint resume loses early-gen tmp
-         files, and the viewer must never be pointed at a missing file.
-      3. The lowest-numbered rank file — archives written before the row→
-         structure mirror carry no structure_name fields at all.
-    """
+    """Choose the structure base name the UI should open for a design archive."""
     names = list(names)
     structure_name = _row_structure_name(top_results[0]) if top_results else ''
     if not structure_name or not contains_structure(names, structure_name):

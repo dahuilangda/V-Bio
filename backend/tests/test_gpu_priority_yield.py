@@ -1,15 +1,4 @@
-"""GPU 池优先级让位与候选取消可见性。
-
-覆盖三块逻辑:
-1. 优先级等待登记:high 任务等卡期间登记进 priority_waiting ZSET,取到卡
-   (或失败)后注销,死亡条目按 staleness 自愈;
-2. 让位判定:default 任务在有存活高优等待方时让位(预检与弹卡后复核同判),
-   high 任务自身不受该约束,MSA 软保留判定不受影响;
-3. 取消可见性:acquire_gpu_for_peptide_worker 的 cancel_check 回调在每轮
-   等待前触发,抛异常立即中止等待——已取消候选的孙进程不再无限等卡。
-
-ensure_image 的镜像存在性预检见 test_docker_ensure_image.py。
-"""
+"""GPU 池优先级让位与候选取消可见性。"""
 from __future__ import annotations
 
 import sys
@@ -61,7 +50,6 @@ def test_high_priority_waiter_lifecycle(fake_redis, monkeypatch):
 
     gpu_manager.acquire_gpu("high-task", timeout=60, priority="high")
 
-    # 登记时 ZSET 非空(真实写入),注销后为空(真实删除)
     assert observed == [1, 0]
 
 
@@ -82,8 +70,7 @@ def test_default_task_yields_to_live_priority_waiter(fake_redis, monkeypatch):
     fake_redis.rpush(gpu_manager.config.GPU_POOL_KEY, 2)
     fake_redis.zadd(gpu_manager.config.GPU_PRIORITY_WAITING_ZSET_KEY, {"high-task": time.time()})
 
-    # 第一轮让位(等待方在),等待方注销后(模拟取到卡)放行
-    waiter_states = iter([1, 0, 0])  # 预检(1,让位)→ 弹卡后复核(0)→ …
+    waiter_states = iter([1, 0, 0])
     monkeypatch.setattr(
         gpu_manager, "count_live_priority_waiters",
         lambda client: next(waiter_states),
@@ -120,7 +107,7 @@ def test_peptide_cancel_check_aborts_wait(fake_redis, monkeypatch):
     _patch_acquire_stubs(monkeypatch, fake_redis)
     monkeypatch.setattr(
         gpu_manager, "msa_reservation_blocks", lambda client, task_id: (True, "stub")
-    )  # 池持续让位,迫使循环多轮运转
+    )
 
     calls = {"n": 0}
 

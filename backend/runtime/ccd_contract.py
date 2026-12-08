@@ -1,24 +1,4 @@
-"""mmCIF chem_comp contract validation for custom CCD blocks appended to Protenix's
-components.cif.
-
-The contract implemented here is not invented: it is exactly what biotite's
-``structure.io.pdbx.convert.get_component`` (the reader Protenix uses for every ligand
-CCD) accepts, cross-checked against the official RCSB components.cif conventions:
-
-- A category may be absent entirely (e.g. single-ion entries like NA/ZN carry no
-  ``_chem_comp_bond`` at all).
-- A category present as a ``loop_`` must deserialize: column headers with zero data
-  rows are invalid and raise ``biotite.DeserializationError``
-  ("Failed to deserialize category 'chem_comp_bond'" ← "Array must contain at least
-  one element").
-- Bond rows must reference atom names defined by the block's ``_chem_comp_atom`` rows
-  and their own comp_id.
-
-Historical failure this guards against: a regenerated single-atom linker CCD (BS3 =
-Bi3+) was emitted with a header-only bond loop; Protenix then failed every sample of
-every affected task during featurization. Validation runs before the overlay cache is
-written so failures name the offending CCD and never reach the GPU.
-"""
+"""mmCIF chem_comp contract validation for custom CCD blocks appended to Protenix's components.cif."""
 from __future__ import annotations
 
 from typing import Dict, List
@@ -43,9 +23,9 @@ class _BlockModel:
 
     def __init__(self, code: str):
         self.code = code
-        self.kv_categories: Dict[str, List[str]] = {}          # category -> item names
-        self.loop_headers: Dict[str, List[List[str]]] = {}     # category -> [header rows]
-        self.loop_rows: Dict[str, List[List[str]]] = {}        # category -> [data rows]
+        self.kv_categories: Dict[str, List[str]] = {}
+        self.loop_headers: Dict[str, List[List[str]]] = {}
+        self.loop_rows: Dict[str, List[List[str]]] = {}
 
 
 def _parse_block(block_lines: List[str]) -> _BlockModel:
@@ -83,8 +63,6 @@ def _parse_block(block_lines: List[str]) -> _BlockModel:
         if line.startswith("_"):
             parts = line.split()
             if len(parts) < 2:
-                # Multi-line semicolon values are not produced by our builders; reject
-                # loudly instead of silently misparsing them as row data.
                 raise CCDContractError(
                     f"Custom CCD {model.code}: key-value item {parts[0]!r} has no inline "
                     f"value (multi-line values are unsupported)."
@@ -122,8 +100,6 @@ def _validate_block(model: _BlockModel) -> None:
     if not code:
         raise CCDContractError("Block has an empty component code.")
 
-    # Every category present as a loop must have >=1 data row (header-only loops are the
-    # exact shape that crashes biotite deserialization).
     for category in sorted(model.loop_headers):
         if not model.loop_rows.get(category):
             raise CCDContractError(
@@ -156,8 +132,6 @@ def _validate_block(model: _BlockModel) -> None:
                 f"Custom CCD {code}: bonds reference undefined atoms {missing}."
             )
 
-    # A component is one connected chemical species. Emitted atom lists carry heavy
-    # atoms only, so graph connectivity over the listed atoms/bonds is exact.
     if len(atom_ids) > 1:
         adjacency: Dict[str, set[str]] = {name: set() for name in atom_ids}
         for row in bond_rows:
@@ -181,9 +155,7 @@ def _validate_block(model: _BlockModel) -> None:
 
 
 def validate_ccd_additions(*cif_texts: str) -> None:
-    """Validate every data block across the appended cif texts against the chem_comp
-    contract described in the module docstring. Raises :class:`CCDContractError`
-    naming the offending component."""
+    """Validate every data block across the appended cif texts against the chem_comp contract described in the module docstring."""
     seen_codes: Dict[str, int] = {}
     total = 0
     for text_index, text in enumerate(cif_texts):

@@ -1,22 +1,5 @@
 #!/usr/bin/env python3
-"""Bicyclic linker registry -- the single configuration point shared by every
-backend (rfd4 generation, mol1 / protenix / alphafold3 verification, and the
-ESM3 candidate loop).
-
-A linker is usable only where every consuming dictionary ships its CCD:
-
-- ZBR  1,3,5-tris(bromomethyl)benzene (TBMB), the standard bicyclic
-       chemistry; present in mol1 components.cif, alphafold3 CCD, protenix
-       CCD cache and biotite (atomworks). Universal.
-- SEZ / 29N  protenix-only CCD codes: mol1 raises "no usable entry" and the
-       alphafold3-side linker_ccd bundles lack the descriptor category that
-       AF3's CCD parser requires. Kept for the protenix-based legacy path;
-       selection against other backends fails loudly.
-- BS3  symmetric arms (the same atom bonds all three Cys), which cannot
-       express three distinct covalent bonds -- not a bicyclic linker here.
-
-Selection is explicit: unknown codes and (linker, backend) mismatches raise.
-"""
+"""Bicyclic linker registry -- the single configuration point shared by every backend (rfd4 generation, mol1 / protenix / alphafold3 verification"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -26,13 +9,9 @@ from typing import Dict, List, Tuple
 @dataclass(frozen=True)
 class BicyclicLinker:
     ccd: str
-    arm_atoms: Tuple[str, str, str]  # SG-bonding atoms, canonical order
+    arm_atoms: Tuple[str, str, str]
     engines: frozenset
     note: str = ""
-    # Whether the code is absent from an engine's standard CCD and therefore
-    # needs an injected custom-CCD resource (linker_ccd/<ccd>.cif). Standard
-    # codes must NOT be injected: generated bundles lack the descriptor
-    # category that AF3's CCD parser requires.
     af3_userccd: bool = False
     protenix_overlay: bool = False
 

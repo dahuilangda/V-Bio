@@ -11,15 +11,10 @@ import subprocess
 from datetime import datetime
 from typing import Any
 
-# 使用标准日志记录模块
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
-# 使用连接池以实现高效和安全的 Redis 连接
 try:
-    # retry_on_timeout + health_check_interval + socket_keepalive: redis 短暂
-    # 不可达时自动重试/探活。reconnect_sleep_* 参数需要 redis-py >= 5.x,
-    # GPU worker 容器内是 7.2.1 已支持, 但不传以保持对旧版兼容。
     REDIS_CONNECTION_POOL = redis.ConnectionPool.from_url(
         config.REDIS_URL, decode_responses=True,
         retry_on_timeout=True, health_check_interval=30,
@@ -34,12 +29,6 @@ def get_redis_client():
     return redis.Redis(connection_pool=REDIS_CONNECTION_POOL)
 
 
-# NVML 盲区回退：长时间运行的 GPU worker 容器在宿主机 cgroup 重载后会丢失
-# NVML 初始化（"Failed to initialize NVML: Unknown Error"），本地 nvidia-smi 全部
-# 失败而 CUDA 任务照常可跑。此时新建的临时容器拿到干净的 device cgroup，NVML
-# 可用（nvidia-container-runtime 会把宿主机驱动带的 nvidia-smi 注入任何容器）。
-# 用最小通用镜像执行一次查询，把真实占用带回给准入检查，避免把已被池外训练
-# 占满的卡"乐观放行"出去导致 CUDA OOM。镜像候选只取本地已存在的（--pull=never）。
 _DOCKER_SMI_IMAGE_CANDIDATES = ("ubuntu:22.04", "ubuntu:24.04", "debian:bookworm-slim")
 _DOCKER_SMI_PROBE_STATE: dict = {"image": None, "disabled": False}
 
@@ -83,15 +72,7 @@ def _nvidia_smi_query_via_docker(gpu_id: int, query: str) -> str | None:
 
 
 def _nvidia_smi_query(gpu_id: int, query: str, *, docker_fallback: bool = False) -> str | None:
-    """在目标 GPU 上执行 nvidia-smi 查询；NVML 盲区时可回退 docker 临时容器探针。
-
-    query 只接受 "--query-gpu=memory.used" 或 "--query-compute-apps=used_memory"；
-    返回 stdout 文本，两路都失败才返回 None。容器内只映射了目标一张卡，无需 --id 过滤。
-    docker_fallback 仅在准入检查（acquire）路径开启：释放路径统计的是"整卡总占用"，
-    含池外进程显存，盲区下若也能查到真值会把带池外占用的卡永久滞留在 in-use
-    （真实回收阈值 200MiB 永远不满足）——那正是回退要避免的那类锁死，故释放路径
-    维持原有的乐观放行语义。
-    """
+    """在目标 GPU 上执行 nvidia-smi 查询；NVML 盲区时可回退 docker 临时容器探针。"""
     argv = ["nvidia-smi", f"--id={int(gpu_id)}", query, "--format=csv,noheader,nounits"]
     stdout: str | None = None
     if shutil.which("nvidia-smi"):
@@ -137,13 +118,7 @@ def _to_int(value: Any) -> int | None:
 
 
 def _collect_live_celery_task_ids() -> set[str] | None:
-    """
-    Collect currently live Celery task ids from active/reserved/scheduled slots.
-
-    Returns None when celery is unreachable (import/inspect failure) — callers
-    MUST treat None as "unknown" and skip reclamation/kill decisions, because an
-    empty set would misread running tasks as orphans.
-    """
+    """Collect currently live Celery task ids from active/reserved/scheduled slots."""
     live: set[str] = set()
     try:
         from backend.core.celery_app import celery_app
@@ -201,10 +176,7 @@ def _read_task_state(task_id: str) -> str:
         return ""
 
 
-# MSA 租约 owner 形如 colabfold_msa:<pid>:<租约起始 epoch>（mmseqs_wrapper 生成）。
 _MSA_OWNER_RE = re.compile(r"^colabfold_msa:\d+:(\d+)$")
-# 租约建立到首次心跳之间存在无心跳窗口，此期间 AsyncResult 对非 celery owner 恒为
-# PENDING，回收会造出双租约。与 wrapper 的 LEASE_MIN_AGE_SECONDS 保持一致。
 GPU_LEASE_MIN_AGE_SECONDS = 120
 
 
@@ -248,11 +220,7 @@ def _prune_stale_waiters(client: Any, key: str) -> None:
 
 
 def count_live_msa_waiters(client: Any) -> int:
-    """存活的 MSA 等待方数量（只读：score 晚于 staleness 阈值的成员数）。
-
-    wrapper 等卡期间每轮（≤30s）ZADD 刷新 score；死亡条目的物理清理由
-    维护周期的 _prune_stale_waiters 承担。
-    """
+    """存活的 MSA 等待方数量（只读：score 晚于 staleness 阈值的成员数）。"""
     try:
         cutoff = time.time() - max(30, config.GPU_WAITER_STALE_SECONDS)
         return int(client.zcount(config.GPU_MSA_WAITING_ZSET_KEY, cutoff, "+inf") or 0)
@@ -261,18 +229,13 @@ def count_live_msa_waiters(client: Any) -> int:
 
 
 def msa_reservation_blocks(client: Any, task_id: str) -> tuple[bool, str]:
-    """MSA 软保留判定：有存活等待方且长任务持卡达上限时，新的长任务让位。
-
-    只限制新增占用（无抢占）：MSA 无等待方时零开销，4 卡照常全供长任务。
-    """
+    """MSA 软保留判定：有存活等待方且长任务持卡达上限时，新的长任务让位。"""
     if not config.GPU_MSA_RESERVE_ENABLED:
         return False, ""
     live_waiters = count_live_msa_waiters(client)
     if live_waiters <= 0:
         return False, ""
     holders = count_long_task_lease_holders(client)
-    # 上限按池规模截断: 小池(<=3 卡)上绝对阈值 3 永远达不到, 软保留会失效——
-    # 恰是小池最需要保 MSA 的场景。至少给 MSA 留一张卡的资格。
     effective_limit = min(config.GPU_MSA_RESERVE_HOLDER_LIMIT,
                           max(1, count_pool_gpus(client) - 1))
     if holders < max(1, effective_limit):
@@ -305,12 +268,7 @@ def count_live_priority_waiters(client: Any) -> int:
 
 
 def _yield_reason(client: Any, task_id: str, priority: str) -> str:
-    """acquire 让位判定：返回让位原因，空串表示可取卡。
-
-    两层让位（均只限制新增占用，不触碰已持卡）：
-    - MSA 软保留：所有 python 任务都是长任务，为短促的 MSA search 让位；
-    - 优先级让位：default 任务在有存活高优等待方时让位（高优自身不让）。
-    """
+    """acquire 让位判定：返回让位原因，空串表示可取卡。"""
     blocked, detail = msa_reservation_blocks(client, task_id)
     if blocked:
         return f"msa_reserve: {detail}"
@@ -346,18 +304,7 @@ def _rebuild_available_gpu_queue(client: redis.Redis, valid: set[int], in_use_ra
 
 
 def _reconcile_in_use_allocations(client: redis.Redis, valid: set[int]) -> dict[str, Any]:
-    """
-    Reconcile stale in-use leases:
-    - Keep leases owned by live celery tasks.
-    - Keep leases with active heartbeat.
-    - Reclaim leases for terminal tasks.
-    - Reclaim PENDING leases that are not live and have no heartbeat (typical worker-crash orphan).
-
-    Reclaims mirror release_gpu: a stale lease is only dropped (returning the GPU to the
-    available pool) once GPU memory is confirmed reclaimed, so a stale lease is never handed
-    out dirty to the next task. If memory is still in use the lease is retained and reported
-    as held_dirty.
-    """
+    """Reconcile stale in-use leases: - Keep leases owned by live celery tasks."""
     in_use_raw = client.hgetall(config.GPU_IN_USE_HASH_KEY) or {}
     if not in_use_raw:
         return {"released": [], "kept": {}, "held_dirty": [], "live_tasks": 0}
@@ -371,10 +318,7 @@ def _reconcile_in_use_allocations(client: redis.Redis, valid: set[int]) -> dict[
     kept: dict[str, str] = {}
 
     def _reclaim_if_memory_reclaimed(gpu_id: int, task_id: str, reason: str) -> None:
-        # 与 release_gpu 一致：只有确认显存已回收才解除 lease，避免脏卡被重新分配。
         if _wait_gpu_memory_reclaimed(gpu_id, task_id):
-            # 条件删除：仅当 in_use[gpu_id] 仍为当前 task 时才解除，避免与并发 release_gpu
-            # 双方都通过内存门后重复把 GPU 推回 available（rebuild 也会兜底去重）。
             script = (
                 "if redis.call('hget', KEYS[1], ARGV[1]) == ARGV[2] "
                 "then return redis.call('hdel', KEYS[1], ARGV[1]) else return 0 end"
@@ -392,11 +336,9 @@ def _reconcile_in_use_allocations(client: redis.Redis, valid: set[int]) -> dict[
         gpu_id = _to_int(gpu_key)
         task_id = str(owner_task_id or "").strip()
         if gpu_id is None:
-            # Invalid hash field, purge defensively.
             client.hdel(config.GPU_IN_USE_HASH_KEY, gpu_key)
             continue
         if gpu_id not in valid:
-            # GPU no longer part of valid set.
             client.hdel(config.GPU_IN_USE_HASH_KEY, gpu_key)
             continue
         if not task_id:
@@ -411,8 +353,6 @@ def _reconcile_in_use_allocations(client: redis.Redis, valid: set[int]) -> dict[
             kept[str(gpu_id)] = task_id
             continue
 
-        # 最短租龄保护：无心跳的新 MSA 租约不得回收（双租约窗口），见
-        # GPU_LEASE_MIN_AGE_SECONDS。
         msa_lease_age = _msa_owner_lease_age_seconds(task_id)
         if msa_lease_age is not None and msa_lease_age < GPU_LEASE_MIN_AGE_SECONDS:
             kept[str(gpu_id)] = task_id
@@ -434,12 +374,7 @@ def _reconcile_in_use_allocations(client: redis.Redis, valid: set[int]) -> dict[
     return {"released": released, "kept": kept, "held_dirty": held_dirty, "live_tasks": len(live_task_ids)}
 
 
-# acquire 阻塞期间自动回收孤儿 lease 并重建 available，避免 worker 强杀 / NVML 失效等
-# 导致 lease 泄漏后永久死锁。复用现有 reconcile 原语，运行时不重置设备集合。
-RECONCILE_LOCK_KEY = "boltz_gpu_pool:reconcile_lock"  # 不加 namespace：全局单写者
-# must cover the worst-case reconcile duration: N dirty GPUs × the
-# 90s memory-reclaim wait each, plus nvidia-smi subprocess latency
-# （4 卡全脏需 360s+，300 会在 reconcile 进行中过期引发并发进入）
+RECONCILE_LOCK_KEY = "boltz_gpu_pool:reconcile_lock"
 RECONCILE_LOCK_TTL_SECONDS = 600
 RECONCILE_MIN_INTERVAL_SECONDS = 300
 
@@ -449,12 +384,11 @@ def _try_acquire_reconcile_lock(client: Any, task_id: str) -> bool:
     try:
         return bool(client.set(RECONCILE_LOCK_KEY, task_id, nx=True, ex=RECONCILE_LOCK_TTL_SECONDS))
     except Exception:
-        return True  # Redis 抖动时放行一个调用方，避免阻塞所有 acquire
+        return True
 
 
 def _release_reconcile_lock(client: Any, task_id: str) -> None:
     try:
-        # 仅在仍持锁时删除，防误删；失败由 TTL 兜底
         client.eval(
             "if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end",
             1, RECONCILE_LOCK_KEY, task_id,
@@ -474,13 +408,13 @@ def _run_throttled_reconcile(client: Any, task_id: str, last_reconcile: float) -
         return time.monotonic()
     except Exception as exc:
         logger.warning(f"任务 {task_id}: reconcile 失败，继续 blpop: {exc}")
-        return time.monotonic()  # 失败也推进节流，避免 redis 抖动时的告警风暴
+        return time.monotonic()
     finally:
         _release_reconcile_lock(client, task_id)
 
 
 def reconcile_gpu_pool(client: Any = None) -> dict:
-    """回收孤儿 lease 并重建 available = valid - in_use。valid 为空时跳过，不抛错。"""
+    """回收孤儿 lease 并重建 available = valid - in_use。"""
     client = client or get_redis_client()
     valid, _available, _in_use_raw = _read_gpu_pool_state(client)
     if not valid:
@@ -513,12 +447,7 @@ def run_maintenance_cycle(client: Any = None) -> dict:
 
 
 def sweep_orphan_task_containers(policy: str | None = None) -> list[dict[str, str]]:
-    """上报与租约体系脱节的运行中任务容器（worker 容器死亡后的常见残留）。
-
-    判定条件（全部满足）：容器带 boltz.task_id label；运行时长超过
-    GPU_ORPHAN_MIN_AGE_SECONDS；不在任何 celery worker 的活跃集合中；心跳不存在。
-    policy="kill" 时追加 docker rm -f，默认仅报告。
-    """
+    """上报与租约体系脱节的运行中任务容器（worker 容器死亡后的常见残留）。"""
     policy = (policy or config.GPU_ORPHAN_POLICY or "report").lower()
     if not shutil.which("docker"):
         return []
@@ -587,10 +516,8 @@ def sweep_orphan_task_containers(policy: str | None = None) -> list[dict[str, st
 _MAINTENANCE_STOP = threading.Event()
 
 
-
 def _check_disk_watermark() -> None:
-    """结果盘水位守卫：85% 告警、92% 严重。只告警不阻断——磁盘不足的行为
-    由任务侧报错兜底（docker 写盘失败会以可读诊断呈现）。"""
+    """结果盘水位守卫：85% 告警、92% 严重。"""
     target = str(getattr(config, "RESULTS_BASE_DIR", "") or "/data")
     try:
         usage = shutil.disk_usage(target)
@@ -611,11 +538,7 @@ def _check_disk_watermark() -> None:
 
 
 def run_maintenance_loop() -> None:
-    """GPU worker 容器内的常驻自愈循环：周期 reconcile + 孤儿容器巡检。
-
-    独立于 celery 进程（entrypoint 以 execvpe 启动 celery，线程无法存活），
-    由 runtime_entrypoint 在 exec 前 Popen 本模块 maintain 子命令启动。
-    """
+    """GPU worker 容器内的常驻自愈循环：周期 reconcile + 孤儿容器巡检。"""
     interval = max(30, config.GPU_MAINTENANCE_INTERVAL_SECONDS)
     client = get_redis_client()
     logger.info("GPU 池维护循环启动 (interval=%ss, orphan_policy=%s)", interval, config.GPU_ORPHAN_POLICY)
@@ -637,15 +560,7 @@ def run_maintenance_loop() -> None:
 
 
 def initialize_gpu_pool(devices_to_use: list[int]):
-    """
-    根据给定的设备列表，初始化或重置 Redis 中的 GPU 池。
-
-    幂等入口是 ensure_gpu_pool（init 命令实际调用方）：空池才初始化、
-    设备一致跳过、有占用不重置。本函数只被 ensure 在需要重建时调用。
-
-    Args:
-        devices_to_use (list[int]): 要放入池中的 GPU 设备 ID 列表。
-    """
+    """根据给定的设备列表，初始化或重置 Redis 中的 GPU 池。"""
     client = get_redis_client()
     if config.GPU_POOL_NAMESPACE:
         logger.warning(
@@ -657,7 +572,6 @@ def initialize_gpu_pool(devices_to_use: list[int]):
     
     pipe = client.pipeline()
 
-    # 1. 删除旧键，确保状态干净
     logger.info(
         "正在删除旧键: %s, %s, %s, %s, %s",
         config.GPU_POOL_KEY,
@@ -674,7 +588,6 @@ def initialize_gpu_pool(devices_to_use: list[int]):
         config.GPU_META_HASH_KEY,
     )
     
-    # 2. 将给定的设备 ID 添加到 SET 和 LIST 中
     if devices_to_use:
         logger.info(f"正在将 {devices_to_use} 添加到有效 GPU 集合 '{config.GPU_VALID_SET_KEY}'")
         pipe.sadd(config.GPU_VALID_SET_KEY, *devices_to_use)
@@ -687,7 +600,6 @@ def initialize_gpu_pool(devices_to_use: list[int]):
     pipe.execute()
 
     if devices_to_use:
-        # 设备元数据（总显存）在池建立时一次性登记；任务期只读 Redis。
         _write_gpu_meta(client, list(devices_to_use))
 
     logger.info("--- 验证 ---")
@@ -748,7 +660,6 @@ def ensure_gpu_pool(devices_to_use: list[int]):
             expected_available,
             current_in_use,
         )
-        # 每次 worker 启动都补齐缺项，保证池元数据完整（任务期只读元数据）。
         _write_gpu_meta(client, sorted(current_valid))
         return
 
@@ -759,7 +670,6 @@ def ensure_gpu_pool(devices_to_use: list[int]):
             sorted(desired),
             current_in_use,
         )
-        # 不重置，但元数据仍要补齐：任务期只读元数据，缺项会显式报错。
         _write_gpu_meta(client, sorted(current_valid))
         return
 
@@ -800,18 +710,11 @@ def _return_claimed_gpu(client: redis.Redis, pool_key: str, gpu_id: int, task_id
 def acquire_gpu(
     task_id: str, timeout: int = 0, priority: str = "default", cancel_check=None
 ) -> int:
-    """从池中获取一个 GPU。阻塞期间节流 reconcile 自愈；显式超时才抛 TimeoutError。
-
-    timeout<=0 表示无限等待：GPU 排队是正常等待状态，任务生死不由等卡时长
-    决定——取消权在用户（cancel_check），卡池楔死由 reconcile 自愈。
-    priority="high" 的任务在等待期间登记进 priority_waiting，default 任务会让出
-    下一张空卡（GPU 等待阶段的插队）；高优自身不受该让位约束。
-    cancel_check 在每轮等待前调用，抛异常即中止（取消可见性）。
-    """
+    """从池中获取一个 GPU。"""
     client = get_redis_client()
     pool_key = config.GPU_POOL_KEY
     deadline = None if int(timeout) <= 0 else (time.monotonic() + int(timeout))
-    blpop_slice = 30  # seconds to wait per blpop cycle before re-checking reconcile
+    blpop_slice = 30
 
     logger.info(
         f"任务 {task_id}: 正在尝试获取 GPU (等待上限 {'无限' if deadline is None else f'{int(timeout)}s'}, priority={priority})...")
@@ -822,9 +725,9 @@ def acquire_gpu(
     try:
         while True:
             if priority == "high":
-                register_priority_waiter(client, task_id)  # 每轮刷新 score,防被 staleness 误剪
+                register_priority_waiter(client, task_id)
             if cancel_check is not None:
-                cancel_check()  # 取消可见性:等卡期间轮询取消标记,不再干等 3600s
+                cancel_check()
             last_reconcile = _run_throttled_reconcile(client, task_id, last_reconcile)
             remaining = None if deadline is None else deadline - time.monotonic()
             if remaining is not None and remaining <= 0:
@@ -835,7 +738,6 @@ def acquire_gpu(
                         "已被跳过——请清理外部进程或释放对应 GPU）"
                     )
                 raise TimeoutError(f"任务 {task_id}: 在 {int(timeout)}s 内未能获取 GPU。{hint}")
-            # 让位检查（MSA 软保留 + 优先级让位）：不弹卡，把空卡留给对应等待方。
             yield_reason = _yield_reason(client, task_id, priority)
             if yield_reason:
                 now_mono = time.monotonic()
@@ -854,15 +756,12 @@ def acquire_gpu(
                 continue
             if result is not None:
                 gpu_id = int(result[1])
-                # 原子认领先行：弹卡与认领之间该卡对 pool 和 in_use 均不可见，
-                # 并发池重建会把它重新派发。让位复核在认领之后进行，未通过则
-                # 退租回队尾——多付一次认领/退租，换取全程无无主窗口。
                 claimed = client.eval(
                     _CLAIM_LEASE_LUA, 2,
                     config.GPU_IN_USE_HASH_KEY, pool_key,
                     str(gpu_id), task_id)
                 if not claimed:
-                    continue  # another task holds the lease; retry blpop
+                    continue
                 still_blocked = _yield_reason(client, task_id, priority)
                 if still_blocked:
                     _return_claimed_gpu(client, pool_key, gpu_id, task_id)
@@ -914,14 +813,7 @@ def acquire_gpu_for_peptide_worker(
     priority: str = "default",
     cancel_check=None,
 ) -> int:
-    """
-    Fair GPU acquire for peptide candidate workers.
-    If any non-peptide tasks are waiting for GPU, peptide workers yield and retry.
-
-    cancel_check: 可选回调，每轮等待前调用；抛异常即中止等待（取消可见性——
-    候选孙进程在无限等卡时也能感知父任务取消并退出，而不是领卡把已取消的
-    候选完整跑完）。
-    """
+    """Fair GPU acquire for peptide candidate workers."""
     client = get_redis_client()
     timeout_seconds = int(timeout or 0)
     deadline = None if timeout_seconds <= 0 else (time.monotonic() + max(1, timeout_seconds))
@@ -934,14 +826,6 @@ def acquire_gpu_for_peptide_worker(
     )
 
     last_reconcile = 0.0
-    # Ghost-waiter cap: a worker killed mid-wait leaks its entry in the
-    # waiting_non_peptide set (measured 2026-09-21: a stopped task's entry
-    # starved four peptide candidates against three idle GPUs for 3 h --
-    # the yield loop has no liveness check). Yield to non-peptide waiters
-    # for at most this long per acquisition, then proceed: a live waiter
-    # still gets its turn (its own acquire holds the reconcile lock and
-    # the pool order), only perpetual starvation of leaked entries is
-    # prevented.
     _YIELD_GRACE_SECONDS = 300.0
     first_yield_at: float | None = None
 
@@ -1046,22 +930,13 @@ def _query_gpu_used_memory_mib(gpu_id: int, *, docker_fallback: bool = False) ->
     return None
 
 
-# 准入判定阈值：与 _wait_gpu_memory_reclaimed 的回收阈值保持同一口径——
-# 池内空闲卡经释放回收后计算占用应为 ~0，任何超过该值的计算进程都是池外占用者。
 GPU_ADMISSION_COMPUTE_THRESHOLD_MIB = 200
-# compute-apps 查询不可用时的回退判据：按总显存占用区分"桌面型"（浏览器等
-# 图形进程，几百 MB ~ 2GB，不阻断任务）与"计算型"（训练/推理，远超此值）。
 GPU_ADMISSION_DESKTOP_FALLBACK_MIB = 2048
 GPU_ADMISSION_FALLBACK_TOTAL_RATIO = 0.20
 
 
 def _query_gpu_compute_memory_mib(gpu_id: int) -> int | None:
-    """Sum of CUDA compute processes' memory on a GPU; None when undetectable.
-
-    `--query-compute-apps` 只列出 CUDA 计算上下文——训练/推理进程都会出现，
-    而 Firefox/Chrome 等浏览器的图形（GL/Vulkan）上下文不会出现，因此这是
-    区分"计算型占用"与"桌面型占用"的精确信号。
-    """
+    """Sum of CUDA compute processes' memory on a GPU; None when undetectable."""
     result = _nvidia_smi_query(
         gpu_id, "--query-compute-apps=used_memory", docker_fallback=True)
     if result is None:
@@ -1079,16 +954,7 @@ def _query_gpu_compute_memory_mib(gpu_id: int) -> int | None:
 
 
 def _gpu_admission_check(gpu_id: int, task_id: str) -> tuple[bool, str]:
-    """Acquire 准入检查：拒绝被池外计算进程占用的 GPU。
-
-    返回 (是否放行, 说明)。判定顺序：
-    1. compute-apps 合计（精确信号）：> 200MiB 即存在外部计算进程，拒绝；
-       浏览器等桌面图形进程天然不出现在此列表，不会被误杀。
-    2. compute-apps 查询不可用时回退到总显存启发式：used > 2GiB 且
-       (占比 >= 20% 或总显存未知) 视为计算型占用；少量/桌面占用放行。
-    3. 两个查询都失败（NVML 盲区，如 cgroup v2 授权失效）：与释放路径一致，
-       乐观放行并告警——不因监控盲区锁死整个池。
-    """
+    """Acquire 准入检查：拒绝被池外计算进程占用的 GPU。"""
     compute_mem = _query_gpu_compute_memory_mib(gpu_id)
     if compute_mem is not None:
         if compute_mem <= GPU_ADMISSION_COMPUTE_THRESHOLD_MIB:
@@ -1127,11 +993,7 @@ def _gpu_admission_check(gpu_id: int, task_id: str) -> tuple[bool, str]:
 
 
 def _probe_gpu_total_memory_mib(gpu_id: int) -> int | None:
-    """Total physical VRAM of a GPU via nvidia-smi; None when undetectable.
-
-    Called ONLY at pool init/ensure time — the per-device total is then kept in
-    the GPU_META_HASH_KEY hash so task-time decisions never probe hardware.
-    """
+    """Total physical VRAM of a GPU via nvidia-smi; None when undetectable."""
     if not shutil.which("nvidia-smi"):
         return None
     try:
@@ -1212,9 +1074,6 @@ def _wait_gpu_memory_reclaimed(
     while True:
         used = _query_gpu_used_memory_mib(gpu_id)
         if used is None:
-            # NVML 不可用（如 cgroup v2 容器授权失效）。保守保留（return False）会让 release_gpu /
-            # reconcile 全局死锁。调用方已校验 owner / 判定 task 死亡，driver 会回收死进程显存，
-            # 故短暂等待后乐观释放。
             if not nvml_unavailable:
                 nvml_unavailable = True
                 logger.warning("任务 %s: NVML 不可用，无法查询 GPU %s 显存，短暂等待后乐观释放。", task_id, gpu_id)
@@ -1296,8 +1155,6 @@ def get_gpu_status() -> dict:
         "priority_waiting_live": count_live_priority_waiters(client),
     }
 
-# --- 管理脚本入口 ---
-# 仅当直接运行此文件时，才会执行以下代码
 if __name__ == '__main__':
     import sys
     
@@ -1315,13 +1172,11 @@ if __name__ == '__main__':
         sys.exit(0)
     
     if command == 'init':
-        # 动态检测逻辑现在位于此处，仅在作为脚本运行时执行
         max_concurrent = config.MAX_CONCURRENT_TASKS
         configured_gpus = config.GPU_DEVICE_IDS or []
         detected_gpus: list[int] = []
         torch_detected_count: int | None = None
 
-        # 1) 优先使用 nvidia-smi（容器内最稳定，且不依赖 Python torch 包）
         try:
             if shutil.which("nvidia-smi"):
                 probe = subprocess.run(
@@ -1348,7 +1203,6 @@ if __name__ == '__main__':
         except Exception as exc:
             logger.warning(f"使用 nvidia-smi 自动探测 GPU 失败: {exc}")
 
-        # 2) 仅在 nvidia-smi 未得到结果时，回退到 torch 探测
         if not detected_gpus:
             try:
                 import torch  # type: ignore

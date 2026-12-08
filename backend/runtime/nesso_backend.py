@@ -193,13 +193,7 @@ def _allocate_screening_binder_chain_id(occupied_chain_ids: set[str]) -> str:
 
 
 def normalize_nesso_screening_input_yaml(yaml_content: str) -> dict[str, Any]:
-    """Canonicalize one target complex plus a library of scored SMILES binders.
-
-    Every generated Nesso record contains all declared protein components, all
-    optional fixed/context ligands, and exactly one library compound.  The
-    library compound is the affinity ``binder``; context ligands never become
-    the scored binder implicitly.
-    """
+    """Canonicalize one target complex plus a library of scored SMILES binders."""
     try:
         raw_data = yaml.safe_load(yaml_content) or {}
     except Exception as exc:
@@ -218,9 +212,6 @@ def normalize_nesso_screening_input_yaml(yaml_content: str) -> dict[str, Any]:
     raw_sequences = raw_data.get("sequences")
     occupied_chain_ids = {chain for entity in PredictionRequest.from_yaml(yaml_content).entities for chain in entity.ids}
     ligand_chain_id = _allocate_screening_binder_chain_id(occupied_chain_ids)
-    # Reuse the single-complex canonicalizer for all entity, chain, sequence,
-    # cyclic, modification, SMILES, and CCD validation.  The final synthetic
-    # ligand is replaced with one library compound per generated record.
     probe = {
         "version": 1,
         "sequences": [

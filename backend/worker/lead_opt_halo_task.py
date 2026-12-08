@@ -1,10 +1,4 @@
-"""HALO generative lead-optimization task: runs the closed-loop engine in
-capabilities/halo (de novo / fragment replacement / scaffold hopping) with
-the native prediction oracle.
-
-Route: POST /api/lead_optimization/halo_optimize.
-Queue: cap.lead_opt.* (CPU worker; the oracle submits GPU predictions itself).
-"""
+"""HALO generative lead-optimization task: runs the closed-loop engine in capabilities/halo"""
 
 from __future__ import annotations
 
@@ -33,8 +27,6 @@ logger = logging.getLogger(__name__)
     name="backend.worker.tasks.lead_optimization_halo_task",
     soft_time_limit=172800,
     time_limit=176400,
-    # The 48h soft limit sits above the 24h broker visibility timeout: a
-    # late-ack redelivery would run the closed loop twice.
     acks_late=False,
 )
 def lead_optimization_halo_task(self, optimization_args: dict):
@@ -122,11 +114,6 @@ def lead_optimization_halo_task(self, optimization_args: dict):
         tracker.update_status("running", "Running HALO closed loop.")
         summary = run_halo_optimization(payload, run_dir, progress_cb=report, log=logger.info)
 
-        # Zip keeps loop artifacts only (candidates, oracle scores, config);
-        # model weights (.pt, 200 MB+) stay out.
-        # halo_results.json: SPA result artifact (confidence.lead_opt_halo); the
-        # name keeps the peptide design_results scanner from sweeping it up.
-        # Must be written before the zip is sealed — it rides inside it.
         try:
             import pandas as pd
 
@@ -202,8 +189,6 @@ def lead_optimization_halo_task(self, optimization_args: dict):
     except Exception as exc:
         logger.exception("HALO lead-optimization task %s failed", task_id)
         tracker.update_status("failed", f"HALO optimization failed: {exc}")
-        # Re-raise so Celery records FAILURE; an Ignore() here would leave
-        # tasks polling as "waiting in queue" forever.
         raise
     finally:
         discard_task_workspace(task_id, task_temp_dir, archive_path, uploaded)

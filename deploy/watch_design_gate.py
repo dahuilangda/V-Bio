@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""Block until the design batch gen1 milestone: the first L route task finishes gen1
-finalization — best_score becomes a number in peptide_progress.json — or the
-task fails, or 8 hours elapse. Exit 0 on milestone, 2 on timeout."""
+"""Block until the design batch gen1 milestone: the first L route task finishes gen1 finalization"""
 import json
 import subprocess
 import sys

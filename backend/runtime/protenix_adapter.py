@@ -37,8 +37,6 @@ class ProtenixPreparation:
     entity_msa_modes: Dict[int, ProteinMsaMode]
 
 
-
-
 def _normalize_ids(raw_ids_value: Any) -> Optional[List[str]]:
     if raw_ids_value is None:
         return None
@@ -58,13 +56,7 @@ def _coerce_positive_int(value: Any, context: str) -> int:
 
 
 def _normalize_ion_symbol(smiles_value: str) -> Optional[str]:
-    """Element symbol for a single-atom SMILES, else None.
-
-    RDKit-based so every single-atom species is recognized regardless of
-    charge, implicit hydrogens, or isotope notation: [Fe], [Fe+3], [Cl-],
-    [Na+], [NH4+] (ammonium -> N), [OH-] (hydroxide -> O).  Multi-atom
-    SMILES and unparseable input return None (normal ligand path).
-    """
+    """Element symbol for a single-atom SMILES, else None."""
     from rdkit import Chem
 
     mol = Chem.MolFromSmiles(str(smiles_value).strip())

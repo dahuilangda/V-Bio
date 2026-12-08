@@ -1,8 +1,4 @@
-"""Docker 容器流式执行与清理的共享实现（runtime 各 backend 复用）。
-
-统一 `docker rm -f` 预清理与"stdout+stderr 合流写日志 + 回显 + 保留尾部"
-的执行循环；各 backend 的失败诊断（hint/traceback 提取）留在调用侧。
-"""
+"""Docker 容器流式执行与清理的共享实现（runtime 各 backend 复用）。"""
 from __future__ import annotations
 
 import subprocess

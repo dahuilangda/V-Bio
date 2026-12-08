@@ -141,7 +141,7 @@ def rebuild_single_atom_linker_anchor(structure_path: Path, *, prefer_code: str 
         return None
     heavy = [a for a in linker_res if a.element != gemmi.Element("H")]
     if len(heavy) != 1:
-        return None  # multi-atom linker: CCD geometry already governs it
+        return None
     anchor = heavy[0]
     rest = 2.55 if anchor.name == "BI" else 1.82
 
@@ -160,7 +160,7 @@ def rebuild_single_atom_linker_anchor(structure_path: Path, *, prefer_code: str 
     anchors_wanted = anchor_map[linker_res.name]
     remaining = list(sgs)
     matched: List[Tuple[int, Any]] = []
-    for _ in anchors_wanted:  # one-to-one greedy; symmetric linkers repeat
+    for _ in anchors_wanted:
         if not remaining:
             break
         best = min(remaining, key=lambda item: float(
@@ -227,7 +227,7 @@ def rebuild_single_atom_linker_anchor(structure_path: Path, *, prefer_code: str 
         for num, _sg in matched:
             p_sg = sg_positions[num]
             d = float(np.linalg.norm(p_an - p_sg))
-            target = float(np.clip(d, rest, rest))  # pull toward rest length
+            target = float(np.clip(d, rest, rest))
             viol = d - target
             max_v = max(max_v, abs(viol))
             if abs(viol) < 1e-3:
@@ -341,9 +341,9 @@ def dpeptide_linker_bond_report(structure_path: Path, *, prefer_code: str | None
             if sg is not None and residue.name == "CYS":
                 sg_atoms.append((residue.seqid.num, sg))
     bonds = []
-    remaining = list(sg_atoms)  # one-to-one: symmetric linkers repeat an
-    for anchor_name in anchors:  # anchor atom; nearest-per-anchor would let
-        anchor_atom = linker_res.find_atom(anchor_name, "*")  # one SG win all
+    remaining = list(sg_atoms)
+    for anchor_name in anchors:
+        anchor_atom = linker_res.find_atom(anchor_name, "*")
         if anchor_atom is None or not remaining:
             bonds.append({"anchor": anchor_name, "cys_resnum": None,
                           "distance": None, "bonded": False})

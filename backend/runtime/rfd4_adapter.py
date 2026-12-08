@@ -1,25 +1,5 @@
 #!/usr/bin/env python3
-"""RFD4-Proteina adapter: input staging, spec construction, candidate
-extraction and bicyclic design geometry.
-
-Pure input/output translation -- the docker runners live in
-run_single_prediction (same split as af3_adapter / protenix_adapter).
-
-Sections:
-- input staging          stage_target
-- spec construction      default_spec (linear), build_spec (bicyclic)
-- candidate extraction   candidates_from_summary, binder_from_cif_text
-- bicyclic geometry      load_anchor_skeleton, build_bicyclic_skeleton,
-                         pocket_centroid, write_combined_cif, chain_centroids
-- template packaging     combined_template_input
-
-Bicyclic layout: anchor1 -[seed]- anchor2 -[NCAA + fillers]- anchor3. Anchor
-folds come from per-linker assets (rfd4_assets/bicyc_anchor_<CCD>.cif,
-generated from verified SEZ folds; the linker core is Kabsch-fitted onto the
-verified arm positions). Seed-ring span ~11.8 A, closure ring ~8.4 A, ~3.5 A
-reach per residue -> the closure ring needs at least MIN_CLOSURE_RESIDUES.
-Constraint violations raise; no silent fallbacks.
-"""
+"""RFD4-Proteina adapter: input staging, spec construction, candidate extraction and bicyclic design geometry."""
 from __future__ import annotations
 
 import base64
@@ -29,9 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-# ---------------------------------------------------------------- bicyclic tables
 
-# NCAA sidechain atoms must match CCD naming (atomworks validates against it)
 NCAA_ATOMS = {
     "NLE": ["CB", "CG", "CD", "CE"],
     "AIB": ["CB1", "CB2"],
@@ -41,9 +19,7 @@ NCAA_ATOMS = {
 }
 NCAA_ONE_LETTER = {"NLE": "L", "AIB": "A", "HYP": "P", "ORN": "R", "CIT": "R"}
 
-CLOSURE_TOL = 0.1  # max deviation of the closed peptide bond from ideal
-# Closure-ring span ~8.4 A; 3 residues cannot span it (closure stalls near
-# 3.6 A bond), 4 can -- verified by the optimizer
+CLOSURE_TOL = 0.1
 MIN_CLOSURE_RESIDUES = 4
 
 AA3_TO_AA1 = {
@@ -54,7 +30,6 @@ AA3_TO_AA1 = {
 }
 AA1_TO_AA3 = {v: k for k, v in AA3_TO_AA1.items()}
 
-# Engh & Huber ideal geometry
 B_C_N, A_CA_C_N = 1.329, math.radians(116.2)
 B_N_CA, A_C_N_CA = 1.458, math.radians(121.7)
 B_CA_C, A_N_CA_C = 1.525, math.radians(111.2)
@@ -63,12 +38,8 @@ B_CA_CB, A_N_CA_CB = 1.53, math.radians(110.5)
 T_C_N_CA_CB = math.radians(-122.6)
 
 
-# ---------------------------------------------------------------- input staging
-
 def stage_target(input_dir: Path, template_inputs: Optional[List[dict]]) -> Path:
-    """Persist the RFD4 target structure (first uploaded template). RFD4 is a
-    structure-conditioned engine: PDB uploads are converted to mmCIF, other
-    formats pass through unchanged."""
+    """Persist the RFD4 target structure (first uploaded template)."""
     for idx, template in enumerate(template_inputs or []):
         content_b64 = template.get("content_base64")
         if not content_b64:
@@ -96,12 +67,8 @@ def stage_target(input_dir: Path, template_inputs: Optional[List[dict]]) -> Path
         "或先提交预测任务再将产物结构作为输入。")
 
 
-# ---------------------------------------------------------------- spec construction
-
 def target_chain_range(target_cif: Path, expected_length: int) -> Tuple[str, int, int]:
-    """First polymer chain of the staged target as (chain name, first residue
-    number, last residue number) in author numbering; raises when the chain
-    cannot be expressed as one contiguous range."""
+    """First polymer chain of the staged target as (chain name, first residue number, last residue number) in author numbering"""
     import gemmi
 
     structure = gemmi.read_structure(str(target_cif))
@@ -129,9 +96,7 @@ def target_chain_range(target_cif: Path, expected_length: int) -> Tuple[str, int
 
 def default_spec(target_length: int, contig_override: str = "",
                  target_cif: Optional[Path] = None) -> str:
-    """Linear binder spec: target backbone rigid, target identity pinned,
-    binder length from RFD4_CONTIG or the 12-22 default. The target segment
-    follows the staged structure's own chain name and residue numbering."""
+    """Linear binder spec: target backbone rigid, target identity pinned, binder length from RFD4_CONTIG or the 12-22 default."""
     import yaml
 
     chain, first, last = "A", 1, target_length
@@ -154,15 +119,7 @@ def default_spec(target_length: int, contig_override: str = "",
 def build_spec(stem: str, seed_len: int, has_ncaa: bool, pep_len: int,
                target_chains: Sequence[Tuple[str, int]],
                centroids: Dict[str, Tuple[float, float, float]]) -> str:
-    """Bicyclic RFD4 spec.
-
-    C_SEQ pins fixed residues only (terminal Cys, seed, NCAA); closure-ring
-    fillers stay free for the engine. C_CRD pins the linker and Cys SG in
-    absolute terms; the target backbone is rigid-body only -- an absolute
-    C_CRD on group atoms conflicts with the coordinate group. Layout:
-    cys1=1, seed 2..(1+seed_len), cys2=2+seed_len, NCAA=3+seed_len,
-    terminal Cys=pep_len.
-    """
+    """Bicyclic RFD4 spec."""
     seed_end = 1 + seed_len
     fixed = [f"sel('B/*/1')", f"sel('B/*/[2-{seed_end}]')",
              f"sel('B/*/{seed_end + 1}')"]
@@ -202,12 +159,8 @@ def build_spec(stem: str, seed_len: int, has_ncaa: bool, pep_len: int,
 """
 
 
-# ---------------------------------------------------------------- candidate extraction
-
 def candidates_from_summary(summary: Dict[str, Any]) -> List[Dict[str, str]]:
-    """summary.json -> candidate binders (shortest polymer chain per output,
-    same convention as verify_designs.py). Chains with non-standard residue
-    markers ([CCD]) are skipped."""
+    """summary.json -> candidate binders (shortest polymer chain per output, same convention as verify_designs.py)."""
     candidates: List[Dict[str, str]] = []
     for entry in summary.get("outputs") or []:
         if not isinstance(entry, dict):
@@ -262,12 +215,9 @@ def binder_from_cif_text(cif_text: str) -> Tuple[str, List[Dict[str, Any]], List
         else:
             unknown.append(name)
     if unknown:
-        # silent mapping would shift every downstream mod/bond position
         raise ValueError(f"unrecognized residues in binder chain: {sorted(set(unknown))}")
     return "".join(letters), mods, cys
 
-
-# ---------------------------------------------------------------- bicyclic geometry
 
 def _centroid(points: np.ndarray) -> np.ndarray:
     return points.mean(axis=0)
@@ -295,12 +245,7 @@ def _nerf(a, b, c, bond: float, angle: float, torsion: float) -> np.ndarray:
 
 
 def _closure_segment(start_n, start_ca, start_c, target_n, n, obstacles):
-    """Grow n residues between an anchor carbonyl C and the next anchor amide N.
-
-    phi/psi are the variables; two-stage L-BFGS (close, then de-clash) from
-    several seeds, best kept. Returns (residues, distance between the last C
-    and the anchor N -- the newly formed peptide bond length).
-    """
+    """Grow n residues between an anchor carbonyl C and the next anchor amide N."""
     from scipy.optimize import minimize
 
     def chain_from(t):
@@ -362,9 +307,7 @@ def _closure_segment(start_n, start_ca, start_c, target_n, n, obstacles):
 
 
 def load_anchor_skeleton(runtime_dir: Path, linker_ccd: str) -> Tuple[Dict[int, Dict[str, np.ndarray]], List[Tuple[str, np.ndarray]]]:
-    """Load the bicyclic anchor skeleton asset for a linker: the verified fold's
-    three anchor Cys plus the linker's heavy atoms. Coordinates only; the
-    anchor distances fix both ring spans and the feasibility envelope."""
+    """Load the bicyclic anchor skeleton asset for a linker: the verified fold's three anchor Cys plus the linker's heavy atoms."""
     import gemmi
     path = runtime_dir / "rfd4_assets" / f"bicyc_anchor_{linker_ccd}.cif"
     if not path.is_file():
@@ -397,12 +340,7 @@ def build_bicyclic_skeleton(
     anchors: Dict[int, Dict[str, np.ndarray]],
     linker_atoms: List[Tuple[str, np.ndarray]],
 ) -> Tuple[List[Tuple[str, Dict[str, np.ndarray]]], List[Tuple[str, np.ndarray]], str, Tuple[float, float]]:
-    """Build the skeleton: anchor1 -[seed]- anchor2 -[NCAA + fillers]- anchor3.
-
-    The NCAA takes the first closure-ring position (adjacent to the seed-ring
-    exit). Returns (residues, linker heavy atoms, one-letter sequence with X
-    fillers, (seed-ring / closure-ring peptide bond lengths)).
-    """
+    """Build the skeleton: anchor1 -[seed]- anchor2 -[NCAA + fillers]- anchor3."""
     closure_n = length - len(seed) - 3
     if closure_n < MIN_CLOSURE_RESIDUES:
         raise ValueError(
@@ -416,7 +354,6 @@ def build_bicyclic_skeleton(
     cys1, cys2, cys3 = anchors[1], anchors[2], anchors[3]
     obstacles = [cys1["SG"], cys2["SG"], cys3["SG"]] + [p for _, p in linker_atoms]
 
-    # reach pre-check: ~3.5 A per residue; fail fast instead of grinding L-BFGS
     span1 = float(np.linalg.norm(cys1["C"] - cys2["N"]))
     span2 = float(np.linalg.norm(cys2["C"] - cys3["N"]))
     if span1 > (len(seed) + 1) * 3.5 or span2 > (closure_n + 1) * 3.5:
@@ -436,10 +373,6 @@ def build_bicyclic_skeleton(
             f"on this skeleton")
 
     def _ncaa_sidechain(atoms: Dict[str, np.ndarray], ccd: str) -> Dict[str, np.ndarray]:
-        # First sidechain atom placed as a proper L-CB (same reference as the
-        # backbone builder); the rest stack outward along the CB direction.
-        # HYP's pyrrolidine ring (CD bonds back to N) instead uses a regular
-        # pentagon over N-CA-CB-CG-CD so the ring-closure bond stays valid.
         out = {k: v for k, v in atoms.items() if k != "CB"}
         if ccd == "HYP":
             ring_side = 1.5
@@ -454,7 +387,7 @@ def build_bicyclic_skeleton(
                 angle = math.radians(72 * k)
                 pos = centre + radius * (math.cos(angle) * base_dir
                                          + math.sin(angle) * perp)
-                if name not in out:  # N/CA already staged by the backbone
+                if name not in out:
                     out[name] = pos
             od = out["CD"] + 1.4 * (out["CD"] - out["CG"]) / np.linalg.norm(out["CD"] - out["CG"])
             out["OD1"] = od
@@ -510,12 +443,7 @@ def pocket_centroid(target_cif: Path,
 
 def write_combined_cif(path: Path, stem: str, residues, linker_heavy,
                        linker_ccd: str, target_cif: Path) -> List[Tuple[str, int]]:
-    """Write the combined cif (B peptide + C linker + target chains).
-
-    Target atom_site rows are merged as-is (no Structure round-trip); target
-    chains named B/C are renamed to free letters. Returns the final target
-    chains as (chain name, residue count) for contig and spec selects.
-    """
+    """Write the combined cif (B peptide + C linker + target chains)."""
     import gemmi
     blk = gemmi.cif.read(str(target_cif)).sole_block()
     rows = blk.find("_atom_site.",
@@ -544,8 +472,6 @@ def write_combined_cif(path: Path, stem: str, residues, linker_heavy,
         sym = "S" if name.startswith("S") else "C"
         emit("HETATM", sym, name, linker_ccd, "C", "2", 1, p[0], p[1], p[2])
 
-    # polymer rows only: waters/ligands carry non-numeric or '.' seq ids and
-    # would otherwise inflate residue counts (and contig) with fake chains
     polymer_rows = [r for r in rows
                     if r[0] == "ATOM" and str(r[5]).strip().lstrip("-").isdigit()]
     occupied = {"B", "C"} | {r[4] for r in polymer_rows}
@@ -589,8 +515,6 @@ def chain_centroids(combined_cif: Path) -> Dict[str, Tuple[float, float, float]]
     return {name: tuple(round(float(v), 3) for v in _centroid(np.array(p)))
             for name, p in sorted(pts.items())}
 
-
-# ---------------------------------------------------------------- verification payload
 
 def combined_template_input(combined_cif: Path) -> Dict[str, str]:
     """Package the combined cif as a template_inputs entry (staged as the RFD4

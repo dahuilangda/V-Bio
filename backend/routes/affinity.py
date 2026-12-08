@@ -29,14 +29,7 @@ def _present_dock_pocket_fields(request_form, request_files) -> list:
 
 
 def _parse_dock_pocket_fields(request_form, request_files):
-    """Parse and validate dock-mode pocket fields.
-
-    Returns (pocket dict or None, error string or None, missing_pocket).
-    missing_pocket=True marks the plain "nothing provided" case — the only
-    one a protenix backend may treat as BLIND; contradictory or malformed
-    definitions stay errors.
-    """
-    # NaN/Inf parse fine but poison downstream computation; gate at entry.
+    """Parse and validate dock-mode pocket fields."""
     _COORD_LIMIT = 1e4
 
     def num(field):
@@ -103,8 +96,6 @@ def _parse_dock_pocket_fields(request_form, request_files):
         pocket['pocket_ligand_content'] = pocket_ligand_content
         pocket['pocket_ligand_filename'] = secure_filename(pocket_ligand.filename) or 'pocket_ligand.sdf'
     if has_all_size:
-        # Box sizes apply to every pocket method; dropping them would silently
-        # fall back to the 7 Å radius default.
         pocket['size_x'], pocket['size_y'], pocket['size_z'] = size_vals
     return pocket, None, False
 
@@ -299,7 +290,6 @@ def register_affinity_routes(
             return jsonify({'error': f"Unsupported mode '{requested_mode}'."}), 400
         requested_compute_interactions = parse_bool(request.form.get('compute_interactions'), True)
 
-        # backend=protenix routes to protenix2dock (same five-mode semantics); else boltz2score.
         requested_backend = (request.form.get('backend') or 'boltz').strip().lower()
         is_protenix_backend = requested_backend in ('protenix', 'protenix2dock', 'p2d')
 
@@ -421,8 +411,6 @@ def register_affinity_routes(
             if requested_mode == 'dock' and not has_ligand_smiles:
                 return jsonify({'error': "dock mode requires a ligand defined by SMILES (drawn or pasted)."}), 400
             if requested_mode == 'dock' and has_ligand_file:
-                # dock builds the ligand from SMILES; a staged ligand_file would be
-                # silently discarded after GPU allocation.
                 return jsonify({'error': "dock mode takes the ligand as SMILES only; remove ligand_file."}), 400
 
             if has_ligand_file:
@@ -471,7 +459,6 @@ def register_affinity_routes(
         project_id = str(request.form.get('project_id') or '').strip()
         if project_id:
             score_args['project_id'] = project_id
-        # The protenix2dock worker consumes this (fp32 vs low-VRAM engine mode).
         requested_low_vram = parse_bool(request.form.get('low_vram'), False)
         if requested_low_vram:
             score_args['low_vram'] = True

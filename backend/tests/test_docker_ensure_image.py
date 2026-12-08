@@ -1,9 +1,4 @@
-"""镜像存在性预检 ensure_image。
-
-缺失的私有 runtime 镜像此前会在 docker run 内触发数分钟的 pull 尝试后以
-exit 125 失败(GPU 租约全程空占);预检把失败收敛为亚秒级、带构建指引的
-业务错误。
-"""
+"""镜像存在性预检 ensure_image。"""
 from __future__ import annotations
 
 import subprocess
@@ -43,7 +38,7 @@ def test_missing_image_raises_actionable_error(monkeypatch):
 
 def test_present_image_passes(monkeypatch):
     calls = _patch_inspect(monkeypatch, returncode=0)
-    docker_cmd.ensure_image("vbio-protenix-v2-runtime:2.0.0")  # 不抛即通过
+    docker_cmd.ensure_image("vbio-protenix-v2-runtime:2.0.0")
     assert calls["cmd"] == [
         "docker", "image", "inspect", "vbio-protenix-v2-runtime:2.0.0", "--format", "{{.Id}}",
     ]
@@ -56,7 +51,7 @@ def test_empty_image_name_raises(monkeypatch):
 
 def test_missing_docker_cli_is_noop(monkeypatch):
     monkeypatch.setattr(docker_cmd.shutil, "which", lambda name: None)
-    docker_cmd.ensure_image("anything")  # 交给实际执行路径报错
+    docker_cmd.ensure_image("anything")
 
 
 def test_image_and_python_prechecks(monkeypatch):

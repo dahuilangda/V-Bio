@@ -167,8 +167,7 @@ class MonitorStore:
         raise ValueError(f"Unsupported monitor event kind: {kind or '<empty>'}")
 
     def _apply_infra_event(self, event: Mapping[str, Any]) -> bool:
-        """基础设施健康事件（如 MSA 服务器降级/恢复）：只追加进 monitor_events，
-        不维护 current 状态表。event_key 由发布方提供时可幂等去重。"""
+        """基础设施健康事件（如 MSA 服务器降级/恢复）：只追加进 monitor_events， 不维护 current 状态表。"""
         event_type = str(event.get("event_type") or "infra-event").strip().lower()
         occurred_at = _event_time(event.get("occurred_at"))
         event_key = str(
@@ -483,13 +482,7 @@ class MonitorStore:
         return reconciled
 
     def prune_events(self, retention_days: int = 60, batch_limit: int = 50000) -> int:
-        """Delete monitor_events rows past the retention window to bound
-        table growth.
-
-        Events only serve recent activity tracing; no reader touches older
-        rows. Deleted in occurred_at batches so a single transaction never
-        blocks projection writes. Returns the number of rows removed.
-        """
+        """Delete monitor_events rows past the retention window to bound table growth."""
         with self._transaction() as cur:
             cur.execute(
                 "DELETE FROM public.monitor_events WHERE sequence IN ("

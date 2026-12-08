@@ -21,7 +21,6 @@ def test_matrix_schema():
 
 
 def test_active_engines_cover_frontend_options():
-    # 前端下拉引用的引擎 id 必须都是 active（或 deprecated 但显式隐藏）
     active = set(active_engine_ids())
     for engine_id in ("protenix2dock", "mol1", "rfd4", "protenix", "boltz", "alphafold3"):
         assert engine_id in active, engine_id

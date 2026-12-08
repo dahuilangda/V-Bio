@@ -23,12 +23,11 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_FILE = REPO_ROOT / "configs" / "vbio.toml"
 EXAMPLE_FILE = REPO_ROOT / "configs" / "vbio.example.toml"
 
-# 只属于管理网关与浏览器构建的小节：由 frontend/run.sh 载入，不进入容器环境。
 FRONTEND_SECTIONS = frozenset({"management", "copilot", "frontend"})
 
 
 def load_pairs(path: Path, *, exclude: frozenset[str] = frozenset()) -> dict[str, str]:
-    """读 TOML，展平为 {ENV 名: 字符串值}。布尔转 1/0，其余 str()。"""
+    """读 TOML，展平为 {ENV 名: 字符串值}。"""
     if not path.exists():
         raise SystemExit(f"配置文件不存在: {path}（模板见 vbio.example.toml）")
     with open(path, "rb") as handle:
@@ -57,7 +56,7 @@ def export_script(pairs: dict[str, str]) -> str:
     lines = []
     for key, value in sorted(pairs.items()):
         if key in os.environ:
-            continue  # 现场环境优先
+            continue
         lines.append(f"export {key}={shell_quote(value)}")
     return "\n".join(lines) + ("\n" if lines else "")
 

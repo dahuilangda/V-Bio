@@ -1,11 +1,4 @@
-"""Redis-backed job store for asynchronous Excel exports.
-
-The API server creates a job record here when it dispatches the Celery export
-task; the worker mutates the same record as the export progresses. Keeping the
-state in Redis (instead of only in Celery's result backend) lets the status and
-download endpoints serve progress counters and the final file name without
-loading the worker's return payload.
-"""
+"""Redis-backed job store for asynchronous Excel exports."""
 from __future__ import annotations
 
 import json
@@ -90,15 +83,11 @@ class ExportJobStore:
                 cached = self._local_cache.get(export_id)
             if cached is None:
                 return None
-            # The cache exists only to survive Redis blips; it must not extend the
-            # job's life past the TTL (expired jobs should 404 like the Redis copy).
             if time.time() - float(cached.get("updated_at") or 0) > self.ttl_seconds:
                 with self._cache_lock:
                     self._local_cache.pop(export_id, None)
                 return None
             if not redis_failed:
-                # Redis answered (key genuinely absent) and the record is not in
-                # Redis — treat as expired/deleted rather than resurrecting cache.
                 return None
             return dict(cached)
         try:
@@ -115,9 +104,6 @@ class ExportJobStore:
     def update(self, export_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
         job = self.load(export_id)
         if job is None:
-            # The record vanished (TTL expiry or a Redis flush mid-export). Write a
-            # fresh record from the provided fields instead of silently dropping
-            # the update — a lost progress write would freeze the job's state.
             job = _blank_job(export_id, status="running")
         job.update(fields)
         job["updated_at"] = time.time()
@@ -132,8 +118,6 @@ class ExportJobStore:
         try:
             self.get_redis_client().set(key, json.dumps(job), ex=self.ttl_seconds)
         except Exception as exc:
-            # A Redis blip must not abort the export: the worker keeps building
-            # the file and the in-process cache keeps status queries answerable.
             self.logger.warning("Failed to persist export job %s to Redis: %s", job.get("export_id"), exc)
         with self._cache_lock:
             self._local_cache[str(job.get("export_id"))] = dict(job)

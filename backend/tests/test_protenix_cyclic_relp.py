@@ -1,24 +1,4 @@
-"""Protenix 环肽相对位置编码与 cyclic 特征检测的单元测试。
-
-覆盖两处改动：
-  1. RelativePositionEncoding.generate_relp 的 cyclic offset（AfCycDesign 式
-     环绕距离）：非环输入与 AF3 原公式逐位一致（回归保证），环内偏移按环
-     最短路径改写，跨链与靶内 bin 不受影响。
-  2. Featurizer.get_cyclic_features 的首尾键检测：链首尾残基存在共价键时
-     该链所有 token 标记为 cyclic。
-
-运行环境需要 protenix 依赖（optree/biotite/torch）。宿主机缺依赖时自动
-跳过；完整运行：
-
-    vendor 内的修改需挂载覆盖镜像内快照：
-    docker run --rm --entrypoint= \\
-        -v /data/V-Bio:/workspace/vbio \\
-        -v /data/V-Bio/vendor/protenix-source:/workspace/vbio/vendor/protenix-source \\
-        -e PYTHONPATH=/workspace/vbio/vendor/protenix-source \\
-        vbio-protenix-v2-runtime:2.0.0 \\
-        /usr/local/micromamba/envs/protenix/bin/python \\
-        -m pytest /workspace/vbio/backend/tests/test_protenix_cyclic_relp.py -v
-"""
+"""Protenix 环肽相对位置编码与 cyclic 特征检测的单元测试。"""
 import numpy as np
 import pytest
 
@@ -31,15 +11,12 @@ from protenix.data.tokenizer import Token, TokenArray  # noqa: E402
 from protenix.model.modules.embedders import RelativePositionEncoding  # noqa: E402
 
 R_MAX, S_MAX = 32, 2
-POS_WIDTH = 2 * (R_MAX + 1)  # a_rel_pos 在 relp 拼接中的列宽
-TOK_SLICE = slice(POS_WIDTH, 2 * POS_WIDTH)  # a_rel_token 的列区间
+POS_WIDTH = 2 * (R_MAX + 1)
+TOK_SLICE = slice(POS_WIDTH, 2 * POS_WIDTH)
 
 
 def make_atom_array(chains):
-    """构造带 res_id/asym_id_int 注释的 AtomArray。
-
-    chains: list[(asym_id_int, n_res)]，每残基 4 个原子（N/CA/C/O）。
-    """
+    """构造带 res_id/asym_id_int 注释的 AtomArray。"""
     atom_array = None
     for c, n in chains:
         res_ids = np.repeat(np.arange(1, n + 1), 4)
@@ -121,7 +98,6 @@ class TestRegression:
         x = feature_dict([(1, 15), (2, 120), (3, 8)])
         bins = relp_pos_bins(model, x)
         assert torch.equal(bins, reference_relp_bins(x))
-        # a_rel_pos 之外的块（token/chain/same_entity）也须完整
         full = model.generate_relp(dict(x))["relp"]
         assert full.shape[-1] == 4 * R_MAX + 2 * S_MAX + 7
 
@@ -137,7 +113,6 @@ class TestCyclicWrap:
         model = RelativePositionEncoding(r_max=R_MAX, s_max=S_MAX)
         x = feature_dict([(1, 10)], cyclic_flags_by_chain={1: 1})
         bins = relp_pos_bins(model, x)
-        # (1,10): 线性 -9；环上从 10 到 1 前向一步 -> +1
         assert bins[0, 9] == R_MAX + 1
         assert bins[9, 0] == R_MAX - 1
 
@@ -145,9 +120,7 @@ class TestCyclicWrap:
         model = RelativePositionEncoding(r_max=R_MAX, s_max=S_MAX)
         x = feature_dict([(1, 10)], cyclic_flags_by_chain={1: 1})
         bins = relp_pos_bins(model, x)
-        # (1,5): 线性 -4 即环上最短路径，保持不变
         assert bins[0, 4] == R_MAX - 4
-        # (1,7): 线性 -6，环上 +4
         assert bins[0, 6] == R_MAX + 4
 
     def test_wrap_pair_count(self):
@@ -175,12 +148,11 @@ class TestCyclicWrap:
         for key in x:
             x[key] = x[key].unsqueeze(0).expand(2, *x[key].shape).contiguous()
         x["cyclic"] = x["cyclic"].clone()
-        x["cyclic"][1] = 0  # 第二个样本视为全线性
+        x["cyclic"][1] = 0
         out = model.generate_relp(x)["relp"]
         assert out.shape[:3] == (2, 40, 40)
         x0 = {k: v[0] for k, v in x.items()}
         x1 = {k: v[1] for k, v in x.items()}
-        # item0 携带环标记 -> 与 AF3 线性 bin 不同；item1 无环 -> 与 AF3 一致
         assert not torch.equal(
             out[0][..., :POS_WIDTH].argmax(-1), reference_relp_bins(x0)
         )
@@ -201,7 +173,6 @@ class TestCyclicWrap:
         残距环绕必须用残基计数做模数（NCAA 环肽场景）。"""
         model = RelativePositionEncoding(r_max=R_MAX, s_max=S_MAX)
         x = feature_dict([(1, 14)], cyclic_flags_by_chain={1: 1})
-        # 残基 7 拆成 5 个 token：residue_index 重复，token_index 连续递增
         extra = 5 - 1
         ri = torch.cat([
             x["residue_index"][:6],
@@ -217,8 +188,6 @@ class TestCyclicWrap:
               "cyclic": cyc}
         bins = relp_pos_bins(model, xx)
         n = 14 + extra
-        # 首尾残基对：token 0（res1）与 token n-1（末尾残基）
-        # 残距环绕按 N_res=14：d(1,14)=-13 -> 环上 +1 -> bin R_MAX+1
         assert bins[0, n - 1] == R_MAX + 1
         assert bins[n - 1, 0] == R_MAX - 1
 
@@ -226,7 +195,7 @@ class TestCyclicWrap:
         model = RelativePositionEncoding(r_max=R_MAX, s_max=S_MAX)
         x = feature_dict([(1, 200)], cyclic_flags_by_chain={1: 1})
         bins = relp_pos_bins(model, x)
-        assert bins[0, 100] == 0  # 环距 -100 clip 到最低 bin
+        assert bins[0, 100] == 0
 
 
 class TestTokenWrap:
@@ -256,7 +225,6 @@ class TestTokenWrap:
         model = RelativePositionEncoding(r_max=R_MAX, s_max=S_MAX)
         x = feature_dict([(1, 10)], cyclic_flags_by_chain={1: 1})
         bins = self.token_bins(model, x)
-        # (1,10)：线性 token 距 -9，环绕后 +1（与残距环绕同向同值）
         assert bins[0, 9] == R_MAX + 1
         assert bins[9, 0] == R_MAX - 1
 
@@ -273,7 +241,6 @@ class TestTokenWrap:
         x = feature_dict([(1, 14)], cyclic_flags_by_chain={1: 1})
         pos = relp_pos_bins(model, x)
         tok = self.token_bins(model, x)
-        # 对角块（同链）内 a_rel_pos 与 a_rel_token 相同（跨链/异链 bin 值不同）
         assert torch.equal(pos, tok)
 
     def test_cross_chain_token_bins_untouched(self):
@@ -291,29 +258,25 @@ class TestCyclicFeatureDetection:
         assert feat.get_cyclic_features()["cyclic"].tolist() == [0] * 5
 
     def test_head_tail_bond_flags_chain(self):
-        # 每残基 4 原子：res1 N=0 CA=1 C=2 O=3; res5 N=16 ... C=18
-        feat = featurizer_for([(1, 5)], bonds=[(2, 18)])  # C(1)-C(5)
+        feat = featurizer_for([(1, 5)], bonds=[(2, 18)])
         assert feat.get_cyclic_features()["cyclic"].tolist() == [1] * 5
 
     def test_head_tail_bond_via_backbone_n(self):
-        feat = featurizer_for([(1, 5)], bonds=[(0, 18)])  # N(1)-C(5)
+        feat = featurizer_for([(1, 5)], bonds=[(0, 18)])
         assert feat.get_cyclic_features()["cyclic"].tolist() == [1] * 5
 
     def test_mixed_chains_flagged_independently(self):
         chains = [(1, 5), (2, 7)]
-        bonds = [(2, 18)]  # 仅链 1 首尾成环
+        bonds = [(2, 18)]
         feat = featurizer_for(chains, bonds=bonds)
         assert feat.get_cyclic_features()["cyclic"].tolist() == [1] * 5 + [0] * 7
 
     def test_internal_crosslink_not_flagged(self):
-        # res2-res4 二硫键式交联不构成首尾闭环
         feat = featurizer_for([(1, 6)], bonds=[(5, 13)])
         assert feat.get_cyclic_features()["cyclic"].tolist() == [0] * 6
 
     def test_head_tail_disulfide_flags_chain(self):
-        # 首尾残基侧链二硫（每残基 4 原子模型里无 SG，用 CA 代替示意侧链
-        # 原子）：只要成键双方是首尾残基，主链即闭合为环
-        feat = featurizer_for([(1, 5)], bonds=[(1, 17)])  # CA(1)-CA(5)
+        feat = featurizer_for([(1, 5)], bonds=[(1, 17)])
         assert feat.get_cyclic_features()["cyclic"].tolist() == [1] * 5
 
     def test_single_residue_chain_not_flagged(self):
@@ -338,5 +301,5 @@ class TestEndToEndWrap:
         x = feature_dict([(1, 5), (2, 8)])
         x["cyclic"] = cyclic.long()
         bins = relp_pos_bins(model, x)
-        assert bins[0, 4] == R_MAX + 1  # 链 1 首尾相邻
-        assert bins[5 + 0, 5 + 7] == R_MAX - 7  # 链 2 仍为线性
+        assert bins[0, 4] == R_MAX + 1
+        assert bins[5 + 0, 5 + 7] == R_MAX - 7

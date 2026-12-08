@@ -38,12 +38,7 @@ from boltz.model.models.boltz2 import Boltz2
 
 
 def _load_module_cache_helpers():
-    """Load Boltz2Score's whole-module pickle cache by file path.
-
-    Resolved explicitly (no `capabilities` package __init__ exists), guarded
-    so the wrapper keeps working with the standard checkpoint load if the
-    cache helper is unavailable.
-    """
+    """Load Boltz2Score's whole-module pickle cache by file path."""
     try:
         import importlib.util
 
@@ -64,15 +59,7 @@ MODULE_CACHE_DIR = Path(_BOLTZ_WRAPPER_CACHE_DIR) if _BOLTZ_WRAPPER_CACHE_DIR el
 
 
 def _cached_model_load(builder, *, cache, checkpoint, config, prefix, log_tag):
-    """Load a model via the whole-module pickle cache when available.
-
-    Boltz2's load_from_checkpoint wastes ~30 s per run constructing and
-    randomly initialising the full model before overwriting it with the
-    checkpoint weights — the same cost Boltz2Score's module cache removes.
-    The cache is stored under its own subdirectory (isolated from the
-    boltz2score entries so the two workflows do not evict each other), with
-    `prefix` separating structure and affinity modules.
-    """
+    """Load a model via the whole-module pickle cache when available."""
     if MODULE_CACHE is None or not MODULE_CACHE.module_cache_enabled():
         return builder()
     cache_base = MODULE_CACHE_DIR or (Path(cache) / "boltz_wrapper_cache")
@@ -107,8 +94,6 @@ BOLTZ2_AFFINITY_URL_WITH_FALLBACK = [
     "https://huggingface.co/boltz-community/boltz-2/resolve/main/boltz2_aff.ckpt",
 ]
 
-# Some runtime RDKit builds expose MolWt under rdkit.Chem.Descriptors only,
-# while the bundled Boltz parser expects AllChem.Descriptors.MolWt.
 if not hasattr(AllChem, "Descriptors"):
     AllChem.Descriptors = Descriptors
 
@@ -283,15 +268,7 @@ class BoltzSteeringParams:
 
 @rank_zero_only
 def download_boltz1(cache: Path) -> None:
-    """Download all the required data.
-
-    Parameters
-    ----------
-    cache : Path
-        The cache directory.
-
-    """
-    # Download CCD
+    """Download all the required data."""
     ccd = cache / "ccd.pkl"
     if not ccd.exists():
         click.echo(
@@ -304,7 +281,6 @@ def download_boltz1(cache: Path) -> None:
             label="CCD dictionary",
         )
 
-    # Download model
     model = cache / "boltz1_conf.ckpt"
     if not model.exists():
         click.echo(
@@ -320,15 +296,7 @@ def download_boltz1(cache: Path) -> None:
 
 @rank_zero_only
 def download_boltz2(cache: Path) -> None:
-    """Download all the required data.
-
-    Parameters
-    ----------
-    cache : Path
-        The cache directory.
-
-    """
-    # Download CCD
+    """Download all the required data."""
     mols = cache / "mols"
     tar_mols = cache / "mols.tar"
     if not tar_mols.exists():
@@ -351,7 +319,6 @@ def download_boltz2(cache: Path) -> None:
         with tarfile.open(str(tar_mols), "r") as tar:
             tar.extractall(cache)  # noqa: S202
 
-    # Download model
     model = cache / "boltz2_conf.ckpt"
     if not model.exists():
         click.echo(
@@ -364,7 +331,6 @@ def download_boltz2(cache: Path) -> None:
             label="Boltz-2 checkpoint",
         )
 
-    # Download affinity model
     affinity_model = cache / "boltz2_aff.ckpt"
     if not affinity_model.exists():
         click.echo(
@@ -379,14 +345,7 @@ def download_boltz2(cache: Path) -> None:
 
 
 def get_cache_path() -> str:
-    """Determine the cache path, prioritising the BOLTZ_CACHE environment variable.
-
-    Returns
-    -------
-    str: Path
-        Path to use for boltz cache location.
-
-    """
+    """Determine the cache path, prioritising the BOLTZ_CACHE environment variable."""
     env_cache = os.environ.get("BOLTZ_CACHE")
     if env_cache:
         resolved_cache = Path(env_cache).expanduser().resolve()
@@ -399,27 +358,12 @@ def get_cache_path() -> str:
 
 
 def check_inputs(data: Path) -> list[Path]:
-    """Check the input data and output directory.
-
-    Parameters
-    ----------
-    data : Path
-        The input data.
-
-    Returns
-    -------
-    list[Path]
-        The list of input data.
-
-    """
+    """Check the input data and output directory."""
     click.echo("Checking input data.")
 
-    # Check if data is a directory
     if data.is_dir():
         data: list[Path] = list(data.glob("*"))
 
-        # Filter out non .fasta or .yaml files, raise
-        # an error on directory and other file types
         for d in data:
             if d.is_dir():
                 msg = f"Found directory {d} instead of .fasta or .yaml."
@@ -441,31 +385,13 @@ def filter_inputs_structure(
     outdir: Path,
     override: bool = False,
 ) -> Manifest:
-    """Filter the manifest to only include missing predictions.
-
-    Parameters
-    ----------
-    manifest : Manifest
-        The manifest of the input data.
-    outdir : Path
-        The output directory.
-    override: bool
-        Whether to override existing predictions.
-
-    Returns
-    -------
-    Manifest
-        The manifest of the filtered input data.
-
-    """
-    # Check if existing predictions are found (only top-level prediction folders)
+    """Filter the manifest to only include missing predictions."""
     pred_dir = outdir / "predictions"
     if pred_dir.exists():
         existing = {d.name for d in pred_dir.iterdir() if d.is_dir()}
     else:
         existing = set()
 
-    # Remove them from the input data
     if existing and not override:
         manifest = Manifest([r for r in manifest.records if r.id not in existing])
         msg = (
@@ -487,26 +413,9 @@ def filter_inputs_affinity(
     outdir: Path,
     override: bool = False,
 ) -> Manifest:
-    """Check the input data and output directory for affinity.
-
-    Parameters
-    ----------
-    manifest : Manifest
-        The manifest.
-    outdir : Path
-        The output directory.
-    override: bool
-        Whether to override existing predictions.
-
-    Returns
-    -------
-    Manifest
-        The manifest of the filtered input data.
-
-    """
+    """Check the input data and output directory for affinity."""
     click.echo("Checking input data for affinity.")
 
-    # Get all affinity targets
     existing = {
         r.id
         for r in manifest.records
@@ -514,7 +423,6 @@ def filter_inputs_affinity(
         and (outdir / "predictions" / r.id / f"affinity_{r.id}.json").exists()
     }
 
-    # Remove them from the input data
     if existing and not override:
         manifest = Manifest([r for r in manifest.records if r.id not in existing])
         num_skipped = len(existing)
@@ -543,35 +451,11 @@ def compute_msa(
     api_key_header: Optional[str] = None,
     api_key_value: Optional[str] = None,
 ) -> None:
-    """Compute the MSA for the input data.
-
-    Parameters
-    ----------
-    data : dict[str, str]
-        The input protein sequences.
-    target_id : str
-        The target id.
-    msa_dir : Path
-        The msa directory.
-    msa_server_url : str
-        The MSA server URL.
-    msa_pairing_strategy : str
-        The MSA pairing strategy.
-    msa_server_username : str, optional
-        Username for basic authentication with MSA server.
-    msa_server_password : str, optional
-        Password for basic authentication with MSA server.
-    api_key_header : str, optional
-        Custom header key for API key authentication (default: X-API-Key).
-    api_key_value : str, optional
-        Custom header value for API key authentication (overrides --api_key if set).
-
-    """
+    """Compute the MSA for the input data."""
     click.echo(f"Calling MSA server for target {target_id} with {len(data)} sequences")
     click.echo(f"MSA server URL: {msa_server_url}")
     click.echo(f"MSA pairing strategy: {msa_pairing_strategy}")
     
-    # Construct auth headers if API key header/value is provided
     auth_headers = None
     if api_key_value:
         key = api_key_header if api_key_header else "X-API-Key"
@@ -614,27 +498,22 @@ def compute_msa(
     )
 
     for idx, name in enumerate(data):
-        # Get paired sequences
         paired = paired_msas[idx].strip().splitlines()
-        paired = paired[1::2]  # ignore headers
+        paired = paired[1::2]
         paired = paired[: const.max_paired_seqs]
 
-        # Set key per row and remove empty sequences
         keys = [idx for idx, s in enumerate(paired) if s != "-" * len(s)]
         paired = [s for s in paired if s != "-" * len(s)]
 
-        # Combine paired-unpaired sequences
         unpaired = unpaired_msa[idx].strip().splitlines()
         unpaired = unpaired[1::2]
         unpaired = unpaired[: (const.max_msa_seqs - len(paired))]
         if paired:
-            unpaired = unpaired[1:]  # ignore query is already present
+            unpaired = unpaired[1:]
 
-        # Combine
         seqs = paired + unpaired
         keys = keys + [-1] * len(unpaired)
 
-        # Dump MSA
         csv_str = ["key,sequence"] + [f"{key},{seq}" for key, seq in zip(keys, seqs)]
 
         msa_path = msa_dir / f"{name}.csv"
@@ -664,7 +543,6 @@ def process_input(  # noqa: C901, PLR0912, PLR0915, D103
     records_dir: Path,
 ) -> None:
     try:
-        # Parse data
         if path.suffix.lower() in (".fa", ".fas", ".fasta"):
             target = parse_fasta(path, ccd, mol_dir, boltz2)
         elif path.suffix.lower() in (".yml", ".yaml"):
@@ -679,25 +557,20 @@ def process_input(  # noqa: C901, PLR0912, PLR0915, D103
             )
             raise RuntimeError(msg)  # noqa: TRY301
 
-        # Get target id
         target_id = target.record.id
 
-        # Get all MSA ids and decide whether to generate MSA
         to_generate = {}
         prot_id = const.chain_type_ids["PROTEIN"]
         for chain in target.record.chains:
-            # Add to generate list, assigning entity id
             if (chain.mol_type == prot_id) and (chain.msa_id == 0):
                 entity_id = chain.entity_id
                 msa_id = f"{target_id}_{entity_id}"
                 to_generate[msa_id] = target.sequences[entity_id]
                 chain.msa_id = msa_dir / f"{msa_id}.csv"
 
-            # We do not support msa generation for non-protein chains
             elif chain.msa_id == 0:
                 chain.msa_id = -1
 
-        # Generate MSA
         if to_generate and not use_msa_server:
             msg = "Missing MSA's in input and --use_msa_server flag not set."
             raise RuntimeError(msg)  # noqa: TRY301
@@ -717,21 +590,17 @@ def process_input(  # noqa: C901, PLR0912, PLR0915, D103
                 api_key_value=api_key_value,
             )
 
-        # Parse MSA data
         msas = sorted({c.msa_id for c in target.record.chains if c.msa_id != -1})
         msa_id_map = {}
         for msa_idx, msa_id in enumerate(msas):
-            # Check that raw MSA exists
             msa_path = Path(msa_id)
             if not msa_path.exists():
                 msg = f"MSA file {msa_path} not found."
                 raise FileNotFoundError(msg)  # noqa: TRY301
 
-            # Dump processed MSA
             processed = processed_msa_dir / f"{target_id}_{msa_idx}.npz"
             msa_id_map[msa_id] = f"{target_id}_{msa_idx}"
             if not processed.exists():
-                # Parse A3M
                 if msa_path.suffix == ".a3m":
                     msa: MSA = parse_a3m(
                         msa_path,
@@ -746,31 +615,25 @@ def process_input(  # noqa: C901, PLR0912, PLR0915, D103
 
                 msa.dump(processed)
 
-        # Modify records to point to processed MSA
         for c in target.record.chains:
             if (c.msa_id != -1) and (c.msa_id in msa_id_map):
                 c.msa_id = msa_id_map[c.msa_id]
 
-        # Dump templates
         for template_id, template in target.templates.items():
             name = f"{target.record.id}_{template_id}.npz"
             template_path = processed_templates_dir / name
             template.dump(template_path)
 
-        # Dump constraints
         constraints_path = processed_constraints_dir / f"{target.record.id}.npz"
         target.residue_constraints.dump(constraints_path)
 
-        # Dump extra molecules
         Chem.SetDefaultPickleProperties(Chem.PropertyPickleOptions.AllProps)
         with (processed_mols_dir / f"{target.record.id}.pkl").open("wb") as f:
             pickle.dump(target.extra_mols, f)
 
-        # Dump structure
         struct_path = structure_dir / f"{target.record.id}.npz"
         target.structure.dump(struct_path)
 
-        # Dump record
         record_path = records_dir / f"{target.record.id}.json"
         target.record.dump(record_path)
 
@@ -798,40 +661,7 @@ def process_inputs(
     boltz2: bool = False,
     preprocessing_threads: int = 1,
 ) -> Manifest:
-    """Process the input data and output directory.
-
-    Parameters
-    ----------
-    data : list[Path]
-        The input data.
-    out_dir : Path
-        The output directory.
-    ccd_path : Path
-        The path to the CCD dictionary.
-    max_msa_seqs : int, optional
-        Max number of MSA sequences, by default 8192.
-    use_msa_server : bool, optional
-        Whether to use the MMSeqs2 server for MSA generation, by default False.
-    msa_server_username : str, optional
-        Username for basic authentication with MSA server, by default None.
-    msa_server_password : str, optional
-        Password for basic authentication with MSA server, by default None.
-    api_key_header : str, optional
-        Custom header key for API key authentication (default: X-API-Key).
-    api_key_value : str, optional
-        Custom header value for API key authentication (overrides --api_key if set).
-    boltz2: bool, optional
-        Whether to use Boltz2, by default False.
-    preprocessing_threads: int, optional
-        The number of threads to use for preprocessing, by default 1.
-
-    Returns
-    -------
-    Manifest
-        The manifest of the processed input data.
-
-    """
-    # Validate mutually exclusive authentication methods
+    """Process the input data and output directory."""
     has_basic_auth = msa_server_username and msa_server_password
     has_api_key = api_key_value is not None
     
@@ -841,17 +671,13 @@ def process_inputs(
             "and API key authentication (--api_key_header/--api_key_value). Please use only one authentication method."
         )
 
-    # Check if records exist at output path
     records_dir = out_dir / "processed" / "records"
     if records_dir.exists():
-        # Load existing records
         existing = [Record.load(p) for p in records_dir.glob("*.json")]
         processed_ids = {record.id for record in existing}
 
-        # Filter to missing only
         data = [d for d in data if d.stem not in processed_ids]
 
-        # Nothing to do, update the manifest and return
         if data:
             click.echo(
                 f"Found {len(existing)} existing processed inputs, skipping them."
@@ -861,7 +687,6 @@ def process_inputs(
             updated_manifest = Manifest(existing)
             updated_manifest.dump(out_dir / "processed" / "manifest.json")
 
-    # Create output directories
     msa_dir = out_dir / "msa"
     records_dir = out_dir / "processed" / "records"
     structure_dir = out_dir / "processed" / "structures"
@@ -881,14 +706,12 @@ def process_inputs(
     processed_mols_dir.mkdir(parents=True, exist_ok=True)
     predictions_dir.mkdir(parents=True, exist_ok=True)
 
-    # Load CCD
     if boltz2:
         ccd = load_canonicals(mol_dir)
     else:
         with ccd_path.open("rb") as file:
             ccd = pickle.load(file)  # noqa: S301
 
-    # Create partial function
     process_input_partial = partial(
         process_input,
         ccd=ccd,
@@ -911,7 +734,6 @@ def process_inputs(
         records_dir=records_dir,
     )
 
-    # Parse input data
     preprocessing_threads = min(preprocessing_threads, len(data))
     click.echo(f"Processing {len(data)} inputs with {preprocessing_threads} threads.")
 
@@ -922,7 +744,6 @@ def process_inputs(
         for path in tqdm(data):
             process_input_partial(path)
 
-    # Load all records and write manifest
     records = [Record.load(p) for p in records_dir.glob("*.json")]
     manifest = Manifest(records)
     manifest.dump(out_dir / "processed" / "manifest.json")
@@ -1209,39 +1030,29 @@ def predict(  # noqa: C901, PLR0915, PLR0912
     trainer_precision: Optional[str] = None,
 ) -> None:
     """Run predictions with Boltz."""
-    # If cpu, write a friendly warning
     if accelerator == "cpu":
         msg = "Running on CPU, this will be slow. Consider using a GPU."
         click.echo(msg)
 
-    # Supress some lightning warnings
     warnings.filterwarnings(
         "ignore", ".*that has Tensor Cores. To properly utilize them.*"
     )
 
-    # Set no grad
     torch.set_grad_enabled(False)
 
-    # Ignore matmul precision warning
     torch.set_float32_matmul_precision("highest")
 
-    # Set rdkit pickle logic
     Chem.SetDefaultPickleProperties(Chem.PropertyPickleOptions.AllProps)
 
-    # Set seed if desired
     if seed is not None:
         seed_everything(seed)
 
     for key in ["CUEQ_DEFAULT_CONFIG", "CUEQ_DISABLE_AOT_TUNING"]:
-        # Disable kernel tuning by default,
-        # but do not modify envvar if already set by caller
         os.environ[key] = os.environ.get(key, "1")
 
-    # Set cache path
     cache = Path(cache).expanduser()
     cache.mkdir(parents=True, exist_ok=True)
 
-    # Get MSA server credentials from environment variables if not provided
     if use_msa_server:
         if msa_server_username is None:
             msa_server_username = os.environ.get("VBIO_MSA_USERNAME")
@@ -1258,13 +1069,11 @@ def predict(  # noqa: C901, PLR0915, PLR0912
         else:
             click.echo("MSA server authentication: no credentials provided")
 
-    # Create output directories
     data = Path(data).expanduser()
     out_dir = Path(out_dir).expanduser()
     out_dir = out_dir / f"boltz_results_{data.stem}"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Download necessary data and model
     if model == "boltz1":
         download_boltz1(cache)
     elif model == "boltz2":
@@ -1273,10 +1082,8 @@ def predict(  # noqa: C901, PLR0915, PLR0912
         msg = f"Model {model} not supported. Supported: boltz1, boltz2."
         raise ValueError(f"Model {model} not supported.")
 
-    # Validate inputs
     data = check_inputs(data)
 
-    # Check method
     if method is not None:
         if model == "boltz1":
             msg = "Method conditioning is not supported for Boltz-1."
@@ -1286,7 +1093,6 @@ def predict(  # noqa: C901, PLR0915, PLR0912
             msg = f"Method {method} not supported. Supported: {method_names}"
             raise ValueError(msg)
 
-    # Process inputs
     ccd_path = cache / "ccd.pkl"
     mol_dir = cache / "mols"
     process_inputs(
@@ -1306,17 +1112,14 @@ def predict(  # noqa: C901, PLR0915, PLR0912
         max_msa_seqs=max_msa_seqs,
     )
 
-    # Load manifest
     manifest = Manifest.load(out_dir / "processed" / "manifest.json")
 
-    # Filter out existing predictions
     filtered_manifest = filter_inputs_structure(
         manifest=manifest,
         outdir=out_dir,
         override=override,
     )
 
-    # Load processed data
     processed_dir = out_dir / "processed"
     processed = BoltzProcessedInput(
         manifest=filtered_manifest,
@@ -1337,7 +1140,6 @@ def predict(  # noqa: C901, PLR0915, PLR0912
         ),
     )
 
-    # Set up trainer
     strategy = "auto"
     if (isinstance(devices, int) and devices > 1) or (
         isinstance(devices, list) and len(devices) > 1
@@ -1355,7 +1157,6 @@ def predict(  # noqa: C901, PLR0915, PLR0912
             else:
                 devices = max(1, min(len(filtered_manifest.records), devices))
 
-    # Set up model parameters
     if model == "boltz2":
         diffusion_params = Boltz2DiffusionParams()
         step_scale = 1.5 if step_scale is None else step_scale
@@ -1373,7 +1174,6 @@ def predict(  # noqa: C901, PLR0915, PLR0912
         use_paired_feature=model == "boltz2",
     )
 
-    # Create prediction writer
     pred_writer = BoltzWriter(
         data_dir=processed.targets_dir,
         output_dir=out_dir / "predictions",
@@ -1382,16 +1182,12 @@ def predict(  # noqa: C901, PLR0915, PLR0912
         write_embeddings=write_embeddings,
     )
 
-    # Set up trainer precision.
-    # Boltz-2 can hit occasional SVD convergence failures under bf16 AMP for
-    # ill-conditioned inputs, so prefer fp32 unless explicitly overridden.
     resolved_precision: int | str
     if trainer_precision is not None:
         resolved_precision = 32 if trainer_precision == "32" else trainer_precision
     else:
         resolved_precision = 32
 
-    # Set up trainer
     trainer = Trainer(
         default_root_dir=out_dir,
         strategy=strategy,
@@ -1406,7 +1202,6 @@ def predict(  # noqa: C901, PLR0915, PLR0912
         msg += "s." if len(filtered_manifest.records) > 1 else "."
         click.echo(msg)
 
-        # Create data module
         if model == "boltz2":
             data_module = Boltz2InferenceDataModule(
                 manifest=processed.manifest,
@@ -1428,7 +1223,6 @@ def predict(  # noqa: C901, PLR0915, PLR0912
                 constraints_dir=processed.constraints_dir,
             )
 
-        # Load model
         if checkpoint is None:
             if model == "boltz2":
                 checkpoint = cache / "boltz2_conf.ckpt"
@@ -1482,19 +1276,15 @@ def predict(  # noqa: C901, PLR0915, PLR0912
             log_tag="Boltz2 wrapper structure model",
         )
 
-        # Compute structure predictions
         trainer.predict(
             model_module,
             datamodule=data_module,
             return_predictions=False,
         )
 
-    # Check if affinity predictions are needed
     if any(r.affinity for r in manifest.records):
-        # Print header
         click.echo("\nPredicting property: affinity\n")
 
-        # Validate inputs
         manifest_filtered = filter_inputs_affinity(
             manifest=manifest,
             outdir=out_dir,
@@ -1536,7 +1326,6 @@ def predict(  # noqa: C901, PLR0915, PLR0912
             "write_full_pde": False,
         }
 
-        # Load affinity model
         if affinity_checkpoint is None:
             affinity_checkpoint = cache / "boltz2_aff.ckpt"
 
@@ -1583,7 +1372,6 @@ def predict(  # noqa: C901, PLR0915, PLR0912
             datamodule=data_module,
             return_predictions=False,
         )
-
 
 
 if __name__ == "__main__":

@@ -1,11 +1,4 @@
-"""Regenerate the bicyclic-linker CCD resources (ZBR/SEZ/29N/BS3 .cif + linker_mols.pkl).
-
-Source of truth is Boltz's CCD cache (ccd.pkl): its Mols carry the atom ``name`` props that
-``run_single_prediction.BICYCLIC_LINKER_ATOM_MAP`` references, so the generated mmcif matches
-Boltz's geometry exactly. Re-run after a Boltz CCD update or an RDKit pickle-format change:
-
-    python -m backend.runtime.linker_ccd.regenerate /data/boltz_cache/ccd.pkl
-"""
+"""Regenerate the bicyclic-linker CCD resources (ZBR/SEZ/29N/BS3 .cif + linker_mols.pkl)."""
 
 import pickle
 import sys
@@ -16,9 +9,6 @@ from rdkit import Chem
 
 from backend.runtime.custom_ccd_builder import build_ligand_ccd_mmcif
 
-# Only codes missing from the engines' own standard CCDs need regenerated
-# cif/overlay resources. ZBR (standard TBMB) ships everywhere and its complete
-# entry is maintained verbatim from components.cif.
 LINKERS = ("SEZ", "29N", "BS3")
 
 
@@ -34,9 +24,6 @@ def main(ccd_pkl: str) -> None:
         (out_dir / f"{code}.cif").write_text(
             build_ligand_ccd_mmcif(code, mol, label=f"{code} bicyclic linker")
         )
-        # Protenix resolves ligand CCDs from the rdkit_mol.pkl and expects the same custom
-        # attributes its own cache builder sets (scripts/gen_ccd_cache.py / json_parser.py):
-        # atom_map, ref_conf_id, ref_mask. Boltz's CCD-cache Mols carry only atom "name" props.
         mol.atom_map = {atom.GetProp("name"): atom.GetIdx() for atom in mol.GetAtoms()}
         mol.ref_conf_id = 0
         mol.ref_mask = np.ones(mol.GetNumAtoms(), dtype=bool)

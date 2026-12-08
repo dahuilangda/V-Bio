@@ -1,16 +1,4 @@
-"""Parse compound-library files for Nesso virtual screening submissions.
-
-The API accepts the library either inline (``virtual_screening.compounds`` inside
-``yaml_file``) or as a separate ``compounds_file`` upload.  This module parses the
-separate upload into the same compound records the inline YAML carries, so the
-rest of the pipeline (SMILES validation, deduplication, batching) stays
-single-sourced in ``normalize_nesso_screening_input_yaml``.
-
-The accepted formats mirror the frontend parser (``parseVirtualScreeningInput``)
-exactly — FASTA-style ``>name`` records, CSV/TSV with an optional header row, and
-whitespace-delimited ``SMILES name`` lines — so a file the UI accepts in its
-compound textarea is also valid as a ``compounds_file`` upload.
-"""
+"""Parse compound-library files for Nesso virtual screening submissions."""
 
 from __future__ import annotations
 
@@ -29,8 +17,6 @@ _NAME_COLUMN_ALIASES = ("name", "compound", "compound_name", "id", "identifier",
 
 def _slug_token(value: str, fallback: str) -> str:
     decomposed = unicodedata.normalize("NFKD", value)
-    # Strip only the combining diacritics the TS slug strips (U+0300-U+036F); other marks
-    # fall through to the regex as replacement characters, matching the frontend ids.
     without_accents = "".join(
         char for char in decomposed if not (0x0300 <= ord(char) <= 0x036F)
     )
@@ -159,14 +145,8 @@ def _parse_delimited(source_lines: List[Tuple[str, int]], delimiter: str) -> Opt
 
 
 def parse_screening_compounds_file(text: str) -> List[Dict[str, str]]:
-    """Parse a compound library into ``[{id, name, smiles}]`` records.
-
-    Raises ``ValueError`` with every parse problem joined into one message, mirroring
-    the frontend parser's error contract.
-    """
+    """Parse a compound library into ``[{id, name, smiles}]`` records."""
     source = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
-    # Keep raw lines for delimited parsing (the TS parser splits the untrimmed line, so a
-    # leading tab yields an empty first field there); stripped lines drive the other modes.
     raw_numbered: List[Tuple[str, int]] = [
         (line, number) for number, line in enumerate(source.split("\n"), start=1)
     ]
@@ -240,13 +220,7 @@ def parse_screening_compounds_file(text: str) -> List[Dict[str, str]]:
 
 
 def merge_screening_compounds_file_into_yaml(yaml_content: str, file_text: str) -> str:
-    """Return ``yaml_content`` with the library from ``file_text`` as its compounds.
-
-    The library is provided either inline or as a file — never both.  Chemistry
-    validation, deduplication, and the compound cap stay with
-    ``normalize_nesso_screening_input_yaml``; this only moves parsed records into
-    the YAML the rest of the pipeline already consumes.
-    """
+    """Return ``yaml_content`` with the library from ``file_text`` as its compounds."""
     try:
         yaml_data = yaml.safe_load(yaml_content) or {}
     except Exception as exc:

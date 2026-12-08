@@ -1,8 +1,4 @@
-"""Regression tests for the linker covalent-integrity gate.
-
-For every linker anchor the nearest Cys-SG distance must fall in the
-per-chemistry bonded window (C-S 1.2-2.5 A, Bi-S 1.6-3.2 A): both overlap
-(below the window) and tear (above it) are flagged."""
+"""Regression tests for the linker covalent-integrity gate."""
 from __future__ import annotations
 
 import pickle
@@ -41,10 +37,7 @@ def _load_sez_template() -> dict:
 
 
 def _write_complex(path: Path, template: dict, sg_cd_distance: float) -> None:
-    """SEZ-shaped complex: three arm carbons with one Cys-SG each at the
-    chosen distance (gate windows are keyed on the anchor atom name, so this
-    also exercises the C-S path; Bi is covered by LinkerBondGateTests' ion
-    fixture below)."""
+    """SEZ-shaped complex: three arm carbons with one Cys-SG each at the chosen distance (gate windows are keyed on the anchor atom name"""
     import gemmi
     st = gemmi.Structure()
     model = gemmi.Model("1")
@@ -149,9 +142,7 @@ class LinkerBondGateTests(unittest.TestCase):
             self.assertTrue(report["all_bonded"])
 
     def test_gate_bi_window(self):
-        """BS3's anchor is a Bi(III) ion: Bi-S coordination lives at
-        ~2.4-2.7 A. Reusing the C-S window would call a perfect 2.55 A
-        bond "torn" and a 1.3 A crash "bonded"."""
+        """BS3's anchor is a Bi(III) ion: Bi-S coordination lives at ~2.4-2.7 A."""
         import tempfile
         with tempfile.TemporaryDirectory() as td:
             good = Path(td) / "bi_good.cif"
