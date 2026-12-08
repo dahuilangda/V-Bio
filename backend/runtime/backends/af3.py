@@ -205,6 +205,22 @@ except Exception:
     pass
 """
 
+def _attach_templates(af3_json: dict, payloads: list[dict]) -> None:
+    for entry in af3_json.get("sequences", []):
+        protein = entry.get("protein")
+        if not isinstance(protein, dict):
+            continue
+        ids = protein.get("id", [])
+        ids = [ids] if isinstance(ids, str) else ids
+        matched = [tpl for tpl in payloads if set(ids) & set(tpl["target_chain_ids"])]
+        if not matched:
+            continue
+        protein["templates"] = [
+            {"mmcif": tpl["mmcif"], "queryIndices": tpl["queryIndices"],
+             "templateIndices": tpl["templateIndices"]}
+            for tpl in matched]
+
+
 class Af3Backend(StructureBackend):
     name = "alphafold3"
     cyclic_mode = CyclicMode.MOLECULE
@@ -344,20 +360,7 @@ class Af3Backend(StructureBackend):
         )
         af3_ccd_one_letter_overrides = extract_user_ccd_one_letter_overrides(user_ccd_text)
 
-        if template_payloads:
-            for entry in af3_json.get("sequences", []):
-                protein = entry.get("protein")
-                if not isinstance(protein, dict):
-                    continue
-                ids = protein.get("id", [])
-                ids = [ids] if isinstance(ids, str) else ids
-                matched = [tpl for tpl in template_payloads if set(ids) & set(tpl["target_chain_ids"])]
-                if not matched:
-                    continue
-                protein["templates"] = [
-                    {"mmcif": tpl["mmcif"], "queryIndices": tpl["queryIndices"],
-                     "templateIndices": tpl["templateIndices"]}
-                    for tpl in matched]
+        _attach_templates(af3_json, template_payloads)
 
         input_dir = str(af3_work_root / "input")
         output_dir = str(af3_results_root / "output")

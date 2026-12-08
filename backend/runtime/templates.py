@@ -700,6 +700,14 @@ def _template_sources(declared: List[dict], uploads: List[dict], work_dir: str) 
     return sources
 
 
+def _template_chain_for(chain_id: str, declared: Optional[str], chain_sequences: Dict[str, str]) -> str:
+    if declared in chain_sequences:
+        return declared
+    if chain_id in chain_sequences:
+        return chain_id
+    return next(iter(chain_sequences))
+
+
 def build_templates(yaml_content: str, template_inputs: Optional[List[dict]], work_dir: str) -> Tuple[str, TemplateBundle]:
     yaml_data = yaml.safe_load(yaml_content) or {}
     declared = [entry for entry in yaml_data.get("templates") or [] if isinstance(entry, dict)]
@@ -712,16 +720,17 @@ def build_templates(yaml_content: str, template_inputs: Optional[List[dict]], wo
     for index, source in enumerate(sources):
         name, fmt = source["name"], source["format"]
         target_chain_ids = source["target_chain_ids"]
-        if fmt == "pdb":
-            chain_sequences, first_chain = _extract_chain_sequences_from_pdb_text(source["text"])
-        else:
-            chain_sequences = extract_chain_sequences_from_structure(source["text"], fmt)
-            first_chain = next(iter(chain_sequences), None)
+        chain_sequences = (
+            _extract_chain_sequences_from_pdb_text(source["text"])[0] if fmt == "pdb"
+            else extract_chain_sequences_from_structure(source["text"], fmt))
         if not chain_sequences:
             raise ValueError(f"模板 {name} 未解析出蛋白链。")
-        template_chain_id = source["template_chain_id"]
-        if template_chain_id not in chain_sequences:
-            template_chain_id = first_chain
+        if not target_chain_ids:
+            raise ValueError(f"模板 {name} 未指定目标链。")
+        chain_seq_map = build_chain_sequence_map(yaml_data)
+        targets = [chain_id for chain_id in target_chain_ids if chain_id in chain_seq_map]
+        if not targets:
+            raise ValueError(f"模板 {name} 的目标链 {target_chain_ids} 不在输入的蛋白序列中。")
 
         stem = f"{index:02d}_{Path(name).stem}"
         raw_path = templates_dir / f"{stem}{Path(name).suffix or '.cif'}"
@@ -730,44 +739,56 @@ def build_templates(yaml_content: str, template_inputs: Optional[List[dict]], wo
         elif source.get("text") and not raw_path.exists():
             raw_path.write_text(source["text"], encoding="utf-8")
         author_path = source.get("author_path") or str(raw_path)
-        if fmt == "pdb":
-            filtered_path = templates_dir / f"{stem}_chain{template_chain_id}.pdb"
-            _write_filtered_pdb_by_chain(source["text"], str(template_chain_id or ""), filtered_path)
-            raw_path = filtered_path
-        cif_path = templates_dir / f"{stem}.cif"
-        cif_path, cif_text, template_chain_id, template_seq = convert_structure_to_single_chain_mmcif(
-            raw_path, str(template_chain_id or ""), cif_path)
 
-        chain_seq_map = build_chain_sequence_map(yaml_data)
-        if not target_chain_ids:
-            raise ValueError(f"模板 {name} 未指定目标链。")
-        aligned_target = next((cid for cid in target_chain_ids if cid in chain_seq_map), None)
-        if aligned_target is None:
-            raise ValueError(f"模板 {name} 的目标链 {target_chain_ids} 不在输入的蛋白序列中。")
+        template_chains = {
+            chain_id: _template_chain_for(chain_id, source["template_chain_id"], chain_sequences)
+            for chain_id in targets}
+        chains: Dict[str, Tuple[Path, str, str]] = {}
+        for template_chain_id in dict.fromkeys(template_chains.values()):
+            structure_path = raw_path
+            if fmt == "pdb":
+                structure_path = templates_dir / f"{stem}_chain{template_chain_id}.pdb"
+                _write_filtered_pdb_by_chain(source["text"], template_chain_id, structure_path)
+            cif_path, cif_text, _, template_seq = convert_structure_to_single_chain_mmcif(
+                structure_path, template_chain_id, templates_dir / f"{stem}_chain{template_chain_id}.cif")
+            chains[template_chain_id] = (cif_path, cif_text, template_seq)
+
         for item in yaml_data.get("sequences", []):
             protein = item.get("protein") if isinstance(item, dict) else None
-            if isinstance(protein, dict) and not protein.get("sequence") and set(_protein_chain_ids(protein)) & set(target_chain_ids):
-                protein["sequence"] = template_seq
-                chain_seq_map = build_chain_sequence_map(yaml_data)
-                aligned_target = next((cid for cid in target_chain_ids if cid in chain_seq_map), aligned_target)
-        query_indices, template_indices = build_alignment_indices(chain_seq_map[aligned_target], template_seq)
-        if not query_indices:
-            raise ValueError(f"模板 {name} 与目标链 {aligned_target} 无法比对。")
-
-        bundle.payloads.append({
-            "source_name": name,
-            "target_chain_ids": target_chain_ids,
-            "template_chain_id": template_chain_id,
-            "mmcif": _force_af3_release_date_text(
-                _sanitize_release_date_text_with_gemmi(cif_text, None, include_loops=True), None),
-            "queryIndices": query_indices,
-            "templateIndices": template_indices,
-            "templateSequence": template_seq,
-            "cif_path": str(cif_path),
-            "author_path": author_path,
-        })
+            if not isinstance(protein, dict) or protein.get("sequence"):
+                continue
+            for chain_id in _protein_chain_ids(protein):
+                if chain_id in template_chains:
+                    protein["sequence"] = chains[template_chains[chain_id]][2]
+                    break
+        chain_seq_map = build_chain_sequence_map(yaml_data)
+        groups: Dict[str, List[str]] = {}
+        for chain_id in targets:
+            groups.setdefault(chain_seq_map[chain_id], []).append(chain_id)
+        for sequence, group in groups.items():
+            template_chain_id = template_chains[group[0]]
+            cif_path, cif_text, template_seq = chains[template_chain_id]
+            query_indices, template_indices = build_alignment_indices(sequence, template_seq)
+            if not query_indices:
+                raise ValueError(f"模板 {name} 与目标链 {group[0]} 无法比对。")
+            bundle.payloads.append({
+                "source_name": name,
+                "target_chain_ids": group,
+                "template_chain_id": template_chain_id,
+                "mmcif": _force_af3_release_date_text(
+                    _sanitize_release_date_text_with_gemmi(cif_text, None, include_loops=True), None),
+                "queryIndices": query_indices,
+                "templateIndices": template_indices,
+                "templateSequence": template_seq,
+                "cif_path": str(cif_path),
+                "author_path": author_path,
+            })
         if source.get("content") is not None:
-            bundle.document.append({"cif": str(cif_path), "author_pdb": author_path, "chain_id": target_chain_ids})
+            bundle.document.append({
+                "cif": str(chains[template_chains[targets[0]]][0]),
+                "author_pdb": author_path,
+                "chain_id": target_chain_ids,
+            })
 
     return _dump(yaml_data), bundle
 

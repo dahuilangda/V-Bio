@@ -106,3 +106,21 @@ def test_a_null_ccd_falls_through_to_the_smiles():
 
     assert molecule.payload == "CCO"
     assert molecule.moltype.name == "SMILES"
+
+
+def test_each_protein_chain_takes_the_templates_aligned_to_it():
+    from backend.runtime.backends.af3 import _attach_templates
+
+    af3_json = {"sequences": [
+        {"protein": {"id": ["A"], "sequence": "MKT", "templates": []}},
+        {"protein": {"id": ["B"], "sequence": "WY"}},
+        {"ligand": {"id": ["L"], "smiles": "CCO"}}]}
+    template = {"mmcif": "data_a", "queryIndices": [0, 1], "templateIndices": [0, 1]}
+
+    _attach_templates(af3_json, [dict(template, target_chain_ids=["A"]),
+                                 dict(template, target_chain_ids=["B"], mmcif="data_b")])
+
+    protein_a, protein_b, ligand = (next(iter(entry.values())) for entry in af3_json["sequences"])
+    assert protein_a["templates"] == [template]
+    assert protein_b["templates"] == [dict(template, mmcif="data_b")]
+    assert "templates" not in ligand

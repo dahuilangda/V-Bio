@@ -26,6 +26,8 @@ ATOM      8  O   GLY A 242      17.020  15.000   9.551  1.00 20.00           O
 TER
 END
 """
+_PDB_TWO_CHAINS = _PDB_OFFSET.replace("END\n", "") + _PDB_OFFSET.replace(
+    "ASN A 241", "ALA B 241").replace("GLY A 242", "VAL B 242")
 _DOCUMENT = "version: 1\nsequences:\n  - protein:\n      id: T\n      sequence: NG\n"
 
 
@@ -104,6 +106,37 @@ def test_a_target_without_sequence_takes_it_from_the_template(tmp_path):
     assert bundle.payloads[0]["queryIndices"] == [0, 1]
 
 
+def test_targets_with_different_sequences_each_take_their_own_template_chain(tmp_path):
+    document = ("version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: NG\n"
+                "  - protein:\n      id: B\n      sequence: AV\n")
+    upload = _upload(content=_PDB_TWO_CHAINS, targets=("A", "B"), template_chain_id="['A', 'B']")
+
+    _, bundle = build_templates(document, [upload], str(tmp_path))
+
+    assert [(payload["target_chain_ids"], payload["template_chain_id"], payload["queryIndices"], payload["templateIndices"])
+            for payload in bundle.payloads] == [(["A"], "A", [0, 1], [0, 1]), (["B"], "B", [0, 1], [0, 1])]
+    assert bundle.document == [{"cif": bundle.payloads[0]["cif_path"], "author_pdb": bundle.payloads[0]["author_path"],
+                                "chain_id": ["A", "B"]}]
+
+
+def test_targets_sharing_a_sequence_share_one_template(tmp_path):
+    document = "version: 1\nsequences:\n  - protein:\n      id: [A, B]\n      sequence: NG\n"
+
+    _, bundle = build_templates(document, [_upload(targets=("A", "B"))], str(tmp_path))
+
+    assert [(payload["target_chain_ids"], payload["template_chain_id"]) for payload in bundle.payloads] == [(["A", "B"], "A")]
+
+
+def test_a_target_without_sequence_takes_it_from_its_own_template_chain(tmp_path):
+    document = "version: 1\nsequences:\n  - protein:\n      id: A\n  - protein:\n      id: B\n"
+    upload = _upload(content=_PDB_TWO_CHAINS, targets=("A", "B"), template_chain_id="['A', 'B']")
+
+    processed, bundle = build_templates(document, [upload], str(tmp_path))
+
+    assert [item["protein"]["sequence"] for item in yaml.safe_load(processed)["sequences"]] == ["NG", "AV"]
+    assert [payload["templateSequence"] for payload in bundle.payloads] == ["NG", "AV"]
+
+
 def test_document_templates_are_written_for_the_engine_that_reads_them():
     document = with_document_templates(_DOCUMENT, [{"cif": "/tmp/a.cif", "chain_id": ["T"]}])
     assert yaml.safe_load(document)["templates"] == [{"cif": "/tmp/a.cif", "chain_id": ["T"]}]
@@ -162,6 +195,20 @@ def test_payloads_are_written_once_per_target_group_with_paths_next_to_the_manif
     assert payload_path_for_chains(manifest, ["T"]) == "entity_00.json"
     assert payload_path_for_chains(manifest, ["U"]) is None
     assert write_template_payloads([], tmp_path / "work") is None
+
+
+def test_each_target_group_gets_its_own_payload_file(tmp_path):
+    from backend.runtime.templates import payload_path_for_chains, write_template_payloads
+
+    payloads = [{"target_chain_ids": ["A"], "mmcif": "a", "queryIndices": [0], "templateIndices": [0]},
+                {"target_chain_ids": ["B"], "mmcif": "b", "queryIndices": [0], "templateIndices": [0]}]
+    manifest_path = write_template_payloads(payloads, tmp_path)
+
+    manifest = json.loads(manifest_path.read_text())
+    assert [(group["target_chain_ids"], group["path"]) for group in manifest] == [
+        (["A"], "entity_00.json"), (["B"], "entity_01.json")]
+    assert payload_path_for_chains(manifest, ["A"]) == "entity_00.json"
+    assert payload_path_for_chains(manifest, ["B"]) == "entity_01.json"
 
 
 def test_an_entity_covered_by_two_template_groups_is_refused(tmp_path):
