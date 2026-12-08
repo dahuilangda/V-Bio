@@ -46,13 +46,7 @@ from protenix.model.modules.pairformer import (
 
 
 def _load_p2d_side_channels():
-    """Load protenix2dock side-channel files (env-driven, same pattern as PROTENIX_LOW_VRAM).
-
-    Returns a dict with optional entries:
-      coords [N_atom, 3] float32, mask [N_atom] float32, pin [N_atom] float32,
-      score_only bool, tfg_constraints {pairwise_distance_* arrays, bond graph}.
-    Results are cached per path set so the multi-seed loop loads them once.
-    """
+    """Load the protenix2dock side-channel files named by the environment."""
     names = (
         "PROTENIX_INIT_COORDS_PATH",
         "PROTENIX_PIN_MASK_PATH",

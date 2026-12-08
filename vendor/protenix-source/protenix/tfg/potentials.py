@@ -453,9 +453,6 @@ def _solve_constraint_projection(
 ) -> torch.Tensor:
     """Solve a masked linearized constraint projection and return `delta_x`.
 
-    ``free`` is a per-atom weight; an atom weighted 0 keeps its position and
-    the constraint is met by the atoms it is paired with.
-
     For active constraints we use the minimum-norm solution:
         dx = -J^T (J J^T)^{-1} v
     where `v` is the constraint violation and `J = dv/dx` is the Jacobian.
@@ -816,14 +813,7 @@ class PairwiseDistancePotential(Potential):
         return _solve_constraint_projection(coords, idx, v, grad_value, mask, free=free)
 
     def _project(self, coords, feats, params):
-        """Project angle pairs, deep-burial clash pairs, then bond pairs.
-
-        A clash pair is projected only below PROTENIX_CLASH_PROJECT_FLOOR
-        (default 2.6 A), a guard against interpenetration; the packing band
-        above it belongs to the denoiser. The guard moves the free atoms on
-        their rigid-body and torsion degrees of freedom, which keeps their
-        covalent geometry intact (see protenix.tfg.motion).
-        """
+        """Project angle pairs, deep-burial clash pairs, then bond pairs."""
         idx = feats["pairwise_distance_index"]
         idx, lower, upper = self._get_distance_bounds(feats, params)
         bond_mask = feats["pairwise_distance_is_bond"].bool()
@@ -844,7 +834,6 @@ class PairwiseDistancePotential(Potential):
         delta_x_clash = torch.zeros_like(coords)
         motion = motion_space(feats)
         if floor > 0.0 and bool(clash_mask.any()):
-            # never tighter than the energy shell, only a deep-burial stop
             lower_guard = torch.minimum(lower, torch.full_like(lower, floor))
             work = coords + delta_x_angle
             if motion is not None:
@@ -1072,16 +1061,7 @@ class ChiralAtomPotential(Potential):
         return e_sum, grad_atom
 
     def _project(self, coords, feats, params):
-        """Restore the violated chiral centres.
-
-        A centre on the wrong side is inverted by mirroring one of its
-        substituent branches, which leaves the rest of the structure as it
-        is (see protenix.tfg.motion); a centre that is only too flat, or has
-        no branch to mirror, gets a linearized projection.
-
-        Returns:
-            `delta_x` with the same shape as `coords`.
-        """
+        """Restore the violated chiral centres."""
         idx = feats["chiral_index"]
         if idx.numel() == 0:
             return torch.zeros_like(coords)

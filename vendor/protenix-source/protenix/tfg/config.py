@@ -567,19 +567,7 @@ def _pocket_term() -> dict[str, Any]:
 
 
 def protenix2dock_guidance(guidance_cfg):
-    """protenix2dock TFG activation: the constraint projections of the
-    constraints side channel and pocket guidance when PROTENIX_POCKET_GUIDANCE
-    is set. The stock config ships guidance ``enable: False``; peptide/dock
-    runs write the constraints npz, whose presence activates the guidance.
-
-    The constraints path acts through the projections alone. The energy
-    refinement moves x0 atom by atom, which damages covalent geometry, so it
-    stays off there.
-
-    Env switches (checked in priority order):
-      PROTENIX_POCKET_GUIDANCE=1  -- add the PocketPotential term
-      PROTENIX_DISABLE_TFG=1     -- force guidance.enable=False
-    """
+    """Activate the TFG projections of the constraints side channel and pocket guidance."""
     has_pocket = _env_on("PROTENIX_POCKET_GUIDANCE")
     constraints_path = os.environ.get("PROTENIX_TFG_CONSTRAINTS_PATH", "").strip()
     has_constraints = bool(constraints_path) and os.path.exists(constraints_path)

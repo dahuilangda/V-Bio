@@ -1,12 +1,4 @@
-"""Rigid-body and torsion motion of the unpinned atoms.
-
-The feature dict carries the bond graph of the free atoms: ``p2d_free`` marks
-the atoms that may move, ``p2d_bonds`` the covalent bonds with at least one
-free end, ``p2d_rotatable`` the single bonds outside every ring and
-``p2d_backbone`` the backbone atoms. Each degree of freedom derived here is
-an isometry of that graph, so a projection onto it leaves every bond length
-and bond angle untouched.
-"""
+"""Rigid-body and torsion motion of the unpinned atoms."""
 from __future__ import annotations
 
 from typing import Any
@@ -47,14 +39,7 @@ def _reachable(
 
 
 class MotionSpace:
-    """Degrees of freedom of the free atoms: the rigid motion of every free
-    chain, a rotation about each rotatable bond, and for each chiral centre
-    the off-backbone branch whose mirror image inverts it.
-
-    Local indices count the free atoms only and ``index`` maps them back to
-    the atom table. A free atom bonded to a pinned one anchors its chain,
-    which then turns only about that bond.
-    """
+    """Degrees of freedom of the free atoms: the rigid motion of every free chain, a rotation about each rotatable bond"""
 
     def __init__(
         self,
@@ -113,8 +98,7 @@ class MotionSpace:
         return not bool(stuck.any())
 
     def _add_torsion(self, bond: torch.Tensor, first: int, second: int) -> None:
-        """A rotation about ``bond`` turning its smaller free side; ``first``
-        and ``second`` are the local indices of its ends."""
+        """A rotation about ``bond`` turning its smaller free side."""
         if first < 0 or second < 0:
             near = second if first < 0 else first
             moved = self._connected(near)
@@ -141,8 +125,7 @@ class MotionSpace:
     def _add_reflection(
         self, row: int, atoms: torch.Tensor, where: torch.Tensor
     ) -> None:
-        """The smallest off-backbone branch whose mirror image inverts the
-        chiral centre."""
+        """The smallest off-backbone branch whose mirror image inverts the centre."""
         *neighbours, centre = atoms.tolist()
         local_centre = int(where[centre])
         if local_centre < 0:
@@ -179,8 +162,7 @@ class MotionSpace:
         return (coords[end] - coords[pivot]) / (coords[end] - coords[pivot]).norm().clamp(min=1e-6)
 
     def basis(self, coords: torch.Tensor) -> torch.Tensor:
-        """Per-atom first-order motion directions ``[n_atom, 3, n_dof]`` of one
-        sample: a small step ``theta`` displaces the atoms by ``basis @ theta``."""
+        """Per-atom motion directions: a step ``theta`` displaces by ``basis @ theta``."""
         unit = torch.eye(3, dtype=coords.dtype, device=coords.device)
         rows: list[torch.Tensor] = []
         blocks: list[torch.Tensor] = []
@@ -213,8 +195,7 @@ class MotionSpace:
         return out
 
     def displace(self, coords: torch.Tensor, theta: torch.Tensor) -> torch.Tensor:
-        """``coords`` after every degree of freedom takes the step ``theta``,
-        applied as exact rigid rotations."""
+        """``coords`` after every degree of freedom takes the step ``theta``, as exact rotations."""
         out = coords.clone()
         column = 0
         for atoms in self.groups:
@@ -237,10 +218,7 @@ class MotionSpace:
         grad_value: torch.Tensor,
         mask: torch.Tensor,
     ) -> torch.Tensor:
-        """Step of the degrees of freedom towards the violated distance
-        bounds; ``violation`` is the distance below the bound of each ``index``
-        pair and ``grad_value`` its coordinate gradient. The step solves the
-        linearized bounds and is applied as a rigid rotation."""
+        """Step towards the violated distance bounds, applied as a rigid rotation."""
         n_atom = coords.shape[-2]
         pairs = index.shape[1]
         flat = coords.reshape(-1, n_atom, 3)
@@ -276,8 +254,7 @@ class MotionSpace:
     def mirror(
         self, coords: torch.Tensor, plane: torch.Tensor, branch: torch.Tensor
     ) -> torch.Tensor:
-        """``branch`` mirrored across the plane through the first atom of
-        ``plane`` spanned by the other two."""
+        """``branch`` mirrored across the plane through ``plane[0]`` spanned by the other two."""
         centre = coords[plane[0]]
         normal = torch.linalg.cross(coords[plane[1]] - centre, coords[plane[2]] - centre)
         length = normal.norm()
