@@ -10,7 +10,6 @@ from rdkit import Chem, RDConfig
 from rdkit.Chem import Crippen, Descriptors, rdMolDescriptors
 from rdkit.Chem import FilterCatalog
 
-# Ertl synthetic-accessibility score ships in RDKit Contrib
 _CONTRIB = Path(RDConfig.RDContribDir) / "SA_Score"
 if str(_CONTRIB) not in sys.path:
     sys.path.insert(0, str(_CONTRIB))
@@ -27,7 +26,6 @@ except Exception:  # pragma: no cover - fallback heuristic
         return float(np.clip(2.0 + 0.6 * rings + 0.15 * rot - sp3, 1.0, 10.0))
 
 
-# ---- PAINS / aggregators catalog (built once lazily) ------------------------
 _catalogs: FilterCatalog.FilterCatalog | None = None
 
 
@@ -80,7 +78,6 @@ def descriptor_vector(mol: Chem.Mol) -> np.ndarray:
     return np.array([d[k] for k in DESCRIPTOR_KEYS], dtype=np.float32)
 
 
-# default lead-opt property window (human editable at runtime via feedback)
 DEFAULT_WINDOW = {
     "mw": (150.0, 560.0),
     "clogp": (-1.0, 5.5),

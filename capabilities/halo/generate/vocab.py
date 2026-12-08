@@ -1,11 +1,4 @@
-"""SMILES tokenizer + vocabulary.
-
-Two tokenizations:
-  * atom-level regex (default, REINVENT-style)
-  * fragment-level: frequent drug-like fragments (BRICS pieces + Murcko ring
-    systems mined from the corpus) become single tokens; tokens are literal
-    SMILES text so encode/decode are exact string segmentations.
-"""
+"""SMILES tokenizer + vocabulary."""
 
 from __future__ import annotations
 
@@ -53,14 +46,12 @@ def mine_fragments(smiles_iterable, max_molecules: int = 8000, min_count: int = 
         mol = Chem.MolFromSmiles(smi)
         if mol is None:
             continue
-        # ring systems: connected clusters of ring atoms (the drug-design building blocks)
         try:
             ring_atoms = {a.GetIdx() for a in mol.GetAtoms() if a.IsInRing()}
             seen_sys: set[int] = set()
             for idx in ring_atoms:
                 if idx in seen_sys:
                     continue
-                # BFS over ring bonds
                 sys_atoms, stack = set(), [idx]
                 while stack:
                     cur = stack.pop()
@@ -84,14 +75,12 @@ def mine_fragments(smiles_iterable, max_molecules: int = 8000, min_count: int = 
                     pass
         except Exception:
             pass
-        # whole Murcko framework
         try:
             framework = MurckoScaffold.MurckoScaffoldSmiles(mol=mol, includeChirality=False)
             if framework:
                 counter[framework] += 1
         except Exception:
             pass
-        # BRICS pieces: strip dummy attachment atoms, keep the largest piece
         try:
             for piece in BRICS.BRICSDecompose(mol, keepNonLeafNodes=False, minFragmentSize=4):
                 pm = Chem.MolFromSmiles(piece)
@@ -134,7 +123,6 @@ def tokenize(smiles: str, pattern: re.Pattern | None = None) -> list[str]:
 
 def detokenize(tokens: list[str]) -> str:
     out = "".join(t for t in tokens if t not in (PAD, BOS, EOS))
-    # collapse ring-closure splits like "1" "1" are fine; nothing to fix here
     return out
 
 
@@ -175,7 +163,6 @@ class SmilesVocab:
     def __len__(self) -> int:
         return len(self.itos)
 
-    # ---- persistence ------------------------------------------------------
     def save(self, path):
         import json
         from pathlib import Path
@@ -188,7 +175,7 @@ class SmilesVocab:
         from pathlib import Path
 
         data = json.loads(Path(path).read_text())
-        if isinstance(data, list):  # legacy atom-level format
+        if isinstance(data, list):
             v = cls()
             v.itos = data
         else:

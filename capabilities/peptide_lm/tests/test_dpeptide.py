@@ -1,8 +1,4 @@
-"""Unit tests for the live D-peptide mirror surface.
-
-Fixture pair: 3LNJ native (L-MDM2 + D-PMI peptide, D-names renamed to L)
-vs its exact mirror (D-MDM2 + L-peptide).
-"""
+"""Unit tests for the live D-peptide mirror surface."""
 
 from __future__ import annotations
 

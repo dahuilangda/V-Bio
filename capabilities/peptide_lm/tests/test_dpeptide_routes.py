@@ -1,9 +1,4 @@
-"""Route-level contract tests: boltz2dock / protenix2dock backend values.
-
-Drives the REAL Flask route function through a test request context with the
-token/auth layer stubbed, mirroring how frontend submits peptide design
-(form fields: workflow, backend, peptide_design_options, yaml_content).
-"""
+"""Route-level contract tests: boltz2dock / protenix2dock backend values."""
 
 from __future__ import annotations
 
@@ -35,7 +30,7 @@ def app_module(monkeypatch):
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
     except Exception:
-        mod = None  # heavy deps may be absent in unit env; contract covered below
+        mod = None
     return mod
 
 
@@ -58,7 +53,6 @@ class TestDockBackendRouteContract:
             return False, f"Invalid backend '{backend}'."
         if wf == 'virtual_screening':
             return token == 'nesso', '' if token == 'nesso' else 'nesso only'
-        # prediction
         return token in self.PREDICTION_ALLOWED, ''
 
     def test_dock_tokens_valid_for_peptide_design(self):
@@ -83,9 +77,7 @@ class TestChiralityGuard:
         from peplm.candidate import Candidate  # noqa: F401  (peplm importable)
 
     def test_worker_guard_logic(self):
-        """Mirror the worker guard: D requires a docking engine; rings
-        require protenix (boltz bonds are a soft prior and break under
-        diffusion). Linear/cyclic/bicyclic all run with D chirality."""
+        """Mirror the worker guard: D requires a docking engine; rings require protenix (boltz bonds are a soft prior and break under diffusion)."""
         def guarded(chirality, has_engine, mode, engine):
             if chirality not in ('l', 'd'):
                 return "Invalid chirality"

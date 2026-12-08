@@ -1,28 +1,4 @@
-"""Secondary-structure modes for ESM3 peptide proposals.
-
-A mode maps the ACTUAL peptide length to an ss8 (DSSP) profile string;
-the HTTP client and the inference service share these builders so a
-request only carries the mode name and every call site builds the
-template at the length it actually samples.
-
-Modes:
-  auto         no conditioning (the model decides)
-  helix        amphipathic alpha helix: C-capped H core
-  hairpin      beta hairpin: two E strands flanking a T-turn; short
-               peptides need a covalent constraint to hold the pair --
-               ss8 only biases residue propensity, the strand pairing
-               itself is downstream structure validation's job
-  strand_loop  extended strand + turn + free tails (diversity mode)
-  hth          helix-turn-helix; the inter-helix packing cannot be
-               expressed by a one-dimensional track, so this is weak
-               guidance only (API-only; not exposed in the UI)
-
-helix and hairpin templates were verified against the live ESM3 service
-(composition A/B on MDM2, lengths 12/16/20: helix shifts helix-former
-residues +25..34pp, hairpin shifts strand-former residues +17..23pp
-with aromatics up; a flat "E" profile is unstable at some lengths, so
-beta modes must use the explicit hairpin template).
-"""
+"""Secondary-structure modes for ESM3 peptide proposals."""
 from __future__ import annotations
 
 import logging
@@ -30,9 +6,6 @@ import logging
 _logger = logging.getLogger(__name__)
 
 MODES = ("auto", "helix", "hairpin", "strand_loop", "hth", "env")
-
-# "env" keeps the legacy ESM3_SS_PROFILE behaviour for callers that never
-# choose a mode; it resolves at the proposer, not here.
 
 
 def helix_profile(n: int) -> str:
@@ -43,11 +16,7 @@ def helix_profile(n: int) -> str:
 
 
 def hairpin_profile(n: int) -> str:
-    """Two E strands flanking a central T turn.
-
-    Turn width: 2 residues up to 16 (validated 12/16/20 with t=2), 3 for
-    longer peptides (Gellman-type beta-turns read longer loops as the
-    chains grow); strands split as evenly as the parity allows."""
+    """Two E strands flanking a central T turn."""
     if n < 8:
         return "E" * n
     t = 2 if n <= 16 else 3
@@ -86,10 +55,7 @@ _BUILDERS = {
 
 
 def build_ss_profile(mode: str | None, n: int) -> str | None:
-    """ss8 profile for a peptide of length ``n`` under ``mode``.
-
-    Returns None for auto (and any unknown mode): conditioning stays off
-    instead of guessing."""
+    """ss8 profile for a peptide of length ``n`` under ``mode``."""
     if not mode or mode in ("auto", "env"):
         return None
     builder = _BUILDERS.get(mode)

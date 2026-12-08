@@ -236,13 +236,8 @@ def _load_affinity_result_json(output_dir: Path, record_id: str) -> Path:
     return result_path
 
 
-# Boltz-2 affinity head output  ≈  log10(IC50 in µM).  To present on the
-# more intuitive pIC50 scale (-log10(IC50 in M)), subtract from 6.
 AFFINITY_PIC50_OFFSET = 6.0
 
-# Coefficients for the Boltz-2 molecular-weight correction (identical to
-# the model's built-in calibration, re-applied here because the head is
-# loaded with affinity_mw_correction=False).
 AFFINITY_MW_MODEL_COEF = 1.03525938
 AFFINITY_MW_COEF = -0.59992683
 AFFINITY_MW_BIAS = 2.83288489
@@ -274,11 +269,6 @@ def _augment_affinity_result(
             if key in ligand_alignment:
                 result[key] = deepcopy(ligand_alignment[key])
 
-    # Convert the raw affinity value (log10 IC50 µM) to pIC50 and add
-    # the MW-corrected variants.  Works for both single-head and ensemble
-    # (value1/value2) outputs.  The *_mw fields are only emitted when the
-    # ligand molecular weight is actually known — otherwise they would be
-    # indistinguishable from the uncorrected values.
     ligand_mw = float(result.get("ligand_mw", 0.0) or 0.0)
 
     raw_value = result.get("affinity_pred_value")
@@ -290,7 +280,6 @@ def _augment_affinity_result(
             result["affinity_pred_value_mw"] = round(mw_corrected, 4)
             result["affinity_pic50_mw"] = round(_log10_um_to_pic50(mw_corrected), 4)
 
-    # Ensemble head variants
     for suffix in ("1", "2"):
         raw_v = result.get(f"affinity_pred_value{suffix}")
         if raw_v is not None:
@@ -308,26 +297,12 @@ def load_affinity_model(
     no_kernels: bool = False,
     recycling_steps: int = 1,
 ) -> Boltz2:
-    """Load the Boltz2 affinity model from checkpoint.
-
-    ``boltz2_aff.ckpt`` is ~2.2 GB; deserialising takes ~25-30 s.
-    For batch scoring call this *once* and pass the model to
-    :func:`run_affinity_prediction` via *model_module* so the checkpoint is
-    read only once for the entire batch.
-
-    *recycling_steps* controls the number of Pairformer recycling iterations.
-    The upstream Boltz2 default is 5, but our ablation study shows that
-    ``recycling_steps=1`` gives nearly identical affinity predictions
-    (<0.5% change) at ~1.5-2× lower trunk compute cost.
-    """
+    """Load the Boltz2 affinity model from checkpoint."""
     cache_dir = cache_dir.expanduser().resolve()
     affinity_ckpt = (checkpoint or (cache_dir / "boltz2_aff.ckpt")).expanduser().resolve()
     if not affinity_ckpt.exists():
         raise FileNotFoundError(f"Affinity checkpoint not found: {affinity_ckpt}")
 
-    # NOTE: sampling_steps must be >= 2 — the upstream sigma schedule divides
-    # by (num_sampling_steps - 1), so 1 step yields 0/0 = NaN sigma which
-    # poisons the whole affinity prediction .
     predict_affinity_args = {
         "recycling_steps": recycling_steps,
         "sampling_steps": 200 if affinity_refine else 2,
@@ -371,9 +346,7 @@ def load_affinity_model(
         prefix="affinity",
         log_tag="Boltz2 affinity model",
     )
-    # Affinity refinement drives the stock Boltz2 sample(), whose sigma
-    # schedule NaNs out for single-step sampling (see _safe_sample_schedule).
-    from core.inference import install_sample_schedule_patch  # local import avoids a cycle
+    from core.inference import install_sample_schedule_patch
 
     structure_module = getattr(model_module, "structure_module", None)
     if structure_module is not None and hasattr(structure_module, "sample"):
@@ -400,11 +373,7 @@ def run_affinity_prediction(
     recycling_steps: int = 1,
     ligand_mw: float | None = None,
 ) -> dict | None:
-    """Run the official Boltz2 affinity head.
-
-    When *model_module* is supplied (loaded once via :func:`load_affinity_model`),
-    the ~2.2 GB checkpoint is not re-read — the key optimisation for batch runs.
-    """
+    """Run the official Boltz2 affinity head."""
     if seed is not None:
         seed_everything(seed)
 
@@ -473,9 +442,6 @@ def run_affinity_prediction(
         )
         model_module_was_passed = False
     else:
-        # Update predict_args on the pre-loaded model so the recycling_steps
-        # passed at call time takes effect (the model was loaded with the
-        # default of 5; override it here for consistency).
         model_module.predict_args["recycling_steps"] = recycling_steps
         model_module_was_passed = True
 
@@ -484,22 +450,15 @@ def run_affinity_prediction(
         output_dir=str(output_dir),
     )
 
-    # Precision selection mirrors the confidence model:
-    # - "32"         → pure fp32 (safest, slowest)
-    # - "bf16-mixed" → bf16 AMP (~25-30% faster, numerically safe for the
-    #                   affinity head in fast mode since the SVD in
-    #                   weighted_rigid_align is only invoked during
-    #                   diffusion refinement, which is skipped in fast mode)
-    # - None         → auto: bf16-mixed for fast affinity, fp32 for refine
     resolved_precision: int | str
     if trainer_precision is not None:
         resolved_precision = 32 if str(trainer_precision).strip() == "32" else trainer_precision
     elif affinity_refine:
-        resolved_precision = 32  # fp32 for refinement (SVD risk)
+        resolved_precision = 32
     else:
-        resolved_precision = "bf16-mixed"  # fast affinity: safe + fast
+        resolved_precision = "bf16-mixed"
 
-    from core.inference import GPUCleanupCallback  # local import avoids a cycle
+    from core.inference import GPUCleanupCallback
 
     trainer = Trainer(
         default_root_dir=output_dir / "affinity",
@@ -518,15 +477,10 @@ def run_affinity_prediction(
     )
     trainer.predict(model_module, datamodule=data_module, return_predictions=False)
 
-    # Release GPU memory.  When model_module was passed from the caller
-    # (batch-loaded), we only flush the cache — the caller owns the model.
-    # When we loaded it ourselves (per-job), we delete it to free ~2.2 GB.
     import gc
 
     del trainer
     if model_module_was_passed:
-        # Move the preloaded model back to CPU so the next scoring forward
-        # pass has full GPU memory available.
         model_module.to("cpu")
     else:
         del model_module

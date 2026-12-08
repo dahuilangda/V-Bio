@@ -27,12 +27,7 @@ class ReplayBuffer:
 
 
 class AgentUpdater:
-    """Updates the agent toward the REINVENT augmented likelihood.
-
-    augmented log-prob target:  A(s) = alpha * logPrior(s) + (1-alpha) * sigma * (R(s) - mean_R)
-    loss: MSE( logAgent(s) - A(s) )  (Olivecrona et al. 2017 / REINVENT),
-    plus a soft KL(anchor) penalty toward the prior for stability.
-    """
+    """Updates the agent toward the REINVENT augmented likelihood."""
 
     def __init__(self, agent: SmilesTransformer, prior: SmilesTransformer, vocab: SmilesVocab, device="cuda"):
         self.agent = agent
@@ -78,7 +73,7 @@ class AgentUpdater:
             return {"loss": float("nan"), "n": 0}
         rewards = torch.tensor([r for _, r in data], dtype=torch.float32, device=self.device)
         mean_r = rewards.mean()
-        A = alpha * 0.0  # prior term added per-batch below
+        A = alpha * 0.0
         losses = []
         self.agent.train()
         for _ in range(epochs):
@@ -97,7 +92,7 @@ class AgentUpdater:
                 aug = (1 - alpha) * sigma * (r - r.mean())
                 target = alpha * lp_prior + aug
                 mse = F.mse_loss(lp_agent, target)
-                kl = (lp_agent - lp_prior).mean() ** 2  # signed drift penalty
+                kl = (lp_agent - lp_prior).mean() ** 2
                 loss = mse + kl_beta * kl
                 self.opt.zero_grad()
                 loss.backward()

@@ -1,10 +1,4 @@
-"""Protenix oracle for the ESM3 design loop.
-
-One docker run per candidate against the production protenix2dock peptide
-mode; the staging template supplies the receptor and the peptide chain.
-Candidates shorter than the template's peptide chain trim the chain rather
-than pad it, so the cyclisation bond never lands on a residue the policy
-did not choose."""
+"""Protenix oracle for the ESM3 design loop."""
 from __future__ import annotations
 
 import json
@@ -29,12 +23,10 @@ class OracleConfig:
     template: Path
     peptide_chain: str = "B"
     cyclic: bool = True
-    timeout_s: int = 1800          # >= the peptide env-MSA budget
+    timeout_s: int = 1800
     image: str = IMAGE
     model_dir: str = MODEL_DIR
     msa_server_url: str | None = None
-    # rediffuse refill: partial diffusion around the parent pose
-    # (RFdiffusion partial_T analog in protenix2dock's modes.py)
     refill_sigma_max: float = 0.75
     refill_steps: int = 100
     diffusion_samples: int = 8
@@ -71,12 +63,7 @@ def _docker_base(uid: str, gpu: int, run_dir, mount: str, cfg) -> tuple[list[str
 
 def stage_complex(template: Path, sequence: str, out_pdb: Path,
                   peptide_chain: str = "B") -> int:
-    """Write the template with the peptide chain set to ``sequence``.
-    Returns the staged peptide length. Receptor numbering is preserved
-    (the pocket selection refers to it), so ``setup_entities`` is never
-    called. Only polymer residues count as peptide slots — waters riding
-    on the chain are dropped (a candidate residue landing on a water
-    would put the cyclisation bond on a residue with no N/C)."""
+    """Write the template with the peptide chain set to ``sequence``."""
     import gemmi
 
     st = gemmi.read_structure(str(template))
@@ -90,8 +77,6 @@ def stage_complex(template: Path, sequence: str, out_pdb: Path,
         raise ValueError(
             f"peptide chain {peptide_chain!r} absent from template {template}")
     for i in range(len(pep) - 1, -1, -1):
-        # D-amino-acid residues carry het_flag='H' but ARE the peptide;
-        # only drop empty (water/truncated) residues
         if pep[i].het_flag == "H" and len(pep[i]) == 0:
             del pep[i]
     if len(sequence) > len(pep):
@@ -136,12 +121,8 @@ def _audit_geometry(cif: Path, peptide_chain: str) -> dict:
         iu = np.triu_indices(len(ca), 1)
         nonlocal_contacts = int(
             ((np.abs(iu[0] - iu[1]) >= 3) & (dca[iu] < 8.0)).sum())
-    # backbone integrity: consecutive CA-CA distance (ideal 3.8 A; a
-    # crushed backbone < 3.2 is collapse regardless of fold confidence)
     caca_min = (float(np.linalg.norm(np.diff(ca, axis=0), axis=1).min())
                 if len(ca) >= 2 else None)
-    # stereochemistry: uniform CA chirality sign (L peptide -> all +) and
-    # trans peptide bonds; the loop must never train on a flattened centre
     chir_mixed = 0
     if len(ca) >= 1:
         signs = []
@@ -172,8 +153,6 @@ def _audit_geometry(cif: Path, peptide_chain: str) -> dict:
             continue
         if abs(abs(phi) - 180.0) > 60.0:
             omega_bad += 1
-    # deep-interpenetration pairs (< 2.3 A, below the crystal bound
-    # peptide's own 2.52 A floor)
     return {"min_clash_dist": float(d.min()),
             "pairs_deep": int((d < 2.3).sum()),
             "nonlocal_contacts": nonlocal_contacts,
@@ -184,9 +163,7 @@ def _audit_geometry(cif: Path, peptide_chain: str) -> dict:
 
 def stage_from_parent(parent_cif: Path, sequence: str, out_pdb: Path,
                       peptide_chain: str = "B") -> int:
-    """Stage a complex from the parent's docked pose: the peptide keeps
-    its docked conformation (not the GLY template) so the rediffuse
-    partial-diffusion perturbs around known-good geometry."""
+    """Stage a complex from the parent's docked pose: the peptide keeps its docked conformation"""
     import gemmi
     st = gemmi.read_structure(str(parent_cif))
     st.setup_entities()
@@ -195,16 +172,13 @@ def stage_from_parent(parent_cif: Path, sequence: str, out_pdb: Path,
     if pep is None:
         raise ValueError(f"peptide chain {peptide_chain!r} not in {parent_cif}")
     out_pdb.parent.mkdir(parents=True, exist_ok=True)
-    st.write_pdb(str(out_pdb))   # gemmi auto-detects CIF input, writes PDB
+    st.write_pdb(str(out_pdb))
     return len(pep)
 
 
 def refill_candidate(sequence: str, parent_cif: Path, cfg: OracleConfig,
                      run_dir: Path, gpu: int, seed: int) -> OracleResult:
-    """Partial-diffusion refill around a parent pose: sigma re-noises the
-    peptide (~12 A, fold and site stay recognizable), then 100 denoise
-    steps search locally around that geometry — half the compute of a
-    blind restart."""
+    """Partial-diffusion refill around a parent pose: sigma re-noises the peptide (~12 A, fold and site stay recognizable)"""
     run_dir.mkdir(parents=True, exist_ok=True)
     staged = run_dir / "staged.pdb"
     uid = f"{run_dir.name}-{uuid.uuid4().hex[:8]}"
@@ -227,8 +201,6 @@ def refill_candidate(sequence: str, parent_cif: Path, cfg: OracleConfig,
             "--input", f"{mount}/staged.pdb",
             "--peptide_chain", cfg.peptide_chain,
             *(["--bond_pairs", bond] if bond else []),
-            # pocket mode removed from the engine; blind inpainting
-            # localises via the model's own docking prior
         ]
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True,
@@ -244,11 +216,9 @@ def refill_candidate(sequence: str, parent_cif: Path, cfg: OracleConfig,
         pred = (run_dir / "out" / "protenix2dock_peptide" / f"seed_{seed}"
                 / "predictions")
         if not pred.exists():
-            # rediffuse mode writes under a different prefix
             pred = (run_dir / "out" / "protenix2dock_rediffuse" / f"seed_{seed}"
                     / "predictions")
         if not pred.exists():
-            # scan for any predictions dir
             cands = list(run_dir.rglob("predictions"))
             pred = cands[0] if cands else pred
         if not pred.exists() or not list(pred.glob("*_sample_*.cif")):
@@ -262,17 +232,9 @@ def refill_candidate(sequence: str, parent_cif: Path, cfg: OracleConfig,
 
 def dock_candidate(sequence: str, cfg: OracleConfig, run_dir: Path,
                    gpu: int, seed: int) -> OracleResult:
-    """Dock one candidate; returns metrics or an error-tagged result.
-
-    Any per-candidate failure (bad staging, docker error, unparsable
-    output) is converted to an error result so one bad candidate can
-    never abort the round.
-    """
+    """Dock one candidate; returns metrics or an error-tagged result."""
     run_dir.mkdir(parents=True, exist_ok=True)
     staged = run_dir / "staged.pdb"
-    # unique per dock: a reused docker name collides with a container
-    # still running from a previous timeout (--rm only frees names of
-    # EXITED containers)
     uid = f"{run_dir.name}-{uuid.uuid4().hex[:8]}"
     try:
         pep_len = stage_complex(cfg.template, sequence, staged,
@@ -292,21 +254,13 @@ def dock_candidate(sequence: str, cfg: OracleConfig, run_dir: Path,
             "--input", f"{mount}/staged.pdb",
             "--peptide_chain", cfg.peptide_chain,
             *(["--bond_pairs", bond] if bond else []),
-            # peptide mode reads this as the ANCHOR-BOX radius: each binder
-            # atom within R of the solvent-side anchor point (pocket
-            # centroid + outward*8)
-            # pocket mode removed from the engine; blind inpainting
-            # localises via the model's own docking prior
             "--diffusion_samples", str(cfg.diffusion_samples),
             "--blind_peptide",
-            # no --interface_chains: protenix2dock derives the peptide
-            # entity letter itself
         ]
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True,
                                   timeout=cfg.timeout_s, check=False)
         except subprocess.TimeoutExpired:
-            # the container outlives the killed CLI; free its name AND gpu
             subprocess.run(["docker", "rm", "-f", container_name],
                            capture_output=True, check=False)
             return OracleResult(sequence, None, error="timeout")
@@ -328,13 +282,7 @@ def dock_candidate(sequence: str, cfg: OracleConfig, run_dir: Path,
 
 def _best_sample(sequence: str, pred: Path, pep_len: int,
                  peptide_chain: str) -> OracleResult:
-    """Pick the sample the loop should train on: clash-clean samples
-    first, most confident interface (lowest mean interface PAE) among
-    them. Pure-PAE selection is a reward-hacking vector — a fold gains
-    interface confidence by burying the peptide INTO the receptor, so
-    PAE alone prefers the deepest overlap."""
-    # tier floors against the bound-peptide envelope: heavy-atom contacts
-    # at 2.5-2.7 A are physical, a crushed backbone marks collapse
+    """Pick the sample the loop should train on: clash-clean samples first, most confident interface (lowest mean interface PAE) among them."""
     CLASH_FLOOR = 2.3
     CACA_FLOOR = 3.2
     OMEGA_BAD_MAX = 0

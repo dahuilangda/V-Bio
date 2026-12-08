@@ -1,15 +1,4 @@
-"""Modern backbone prior: Llama-style decoder (RoPE + SwiGLU + RMSNorm)
-with auxiliary property heads and an additive per-residue SS3 track
-(``ss_track``, an nn.Embedding(4, d) summed onto the residue embedding;
-ids 0 = free position, 1/2/3 = H/E/L, zero-initialized so pre-track
-checkpoints load with identity behaviour).
-
-SS-track alignment: position i predicts token i+1, so position i's
-embedding carries the SS label for token i+1 — the track is consumed
-left-shifted everywhere (`x[:, :-1]` pairs with `ss_ids[:, 1:]` in
-scoring; the sampler appends `track[r + 1]` before emitting residue r+1).
-This is the only supported alignment.
-"""
+"""Modern backbone prior: Llama-style decoder (RoPE + SwiGLU + RMSNorm) with auxiliary property heads and an additive per-residue SS3 track"""
 
 from __future__ import annotations
 
@@ -49,7 +38,7 @@ class ModernPrior(nn.Module):
         cfg = LlamaConfig(
             vocab_size=len(vocab),
             hidden_size=d_model,
-            intermediate_size=int(d_model * 2.75),  # SwiGLU 8/3 rule
+            intermediate_size=int(d_model * 2.75),
             num_hidden_layers=n_layers,
             num_attention_heads=n_heads,
             num_key_value_heads=n_heads,
@@ -61,7 +50,7 @@ class ModernPrior(nn.Module):
             rope_theta=rope_theta,
             attention_dropout=dropout,
         )
-        self.gpt = LlamaForCausalLM(cfg)  # `self.gpt` keeps the GPT2Prior API
+        self.gpt = LlamaForCausalLM(cfg)
         self.max_len = max_len
         self.aux_props = aux_props
         if aux_props:
@@ -69,7 +58,6 @@ class ModernPrior(nn.Module):
         self.ss_track = nn.Embedding(4, d_model)
         nn.init.zeros_(self.ss_track.weight)
 
-    # core
     def _embed(self, x: torch.Tensor, ss_ids: torch.Tensor) -> torch.Tensor:
         """Residue embeddings plus the additive SS track (id 0 adds zero
         for untrained/absent conditioning)."""
@@ -82,10 +70,7 @@ class ModernPrior(nn.Module):
 
     def _token_logprobs(self, x: torch.Tensor,
                         ss_ids: torch.Tensor | None = None) -> torch.Tensor:
-        """Per-token log-probs of x[1:] given x[:-1] (PAD excluded), with
-        optional additive SS-track conditioning. With a track, `x[:, :-1]`
-        pairs with `ss_ids[:, 1:]` (left-shift), matching the sampler's
-        alignment."""
+        """Per-token log-probs of x[1:] given x[:-1] (PAD excluded), with optional additive SS-track conditioning."""
         att = (~x.eq(self.pad)).long()
         if ss_ids is not None:
             logits = self.gpt(inputs_embeds=self._embed(x[:, :-1], ss_ids[:, 1:]),
@@ -98,9 +83,7 @@ class ModernPrior(nn.Module):
         return tok * (~tgt.eq(self.pad))
 
     def extend_vocab(self, new_tokens: list[str]) -> list[str]:
-        """Add residue tokens (e.g. user NCAAs '[XYZ]') at runtime. New
-        embeddings are initialized at the mean of existing residue
-        embeddings."""
+        """Add residue tokens (e.g."""
         import torch as _t
 
         added = []
@@ -125,7 +108,6 @@ class ModernPrior(nn.Module):
             emb[self.vocab.stoi[tok]] = mean_init + 0.02 * _t.randn_like(mean_init)
         return added
 
-    # sampling
     @torch.no_grad()
     def sample_with_prompt(
         self,
@@ -146,19 +128,7 @@ class ModernPrior(nn.Module):
         constraints: "ConstraintPlan | None" = None,
         ss_track: list[int] | None = None,
     ):
-        """Autoregressive continuation after a prompt.
-
-        FIM-aware (prompt tokens may include <pre>/<suf>/<mid>) with
-        placement legality / decode-time constraint plans, min/max length
-        as decoder guarantees, optional classifier-free guidance
-        (logits = (1+a) * P(y|prompt) - a * P(y|bare anchor)), and the
-        additive SS track. return_tokens gives the token list (structure
-        tokens like <cyc> stay explicit).
-
-        ss_track[j] applies to the j-th EMITTED residue of the de novo
-        stream (indexed by the emitted-residue counter, so the FIM route,
-        which counts flank residues, must not pass it — de novo prompts
-        only, by contract)."""
+        """Autoregressive continuation after a prompt."""
         max_len = max_len or self.max_len - 2
         was_training = self.training
         self.eval()
@@ -176,9 +146,6 @@ class ModernPrior(nn.Module):
         gen_len = torch.zeros(n, device=device)
         eos_id = self.eos
         min_res = max(3, int(target_len * 0.6) - 2) if target_len else 0
-        # hard length control: past max_res the only legal token is <eos>
-        # (a design window must be a decoder guarantee, not a post-hoc
-        # filter)
         if max_res is None and target_len:
             max_res = int(round(target_len * 1.3))
         uncond_x = None
@@ -187,7 +154,6 @@ class ModernPrior(nn.Module):
             bare = [self.bos] + [stoi[t] for t in anchor if t in stoi]
             uncond_x = torch.tensor([bare] * n, dtype=torch.long, device=device)
 
-        # aligned with x = [bos] + prompt_ids: prompt positions carry id 0
         ss_rows = None
         track: list[int] = []
         if ss_track is not None:
@@ -221,7 +187,6 @@ class ModernPrior(nn.Module):
                         if finished[i]:
                             continue
                         placement.mask(res_emitted[i], ncaa_used[i], hint, logits[i:i + 1])
-                # block <eos> before a minimum peptide length
                 if min_res:
                     short = torch.tensor([r < min_res for r in res_emitted],
                                          device=device)
@@ -253,9 +218,6 @@ class ModernPrior(nn.Module):
                 gen_len += active.long()
             nxt_list = nxt.squeeze(1).tolist()
             if ss_rows is not None:
-                # left-shift: the SS appended at position j is the label
-                # for the residue about to be generated (r+1), not the one
-                # just emitted (r)
                 ss_next = torch.tensor(
                     [track[r + 1] if r + 1 < len(track) else 0 for r in res_emitted],
                     dtype=torch.long, device=device).clamp(0, 3)

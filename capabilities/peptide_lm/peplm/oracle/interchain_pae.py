@@ -1,10 +1,4 @@
-"""Interchain PAE extraction + cross-fold self-consistency, without
-coordinates: run the SAME candidate through two independent predictors
-(boltz <-> protenix) and compare their interchain PAE submatrices —
-alignment-free, and it breaks the single-model self-confirmation loop:
-
-  self_consistency = corr(P_A, P_B)  x  1/(1 + exp((|min_ipae_A - min_ipae_B| - 2)/1))
-"""
+"""Interchain PAE extraction + cross-fold self-consistency, without coordinates: run the SAME candidate through two independent predictors"""
 
 from __future__ import annotations
 
@@ -16,7 +10,7 @@ import numpy as np
 
 @dataclass
 class InterchainPAE:
-    matrix: np.ndarray       # [n_target, n_binder] PAE in Angstrom
+    matrix: np.ndarray
     min_ipae: float
     mean_ipae: float
     n_binder: int
@@ -27,7 +21,6 @@ class InterchainPAE:
         return self.matrix[:max_len, :max_len]
 
 
-# boltz
 def extract_boltz_pae(record_dir: Path, n_binder: int,
                       mi: int | None = None) -> InterchainPAE | None:
     """From a boltz prediction record (pae npz + token layout: target first,
@@ -61,7 +54,6 @@ def extract_boltz_pae(record_dir: Path, n_binder: int,
         return None
 
 
-# protenix
 def extract_protenix_pae(pred_root: Path, binder_residues: int,
                          samples: bool = False) -> InterchainPAE | None:
     """From a protenix predictions dir (full-data json token arrays)."""
@@ -121,7 +113,6 @@ def extract_protenix_pae(pred_root: Path, binder_residues: int,
         return None
 
 
-# consistency
 def consistency_score(a: InterchainPAE, b: InterchainPAE) -> dict:
     """corr of the two submatrices (interpolated to a common shape for the
     adaptive-length case) + min-ipae delta penalty."""
@@ -132,9 +123,8 @@ def consistency_score(a: InterchainPAE, b: InterchainPAE) -> dict:
     if not np.isfinite(r):
         r = 0.0
     d_min = abs(float(ma.min()) - float(mb.min()))
-    # delta penalty: ~1 at |d|<2 A, ~0.5 at 4 A, ->0 at 8 A
     delta_term = 1.0 / (1.0 + np.exp((d_min - 2.0) / 1.0))
-    corr_term = max(0.0, min(1.0, (r + 1.0) / 2.0))  # [-1,1] -> [0,1]
+    corr_term = max(0.0, min(1.0, (r + 1.0) / 2.0))
     return {
         "corr": round(r, 4),
         "d_min_ipae": round(float(d_min), 4),

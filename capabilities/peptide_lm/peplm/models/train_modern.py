@@ -1,7 +1,4 @@
-"""Training loop for the modern (Llama-style) prior: auxiliary property
-regression loss (sol/syn/liab) on mean-pooled states, plus modality
-augmentation at load time (a share of plain lines re-labelled <cyc> or
-<bicy>) so one prior serves all three design modalities."""
+"""Training loop for the modern (Llama-style) prior: auxiliary property regression loss (sol/syn/liab) on mean-pooled states"""
 
 from __future__ import annotations
 
@@ -19,12 +16,7 @@ from peplm.vocab import Vocab, parse_tokens
 
 
 def encode_line(vocab, text: str) -> list[int]:
-    """Canonical training encoding.
-
-    Line grammar: ``tag+ L-bucket <lin>|<cyc> BODY`` where BODY is either
-    a plain residue string (NCAA brackets allowed) or an FIM body
-    ``<pre> P <suf> S <mid> M``. Wrapped with <bos>/<eos> so the model
-    learns termination."""
+    """Canonical training encoding."""
     from peplm.vocab import parse_tokens
 
     parts = text.split()
@@ -37,9 +29,7 @@ def encode_line(vocab, text: str) -> list[int]:
 
 def modality_augment(train: list[str], rng: random.Random,
                      p_cyc: float = 0.08, p_bicy: float = 0.08) -> list[str]:
-    """Re-label structure tokens so the prior learns all three modalities.
-    FIM lines are only re-labelled cyclic (span layout cannot be
-    re-anchored post-hoc); bicyclic lines get the first_last Cys layout."""
+    """Re-label structure tokens so the prior learns all three modalities."""
     from peplm.oracle.peptide_boltz import enforce_bicyclic_cys
 
     out: list[str] = []
@@ -57,7 +47,6 @@ def modality_augment(train: list[str], rng: random.Random,
             parts[-2] = "<cyc>"
             out.append(" ".join(parts))
             continue
-        # bicyclic: enforce layout on the plain residue body
         if "<pre>" in body or "[" in body:
             out.append(line)
             continue
@@ -100,17 +89,12 @@ def pretrain_modern(
 ) -> dict:
     max_len = max_len or model.max_len
     model.to(device)
-    # crash-resumable state: full (model, optimizer, scheduler step,
-    # epoch, RNG) snapshot every `ckpt_every` steps plus end-of-epoch, so
-    # a long run never restarts from zero on a preemption
     resume_state = None
     if isinstance(ckpt_path, str) and os.path.exists(ckpt_path):
         resume_state = torch.load(ckpt_path, map_location="cpu", weights_only=False)
         model.load_state_dict(resume_state["model"])
         log(f"[tier1-modern] resume from {ckpt_path} "
             f"(epoch {resume_state['epoch']}, step {resume_state['step']})")
-    # aux-head hidden-state retention roughly doubles activation memory;
-    # gradient checkpointing trades ~30% compute for a large cut
     model.gpt.gradient_checkpointing_enable()
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01,
                             betas=(0.9, 0.95))
@@ -273,9 +257,6 @@ def load_modern_prior(path: str, device: str = "cpu") -> tuple[ModernPrior, Voca
                         n_heads=cfg.get("n_heads", 8),
                         max_len=cfg.get("max_len", 128))
     missing, unexpected = model.load_state_dict(ckpt["state_dict"], strict=False)
-    # pre-track checkpoints predate the additive SS track; its zero init
-    # makes loading one an exact identity. Anything else missing or
-    # unexpected is real corruption and must stay loud.
     tolerated = {"ss_track.weight"}
     if set(missing) - tolerated or unexpected:
         raise RuntimeError(

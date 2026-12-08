@@ -19,10 +19,7 @@ CONSERVATIVE = {
 
 def worst_positions(cand: Candidate, k: int = 1,
                     rng: "random.Random | None" = None) -> list[int]:
-    """Residue indices to edit: sampled with probability proportional to
-    (1 - per-residue pLDDT), so low-confidence residues are redesigned
-    preferentially. Protected positions (Cys anchors, user-fixed) are
-    never sampled."""
+    """Residue indices to edit: sampled with probability proportional to (1 - per-residue pLDDT), so low-confidence residues are redesigned preferentially."""
     plddts = cand.metrics.get("binder_plddt")
     res = cand.residues
     if not plddts or len(plddts) != len(res):
@@ -96,11 +93,7 @@ def edit_candidates(agent, vocab, parent: Candidate, n: int, device,
                     fixed_abs: dict | None = None,
                     pool_tokens: list[str] | None = None,
                     plan_kwargs: dict | None = None) -> list[Candidate]:
-    """FIM span editing: mask the span around the parent's least-confident
-    residue, regenerate it conditioned on both flanks. Fixed-residue
-    positions inside the fill are relative to the span origin; the NCAA
-    pool and length bounds come from the same plan machinery as de novo
-    sampling."""
+    """FIM span editing: mask the span around the parent's least-confident residue, regenerate it conditioned on both flanks."""
     from peplm.loop.constraints import build_plan
 
     res = parent.residues
@@ -124,10 +117,6 @@ def edit_candidates(agent, vocab, parent: Candidate, n: int, device,
               + ["<suf>"] + suffix_res + ["<mid>"])
     plan = None
     if plan_kwargs:
-        # Constraint index space: the sampler counts prompt residues too,
-        # so fill token j decodes at emitted = len(prefix_res) +
-        # len(suffix_res) + j. Only span positions are remapped; flanks
-        # ride the prompt as fixed context and are not re-enforced.
         off = len(prefix_res) + len(suffix_res)
         fixed_rel = {pos - a + off: tok
                      for pos, tok in (fixed_abs or {}).items()
@@ -169,13 +158,7 @@ def edit_candidates(agent, vocab, parent: Candidate, n: int, device,
 def mutate_candidate(parent: Candidate, rng: random.Random,
                      ncaa_pool: list[str] | None = None,
                      ncaa_max: int | None = None) -> Candidate:
-    """One point move: conservative aa swap, or NCAA swap (either direction).
-
-    An explicitly passed (or parent) empty pool means natural-only design —
-    no NCAA move may happen; only when no pool info exists at all does the
-    full preset catalog apply. ``ncaa_max`` caps the natural->NCAA channel
-    at the user's non-natural budget.
-    """
+    """One point move: conservative aa swap, or NCAA swap (either direction)."""
     res = parent.residues
     if not res:
         return parent
@@ -200,11 +183,9 @@ def mutate_candidate(parent: Candidate, rng: random.Random,
         candidates = CONSERVATIVE.get(res[idx], "ACDEFGHIKLMNPQRSTVWY")
         res[idx] = rng.choice(candidates)
     elif move < 0.75 and ncaa_pool and not at_ncaa_cap:
-        # natural -> NCAA (placement-legality checked against position)
         cands = [t for t in ncaa_pool
                  if placement_of(t) in ("any", "n_term" if idx == 0 else
                                         "c_term" if idx == len(res) - 1 else "any")]
-        # c_term/terminal tokens only legal at the last position
         cands = [t for t in cands
                  if not (placement_of(t) in ("c_term", "terminal") and idx != len(res) - 1)
                  and not (placement_of(t) == "n_term" and idx != 0)]
@@ -213,7 +194,6 @@ def mutate_candidate(parent: Candidate, rng: random.Random,
         elif len(res[idx]) == 1:
             res[idx] = rng.choice(CONSERVATIVE.get(res[idx], "ACDEFGHIKLMNPQRSTVWY"))
     elif len(res[idx]) > 1:
-        # NCAA -> its base residue
         base = res[idx][1:-1]
         from peplm.residues import NCAA_PRESETS
         base_res = NCAA_PRESETS[base]["base"]

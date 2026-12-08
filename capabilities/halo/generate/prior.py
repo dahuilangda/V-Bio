@@ -1,10 +1,4 @@
-"""SMILES generative model: small transformer prior + REINVENT-style RL agent.
-
-The prior p(s) is pretrained on drug-like SMILES (ChEMBL subset + benchmark
-ligands). The agent pi(s) starts as a copy and is fine-tuned each loop round
-with the REINVENT augmented-likelihood objective so that it drifts toward
-high-reward chemistry while staying anchored to the prior.
-"""
+"""SMILES generative model: small transformer prior + REINVENT-style RL agent."""
 
 from __future__ import annotations
 
@@ -35,7 +29,6 @@ class SmilesTransformer(nn.Module):
         self.max_len = max_len
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        # x: (B, T) int64 tokens
         T = x.size(1)
         pos = torch.arange(T, device=x.device).unsqueeze(0)
         h = self.drop(self.embed(x) + self.pos(pos))
@@ -49,7 +42,7 @@ class SmilesTransformer(nn.Module):
         logits = self.forward(x[:, :-1])
         tgt = x[:, 1:]
         lp = F.log_softmax(logits, dim=-1)
-        tok_lp = lp.gather(-1, tgt.unsqueeze(-1)).squeeze(-1)  # (B, T-1)
+        tok_lp = lp.gather(-1, tgt.unsqueeze(-1)).squeeze(-1)
         pad_mask = ~tgt.eq(self.pad)
         return (tok_lp * pad_mask).sum(-1)
 
@@ -98,7 +91,6 @@ class SmilesTransformer(nn.Module):
                     ids.append(i)
             out.append(self.vocab.decode(ids))
         return out
-
 
 
 def pretrain_prior(

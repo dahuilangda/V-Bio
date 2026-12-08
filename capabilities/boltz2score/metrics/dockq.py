@@ -1,21 +1,5 @@
 #!/usr/bin/env python3
-"""DockQ between a reference complex and a predicted complex.
-
-DockQ = (Fnat + 1/(1+(iRMSD/1.5)^2) + 1/(1+(LRMSD/8.5)^2)) / 3
-(Basu & Wallner 2016). Heavy-atom contacts use a 5 A cutoff, interface
-residues a 10 A cutoff, RMSDs over backbone atoms (N/CA/C/O).
-
-Chain roles: one or more receptor chains plus one peptide chain per
-structure. Atoms are keyed by concatenated in-chain position so the two
-structures map by sequence position, not by naming conventions.
-
-    import sys; sys.path.insert(0, "<boltz2score root>")
-    from metrics.dockq import load_reference, load_model, dockq_score
-
-    ref_r, ref_p = load_reference("ref.cif", receptor=("A", "D"), peptide="B")
-    mod_r, mod_p = load_model("model.cif", receptor=("A",), peptide="B")
-    dockq_score(ref_r, ref_p, mod_r, mod_p)
-"""
+"""DockQ between a reference complex and a predicted complex."""
 from __future__ import annotations
 
 import gemmi
@@ -122,8 +106,6 @@ def dockq_score(ref_receptor, ref_peptide, mod_receptor, mod_peptide):
     fnat = float(sum(1 for i, j in native
                      if d_mod[i, j] <= CONTACT_CUTOFF) / len(native))
 
-    # iRMSD: interface backbone atoms (10 A across the reference interface),
-    # fitted on the interface itself
     r_idx = np.array([k[0] for k in rec_keys])
     p_idx = np.array([k[0] for k in pep_keys])
     close = d_ref <= INTERFACE_CUTOFF
@@ -143,7 +125,6 @@ def dockq_score(ref_receptor, ref_peptide, mod_receptor, mod_peptide):
     else:
         irmsd = float("nan")
 
-    # LRMSD: fit receptor backbone, measure peptide backbone
     rec_ref = np.array([rbb_ref[k] for k in rbb_ref if k in rbb_mod])
     rec_mod = np.array([rbb_mod[k] for k in rbb_ref if k in rbb_mod])
     lig_ref = np.array([pbb_ref[k] for k in pbb_ref if k in pbb_mod])

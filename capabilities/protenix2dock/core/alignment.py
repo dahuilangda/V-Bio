@@ -15,15 +15,7 @@ def align_init_coords(
     ligand_mol: Chem.Mol,
     require_complete: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
-    """Align user coordinates onto Protenix's assembled atom order.
-
-    Runs the featurization pipeline as the inference dataloader
-    (SampleDictToFeatures) on the input json, so the atom order is guaranteed
-    to match what the model will see.
-
-    Returns (coords [N_atom,3] float32, mask [N_atom] float32, info dict with
-    ligand row indices).
-    """
+    """Align user coordinates onto Protenix's assembled atom order."""
     from protenix.data.inference.json_to_feature import SampleDictToFeatures
 
     with open(input_json_path, "r", encoding="utf-8") as fh:
@@ -39,8 +31,6 @@ def align_init_coords(
     res_id = np.asarray(atom_array.res_id)
     atom_names = [str(a) for a in np.asarray(atom_array.atom_name)]
 
-    # Chain (asym) blocks appear in input.json entity order: proteins first,
-    # then the ligand. Map each asym value to its entity index by first row.
     asym_to_entity: dict[int, int] = {}
     for i, value in enumerate(asym):
         v = int(value)
@@ -97,32 +87,16 @@ def align_init_coords(
         f"[Info] Init coords aligned: {int(mask.sum())}/{n} atoms "
         f"(ligand rows: {len(ligand_rows)})."
     )
-    # Same atom-table contract as align_complex_init_coords: pocket guidance
-    # and covalent-band builders key on (asym letter, res_id ordinal, atom name)
     return coords, mask, {
         "ligand_rows": ligand_rows,
         "asym": asym,
         "res_id": res_id,
         "atom_names": np.asarray(atom_names),
-        # same assembled-table contract as align_complex_init_coords
-        # (pocket validation and the VDW shell read element types)
         "elements": np.asarray(
             [str(e) for e in np.asarray(atom_array.element)]),
     }
 
 
-
-# Element pairs that form covalent bonds in biomolecules (protein/peptide
-# chemistry; keyed as sorted element-pair strings). O-O, N-N, S-O etc. are
-# never bonded here — a sub-cutoff pair of those elements marks a deformed
-# input, not a bond to preserve.
-
-# Standard amino-acid heavy-atom bond graphs (per residue type). Chemistry,
-# not geometry: bonds exist because of the residue's covalent structure, so a
-# deformed or partially rebuilt input cannot lose a bond from the constraint
-# set the way a distance cut-off can. Peptide C(i)-N(i+1) links and the C=O
-# carbonyl are added from the backbone.
-# Geometry reference tables live in geometry_tables.py (single source of truth)
 from core.geometry_tables import (
     STD_AA_BONDS as _STD_AA_BONDS,
     ideal_bond_length as _ideal_bond_length,
@@ -131,17 +105,12 @@ from core.geometry_tables import (
     RESIDUE_BOND as _RESIDUE_BOND,
 )
 
-# Amide peptide bond rest length (Engh & Huber)
 AMIDE = 1.33
 
 def _structure_atom_lookup(
     structure_path: Path,
 ) -> dict[tuple[str, int, str], tuple[float, float, float]]:
-    """{(chain, residue_ordinal, atom_name): (x, y, z)} heavy atoms.
-
-    The ordinal is the residue's 1-based position among the polymer residues
-    of its chain, the numbering the assembled atom table gives each entity.
-    """
+    """{(chain, residue_ordinal, atom_name): (x, y, z)} heavy atoms."""
     import gemmi
 
     from core.structure import is_polymer_residue
@@ -167,16 +136,7 @@ def _complete_missing_atoms(
     mask: np.ndarray,
     feat: dict,
 ) -> int:
-    """Rebuild atoms absent from the source from the CCD reference geometry.
-
-    A noise-start atom is isolated from its residue and diffusion at the
-    small-sigma dock ladder never reliably relocates it (atoms parked near
-    the coordinate origin in redock outputs). Instead: rigidly fit each
-    residue's KNOWN atoms onto their ref_pos (the engine's own CCD
-    conformer) and carry the missing atoms through the same transform.
-    Deterministic, exact for the known part, ideal geometry for the rest.
-    Mutates coords/mask in place; returns the number of atoms completed.
-    """
+    """Rebuild atoms absent from the source from the CCD reference geometry."""
     a2t = feat["atom_to_token_idx"]
     if a2t.dim() >= 2:
         a2t = a2t[0] if a2t.shape[0] == 1 else a2t.argmax(dim=-1)
@@ -214,17 +174,7 @@ def align_complex_init_coords(
     entity_chain_names: list[str],
     require_complete: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
-    """Align the source complex's coordinates onto the assembled atom order.
-
-    Works for any entity mix (proteins, CCD ligands) by matching
-    (chain letter, res_id, atom name) against the staged complex: the
-    input.json sequences order defines the auto chain letters (A, B, C, ...),
-    and `entity_chain_names` maps each entity to the staged chain it came
-    from.
-
-    Returns (coords [N_atom,3] float32, mask [N_atom] float32, info dict with
-    per-entity row indices and the assembled atom table).
-    """
+    """Align the source complex's coordinates onto the assembled atom order."""
     from protenix.data.inference.json_to_feature import SampleDictToFeatures
 
     with open(input_json_path, "r", encoding="utf-8") as fh:
@@ -248,9 +198,6 @@ def align_complex_init_coords(
 
     lookup = _structure_atom_lookup(Path(source_structure_path))
 
-    # per-entity residue ordinal: the assembled table numbers each entity's
-    # residues 1..n in sequence order, so the lookup key is the res_id's
-    # rank within its entity (first-appearance order), never the raw res_id
     entity_ordinal: dict[tuple[int, int], int] = {}
     for i in range(n):
         entity = asym_to_entity[int(asym[i])]
@@ -276,21 +223,12 @@ def align_complex_init_coords(
             unmatched.append(f"{staged_chain}#{ordinal}({res_id[i]}){atom_names[i]}")
     if unmatched:
         if require_complete:
-            # score mode: the output CIF must be the input structure,
-            # bit-exact. A CCD rebuild or a zeroed row would SHIFT residues
-            # in the shipped file —
-            # fail loudly instead.
             raise ValueError(
                 f"score mode requires every assembled atom to come from "
                 f"the input complex; {len(unmatched)} unmatched (first: "
                 f"{', '.join(unmatched[:20])}). Complete the side chains "
                 "or fix the atom naming/numbering in the input file."
             )
-        # atoms absent from the source carry no coordinates; they are
-        # rebuilt below from the CCD reference geometry where possible and
-        # only the rest stay mask=0 (the sampler's designed unknown-atom
-        # start). Callers must never pin a mask=0 row — a zero coordinate
-        # row would clamp the atom to the origin.
         print(
             f"[Warning] {len(unmatched)} assembled atom(s) absent from the "
             f"source complex (first: {', '.join(unmatched[:10])})"
@@ -387,14 +325,7 @@ def complete_reference_atoms(
     coords: np.ndarray,
     mask: np.ndarray,
 ) -> int:
-    """Give a chain's unmatched atoms CCD reference coordinates; returns the atom count.
-
-    A residue the source does not carry joins the previous one by an ideal
-    trans peptide bond, so the distance-based chemistry detectors read a valid
-    geometry; a residue with at least three matched atoms gets its missing
-    atoms from the reference conformer fitted onto them. Mutates coords and
-    mask; atoms that fit neither case are left untouched.
-    """
+    """Give a chain's unmatched atoms CCD reference coordinates; returns the atom count."""
     reference = np.asarray(ref_pos, dtype=np.float64)[rows]
     names = np.asarray(atom_names).astype(str)[rows]
     known = mask[rows] > 0

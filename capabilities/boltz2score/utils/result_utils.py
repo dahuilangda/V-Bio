@@ -13,7 +13,6 @@ BEST_STRUCTURE_NAMES = ("best_model.cif", "best_model.mmcif")
 BEST_IPSAE_NAME = "best_ipsae.json"
 
 
-
 def confidence_model_stem(conf_path: Path) -> str:
     stem = conf_path.stem
     return stem[len("confidence_") :] if stem.startswith("confidence_") else stem

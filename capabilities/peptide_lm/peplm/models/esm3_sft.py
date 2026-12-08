@@ -1,7 +1,4 @@
-"""Masked SFT warm-up for the ESM3 peptide policy (PepMLM protocol on the
-ESM3 backbone): grounds the receptor-conditioned distribution before RL,
-with LoRA capacity, masked CE on binder tokens, and PepMLM's data format
-(binder fully masked at the C-terminus of the receptor)."""
+"""Masked SFT warm-up for the ESM3 peptide policy (PepMLM protocol on the ESM3 backbone): grounds the receptor-conditioned distribution before RL"""
 from __future__ import annotations
 
 import json
@@ -58,7 +55,6 @@ def sft_warmup(
         opt.zero_grad(set_to_none=True)
         for i0 in range(0, len(pairs), batch):
             rows = pairs[i0:i0 + batch]
-            # pad to the longest context in the mini-batch
             enc = [([vocab["<cls>"]]
                     + [vocab[c] for c in rec]
                     + [vocab[c] for c in pep] + [vocab["<eos>"]], len(rec))
@@ -71,12 +67,9 @@ def sft_warmup(
                              device=dev)
             attn = torch.zeros((len(enc), L), dtype=torch.bool, device=dev)
             for r, (ids, rec_len) in enumerate(enc):
-                pep_start = rec_len + 1          # cls + receptor (no chainbreak)
+                pep_start = rec_len + 1
                 pep_len = len(ids) - pep_start - 1
                 masked = list(ids)
-                # the ENTIRE binder is masked exclusively — no partial
-                # visibility (training on it lets the model copy visible
-                # neighbors and inflate CE)
                 for j in range(pep_len):
                     masked[pep_start + j] = policy.mask_id
                     tgt[r, pep_start + j] = ids[pep_start + j]

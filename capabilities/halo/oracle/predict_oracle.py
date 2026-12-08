@@ -1,20 +1,4 @@
-"""V-Bio native prediction oracle: score candidates through the platform's own
-structure-prediction engines.
-
-Unlike BoltzOracle (boltz2score score-mode CLI) this submits one complex
-prediction per candidate via the local V-Bio API, with the engine the platform
-selected and the affinity post-process enabled, then parses the resulting archive:
-
-  confidence_data_model_0.json / best_confidence.json → iptm, ligand_iptm
-  best_ipsae.json                                       → ipsae_dom
-  affinity_data.json                                    → affinity_pic50*
-  best structure .cif B-factors (ligand chain)          → ligand_plddt_mean
-
-Interface-compatible with the other oracles: score_smiles(list, tag) ->
-DataFrame in input order with the columns the reward/surrogate stack consumes.
-Failed predictions surface as rows with missing metric columns — the same
-contract BoltzOracle uses for pose-failed molecules.
-"""
+"""V-Bio native prediction oracle: score candidates through the platform's own structure-prediction engines."""
 from __future__ import annotations
 
 import io
@@ -124,11 +108,7 @@ def _ligand_plddt_from_cif(cif_text: str, ligand_chain_hint: str | None) -> floa
 
 
 class PredictOracle:
-    """Oracle backed by V-Bio's own prediction pipeline.
-
-    The platform decides which engines may score a lead-optimization request
-    and passes the name in; this class only forwards it.
-    """
+    """Oracle backed by V-Bio's own prediction pipeline."""
 
     def __init__(
         self,
@@ -164,7 +144,6 @@ class PredictOracle:
         self.n_gpu_seconds = 0.0
         self._sequence: str | None = None
 
-    # ------------------------------------------------------------- plumbing
     def _protein_sequence(self) -> str:
         if self._sequence is None:
             chain = str(self.target.target_chain or "").strip() or None
@@ -182,12 +161,9 @@ class PredictOracle:
         payload = {
             "version": 1,
             "sequences": [
-                # msa disabled keeps the request local: the uploaded template
-                # conditions the fold, so no MSA round-trip per candidate.
                 {"protein": {"id": "A", "sequence": self._protein_sequence(), "msa": False}},
                 {"ligand": {"id": "B", "smiles": smiles}},
             ],
-            # Canonical affinity request form (see extract_affinity_config_from_yaml).
             "properties": [{"affinity": {"binder": "B"}}],
         }
         return yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
@@ -280,7 +256,6 @@ class PredictOracle:
             ligand_chain = affinity.get("binder_chain") or affinity.get("requested_ligand_chain")
         else:
             ligand_chain = None
-        # Ligand pLDDT from the best model's B-factors.
         for pattern in ("best_model.cif", "data_model_0.cif"):
             structures = sorted(out_dir.rglob(pattern))
             if not structures:
@@ -294,14 +269,8 @@ class PredictOracle:
                 break
         return row
 
-    # ----------------------------------------------------------------- main
     def score_smiles(self, smiles_list, tag="batch") -> pd.DataFrame:
-        """Submit the whole batch, then poll until all results land.
-
-        No orchestrator-side concurrency cap: the runtime's shared GPU pool is
-        what schedules the submitted tasks, so every candidate is dispatched
-        immediately and freed GPUs are picked up as they release.
-        """
+        """Submit the whole batch, then poll until all results land."""
         import requests
 
         t0 = time.time()
@@ -350,7 +319,6 @@ class PredictOracle:
                     row["pose_method"] = "failed"
                 rows[idx] = row
 
-        # Anything still pending at deadline (or left None) is a failed row.
         for idx in pending.values():
             rows[idx] = {"smiles": smiles_list[idx], "pose_method": "failed"}
         for i, smiles in enumerate(smiles_list):

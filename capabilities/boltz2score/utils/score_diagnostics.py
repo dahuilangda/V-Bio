@@ -205,9 +205,6 @@ def write_atom_coverage_diagnostics(
                     f"{resolved_chain_id}. Available: {sorted(by_chain.keys())}."
                 )
             bfactor_by_name = by_chain[resolved_chain_id]
-            # Atom-name alignment is only a bijection when the input names
-            # are unique: a duplicate would silently map two SDF atoms to
-            # the same model b-factor and scramble the per-atom pLDDT.
             if len(heavy_name_keys) != len(set(heavy_name_keys)):
                 raise RuntimeError(
                     "Duplicate ligand atom names in the reference molecule; "

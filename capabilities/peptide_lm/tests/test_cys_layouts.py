@@ -1,8 +1,4 @@
-"""resolve_bicyclic_anchors: length-function Cys layouts (ring / ratio).
-
-Mirrors frontend/src/utils/peptideCysLayout.test.ts — keep the expectations
-identical on BOTH sides (positions shift by the 0-/1-based convention).
-"""
+"""resolve_bicyclic_anchors: length-function Cys layouts (ring / ratio)."""
 
 import pytest
 
@@ -16,9 +12,7 @@ from peplm.loop.constraints import (
 
 def test_ring_layout_anchors_block_to_c_terminus():
     ring = {"mode": "ring", "ring1": 4, "ring2": 6}
-    # 1-based [8, 13, 20] -> 0-based (7, 12, 19)
     assert resolve_bicyclic_anchors(20, {}, (), ring) == (7, 12, 19)
-    # ring sizes preserved at every length
     assert resolve_bicyclic_anchors(25, {}, (), ring) == (12, 17, 24)
 
 
@@ -36,14 +30,12 @@ def test_ratio_layout_scales_and_keeps_terminal_anchor():
 
 def test_ratio_layout_forward_fixes_spacing_or_refuses():
     tight = {"mode": "ratio", "pct1": 40, "pct2": 45, "pct3": 100}
-    # 1-based (4, 6, 10) -> 0-based (3, 5, 9)
     assert resolve_bicyclic_anchors(10, {}, (), tight) == (3, 5, 9)
     assert resolve_bicyclic_anchors(5, {}, (), tight) is None
 
 
 def test_ratio_layout_round_half_up_parity_with_frontend():
     half = {"mode": "ratio", "pct1": 25, "pct2": 50, "pct3": 100}
-    # 1-based (3, 5, 10): 2.5 rounds UP (JS Math.round parity, not banker's)
     assert resolve_bicyclic_anchors(10, {}, (), half) == (2, 4, 9)
 
 
@@ -73,7 +65,6 @@ def test_apply_post_edit_uses_layout():
 
     plan = plan_for_post_edit({}, None, (), allow_extra_cys=False,
                               cys_layout=ring)
-    # 1-based [1, 6, 13] at L=13 -> 0-based (0, 5, 12); stray C scrubbed
     tokens = list("AGGCAGGAGGAGG")
     out = apply_post_edit(tokens, plan)
     assert [i for i, t in enumerate(out) if t == "C"] == [0, 5, 12]

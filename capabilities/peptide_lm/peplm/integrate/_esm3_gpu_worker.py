@@ -1,15 +1,4 @@
-"""GPU subprocess for the ESM3 HTTP service — owns the CUDA context.
-
-The pool's admission gate rejects any GPU with >200MiB of compute memory,
-and a torch CUDA context in a long-lived process holds ~400-500MB that
-cannot be released without ending the process. So ALL CUDA work lives in
-this subprocess: the HTTP parent stays GPU-free, spawns one worker per
-acquired card, and on idle kills it — the context dies with the process and
-the card returns truly empty for the next claimant.
-
-Protocol: one JSON request per line on stdin, one JSON response per line on
-stdout. Stderr is free-form diagnostics (forwarded to the service log).
-"""
+"""GPU subprocess for the ESM3 HTTP service — owns the CUDA context."""
 from __future__ import annotations
 
 import json
@@ -27,9 +16,6 @@ from peplm.integrate.ss_modes import normalize_mode, resolve_ss_profile
 from peplm.models.esm3_policy import ESM3Policy
 from peplm.paths import esm3_checkpoint
 
-# GRPO training state, keyed by adapter key ("peptide-l"/"peptide-d"/...):
-# - persistent AdamW per key (state survives between learn calls)
-# - which adapter currently weights the live policy (L/D tasks hot-swap)
 _adapter_optimizers: dict = {}
 _opt_last_use: dict = {}
 _adapter_dirty = False
@@ -78,14 +64,10 @@ def _optimizer_for(key: str) -> torch.optim.AdamW:
     opt = _adapter_optimizers.get(key)
     _opt_last_use[key] = time.time()
     if opt is None:
-        # weight_decay=0: 整组奖励相同的代际产生全零优势与全零梯度, opt.step()
-        # 仍按 lr*wd 腐蚀 adapter 权重。LoRA 微调惯例置 0。
         opt = torch.optim.AdamW(
             [p for p in policy.model.parameters() if p.requires_grad],
             lr=1e-5, weight_decay=0.0)
         _adapter_optimizers[key] = opt
-    # per-target 键会随靶点数增长: 只在 GPU 上保留最近使用的优化器状态,
-    # 淘汰项下次使用时重建(动量丢失可接受, adapter 权重在磁盘)。
     while len(_adapter_optimizers) > _MAX_LIVE_OPTIMIZERS:
         oldest = min(_opt_last_use, key=lambda k: _opt_last_use.get(k, 0.0))
         if oldest == key:
@@ -97,9 +79,7 @@ def _optimizer_for(key: str) -> torch.optim.AdamW:
 
 
 def _conditioning(req: dict) -> dict:
-    """Sampling-time conditioning shared by every mode so the policy family
-    never shifts between propose and learn. structure_mode resolves to an
-    ss8 template AT EACH CALL'S ACTUAL peptide length."""
+    """Sampling-time conditioning shared by every mode so the policy family never shifts between propose and learn."""
     mode = req.get("structure_mode")
     return {
         "structure_mode": normalize_mode(mode) if mode else None,
@@ -114,10 +94,7 @@ def _ss_profile_for(cond: dict, n: int):
 
 
 def _excluded_aas(req: dict) -> list[str]:
-    """User-excluded residue letters. The worker is layout-blind — fixed
-    faces are stamped downstream — so the check runs on the whole decoded
-    sequence and a parent carrying a stamped face may over-reject; the
-    proposer re-checks the variable region, so over-rejection is safe."""
+    """User-excluded residue letters."""
     raw = req.get("excluded_aas") or []
     return sorted({a.upper() for a in raw
                    if isinstance(a, str) and len(a) == 1 and a.isalpha()})
@@ -136,7 +113,6 @@ def _propose(req: dict) -> dict:
     CHUNK = 8
     seqs = []
     sampled = 0
-    # 补采上限 4n: 名单越宽单轮存活率越低, 以多轮补采换满批次
     for _round in range(4):
         remaining = max(0, n - len(seqs))
         if remaining <= 0:
@@ -177,7 +153,6 @@ def _refill(req: dict) -> dict:
     receptor = req.get("receptor_sequence", "")
     temperature = float(req.get("temperature", 0.7))
     excluded = _excluded_aas(req)
-    # 固定段随请求传入: 违例判定只看可变区, 环锚点/固定面不算违例
     fixed_prefix = str(req.get("fixed_prefix") or "")
     fixed_suffix = str(req.get("fixed_suffix") or "")
     cond = _conditioning(req)
@@ -191,8 +166,6 @@ def _refill(req: dict) -> dict:
 
     seq = None
     with torch.no_grad():
-        # 违例重采: 名单生效时 refill 偶尔采回被排除残基; 重试耗尽后仍
-        # 违例则原样返回, 由提案器兜底替换
         for _attempt in range(4):
             traj = policy.refill(
                 receptor=receptor,
@@ -229,18 +202,7 @@ def _perplexity(req: dict) -> dict:
 
 
 def _learn(req: dict) -> dict:
-    """Sequence-level GRPO-REINFORCE with safety rails.
-
-    - KL anchor (k3 estimator) to the adapter-disabled base: bounds the
-      cross-task drift of the shared policy family when several design
-      tasks train the same chirality concurrently.
-    - Entropy bonus delays mode collapse over long runs.
-    - Multi-epoch micro-batched updates: one gradient step per generation
-      at lr 1e-5 barely moves the policy; epochs give the generation enough
-      gradient while the KL anchor bounds the drift.
-    - Zero-advantage rollouts (identical rewards in a group) are dropped:
-      they carry no gradient and would only trigger decay-style drift.
-    """
+    """Sequence-level GRPO-REINFORCE with safety rails."""
     global _loaded_adapter_key, _adapter_dirty
     import random
 
@@ -259,7 +221,6 @@ def _learn(req: dict) -> dict:
     for g, rows in valid.items():
         rewards = [float(r["reward"]) for r in rows]
         m = sum(rewards) / len(rewards)
-        # TRL 式组归一化: std + 1e-4 下限(组内全同值时 advantage 恰为 0)
         var = sum((x - m) ** 2 for x in rewards) / len(rewards)
         sd = max(var ** 0.5, 1e-4)
         if var ** 0.5 < 1e-9:
@@ -273,7 +234,7 @@ def _learn(req: dict) -> dict:
                 continue
             adv = (r["reward"] - m) / sd
             if abs(adv) < 1e-9:
-                continue  # 零优势行无梯度信号, 只会触发权重衰减式漂移
+                continue
             plddts = r.get("plddts") or []
             if plddts and len(plddts) == n:
                 credit = [max(1.0 - float(p), 0.05) for p in plddts]
@@ -333,9 +294,6 @@ def _learn(req: dict) -> dict:
                     logits[0, pep_start:pep_start + n, :], dim=-1)
                 tok_tensor = torch.tensor(tokens, device=policy.device)
                 scores = lp.gather(1, tok_tensor.unsqueeze(1)).squeeze(1)
-                # KL anchor to the adapter-disabled base (k3 estimator, >= 0):
-                # the reference is the frozen base, so cross-task interference
-                # cannot drag the policy arbitrarily far from its start.
                 with policy.model.disable_adapter(), torch.no_grad():
                     ref_logits = policy._forward_sequence_logits(toks, ss8)
                 ref_lp = Fn.log_softmax(
@@ -344,7 +302,6 @@ def _learn(req: dict) -> dict:
                     1, tok_tensor.unsqueeze(1)).squeeze(1)
                 delta = ref_scores - scores
                 kl = (torch.exp(delta.clamp(-20, 20)) - delta - 1.0).mean()
-                # entropy bonus over the peptide positions
                 ent = -(lp.exp() * lp).sum(-1).mean()
                 credit_t = torch.tensor(
                     credit, device=policy.device, dtype=scores.dtype)
@@ -384,9 +341,6 @@ HANDLERS = {
 
 def main() -> None:
     global policy
-    # The parent pins CUDA_VISIBLE_DEVICES to the leased card, so the only
-    # visible device here is logical cuda:0 — indexing by the physical id
-    # would raise "invalid device ordinal".
     device = "cuda:0"
     policy = ESM3Policy(
         checkpoint=esm3_checkpoint(),

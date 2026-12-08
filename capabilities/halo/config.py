@@ -9,38 +9,33 @@ from pathlib import Path
 
 @dataclass
 class GeneratorConfig:
-    # prior / agent architecture (small SMILES transformer)
     d_model: int = 256
     n_layers: int = 4
     n_heads: int = 8
     dropout: float = 0.1
-    # pretraining
     max_epochs: int = 20
     batch_size: int = 256
     lr: float = 3e-4
     val_fraction: float = 0.05
-    # sampling
     max_smiles_len: int = 128
-    # RL (REINVENT-style augmented likelihood)
     rl_batch_size: int = 512
     rl_epochs_per_round: int = 4
     rl_lr: float = 3e-5
-    rl_algorithm: str = "grpo"  # "grpo" (default) or "reinvent"
-    rl_clip_eps: float = 0.2    # PPO clip (real trust region needs frozen old log-probs)
-    rl_kl_beta: float = 0.01    # k5 (quadratic) KL-to-prior coefficient
-    rl_ent_coef: float = 0.003  # token entropy bonus (anti-collapse)
+    rl_algorithm: str = "grpo"
+    rl_clip_eps: float = 0.2
+    rl_kl_beta: float = 0.01
+    rl_ent_coef: float = 0.003
     rl_use_replay: bool = True
-    sigma: float = 8.0  # reward scaling
-    alpha_init: float = 0.98  # prior weight in augmented likelihood
-    alpha_decay: float = 0.998  # per round
+    sigma: float = 8.0
+    alpha_init: float = 0.98
+    alpha_decay: float = 0.998
     alpha_min: float = 0.60
-    kl_beta: float = 0.15  # soft KL penalty toward prior
+    kl_beta: float = 0.15
     replay_size: int = 4096
 
 
 @dataclass
 class SurrogateConfig:
-    # ECFP -> multi-task ensemble MLP
     fp_bits: int = 2048
     fp_radius: int = 2
     hidden: tuple = (1024, 512)
@@ -50,13 +45,12 @@ class SurrogateConfig:
     batch_size: int = 128
     lr: float = 1e-3
     weight_decay: float = 1e-5
-    # targets predicted: affinity_pic50, ipsae, ligand_plddt_mean
 
 
 @dataclass
 class OracleConfig:
     gpus: tuple = (1, 2, 3)
-    score_batch_size: int = 24  # ligands per CLI invocation per GPU
+    score_batch_size: int = 24
     recycling_steps: int = 1
     affinity_recycling_steps: int = 1
     precision: str = "bf16-mixed"
@@ -70,30 +64,28 @@ class LoopConfig:
     n_agent_samples: int = 384
     n_mmp_samples: int = 256
     n_random_mutants: int = 64
-    oracle_budget_per_round: int = 48  # molecules sent to Boltz2Score each round
-    acquisition_kappa: float = 1.0  # uncertainty weight in UCB-style acquisition
-    exploit_fraction: float = 0.5  # fraction of oracle budget spent on predicted-best
+    oracle_budget_per_round: int = 48
+    acquisition_kappa: float = 1.0
+    exploit_fraction: float = 0.5
     human_every_rounds: int = 4
     human_topk: int = 12
-    # ablations
     use_surrogate: bool = True
     use_agent: bool = True
-    use_dpo: bool = True   # align the agent on human preferences (RLHF/DPO)
-    use_rnd_diversity: bool = True  # TanhIMS + RND multi-objective shaping
+    use_dpo: bool = True
+    use_rnd_diversity: bool = True
     ims_bucket: int = 25
-    unified_prior: bool = False  # one <cont>-prompt operator for all edit modes + de novo
+    unified_prior: bool = False
     use_human: bool = True
-    # reward
-    pref_lambda_max: float = 0.30  # max weight of preference model in final reward
-    diversity_scaffold_limit: int = 3  # max molecules per scaffold Murcko in final pool
-    seed_similarity_band: tuple = (0.2, 0.9)  # Tanimoto band to seed set (scaffold-preserve)
-    keep_fragment_smiles: str = ""  # scenario c: fragment that must be conserved
-    edit_atom_indices: tuple = ()   # scenario d: user-directed edit position (canonical atom order)
-    reference_smiles: str = ""      # scenario a/d: the user's lead
-    scaffold_hop_ratio: float = 0.0  # fraction of edit proposals that hop scaffolds
-    conservative_kappa: float = 0.3  # risk-averse surrogate penalty (sigma multiple)
-    use_pose_gate: bool = True  # pose-evidence gating of the affinity reward
-    seed_ligands: tuple = ()    # benchmark protocol: visible seed subset (weaker half); holdout stays hidden
+    pref_lambda_max: float = 0.30
+    diversity_scaffold_limit: int = 3
+    seed_similarity_band: tuple = (0.2, 0.9)
+    keep_fragment_smiles: str = ""
+    edit_atom_indices: tuple = ()
+    reference_smiles: str = ""
+    scaffold_hop_ratio: float = 0.0
+    conservative_kappa: float = 0.3
+    use_pose_gate: bool = True
+    seed_ligands: tuple = ()
 
 
 PRIOR_FILES = ("prior.pt", "agent.pt", "digit_bpe_tokens.json", "safe_bpe.json", "vocab.json", "model_meta.json")

@@ -1,15 +1,4 @@
-"""Mol-1 上游基线回归：相对位置编码与 AF3 原公式逐位一致。
-
-Mol-1 源码保持上游原始态（环肽环绕编码只在 protenix fork，
-backend/tests/test_protenix_cyclic_relp.py 覆盖）。本文件钉住基线：
-若有人改动 Mol-1 的 embedder，这里会偏离 AF3 bin 而失败。
-
-运行环境需要 mol 依赖（torch/biotite）；完整运行：
-    docker run --rm --entrypoint= -v /data/V-Bio:/workspace/vbio \\
-        -e PYTHONPATH=/workspace/Mol-1 \\
-        vbio-mol1-runtime:1.0.4 \\
-        python3.12 -m pytest /workspace/vbio/capabilities/mol1/tests -v
-"""
+"""Mol-1 上游基线回归：相对位置编码与 AF3 原公式逐位一致。"""
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -18,7 +7,7 @@ pytest.importorskip("mol.model.modules.embedders")
 from mol.model.modules.embedders import RelativePositionEncoding  # noqa: E402
 
 R_MAX, S_MAX = 32, 2
-POS_WIDTH = 2 * (R_MAX + 1)  # a_rel_pos 在 relp 拼接中的列宽
+POS_WIDTH = 2 * (R_MAX + 1)
 
 
 def feature_dict(n_tokens_by_chain):

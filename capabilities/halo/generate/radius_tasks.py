@@ -1,23 +1,4 @@
-"""Radius-conditioned unified fragment editing tasks.
-
-A molecule is its SAFE fragment sequence, ordered near->far by fragment-graph
-BFS distance from the Murcko core, so the prompt prefix length IS the
-environment radius around the edit site (the mmpdb radius concept, but
-learned into the model rather than looked up):
-
-    <bos> [kept fragments, near->far] <cont> . [regenerated] <eos>
-
-  kept = {}                 -> de novo
-  kept = core + env@cut     -> decoration
-  kept = env@r (no core)    -> scaffold hop at radius r
-  kept = core + env@r       -> keep-and-redesign
-
-One globally consistent ordering lets a single autoregressive model learn the
-whole conditional family {p(rest | env@r)}_r at once. A fraction of examples
-drop part of the kept context (raft_drop) so the model also works with little
-or no environment visible - the closed-book behaviour pure-model inference
-needs.
-"""
+"""Radius-conditioned unified fragment editing tasks."""
 
 from __future__ import annotations
 
@@ -33,19 +14,11 @@ from halo.generate.safe_tasks import (FragmentClassifier, canonicalize_digits,
 
 RDLogger.DisableLog("rdApp.*")
 
-# <cont> is the single generation marker for every capability; it already
-# exists in the trained BPE vocabulary.
 GEN = CONT
 _PCT = re.compile(r"%(\d{2,3})")
 
-# kept-set policy weights (sum 1.0): de novo / decoration / hop / radius ball.
-# Production multi-view recipe (mv): hop is the eval-critical capability and
-# carries the exact-rebuild supervision, so it takes the largest share.
 POLICIES = (("denovo", 0.12), ("decor", 0.28), ("hop", 0.28), ("ball", 0.32))
 MV_POLICIES = (("denovo", 0.10), ("decor", 0.25), ("hop", 0.35), ("ball", 0.30))
-# hop radius sampling: the paired ladder metric lives at the extremes
-# r=1 (only the adjacent shell visible) and r=99 (full environment), so the
-# mv recipe concentrates 70% of hop mass there instead of the flat 1:1:1:1.
 MV_HOP_R = ((1, 0.30), (2, 0.15), (3, 0.15), (99, 0.40))
 
 
@@ -82,14 +55,11 @@ def fragment_distances(frags: list[str], core_idx: list[int]) -> dict[int, int]:
             if v not in dist:
                 dist[v] = dist[u] + 1
                 q.append(v)
-    # fragments not connected to the core (rare, e.g. mixtures) get a large d
     return {i: dist.get(i, 99) for i in range(len(frags))}
 
 
 def order_near_far(frags: list[str], core_idx: list[int]) -> tuple[list[str], list[str], list[int], list[int]]:
-    """Reorder: core block first, then environment fragments by ascending
-    BFS distance (ties by original index - deterministic). Returns
-    (core_frags, env_near_far, core_positions_in_original, env_positions)."""
+    """Reorder: core block first, then environment fragments by ascending BFS distance (ties by original index - deterministic)."""
     env_idx = [i for i in range(len(frags)) if i not in set(core_idx)]
     dist = fragment_distances(frags, core_idx)
     env_idx.sort(key=lambda i: (dist[i], i))
@@ -101,14 +71,7 @@ def build_unified_items(vocab, corpus_pairs, hop_pairs=None, *, max_len: int = 2
                         seed: int = 0, raft_drop: float = 0.4,
                         decode_check_rate: float = 0.02, canonical: bool = True,
                         samples_per_mol: int = 2, log=print, mv: bool = False):
-    """corpus_pairs: (smiles, safe). hop_pairs: (a_smiles, b_smiles) or
-    (a_smiles, b_smiles, b_safe_view) when the B-side SAFE encoding is
-    pre-computed (multi-view hop pairs); the B-side molecule provides the
-    hop-mode example (its env conditions a replacement core that occurred
-    in a scaffold-hop context).
-    Returns (ids, loss_start) items in the unified <gen> format.
-    mv=True selects the multi-view recipe: hop-heavy policies and hop radii
-    concentrated on the paired extremes {r=1, r=99} the ladder metric uses."""
+    """corpus_pairs: (smiles, safe)."""
     import safe as safe_lib
 
     rng = random.Random(seed)
@@ -125,8 +88,6 @@ def build_unified_items(vocab, corpus_pairs, hop_pairs=None, *, max_len: int = 2
         if not gen_frags:
             stats["empty_gen"] += 1
             return
-        # canonicalize the full kept+generated sequence: the kept block leads,
-        # so digit numbering stays deterministic ("next new digit = smallest unused")
         full = canonicalize_digits(".".join(list(kept_frags) + list(gen_frags)))
         frags_c = full.split(".")
         if len(frags_c) != len(kept_frags) + len(gen_frags):
@@ -140,15 +101,13 @@ def build_unified_items(vocab, corpus_pairs, hop_pairs=None, *, max_len: int = 2
         if rng.random() < decode_check_rate:
             decode_checked += 1
             decode_ok += roundtrip_ok(safe_lib, full, cur_smiles)
-        # kept non-empty: model emits '.' then the regenerated fragments;
-        # de novo (empty kept): model emits the first fragment directly
         text = (kept + GEN + "." if kept else GEN) + rest
         try:
             ids = vocab.encode_text(text)
         except KeyError:
             stats["oov"] += 1
             return
-        n_pre = len(vocab.tok.encode((kept + GEN) if kept else GEN).ids) + 1  # +1 = <bos>
+        n_pre = len(vocab.tok.encode((kept + GEN) if kept else GEN).ids) + 1
         if len(ids) <= max_len and 1 < n_pre < len(ids) - 1:
             for _ in range(upweight):
                 items.append((ids, n_pre))
@@ -171,21 +130,19 @@ def build_unified_items(vocab, corpus_pairs, hop_pairs=None, *, max_len: int = 2
             return
         d_env = fragment_distances(frags, core_idx)
         if policy == "decor":
-            # keep core + a random near->far cut of the environment
             k = rng.randrange(0, len(env_nf) + 1)
             kept = core_frags + env_nf[:k]
             gen = env_nf[k:]
             emit(kept, gen, upweight)
         elif policy == "hop":
-            # keep environment ball of radius r, regenerate core + outside
             r = rng.choices(hop_r[0], weights=hop_r[1], k=1)[0] if hop_r else rng.choice([1, 2, 3, 99])
             kept = [f for f, i in zip(env_nf, env_idx) if d_env[i] <= r]
-            if not kept:  # tiny env: fall back to decoration cut
+            if not kept:
                 k = max(1, len(env_nf) // 2)
                 kept = env_nf[:k]
             gen = [f for f in core_frags] + [f for f, i in zip(env_nf, env_idx) if d_env[i] > r]
             emit(kept, gen, upweight)
-        else:  # ball: keep core + radius-r ball, regenerate outside
+        else:
             r = rng.choice([1, 2, 3])
             kept = core_frags + [f for f, i in zip(env_nf, env_idx) if d_env[i] <= r]
             gen = [f for f, i in zip(env_nf, env_idx) if d_env[i] > r]
@@ -196,7 +153,6 @@ def build_unified_items(vocab, corpus_pairs, hop_pairs=None, *, max_len: int = 2
         for _ in range(samples_per_mol):
             process(smi, s)
         if rng.random() < raft_drop:
-            # RAFT-style context dropout: degrade toward closed-book behaviour
             frags = s.split(".")
             if len(frags) >= 2:
                 k = rng.randrange(0, max(1, len(frags) // 2))

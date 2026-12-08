@@ -1,10 +1,4 @@
-"""Neighbour retrieval over the ChEMBL36 corpus (for focused priors).
-
-Given a user-provided reference compound (a lead), we retrieve its nearest
-ChEMBL neighbours by Tanimoto similarity so the generative prior can be
-re-focused on that chemical space (the REINVENT "focused prior" recipe for
-lead optimization on an arbitrary reference).
-"""
+"""Neighbour retrieval over the ChEMBL36 corpus (for focused priors)."""
 
 from __future__ import annotations
 

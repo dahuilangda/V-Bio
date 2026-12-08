@@ -42,15 +42,11 @@ def summarize(run_dir: Path) -> dict:
         summary["best_affinity_pic50"] = float(oracle["affinity_pic50"].max())
         summary["best_affinity_smiles"] = str(oracle.loc[oracle["affinity_pic50"].idxmax(), "smiles"]) if oracle["affinity_pic50"].notna().any() else None
         summary["best_ipsae"] = float(oracle["ipsae"].max())
-        # top-k mean/min: single-point max hides preference/quality trade-offs
-        # (a single max can hide preference/quality trade-offs)
         rk = oracle.dropna(subset=["affinity_pic50"])["affinity_pic50"].sort_values(ascending=False)
         for k in (5, 15):
             if len(rk) >= k:
                 summary[f"top{k}_mean_pic50"] = float(rk.head(k).mean())
                 summary[f"top{k}_min_pic50"] = float(rk.head(k).min())
-        # novelty accounting: rank affinity only among molecules that are
-        # neither known compounds nor near-copies
         try:
             from halo.score.novelty_index import load
 
@@ -68,11 +64,9 @@ def summarize(run_dir: Path) -> dict:
                     summary["frac_novel_tc_lt_090"] = float(np.mean(novel_mask))
         except Exception:
             pass
-        # progress: best-so-far affinity vs cumulative calls
         oracle_sorted = oracle.dropna(subset=["affinity_pic50"]).reset_index(drop=True)
         if len(oracle_sorted):
             summary["affinity_curve"] = list(np.maximum.accumulate(oracle_sorted["affinity_pic50"]).round(3))
-        # fraction of molecules beating the best known ligand
         if "state" in data and "elite" in data.get("state", {}):
             pass
     if len(cand):
@@ -80,7 +74,6 @@ def summarize(run_dir: Path) -> dict:
         cand["final_reward"] = pd.to_numeric(cand["final_reward"], errors="coerce")
         summary["n_candidates"] = int(len(cand))
         summary["unique_smiles"] = int(cand["smiles"].nunique())
-        # diversity: unique Murcko scaffolds
         from rdkit import Chem
         from rdkit.Chem.Scaffolds import MurckoScaffold
 

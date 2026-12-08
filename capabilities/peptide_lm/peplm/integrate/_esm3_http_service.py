@@ -1,19 +1,4 @@
-"""ESM3 HTTP service — runs on the HOST (Boltz2Score venv).
-
-Serves propose/refill/perplexity/learn over HTTP on :9333. The CUDA model
-does NOT live in this process: requests are proxied to a
-`_esm3_gpu_worker.py` subprocess that owns the CUDA context on a GPU leased
-from the shared Redis pool. The pool's admission gate rejects any card with
->200MiB compute residue, and a torch context in a resident process holds
-~400-500MB that only dies with the process — so on idle this parent kills
-the subprocess (context gone, memory truly 0) and releases the card. The
-next request acquires again (any free card) and reloads.
-
-Lifecycle knobs (env):
-  ESM3_IDLE_RELEASE_SECONDS  idle window before unload+release (default 600)
-  ESM3_GPU_ACQUIRE_TIMEOUT   pool acquire budget per load (default 900)
-  ESM3_GPU_ID                UNPOOLED emergency card if the pool is unreachable
-"""
+"""ESM3 HTTP service — runs on the HOST (Boltz2Score venv)."""
 from __future__ import annotations
 
 import json
@@ -49,11 +34,6 @@ def _import_gpu_manager():
         if repo not in sys.path:
             sys.path.insert(0, repo)
         import gpu_manager as module
-        # This venv's redis-py defaults socket_timeout=5s; acquire_gpu blocks
-        # in BLPOP(30s) cycles, which die at 5s with "Timeout reading from
-        # socket" and would push the service into the unpooled fallback.
-        # Rebuild the pool without a read timeout — blocking commands manage
-        # their own deadlines.
         try:
             import redis as _redis
             module.REDIS_CONNECTION_POOL = _redis.ConnectionPool.from_url(
@@ -77,7 +57,6 @@ class _GpuSubprocessManager:
         self._last_request = 0.0
         self._heartbeat_stop = threading.Event()
 
-    # ── request path ──────────────────────────────────────────────────────
     def request(self, payload: dict) -> dict:
         """Ensure the worker subprocess is up, forward one request."""
         with self._lock:
@@ -96,10 +75,6 @@ class _GpuSubprocessManager:
             [sys.executable, _GPU_WORKER_SCRIPT],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=None, text=True, env=env)
-        # Consume the worker's startup line: it doubles as the readiness
-        # barrier (checkpoint load takes ~1 min) and keeps the response
-        # stream aligned — the first request's readline() must see the
-        # response, not this line.
         ready = self._proc.stdout.readline()
         try:
             ready_info = json.loads(ready)
@@ -119,14 +94,10 @@ class _GpuSubprocessManager:
             gpu_id = manager.acquire_gpu(_LEASE_ID, timeout=_GPU_ACQUIRE_TIMEOUT_SECONDS)
             self._pooled = True
             self._gpu_id = gpu_id
-            # Heartbeat MUST start before the slow checkpoint load: reconcile
-            # keeps only live-celery or heartbeating leases, and AsyncResult
-            # reads an unknown id as PENDING — without an immediate beat the
-            # lease is reclaimed mid-load and a candidate claims the card.
             self._start_heartbeat()
             self._beat_now()
             return gpu_id
-        except Exception as exc:  # Redis down / pool drained / import failure
+        except Exception as exc:
             print(f"[esm3-http] CRITICAL: pool acquire failed ({exc}); "
                   f"falling back to UNPOOLED cuda:{_FALLBACK_GPU_ID}", flush=True)
             self._pooled = False
@@ -150,7 +121,6 @@ class _GpuSubprocessManager:
         except json.JSONDecodeError as exc:
             return {"ok": False, "error": f"bad worker response: {exc}"}
 
-    # ── lease upkeep ──────────────────────────────────────────────────────
     def _beat_now(self) -> None:
         try:
             client = _import_gpu_manager().get_redis_client()
@@ -175,7 +145,6 @@ class _GpuSubprocessManager:
             except Exception:
                 pass
 
-    # ── idle release ──────────────────────────────────────────────────────
     def idle_unload_if_due(self) -> None:
         with self._lock:
             if self._proc is None and self._gpu_id is None:
@@ -210,7 +179,7 @@ class _GpuSubprocessManager:
                   flush=True)
             return
         try:
-            time.sleep(2.0)  # driver teardown lag before the reclaim probe
+            time.sleep(2.0)
             _import_gpu_manager().release_gpu(gpu_id, _LEASE_ID)
             print(f"[esm3-http] idle unload done; GPU {gpu_id} released to pool",
                   flush=True)
@@ -255,8 +224,6 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         try:
-            # Pool-citizen lifecycle: may block on pool acquire (bounded by
-            # ESM3_GPU_ACQUIRE_TIMEOUT) and reload after an idle unload.
             resp = _MANAGER.request(req)
         except Exception as exc:
             resp = {"ok": False, "error": str(exc)}

@@ -1,27 +1,4 @@
-"""protenix2dock mode configurations.
-
-Mirrors the semantics of Boltz2Score's MODE_CONFIGS
-(capabilities/boltz2score/core/flexible_optimization.py) so both engines run
-the same mode workflow with equivalent noise schedules:
-
-  score     — no diffusion; confidence heads evaluate the input pose directly
-  pose      — input-pose anchored refinement, sigma_max 0.02, 8 steps
-  refine    — general flexible refinement,       sigma_max 0.03, 10 steps
-  interface — interface-focused refinement,      sigma_max 0.04, 12 steps
-  dock      — native blind inpainting: receptor pinned, SMILES ligand
-              denoises from pure noise on the full schedule (160, 200)
-  peptide   — receptor-fixed peptide inpainting; --blind_peptide starts the
-              peptide from pure noise on the full schedule (default for the
-              V-Bio linear D-route; the staged local refine stays for the
-              bicyclic/linker route)
-  scaffold  — stock Protenix prediction of the whole complex on the full
-              schedule; the platform peptide route pins its receptor when no
-              structure is uploaded (SCAFFOLD_CONFIG)
-
-Protenix's InferenceNoiseScheduler uses the same EDM parameterisation as
-Boltz2 (sigma_data = 16), so ``s_max == sigma_max`` reproduces Boltz2Score's
-schedule range exactly (first-step noise = 16 * s_max Å).
-"""
+"""protenix2dock mode configurations."""
 
 from __future__ import annotations
 
@@ -75,9 +52,6 @@ MODE_CONFIGS: dict[str, dict[str, object]] = {
         "sampling_steps": 200,
         "diffusion_samples": 5,
     },
-    # Partial-diffusion refinement (RFdiffusion partial_T analog): re-noise
-    # the peptide at sigma=12A from its input pose and denoise — local search
-    # around known-good geometry instead of blind restart. ~half the steps.
     "rediffuse": {
         "name": "peptide_rediffuse",
         "sigma_max": 0.75,
@@ -86,9 +60,6 @@ MODE_CONFIGS: dict[str, dict[str, object]] = {
     },
     PEPTIDE_MODE: {
         "name": "peptide_default",
-        # Staged local-refine ladder (bicyclic/linker route); the blind
-        # D-route overrides to the full schedule at runtime (--blind_peptide).
-        # The receptor is pinned for every step (true inpainting).
         "sigma_max": 0.05,
         "sampling_steps": 12,
         "diffusion_samples": 5,

@@ -1,8 +1,4 @@
-"""GRPO for the peptide agent: group-relative advantages (grouped by
-proposal context and reward source), PPO clip over frozen old log-probs,
-quadratic KL to the Tier-1 prior, truncated importance sampling.
-Conditioned trajectories carry a prompt length so prompt tokens are
-masked out of the policy gradient."""
+"""GRPO for the peptide agent: group-relative advantages (grouped by proposal context and reward source), PPO clip over frozen old log-probs"""
 
 from __future__ import annotations
 
@@ -20,8 +16,6 @@ class GRPOUpdater:
                  ent_coef: float = 0.003, tis_cap: float = 2.0,
                  max_len: int = 96,
                  kl_target: float | None = 0.01):
-        # kl_target: adaptive beta tracks measured KL-to-prior with a
-        # deadband; None keeps a fixed beta
         self.agent = agent
         self.prior = prior
         self.vocab = vocab
@@ -32,7 +26,7 @@ class GRPOUpdater:
         self.tis_cap = tis_cap
         self.max_len = max_len
         self.kl_target = kl_target
-        self.kl_beta0 = self.kl_beta  # adaptive-controller floor/ceiling anchor
+        self.kl_beta0 = self.kl_beta
         self.opt = torch.optim.Adam(agent.parameters(), lr=lr)
         self.prior.eval()
 
@@ -73,10 +67,7 @@ class GRPOUpdater:
 
     def update(self, samples, epochs: int = 2, batch_size: int = 64,
                log=None) -> dict:
-        """samples: (tokens, reward, group_key, source, prompt_len[, ss]).
-        tokens includes the conditioning prefix; ss is an optional SS-track
-        id list aligned to the token stream (rows without one train on the
-        plain token stream)."""
+        """samples: (tokens, reward, group_key, source, prompt_len[, ss])."""
         norm = []
         for s in samples:
             if not isinstance(s, (tuple, list)) or len(s) < 2:
@@ -116,8 +107,6 @@ class GRPOUpdater:
         for r_i, plen in enumerate(plens):
             if plen > 0:
                 tok_mask[r_i, :plen] = 0.0
-        # ss ids align to the encoded token stream; enc = [bos] + tokens +
-        # [eos] reserves column 0 for the bos slot, so ids start at column 1
         ss_all = None
         if any(ss for ss in sss):
             ss_all = torch.zeros_like(x_all)
@@ -147,7 +136,6 @@ class GRPOUpdater:
                 o_lp, r_lp = old_lp[sel], ref_lp[sel]
                 ss = ss_all[sel] if ss_all is not None else None
                 if ss is not None:
-                    # left-shift: position i predicts token i+1
                     logits = self.agent.gpt(
                         inputs_embeds=self.agent._embed(x[:, :-1], ss[:, 1:]),
                         attention_mask=(~x.eq(self.agent.pad)).long()[:, :-1]).logits
@@ -172,8 +160,6 @@ class GRPOUpdater:
                 ent = -(lp.exp() * lp).sum(-1)
                 ent_b = (ent * m).sum() / denom
                 loss = pg_loss + self.kl_beta * kl - self.ent_coef * ent_b
-                # adaptive KL: deadband ±2x around target; beta bounded to
-                # [beta0/10, beta0*10] (beta0 = constructor value)
                 if self.kl_target is not None:
                     kl_hat = float(kl.detach())
                     if kl_hat > 2.0 * self.kl_target:

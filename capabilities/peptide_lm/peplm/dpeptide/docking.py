@@ -1,18 +1,4 @@
-"""Fixed-D-target peptide docking driver.
-
-Monkey-patches Boltz2's diffusion sampler with an inpainting-style
-fixed-receptor version and runs the Boltz2Score inference stack
-in-process:
-
-  - receptor (the mirrored D-target) is reset exactly at every stage
-    (noisy input, x0 prediction, post-Euler);
-  - SE(3) augmentation disabled (stable frame; the receptor defines it);
-  - optional pocket anchoring box: rigidly confines the peptide centroid
-    to the pocket (peptide-only shift — a whole-system shift gets
-    swallowed by the joint recentering);
-  - gamma_0 = 0.0 recommended (deterministic descent; higher gamma makes
-    the mid-sigma noise random-walk eject the peptide).
-"""
+"""Fixed-D-target peptide docking driver."""
 
 from __future__ import annotations
 
@@ -24,7 +10,6 @@ from typing import Optional
 import numpy as np
 import torch
 
-# Capability-local root; all artifacts stay inside peptide_lm.
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 _FIXED_RECEPTOR_CONFIG: dict = {
@@ -39,15 +24,11 @@ def set_fixed_receptor_config(**kwargs) -> None:
     _FIXED_RECEPTOR_CONFIG.update(kwargs)
 
 
-
 def install_fixed_receptor_sampler(model_module) -> None:
     """Attach the inpainting sampler to a loaded Boltz2ScoreModel instance."""
     sm = model_module.structure_module
     sm.sample = MethodType(_sample_fixed_receptor, sm)
-    # keep Boltz2ScoreModel._configure_structure_sampling from replacing it
     sm._boltz2score_input_init_patch = True
-    # The pinned receptor already defines a stable frame, and the
-    # reverse-step alignment's SVD can diverge on degenerate point clouds.
     sm.alignment_reverse_diff = False
 
 
@@ -74,8 +55,6 @@ def _sample_fixed_receptor(
         potentials = get_potentials(steering_args, boltz2=True)
 
     feats = network_condition_kwargs["feats"]
-    # atom -> chain map from token-level asym_id (ref_space_uid is PER-RESIDUE
-    # and must not be used for chain identity)
     token_asym = feats["asym_id"]
     a2t = feats["atom_to_token"]
     atom_pad = feats["atom_pad_mask"]
@@ -91,8 +70,6 @@ def _sample_fixed_receptor(
         atom_to_token = a2t.long()
     atom_asym = token_asym[atom_to_token].long().clamp(min=0).flatten()
     atom_present = atom_pad.bool().flatten()
-    # Staged complex contract: the LARGEST chain is the fixed D-target;
-    # every other chain (binder peptide, covalent linker) is free.
     counts = torch.bincount(atom_asym[atom_present])
     receptor_asym = int(torch.argmax(counts).item())
     fixed_mask = (atom_asym == receptor_asym).to(self.device)
@@ -134,7 +111,6 @@ def _sample_fixed_receptor(
     atom_coords_denoised = None
 
     for step_idx, (sigma_tm, sigma_t, gamma) in enumerate(sigmas_and_gammas):
-        # stable frame: identity augmentation (receptor defines the frame)
         random_R = torch.eye(3, device=atom_coords.device, dtype=atom_coords.dtype).expand(multiplicity, 3, 3)
         random_tr = torch.zeros(multiplicity, 1, 1, device=atom_coords.device, dtype=atom_coords.dtype)
         atom_coords = atom_coords - atom_coords.mean(dim=-2, keepdims=True)
@@ -145,7 +121,6 @@ def _sample_fixed_receptor(
                 torch.einsum("bmd,bds->bms", atom_coords_denoised, random_R) + random_tr
             )
 
-        # undo the joint recentering for the receptor, then reset exactly
         rec_shift = fixed_coords[align_mask].mean(dim=0) - atom_coords[:, align_mask].mean(dim=1)
         atom_coords = atom_coords + rec_shift[:, None, :]
         atom_coords = atom_coords * (~fm).float() + fixed_coords.unsqueeze(0) * fm.float()
@@ -154,7 +129,6 @@ def _sample_fixed_receptor(
         t_hat = sigma_tm * (1 + gamma)
         noise_var = self.noise_scale**2 * (t_hat**2 - sigma_tm**2)
         eps = math.sqrt(noise_var) * torch.randn(shape, device=self.device)
-        # RePaint-style inpainting: known (receptor) atoms get no noise
         eps = eps * (~fm).float()
         atom_coords_noisy = atom_coords + eps
 
@@ -165,7 +139,6 @@ def _sample_fixed_receptor(
                 network_condition_kwargs=dict(multiplicity=multiplicity, **network_condition_kwargs),
             )
 
-        # reset the receptor inside x0 BEFORE it is used as the alignment target
         atom_coords_denoised = atom_coords_denoised * (~fm).float() + fixed_coords.unsqueeze(0) * fm.float()
 
         if potentials is not None and step_idx < num_sampling_steps - 1:
@@ -179,9 +152,6 @@ def _sample_fixed_receptor(
                         parameters["guidance_weight"] > 0
                         and guidance_step % parameters["guidance_interval"] == 0
                     ):
-                        # Potentials run weighted_rigid_align internally; its
-                        # SVD diverges on bf16 inputs for ill-conditioned
-                        # batches, so guidance math stays in fp32.
                         try:
                             with torch.autocast("cuda", enabled=False):
                                 energy_gradient += parameters["guidance_weight"] * potential.compute_gradient(
@@ -190,8 +160,6 @@ def _sample_fixed_receptor(
                                     parameters,
                                 ).to(atom_coords_denoised.dtype)
                         except torch._C._LinAlgError:
-                            # rare align-SVD failure for one batch element:
-                            # drop this gradient, continue unguided
                             pass
                 guidance_update -= energy_gradient
             atom_coords_denoised += guidance_update
@@ -208,8 +176,6 @@ def _sample_fixed_receptor(
                         atom_mask.float(),
                     ).to(atom_coords_denoised)
                 except torch._C._LinAlgError:
-                    # rare degenerate covariance -> align SVD diverges; the
-                    # align only stabilizes the step, so continue unaligned
                     pass
 
         atom_coords_noisy = atom_coords_noisy * (~fm).float() + fixed_coords.unsqueeze(0) * fm.float()
@@ -218,8 +184,6 @@ def _sample_fixed_receptor(
         atom_coords = atom_coords_noisy + step_scale * (sigma_t - t_hat) * denoised_over_sigma
         atom_coords = atom_coords * (~fm).float() + fixed_coords.unsqueeze(0) * fm.float()
 
-        # pocket anchoring box: peptide-only rigid translation (a
-        # whole-system shift is cancelled by the next joint recentering)
         if box_radius > 0 and pocket_center is not None:
             pep_now = atom_coords[:, pep_sel]
             if pep_now.numel():

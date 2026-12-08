@@ -1,6 +1,4 @@
-"""Unit tests for the ESM3 RL loop's math: interface metrics, relative
-reward, per-residue credit, GRPO credit weighting, weak-position
-selection, and oracle staging. No GPU/docker required."""
+"""Unit tests for the ESM3 RL loop's math: interface metrics, relative reward, per-residue credit, GRPO credit weighting, weak-position selection, and oracle staging."""
 from __future__ import annotations
 
 import json
@@ -27,7 +25,6 @@ from peplm.score.peptide_reward import (
 )
 
 
-# ------------------------------------------------------------ interface.py
 def _synth_full_data(tmp_path, pep_len=4, rec_len=20,
                      interface_pae=3.0, bulk_pae=25.0,
                      plddt_pep=None, plddt_rec=None):
@@ -41,7 +38,7 @@ def _synth_full_data(tmp_path, pep_len=4, rec_len=20,
     plddt_rec = plddt_rec if plddt_rec is not None else [0.95] * rec_len
     atom_plddt, atom2tok = [], []
     for tok, v in enumerate([*plddt_rec, *plddt_pep]):
-        for _ in range(3):                      # 3 atoms per token
+        for _ in range(3):
             atom_plddt.append(v)
             atom2tok.append(tok)
     data = {
@@ -84,7 +81,6 @@ def test_ipsae_d0_floor_short_interfaces():
     assert _calc_d0(200) > _calc_d0(50) > small
 
 
-# ---------------------------------------------------------- peptide_reward
 def _metrics(iPAE, plddt, per_plddt, ipsae=0.0):
     m = InterfaceMetrics()
     m.mean_interface_pae = iPAE
@@ -110,7 +106,7 @@ def test_relative_reward_has_gradient_when_all_bad():
     ]
     RelativeReward().score_round(records)
     rewards = [r["rewards"][0] for r in records]
-    assert max(rewards) > 0 > min(rewards)          # spread, both signs
+    assert max(rewards) > 0 > min(rewards)
     assert records[0]["rewards"][0] > records[3]["rewards"][0]
 
 
@@ -137,26 +133,24 @@ def test_residue_credit_blames_the_worst_positions():
 
 
 def test_eligibility_filters_degenerate_sequences():
-    assert not sequence_is_eligible("TTTTTTTTTTTTTT")   # homopolymer
-    assert not sequence_is_eligible("AKAKAKAKAKAKAK")   # low entropy
+    assert not sequence_is_eligible("TTTTTTTTTTTTTT")
+    assert not sequence_is_eligible("AKAKAKAKAKAKAK")
     assert sequence_is_eligible("ACDEFGHIKLMNPQR")
 
 
-# ------------------------------------------------------------- weak_positions
 def test_weak_positions_relative_not_absolute():
     """All-bad credit (the cold-policy regime) still spares the best."""
     credit = [0.6, 0.9, 0.7, 0.95, 0.65, 0.8]
     weak = ESM3Policy.weak_positions(credit, max_frac=0.34)
-    assert 1 in weak and 3 in weak          # the two worst
+    assert 1 in weak and 3 in weak
     assert 0 not in weak and 2 not in weak
 
 
 def test_weak_positions_never_empties_a_peptide():
     weak = ESM3Policy.weak_positions([0.9, 0.9], max_frac=1.0)
-    assert weak == [0]                      # keep >= 1 anchor context
+    assert weak == [0]
 
 
-# ------------------------------------------------------------- credit wiring
 def _rollout(credit, pep_start, revealed, adv_sign):
     ro = Rollout(states=[np.zeros(2)] * len(revealed),
                  revealed=revealed,
@@ -170,17 +164,17 @@ def _rollout(credit, pep_start, revealed, adv_sign):
 def test_flatten_events_credit_direction():
     """Negative advantage -> blame-weighted; positive -> (1-blame)-weighted."""
     credit = [1.0, 0.0]
-    revealed = [(10, 5), (11, 6)]           # pep_start=10, credit[0], credit[1]
+    revealed = [(10, 5), (11, 6)]
 
     events = MaskedGRPOUpdater._flatten_events(
         [_rollout(credit, 10, revealed, -1.0)], [-1.0])
-    w = [e[5] / -1.0 for e in events]       # token weight = event adv / seq adv
-    assert w[0] > w[1]                      # bad sequence: blamed pos absorbs more
+    w = [e[5] / -1.0 for e in events]
+    assert w[0] > w[1]
 
     events = MaskedGRPOUpdater._flatten_events(
         [_rollout(credit, 10, revealed, 1.0)], [1.0])
     w = [e[5] / 1.0 for e in events]
-    assert w[1] > w[0]                      # good sequence: credit the strong pos
+    assert w[1] > w[0]
 
 
 def test_flatten_events_weights_mean_one():
@@ -196,13 +190,13 @@ def test_flatten_events_weights_mean_one():
 def test_token_weight_strict_outside_peptide():
     """Out-of-range credit lookup is a wiring bug, not a silent default."""
     ro = _rollout([1.0, 1.0], 10, [(10, 1), (11, 2)], 1.0)
-    assert ro.token_weight(10) == 1.0       # inside, full blame
+    assert ro.token_weight(10) == 1.0
     with pytest.raises(ValueError, match="outside the peptide span"):
-        ro.token_weight(3)                  # misaligned pep_start
+        ro.token_weight(3)
 
 
 def test_token_weight_uniform_without_credit():
-    """No credit vector (e.g. failed dock) -> uniform weights."""
+    """No credit vector (e.g."""
     import types
     ro = Rollout(states=[], revealed=[(10, 1)], old_logprob=[-1.0],
                  temps=[1.0], rewards=(0.0, 0.0, 0.0), group="g",
@@ -211,15 +205,13 @@ def test_token_weight_uniform_without_credit():
     assert ro.token_weight(3) == 1.0
 
 
-# --------------------------------------------------------------- GRPO groups
 def test_group_advantage_zero_for_singleton():
-    up = MaskedGRPOUpdater.__new__(MaskedGRPOUpdater)   # no policy needed
+    up = MaskedGRPOUpdater.__new__(MaskedGRPOUpdater)
     assert up._group_advantage([0.7]) == [0.0]
     advs = up._group_advantage([0.2, 0.6])
     assert advs[1] > 0 > advs[0] and abs(sum(advs)) < 1e-12
 
 
-# ------------------------------------------------------------ oracle staging
 def _write_template(path, pep_slots=6):
     import gemmi
 
@@ -238,7 +230,7 @@ def _write_template(path, pep_slots=6):
     model = gemmi.Model("1")
     rec = gemmi.Chain("A")
     for i in range(30):
-        rec.add_residue(_res("GLY", i + 162, i * 3.8))   # author numbering
+        rec.add_residue(_res("GLY", i + 162, i * 3.8))
     pep = gemmi.Chain("B")
     for i in range(pep_slots):
         pep.add_residue(_res("GLY", i + 1, 100.0 + i * 3.8))
@@ -262,7 +254,7 @@ def test_stage_complex_trims_instead_of_padding(tmp_path):
     assert len(pep) == 4
     assert [r.name for r in pep] == ["ALA", "CYS", "ASP", "GLU"]
     rec = next(c for c in st[0] if c.name == "A")
-    assert rec[0].seqid.num == 162           # numbering untouched
+    assert rec[0].seqid.num == 162
 
 
 def test_stage_complex_rejects_too_long(tmp_path):
@@ -272,7 +264,6 @@ def test_stage_complex_rejects_too_long(tmp_path):
         stage_complex(tpl, "ACDEF", tmp_path / "s.pdb", peptide_chain="B")
 
 
-# ------------------------------------------------------- loop dry-run (no GPU)
 class _StubPolicy:
     """Interface-compatible ESM3Policy stand-in (no model, no GPU)."""
     import types as _types
@@ -384,7 +375,7 @@ def test_esm3_loop_round_wiring(tmp_path, monkeypatch):
                                                  refills_per_parent=3),
                     gpus=(0,), seed=7)
 
-    captured: list = []          # rollouts the updater actually received
+    captured: list = []
     def _capture_update(rollouts, log=print):
         captured.clear()
         captured.extend(rollouts)
@@ -393,12 +384,11 @@ def test_esm3_loop_round_wiring(tmp_path, monkeypatch):
     monkeypatch.setattr(loop_mod, "dock_batch", _fake_dock(None))
 
     s1 = loop.round(1)
-    # round 1: pure de novo group, every rollout carries the scored 3-tuple
     assert "skipped" not in s1 and s1["docked"] >= 6
     assert {ro.group for ro in captured} == {"denovo"}
     assert all(len(ro.rewards) == 3 and len(ro.credit) == 8
                for ro in captured)
-    assert max(ro.rewards[0] for ro in captured) > 0    # reward reached GRPO
+    assert max(ro.rewards[0] for ro in captured) > 0
     assert len(s1["parents"]) == 2
     assert all(len(p["credit"]) == 8 for p in s1["parents"])
     hist = [json.loads(l) for l in
@@ -407,8 +397,6 @@ def test_esm3_loop_round_wiring(tmp_path, monkeypatch):
 
     captured.clear()
     s2 = loop.round(2)
-    # round 2: refill groups whole (>=2 members), de novo group alive,
-    # budget never exceeded, rewards present on every rollout
     assert "skipped" not in s2
     group_sizes = {}
     for ro in captured:
@@ -418,10 +406,9 @@ def test_esm3_loop_round_wiring(tmp_path, monkeypatch):
     assert len(captured) <= 8
     assert all(len(ro.rewards) == 3 for ro in captured)
     assert len(s2["parents"]) == 2
-    assert loop.reward.memory.exact                  # registry populated
+    assert loop.reward.memory.exact
 
 
-# ------------------------------------------- chain identification (audit #12-15)
 def _full_data_with_chains(tmp_path, sizes, peptide_at, plddt_by_chain):
     """asym layout per ``sizes``; ``peptide_at`` indexes the true peptide."""
     n = sum(sizes)
@@ -450,11 +437,10 @@ def _full_data_with_chains(tmp_path, sizes, peptide_at, plddt_by_chain):
 def test_chain_id_receptor_never_wins_on_length_collision(tmp_path):
     """Receptor (13 tokens) colliding with peptide_len must not be picked
     as the peptide (audit case: silent metric inversion)."""
-    # receptor chain 0 (13 tokens, pLDDT 20), peptide chain 1 (13, pLDDT 95)
     f = _full_data_with_chains(tmp_path, [13, 13], peptide_at=1,
                                plddt_by_chain=[0.20, 0.95])
     m = compute_interface_metrics(f, peptide_len=13)
-    assert m is not None and m.binder_plddt > 80.0   # peptide, not receptor
+    assert m is not None and m.binder_plddt > 80.0
 
 
 def test_chain_id_rejects_length_mismatch_loudly(tmp_path):
@@ -472,9 +458,8 @@ def test_chain_id_multimer_receptor_pools_others(tmp_path):
                                plddt_by_chain=[0.9, 0.9, 0.5])
     m = compute_interface_metrics(f, peptide_len=4)
     assert m is not None
-    assert 45.0 < m.binder_plddt < 55.0     # the LAST chain, not a receptor
+    assert 45.0 < m.binder_plddt < 55.0
     assert m.n_peptide_tokens == 4
-    # a middle chain matching the length is NOT the peptide
     assert compute_interface_metrics(f, peptide_len=13) is None
 
 
@@ -486,7 +471,6 @@ def test_chain_id_receptor_length_collision_is_loud(tmp_path):
     assert compute_interface_metrics(f, peptide_len=13) is None
 
 
-# ------------------------------------------------- clash-aware scoring (RANKL)
 def _rec(ipae, plddt_list, clash, pairs, contacts=2):
     m = _metrics(ipae, sum(plddt_list) / len(plddt_list), plddt_list)
     m.per_residue_ipae = [ipae] * len(plddt_list)
@@ -497,7 +481,7 @@ def _rec(ipae, plddt_list, clash, pairs, contacts=2):
 def test_buried_pose_loses_to_clean_despite_better_pae():
     """RANKL smoke regression: 0.99 A overlap with PAE 3.6 must NOT outrank
     a clean pose at PAE 6.0."""
-    buried = _rec(3.6, [70, 72, 71, 70], 0.99, 142)   # smoke sample 0
+    buried = _rec(3.6, [70, 72, 71, 70], 0.99, 142)
     clean = _rec(6.0, [70, 72, 71, 70], 3.5, 12)
     ok = _rec(9.0, [70, 72, 71, 70], 3.8, 8)
     RelativeReward().score_round([buried, clean, ok])
@@ -512,7 +496,7 @@ def test_all_clashing_round_keeps_order_and_gradient():
     c = _rec(6.0, [70, 72, 71, 70], 0.9, 150)
     RelativeReward().score_round([a, b, c])
     rb = [r["rewards"][0] for r in (a, b, c)]
-    assert rb[0] > rb[1] > rb[2]           # less clash -> higher
+    assert rb[0] > rb[1] > rb[2]
     assert max(rb) > 0 > min(rb)
 
 
@@ -522,7 +506,6 @@ def test_best_sample_prefers_clean_tier(tmp_path, monkeypatch):
     import types
     clean = O.OracleResult("AAAA", None, min_clash_dist=3.0)
     dirty = O.OracleResult("AAAA", None, min_clash_dist=0.99)
-    # emulate the sample loop: fake glob over two samples
     class P:
         def __init__(self, stem): self.stem = stem
         def __lt__(self, other): return self.stem < other.stem
@@ -548,7 +531,7 @@ def test_best_sample_prefers_clean_tier(tmp_path, monkeypatch):
                         lambda cif, ch: fake_geo[int(cif.stem[-1])])
     pred = FakePath()
     best = O._best_sample("AAAA", pred, 4, "B")
-    assert best.metrics.mean_interface_pae == 6.0    # clean tier won
+    assert best.metrics.mean_interface_pae == 6.0
 
 
 def test_best_sample_prefers_stereo_clean_tier(tmp_path, monkeypatch):
@@ -585,35 +568,30 @@ def test_best_sample_prefers_stereo_clean_tier(tmp_path, monkeypatch):
             return iter([f for f in fake_files
                          if idx is None or f.stem.endswith(f"sample_{idx}")])
     best = O._best_sample("AAAA", FakePath(), 4, "B")
-    # clean stereo (sample 1) must win despite the worse ipae
     assert best.metrics.mean_interface_pae == 6.0
 
 
-# ------------------------------------------------- junction-pro gate (cyclic)
 def test_junction_pro_positions_ring_band():
     assert junction_pro_positions(14) == {2, 3, 13}
     assert junction_pro_positions(9) == {2, 3, 8}
-    assert junction_pro_positions(5) == set()  # 过短不设闸
+    assert junction_pro_positions(5) == set()
 
 
 def test_junction_pro_violation_detection():
-    # 14 肽，位置 2/3/13 为 P 即违规；位置 7 的 P 合法
     base = list("AGALLKEALLMEEQ")
     assert not violates_junction_pro("AGALLKEALLMEEQ", cyclic=True)
-    for pos in (1, 2, 12):  # 0-based
+    for pos in (1, 2, 12):
         seq = base.copy()
         seq[pos] = "P"
         assert violates_junction_pro("".join(seq), cyclic=True)
     assert not violates_junction_pro("AGAPLKEALLMEEQ", cyclic=True)
-    # 线性链不受限
     assert not violates_junction_pro("PGPLLKEALLMEEQ", cyclic=False)
 
 
 def test_diversity_filter_rejects_junction_pro_when_cyclic():
     ok = ("AGALLKEALLMEEQ", [], [], "g1")
-    bad = ("PPNRSTWVHCYIDP", [], [], "g1")  # 位置 2 为 P，且与 ok 序列迥异
+    bad = ("PPNRSTWVHCYIDP", [], [], "g1")
     kept = _diversity_filter([bad, ok], cyclic=True)
     assert [p[0] for p in kept] == [ok[0]]
-    # 线性模式不拒绝
     kept = _diversity_filter([bad, ok], cyclic=False)
     assert len(kept) == 2

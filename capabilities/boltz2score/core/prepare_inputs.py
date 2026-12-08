@@ -30,10 +30,8 @@ from boltz.data.types import ChainInfo, Manifest, Record, TemplateInfo
 
 STRUCT_EXTS = {".pdb", ".ent", ".cif", ".mmcif"}
 
-# Generic ligand names that should prefer custom definitions
 GENERIC_LIGAND_NAMES = {"LIG", "UNK", "UNL"}
 
-# Basic residue name filters
 WATER_RESNAMES = {"HOH", "WAT", "H2O"}
 ION_RESNAMES = {
     "NA", "CL", "MG", "CA", "K", "ZN", "FE", "MN", "CU", "CO", "NI",
@@ -134,7 +132,6 @@ def _write_raw_msas(
         unpaired_budget = max(0, max_msa_seqs - len(paired))
         unpaired = unpaired[:unpaired_budget]
         if paired:
-            # Query sequence is already present in paired rows.
             unpaired = unpaired[1:]
 
         merged = paired + unpaired
@@ -246,12 +243,7 @@ def _attach_msa_to_record(
 
 
 def _ccd_matches_residue(residue: gemmi.Residue, ccd_mol: Chem.Mol) -> bool:
-    """Return True if CCD atom names can map to residue atom names.
-
-    Boltz2 maps ligand coordinates by atom *name*; mismatches drop coordinates
-    and degrade small-molecule confidence, so require name-level agreement
-    (with light normalization) rather than element-only matching.
-    """
+    """Return True if CCD atom names can map to residue atom names."""
     if ccd_mol is None:
         return False
 
@@ -259,7 +251,6 @@ def _ccd_matches_residue(residue: gemmi.Residue, ccd_mol: Chem.Mol) -> bool:
     if not res_names:
         return False
 
-    # Compare against heavy-atom CCD names (Boltz removes H during parsing).
     try:
         ref_mol = Chem.RemoveHs(ccd_mol, sanitize=False)
     except Exception:
@@ -322,13 +313,7 @@ _BOND_PERCEPTION_TIMEOUT_SECONDS = 60.0
 
 
 def _run_bounded_determine(candidate: Chem.Mol, timeout: float, **kwargs):
-    """带硬超时运行 RDKit 键级感知，返回 (mol, completed)。
-
-    DetermineBonds 对高共轭的坐标-only 配体是指数复杂度，实测可让评分任务
-    悬挂 3 小时。放入 fork 子进程执行并 join(timeout)，超时即 terminate；
-    completed=False 表示被击杀，部分赋值结果不可信，调用方应放弃该候选。
-    RDKit 抛错视为 completed（保留部分赋值，沿用原行为）。
-    """
+    """带硬超时运行 RDKit 键级感知，返回 (mol, completed)。"""
     import multiprocessing as mp
 
     ctx = mp.get_context("fork")
@@ -356,8 +341,6 @@ def _run_bounded_determine(candidate: Chem.Mol, timeout: float, **kwargs):
         send.close()
         return Chem.Mol(candidate), False
     if not recv.poll():
-        # 子进程已退出却未回传结果：RDKit 层崩溃（段错误等）。这是真实
-        # 故障，必须响亮失败而非以未赋值候选冒充完成。
         exitcode = proc.exitcode
         recv.close()
         send.close()
@@ -373,11 +356,7 @@ def _run_bounded_determine(candidate: Chem.Mol, timeout: float, **kwargs):
 
 
 def _assign_bond_orders(mol: Chem.Mol) -> Chem.Mol:
-    """为坐标-only 分子指派键级，感知路径有界且确定性降级。
-
-    首次 DetermineBonds 超时即跳过电荷扫描并降级为 connectivity-only
-    单键（响亮警告）；正常分子在预算内完成，行为与原实现一致。
-    """
+    """为坐标-only 分子指派键级，感知路径有界且确定性降级。"""
     base = Chem.Mol(mol)
     charge_sweep = (-8, -6, -4, -2, 0, 2, 4, 6, 8)
 
@@ -411,7 +390,6 @@ def _assign_bond_orders(mol: Chem.Mol) -> Chem.Mol:
     if candidate.GetNumBonds() > 0:
         base = candidate
 
-    # If all bonds are single (or assignment failed), try a small charge sweep.
     best = Chem.Mol(base)
     best_score = _score(best)
     for charge in charge_sweep:
@@ -433,8 +411,6 @@ def _assign_bond_orders(mol: Chem.Mol) -> Chem.Mol:
     if best.GetNumBonds() > 0:
         return best
 
-    # Final fallback for coordinate-only ligands:
-    # determine at least bond connectivity, then try to upgrade bond orders.
     connected = _connectivity_only(base)
     if connected is base:
         return base
@@ -512,12 +488,7 @@ def _build_custom_ligand_mol_from_smiles(
     smiles: str,
     resname: str,
 ) -> Chem.Mol | None:
-    """Build ligand topology from SMILES while preserving residue heavy-atom coordinates.
-
-    Residues may carry explicit hydrogens (SDF/MOL2 uploads) while SMILES
-    templates match heavy atoms; matching on all atoms fails often and silently
-    falls back to weaker topology inference.
-    """
+    """Build ligand topology from SMILES while preserving residue heavy-atom coordinates."""
     template = Chem.MolFromSmiles((smiles or "").strip())
     if template is None:
         return None
@@ -556,7 +527,6 @@ def _build_custom_ligand_mol_from_smiles(
     except Exception:
         return None
 
-    # Ensure atom name props are preserved for downstream coordinate mapping.
     for idx, atom in enumerate(assigned.GetAtoms()):
         if idx < len(atom_names):
             atom.SetProp("name", atom_names[idx])
@@ -890,8 +860,6 @@ def _collect_custom_ligands(
                 if resname not in custom_mols:
                     custom_mol = None
                     if preloaded_custom_mols and resname in preloaded_custom_mols:
-                        # Separate-input mode: uploaded ligand file is the highest-fidelity
-                        # topology source; start from it to preserve atom naming/order.
                         custom_mol = Chem.Mol(preloaded_custom_mols[resname])
                     chain_smiles = _resolve_chain_smiles(
                         normalized_ligand_smiles_map,
@@ -1060,12 +1028,9 @@ def _iter_struct_files(input_dir: Path, recursive: bool) -> List[Path]:
     return sorted(files)
 
 
-
 def _parse_structure(path: Path, mols: dict, mol_dir: Path):
     suffix = path.suffix.lower()
     if suffix in {".pdb", ".ent"}:
-        # Use a single deterministic path for PDB parsing:
-        # convert/inject sequence via gemmi then parse as mmCIF.
         return _parse_pdb_with_sequence(
             path=path,
             mols=mols,
@@ -1087,13 +1052,11 @@ def _parse_pdb_with_sequence(path: Path, mols: dict, mol_dir: Path):
     structure = gemmi.read_structure(str(path))
     structure.setup_entities()
 
-    # Fill missing polymer sequences (common when PDB lacks SEQRES)
     for entity in structure.entities:
         if entity.entity_type.name != "Polymer":
             continue
         if not entity.subchains:
             continue
-        # Use the first subchain to define the entity sequence
         subchain_id = entity.subchains[0]
         seq = []
         for chain in structure[0]:
@@ -1103,7 +1066,6 @@ def _parse_pdb_with_sequence(path: Path, mols: dict, mol_dir: Path):
         if seq:
             entity.full_sequence = seq
 
-    # Match the subchain renaming logic in boltz.data.parse.pdb
     subchain_counts, subchain_renaming = {}, {}
     for chain in structure[0]:
         subchain_counts[chain.name] = 0
@@ -1228,10 +1190,7 @@ def prepare_inputs(
             f"Molecule directory not found: {mol_dir}. Please download Boltz2 assets."
         )
 
-    # Ensure RDKit pickle properties are available
     Chem.SetDefaultPickleProperties(Chem.PropertyPickleOptions.AllProps)
-    # Authoritative source for CCD molecules is cache/mols/*.pkl (not ccd.pkl,
-    # whose serialization varies).
     mols = {}
 
     struct_files = _iter_struct_files(input_dir, recursive)
@@ -1290,7 +1249,6 @@ def prepare_inputs(
                 parsed.residue_constraints.dump(constraints_dir / f"{target_id}.npz")
             record.dump(records_dir / f"{target_id}.json")
 
-            # Collect extra molecules (ligands) not guaranteed in mol cache
             extra_mols = {}
             if custom_mols:
                 extra_mols.update(custom_mols)
@@ -1302,7 +1260,6 @@ def prepare_inputs(
         except Exception as exc:  # noqa: BLE001
             raise RuntimeError(f"Failed to process {path}: {exc}") from exc
         finally:
-            # Always restore CCD entries if we overrode them for this structure
             if custom_mols:
                 for name in custom_mols:
                     if name in overridden:

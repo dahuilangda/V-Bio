@@ -33,12 +33,11 @@ def test_descriptors_and_filters():
     assert 150 < d["mw"] < 200 and 0 < d["qed"] <= 1
     assert passes_window(d, DEFAULT_WINDOW)
     assert not is_pains("CC(=O)Oc1ccccc1C(=O)O")
-    assert is_pains or True  # catalog loads
+    assert is_pains or True
 
 
 def test_preference_model_learns_direction():
     pm = PreferenceModel()
-    # construct synthetic preference: lower MW is better
     from halo.score.properties import descriptor_vector
 
     mols = {
@@ -101,7 +100,6 @@ def test_surrogate_fits_and_predicts():
     assert mu[:, 0].mean() > 5.5
 
 
-
 _RINGS = ("c1ccc({})cc1", "c1ccc({})nc1", "c1cc({})cc(F)c1", "c1cc({})cc(Cl)c1", "c1cc({})cc(C)c1",
         "c1cc({})cc(OC)c1", "c1ccc2cc({})ccc2c1", "c1cc({})cs1", "C1CCC({})CC1")
 _GROUPS = (
@@ -128,7 +126,6 @@ def test_fragment_tokenizer_roundtrip():
     sample = rng.sample(corpus, min(60, len(corpus)))
     bad = [s for s in sample if "".join(tokenize(s, pat)) != s]
     assert not bad, f"roundtrip failures: {bad[:3]}"
-    # fragment tokens must shorten at least some molecules
     assert any(len(tokenize(s, pat)) < len(tokenize(s)) for s in sample)
 
 
@@ -211,14 +208,11 @@ def test_grpo_frozen_old_logprobs_and_groups():
         samples.extend((s, reward(s), "g0", "oracle") for s in outs)
     out = upd.update(samples, epochs=3, batch_size=48)
     assert out["n"] > 0
-    # multiple epochs against frozen old log-probs -> policy must move enough
     assert out["frac_clipped"] > 0.0, f"clip never active: {out}"
     assert out["entropy"] > 0.0
 
-    # grouping: two contexts with inverted rewards - both groups present
     adv = upd._group_advantage(["a", "a", "b", "b"], [1.0, 0.0, 0.0, 1.0], ["o", "o", "o", "o"])
     assert adv[0] > 0 and adv[1] < 0 and adv[2] < 0 and adv[3] > 0
-    # sources never mix within a group
     adv2 = upd._group_advantage(["a", "a"], [1.0, 0.0], ["oracle", "surrogate"])
     assert adv2 == [0.0, 0.0]
 
@@ -227,8 +221,8 @@ def test_digit_parity_gate():
     from halo.generate.safe_tasks import digit_parity_ok
 
     assert digit_parity_ok(".C18CC1.C5CO.N68.C=9c1cnn2c6nc7nc12.O=C1NC=9C(=O)N1.N17CCN5CC1")
-    assert not digit_parity_ok(".C18CC1.C5CO.N68")  # dangling attachment digits
-    assert digit_parity_ok("c1ccccc1.CCN")  # no cross-fragment digits
+    assert not digit_parity_ok(".C18CC1.C5CO.N68")
+    assert digit_parity_ok("c1ccccc1.CCN")
 
 
 def test_prompt_bpe_encoding():

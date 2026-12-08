@@ -1,9 +1,4 @@
-"""Peptide reward: pose-gated interface evidence + property bands.
-
-HALO-style weighted geometric mean of band terms; interface credit is
-gated by pose evidence so an ill-folded peptide cannot earn it through
-a lucky ipSAE.
-"""
+"""Peptide reward: pose-gated interface evidence + property bands."""
 
 from __future__ import annotations
 
@@ -46,11 +41,9 @@ class PeptideReward:
             "sol": 0.8, "syn": 0.8, "liab": 0.8,
             "min_ipae": 0.8, "learned_heads": 0.6, "self_consistency": 0.7,
             "ncaa": 0.4, "len": 0.4, "sim": 0.5,
-            # pocket chemistry complementarity: a zero-oracle-cost pull
-            # toward side-chain chemistry matching the user pocket
             "chem_comp": 0.9, "binder_alone": 1.2,
         }
-        self._learned = None  # lazily loaded PeptideGPT property heads
+        self._learned = None
 
     def _similarity(self, cand: Candidate) -> float:
         seq = "".join(t for t in cand.residues if len(t) == 1)
@@ -77,9 +70,7 @@ class PeptideReward:
             ipsae = float(pair)
         if ipsae is not None:
             if surrogate_sigma is not None and surrogate_sigma > 0:
-                ipsae = float(ipsae) - surrogate_sigma  # risk-averse
-            # ramp anchored at 0.20: de novo cyclic binders operate in
-            # the 0.2-0.5 ipSAE band during search
+                ipsae = float(ipsae) - surrogate_sigma
             parts["interface"] = _ramp(float(ipsae), 0.20, 0.15)
         iptm = m.get("pair_iptm") if m.get("pair_iptm") is not None else m.get("iptm")
         if iptm is not None:
@@ -88,13 +79,10 @@ class PeptideReward:
         if plddt:
             parts["pose"] = _ramp(float(plddt) / 100.0, 0.45, 0.12)
 
-        # Binder-alone determinism (BindCraft): peptide-chain pLDDT from
-        # the complex approximates folding alone (correlated, not identical)
         binder_chain_plddt = m.get("binder_chain_plddt")
         if binder_chain_plddt is not None:
             parts["binder_alone"] = _ramp(
                 float(binder_chain_plddt) / 100.0, 0.40, 0.20)
-        # pose gate: interface credit only when the peptide folds/poses well
         gate = parts.get("pose", 0.5)
         if "interface" in parts:
             parts["interface"] *= (0.35 + 0.65 * gate)
@@ -107,21 +95,15 @@ class PeptideReward:
             parts["self_consistency"] = float(sc)
         cc = m.get("chem_comp")
         if cc is not None:
-            # pocket chemistry complementarity in [0, 1], computed by the
-            # orchestrator from the user pocket's amino-acid composition
             parts["chem_comp"] = float(cc)
         mp = m.get("min_ipae")
         if mp is not None:
-            # SOTA interchain confidence: min target-binder PAE (Angstrom);
-            # small = confident interface. Ramp: >=1.0 at <=6 A -> ~0 at >14 A.
             parts["min_ipae"] = float(1.0 / (1.0 + math.exp((float(mp) - 9.0) / 2.0)))
         if self._learned is None:
             self._learned = load_learned_heads()
         if self._learned is not None:
             lh = self._learned(cand.residues)
             if lh:
-                # learned developability shaping: mean over heads with a
-                # 0.5 floor -- an informative pull, never a hard gate
                 vals = [float(v) for v in lh.values()]
                 parts["learned_heads"] = 0.5 + 0.5 * (sum(vals) / len(vals))
         parts["ncaa"] = _sigmoid(p["ncaa_count"], self.ncaa_range[0], self.ncaa_range[1] + 1)

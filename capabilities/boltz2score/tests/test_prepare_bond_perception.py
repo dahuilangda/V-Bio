@@ -1,9 +1,4 @@
-"""Bounded ligand bond-perception tests.
-
-Covers the regression where RDKit DetermineBonds spins for hours on highly
-conjugated coordinate-only ligands (observed: 3 h on a 51-heavy-atom
-RiTAC molecule), starving the whole scoring job until the task timeout.
-"""
+"""Bounded ligand bond-perception tests."""
 
 import subprocess
 import time
@@ -15,11 +10,7 @@ from core import prepare_inputs as pi
 
 
 def _conjugated_coord_mol():
-    """Coordinate-only mol as production builds it: 3D coords, all single bonds.
-
-    PDB round-trip without CONECT records mirrors the staged CIF handoff
-    (coordinates only, no bond orders).
-    """
+    """Coordinate-only mol as production builds it: 3D coords, all single bonds."""
     from rdkit.Chem import AllChem
 
     template = Chem.MolFromSmiles("c1ccc2c(c1)ccc1ccccc12")
@@ -81,7 +72,7 @@ class TestAssignBondOrdersBounded:
         start = time.monotonic()
         out = pi._assign_bond_orders(mol)
         elapsed = time.monotonic() - start
-        assert elapsed < 60.0  # first attempt + connectivity fallback, no full sweep
+        assert elapsed < 60.0
         assert out.GetNumAtoms() == mol.GetNumAtoms()
 
     def test_no_zombie_after_timeout(self):

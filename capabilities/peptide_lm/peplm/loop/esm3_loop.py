@@ -1,9 +1,4 @@
-"""Online ESM3 RL design loop: propose -> oracle -> reward -> GRPO.
-
-Interface PAE carries the gradient (a cold policy's candidates all score
-constant ipSAE ~0, which would zero the group advantage); per-residue
-credit weights the GRPO tokens; refill groups keep >= 2 members, since
-singletons carry no advantage after mean-centering."""
+"""Online ESM3 RL design loop: propose -> oracle -> reward -> GRPO."""
 from __future__ import annotations
 
 import json
@@ -26,14 +21,12 @@ from peplm.score.peptide_reward import (
 @dataclass
 class LoopBudget:
     """Per-round dock budget split between exploration and exploitation."""
-    oracle_batch: int = 12        # total oracle docks per round
-    oversample: int = 48          # de novo samples drawn before filtering
-    parents_kept: int = 2         # top parents carried into the next round
-    refills_per_parent: int = 3   # sibling edits per parent (own GRPO group)
+    oracle_batch: int = 12
+    oversample: int = 48
+    parents_kept: int = 2
+    refills_per_parent: int = 3
 
     def __post_init__(self):
-        # refill groups claim slots whole; over-budget refills would
-        # starve de novo entirely
         if self.parents_kept * self.refills_per_parent > self.oracle_batch - 2:
             raise ValueError(
                 f"refill demand ({self.parents_kept}x{self.refills_per_parent}) "
@@ -72,7 +65,7 @@ class ESM3Loop:
         self.weak_frac = weak_frac
         self.ss_profile = ss_profile
         self.peptide_first = peptide_first
-        self._ss8_t = None   # set in round(): full-length cpu ss8 ids
+        self._ss8_t = None
         self._pep_len = pep_len
         self.reward = RelativeReward()
         self.updater = MaskedGRPOUpdater(policy)
@@ -80,7 +73,6 @@ class ESM3Loop:
         self.log = log
         self._inv = {v: k for k, v in policy.toks.sequence.vocab.items()}
 
-    # util
     def _decode(self, toks) -> str:
         return "".join(self._inv[t] for t in toks)
 
@@ -99,7 +91,6 @@ class ESM3Loop:
     def _novel(self, seq: str) -> bool:
         return sequence_is_eligible(seq, min_entropy=getattr(self, '_min_entropy', 2.2)) and self.reward.memory.is_novel(seq)
 
-    # round
     def round(self, r: int) -> dict:
         t0 = time.time()
         parents = self.history[-1]["parents"] if self.history else []
@@ -110,10 +101,8 @@ class ESM3Loop:
                            self.rec_seq, self._pep_len, self.ss_profile,
                            peptide_first=self.peptide_first).cpu()
                        if self.ss_profile else None)
-        pending: list[dict] = []       # oracle queue (unregistered until sent)
+        pending: list[dict] = []
 
-        # 1a) sibling refills per parent: a group that cannot reach >= 2
-        # members is dropped whole (singletons carry zero advantage)
         for pi, parent in enumerate(parents):
             weak = ESM3Policy.weak_positions(parent["credit"],
                                              max_frac=self.weak_frac)
@@ -138,8 +127,6 @@ class ESM3Loop:
                 self.log(f"[loop r{r}] parent{pi} refill group degenerated "
                          f"to {len(group)}; dropped")
 
-        # 1b) de novo, sampled with slack so filtering cannot shrink the
-        # exploration group below 2
         n_denovo = max(bd.oracle_batch - len(pending), 2)
         trajs = self.pol.sample_batch(
             self.rec_seq, pep_len=self.pep_len, n=bd.oversample,
@@ -164,17 +151,13 @@ class ESM3Loop:
                      f"({n_denovo_live} de novo); insufficient groups, "
                      "skipping round")
             return {"round": r, "skipped": True}
-        # budget commits only now: sent sequences enter the diversity
-        # memory, a skipped round burns nothing
         for p in pending:
             self.reward.memory.register(p["seq"])
 
-        # 2) oracle
         parent_cifs = []
         for p in pending:
             cif = None
             if p.get("parent_idx") is not None:
-                # the parent's docked CIF from the previous round
                 cands = sorted((self.run_root / f"r{r-1:03d}").glob(
                     f"c{p['parent_idx']:02d}*/out/*/seed_*/predictions/*_sample_*.cif"))
                 if cands:
@@ -194,17 +177,14 @@ class ESM3Loop:
                     "cif": res.cif, "error": res.error}
                    for p, res in zip(pending, results)]
 
-        # 3) reward: round-normalised tuples + per-residue credit
         self.reward.score_round(records)
 
-        # 4) GRPO update over real groups
         rollouts = [self._rollout(rec["traj"], rec["group"], rec["credit"],
                                   rec["rewards"], pep_start)
                     for rec in records]
         stats = self.updater.update(rollouts, log=self.log)
         self.pol.save_adapter(self.run_root / "adapter")
 
-        # 5) bookkeeping: parents ranked by the binding axis
         ok = [rec for rec in records if rec["metrics"] is not None]
         ok.sort(key=lambda rec: rec["rewards"][0], reverse=True)
         new_parents = [{
@@ -242,7 +222,6 @@ class ESM3Loop:
             if rec["cif"]:
                 shutil.copy(rec["cif"],
                             self.run_root / f"best_r{r:03d}.cif")
-        # quality battery on the round's best candidate, trended per round
         from peplm.score.structure_quality import audit_complex, summary_line
         if ok and ok[0].get("cif"):
             q = audit_complex(ok[0]["cif"])

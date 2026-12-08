@@ -1,11 +1,4 @@
-"""Mine scaffold-hop pairs from ChEMBL36 (training data for the hop translator).
-
-A hop pair (A, B): high fingerprint similarity (same side-chain pattern)
-but DIFFERENT Murcko scaffolds - the analogue of an mmpdb matched pair whose
-transformation crosses the scaffold. Training the LLM on `A <hop> B` teaches
-it, implicitly, WHICH environments tolerate WHICH core replacements: the
-environment distribution lives in the weights.
-"""
+"""Mine scaffold-hop pairs from ChEMBL36 (training data for the hop translator)."""
 
 from __future__ import annotations
 
@@ -45,8 +38,8 @@ def mine_hop_pairs(corpus_smi: list[str], out_path: Path, n_pairs: int = 400000,
         smis.append(s)
         scaffs.append(scaf)
     log(f"[hop-pairs] {len(smis)} molecules scaffolded")
-    bits = np.stack(packed)                                  # (N, 256) uint8
-    row_counts = _POP[bits.astype(np.int32)].sum(axis=1)     # popcount per row
+    bits = np.stack(packed)
+    row_counts = _POP[bits.astype(np.int32)].sum(axis=1)
 
     buckets: dict[bytes, list[int]] = {}
     for i in range(len(bits)):
@@ -71,7 +64,7 @@ def mine_hop_pairs(corpus_smi: list[str], out_path: Path, n_pairs: int = 400000,
             got = 0
             tried = 0
             for j in bucket[x + 1:]:
-                if got >= 3 or tried >= 30:  # up to 3 partners, 30 attempts per anchor
+                if got >= 3 or tried >= 30:
                     break
                 tried += 1
                 if scaffs[i] == scaffs[j]:

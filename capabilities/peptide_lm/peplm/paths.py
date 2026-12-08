@@ -1,9 +1,4 @@
-"""Location policy for peptide_lm data.
-
-Weights, corpora and trained heads are capability assets under the platform
-asset root, run outputs go to the run-output area, and learned ESM3 adapters
-are service state shared across restarts. Nothing is stored in the repository.
-"""
+"""Location policy for peptide_lm data."""
 from __future__ import annotations
 
 from pathlib import Path

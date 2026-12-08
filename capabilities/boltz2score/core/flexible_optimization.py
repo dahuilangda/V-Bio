@@ -46,15 +46,11 @@ MODE_CONFIGS: dict[str, dict[str, object]] = {
         "diffusion_samples": 5,
         "input_init_noise_scale": 0.0,
     },
-    # Docking is de-novo generation, not pose polishing: the small sigma ladder
-    # above cannot escape a bad initial placement (validation: docs/docking.md).
     DOCK_MODE: {
         "name": "dock_default",
         "sigma_max": 160.0,
         "sampling_steps": 200,
         "step_scale": 1.0,
-        # anchor_max_distance is derived from the resolved pocket radius
-        # (cutoff + 1.0 A slack) in the dock pipeline, not fixed here.
         "diffusion_samples": 16,
         "input_init_noise_scale": 0.0,
     },
@@ -239,12 +235,7 @@ def _clear_output_dir(output_dir: Path) -> None:
 
 
 def _select_dock_ensemble_winners(output_dir: Path) -> None:
-    """Collapse the dock pose ensemble to one record per input ligand.
-
-    Poses of one ligand are ranked by the interface-aware rerank score; losing
-    records are deleted. The full ranking is written to
-    ``dock_ensemble_selection.json``.
-    """
+    """Collapse the dock pose ensemble to one record per input ligand."""
     pose_groups: dict[str, list[Path]] = {}
     for record_dir in sorted(set(discover_record_dirs(output_dir).values())):
         match = re.match(r"^(?P<ligand>.*?)__pose\d{2,}$", record_dir.name)

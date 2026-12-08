@@ -1,15 +1,4 @@
-"""Group-relative policy optimization for the molecular agent.
-
-Advantages are normalized within groups that share an edit context (same
-parent molecule, or same Murcko scaffold for unconditional samples) and a
-reward source, so the baseline tracks the local comparison the oracle
-actually supports. Old log-probs are frozen once per update, which keeps the
-PPO clip a real trust region across epochs. The KL-to-prior term uses the
-quadratic bound and stays in the loss: the reward comes from a learned
-surrogate (Boltz-2), so the prior anchor guards against reward hacking.
-Truncated importance sampling keeps rare-but-good completions from losing
-their gradient.
-"""
+"""Group-relative policy optimization for the molecular agent."""
 
 from __future__ import annotations
 
@@ -25,9 +14,7 @@ class GRPOUpdater:
                  ent_coef: float = 0.003,
                  tis_cap: float = 2.0,
                  use_replay: bool = True, replay_capacity: int = 512):
-        """tis_cap caps the importance ratio for positive-advantage tokens so
-        low-probability (novel) completions keep their gradient instead of
-        being starved by vanishing ratios."""
+        """tis_cap caps the importance ratio for positive-advantage tokens so low-probability"""
         from halo.generate.rl_components import PrioritizedReplay
 
         self.replay = PrioritizedReplay(capacity=replay_capacity) if use_replay else None
@@ -79,12 +66,7 @@ class GRPOUpdater:
 
     def update(self, samples, epochs: int = 2, batch_size: int = 64,
                log=None) -> dict:
-        """samples: (text, reward[, group_key[, source[, prompt_ids_len]]]).
-
-        text is SAFE text. prompt_ids_len marks a conditioned trajectory
-        (kept-prefix + generation); tokens before it are prompt, not policy
-        actions, and are masked out of the policy-gradient/KL/entropy terms -
-        this is what lets RL improve the edit operators themselves."""
+        """samples: (text, reward[, group_key[, source[, prompt_ids_len]]])."""
         norm = []
         for s in samples:
             if not isinstance(s, (tuple, list)) or len(s) < 2:
@@ -100,7 +82,6 @@ class GRPOUpdater:
             extra = self.replay.sample(min(len(norm) // 4, 64), random.Random(0))
             extra = [(t, r, self._fallback_group(t), "replay", 0) for t, r in extra]
             norm = norm + extra
-            # conditioned trajectories must stay paired with their plen
             self.replay.add([(t, r) for t, r, _, _, p in norm if p == 0])
         if len(norm) < 4:
             return {"n": 0}
@@ -131,13 +112,10 @@ class GRPOUpdater:
             x_all[r_i, : len(e)] = torch.tensor(e)
         x_all = x_all.to(self.device)
         tok_mask_all = (~x_all[:, 1:].eq(pad)).float()
-        # prompt masking: column j carries the log-prob of token j+1; the
-        # prompt occupies tokens 1..plen, so actions start at column plen
         for r_i, plen in enumerate(plens):
             if plen > 0:
                 tok_mask_all[r_i, :plen] = 0.0
 
-        # frozen old log-probs + prior log-probs, once per update
         self.agent.eval()
         with torch.no_grad():
             old_lp = self.agent._token_logprobs(x_all)
@@ -163,18 +141,14 @@ class GRPOUpdater:
                 new_lp = lp.gather(-1, tgt.unsqueeze(-1)).squeeze(-1)
                 ratio = torch.exp((new_lp - o_lp).clamp(-8.0, 8.0))
                 adv = adv_t[sel].unsqueeze(1).expand_as(ratio)
-                # cap the ratio for positive advantages: rare-but-good
-                # completions keep their gradient; bad ones are still pushed down
                 pos = adv > 0
                 ratio_tis = torch.where(pos, torch.clamp(ratio, max=self.tis_cap), ratio)
                 unclipped = ratio_tis * adv
                 clipped = torch.clamp(ratio_tis, 1 - self.clip_eps, 1 + self.clip_eps) * adv
                 denom = m.sum().clamp_min(1)
                 pg_loss = -(torch.min(unclipped, clipped) * m).sum() / denom
-                # quadratic KL bound to the prior (stable, always >= 0)
                 delta = (r_lp - new_lp).clamp(-6.0, 6.0)
                 kl = (0.5 * delta * delta * m).sum() / denom
-                # token entropy bonus (anti-collapse)
                 ent = -(lp.exp() * lp).sum(-1)
                 ent_b = (ent * m).sum() / denom
                 loss = pg_loss + self.kl_beta * kl - self.ent_coef * ent_b

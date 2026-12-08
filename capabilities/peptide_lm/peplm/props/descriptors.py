@@ -1,9 +1,4 @@
-"""Unified peptide property descriptors.
-
-compute_props() is the single entry point used by corpus tagging, the reward
-function and candidate filters. All terms are pure-python microsecond-scale —
-no model calls — and deliberately transparent (documented constants).
-"""
+"""Unified peptide property descriptors."""
 
 from __future__ import annotations
 
@@ -27,7 +22,7 @@ def molecular_weight(tokens: list[str], cyclic: bool = False) -> float:
     masses = residue_masses()
     total = sum(masses.get(t, 110.0) for t in tokens)
     if not cyclic:
-        total += 18.010565  # condensation leaves one H2O on the chain
+        total += 18.010565
     return total
 
 
@@ -39,9 +34,6 @@ def hydropathy_ratio(tokens: list[str]) -> float:
     return min(1.0, max(0.0, (total / len(tokens) + 4.5) / 9.0))
 
 
-# calibrated by build_corpus against the empirical distribution of chopped
-# UniRef windows (percentile cuts, not absolute magic numbers) — see
-# build_corpus._calibrate_thresholds; these defaults match a typical corpus
 DEV_HI_CUT = 0.62
 DEV_MD_CUT = 0.50
 

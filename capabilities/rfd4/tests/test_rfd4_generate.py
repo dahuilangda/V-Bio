@@ -1,7 +1,4 @@
-"""rfd4_generate 封装的单元测试：链摘要、override 组装、产物校验。
-
-运行环境需 gemmi（引擎镜像内自带）；GPU 上的整体流程由 scripts/run_smoke.sh 覆盖。
-"""
+"""rfd4_generate 封装的单元测试：链摘要、override 组装、产物校验。"""
 from __future__ import annotations
 
 import json
@@ -91,8 +88,6 @@ def test_write_summary_shape(tmp_path: Path):
     assert data["outputs"][0]["chains"]["A"]["sequence"] == "G"
 
 
-# ------------------------------------------------------------ spec 路径解析
-
 def _write_spec(tmp_path: Path, input_value: str) -> Path:
     spec = tmp_path / "spec.yaml"
     spec.write_text(
@@ -115,7 +110,7 @@ def test_resolve_spec_cwd_hit(tmp_path, monkeypatch):
 
 def test_resolve_spec_spec_dir_hit(tmp_path, monkeypatch):
     """cwd 不命中时回退 spec 目录解析。"""
-    monkeypatch.chdir(tmp_path)  # cwd 无 target
+    monkeypatch.chdir(tmp_path)
     sub = tmp_path / "inputs"
     sub.mkdir()
     (sub / "target.cif").write_text("data_t\n")

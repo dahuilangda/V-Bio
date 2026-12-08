@@ -20,10 +20,7 @@ def placement_allows(rule: str, index: int, length: int) -> bool:
 
 
 def resolve_interface_metric(metrics: dict) -> float:
-    """Primary interface score from a metrics dict.
-
-    Priority: ipsae_dom > ligand_ipsae_max > pair_iptm > iptm.
-    Returns 0.0 when no interface metric is present."""
+    """Primary interface score from a metrics dict."""
     for key in ("ipsae_dom", "ligand_ipsae_max", "pair_iptm", "iptm"):
         v = metrics.get(key)
         if isinstance(v, (int, float)):
@@ -44,8 +41,8 @@ def banned_decode_tokens(vocab) -> set[int]:
     for token, idx in vocab.stoi.items():
         if token.startswith(structural_prefixes):
             banned.add(idx)
-        elif token.startswith("<L"):  # length buckets <L5>..<L120>
+        elif token.startswith("<L"):
             banned.add(idx)
         elif token.startswith("<lin") or token.startswith("<cyc") or token.startswith("<bicy"):
-            banned.add(idx)  # modality tokens are prompt-only
+            banned.add(idx)
     return banned

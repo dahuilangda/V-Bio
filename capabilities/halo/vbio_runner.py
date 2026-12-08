@@ -1,20 +1,4 @@
-"""Server-side HALO runner: adapts the CLI optimize flow for the V-Bio worker.
-
-Called by the Celery lead-optimization task with a plain payload dict; builds
-the Target/config/models, runs the closed loop with the native prediction
-oracle (protenix2dock default; boltz2dock / alphafold3 optional), and reports
-progress through a callback.
-
-Modes (mirrors halo CLI scenarios):
-  denovo       — pocket-only generation (no reference ligand)
-  fragment     — fragment replacement around a reference lead (keep_fragment
-                 and/or edit atoms optional)
-  scaffold_hop — reference lead with scaffold_hop_ratio > 0
-
-Everything resolves inside V-Bio: priors and the novelty corpus live in the
-capability asset dir (VBIO_ASSET_DIR/halo), the oracle submits through the
-local V-Bio API.
-"""
+"""Server-side HALO runner: adapts the CLI optimize flow for the V-Bio worker."""
 from __future__ import annotations
 
 import json
@@ -27,7 +11,7 @@ from halo.config import PRIOR_FILES, HaloConfig
 
 DEFAULT_PRIOR = "prior_mv_rag2"
 
-Mode = str  # "denovo" | "fragment" | "scaffold_hop"
+Mode = str
 
 
 def asset_dir() -> Path:
@@ -65,12 +49,7 @@ def _embed_reference(smiles: str, out_sdf: Path, pocket_xyz=None) -> None:
 
 
 class _RoundProgressWatcher(threading.Thread):
-    """Tails the loop's round artifacts and emits peptide-style progress.
-
-    The engine rewrites rounds.jsonl and appends candidates.csv at every round
-    boundary (after the GRPO update), so polling those files needs no engine
-    changes and survives any internal round failure.
-    """
+    """Tails the loop's round artifacts and emits peptide-style progress."""
 
     _STATS_FIELDS = (
         "round", "pool", "oracle_calls", "oracle_s", "surrogate_n",
@@ -95,7 +74,6 @@ class _RoundProgressWatcher(threading.Thread):
             try:
                 self._poll_once()
             except Exception:
-                # Progress reporting must never kill the optimization.
                 continue
 
     def _poll_once(self) -> None:
@@ -171,16 +149,11 @@ def _finite_or_none(value):
         number = float(value)
     except (TypeError, ValueError):
         return None
-    return number if number == number else None  # NaN guard
+    return number if number == number else None
 
 
 class _ProgressOracle:
-    """Wraps the prediction oracle to emit per-round scoring events.
-
-    The engine calls score_smiles exactly once per round (tag "rNNN"), so the
-    call boundary is the round boundary; the wrapper reports before scoring
-    starts — the phase where all the wall-clock time goes.
-    """
+    """Wraps the prediction oracle to emit per-round scoring events."""
 
     def __init__(self, inner, report: Callable[[dict], None], total_rounds: int):
         self.inner = inner
@@ -215,7 +188,7 @@ def run_halo_optimization(
     progress_cb: Optional[Callable[[dict], None]] = None,
     log=print,
 ) -> dict:
-    """Run one HALO closed-loop optimization. Returns the final-state summary."""
+    """Run one HALO closed-loop optimization."""
     import torch
 
     from halo.cli import build_models
@@ -228,7 +201,6 @@ def run_halo_optimization(
         if progress_cb is None:
             return
         if isinstance(message, dict) and stage == "loop" and not fields:
-            # Watcher / oracle wrapper events arrive fully formed.
             progress_cb(message)
             return
         progress_cb({"stage": stage, "message": message, **fields})
@@ -246,7 +218,7 @@ def run_halo_optimization(
 
     reference_smiles = str(payload.get("reference_smiles") or "").strip()
     keep_fragment = str(payload.get("keep_fragment_smiles") or "").strip()
-    pocket = payload.get("pocket")  # "x,y,z" for de novo
+    pocket = payload.get("pocket")
     pocket_xyz = None
     if pocket:
         try:
@@ -256,8 +228,6 @@ def run_halo_optimization(
         except ValueError:
             raise ValueError("pocket must be 'x,y,z'") from None
 
-    # An uploaded 3D reference (real binding pose) wins over re-embedding from
-    # SMILES; its first molecule's canonical SMILES seeds the similarity band.
     reference_sdf_path = str(payload.get("reference_sdf_path") or "").strip()
     ligand_sdf: Optional[Path] = None
     if reference_sdf_path and Path(reference_sdf_path).exists():
@@ -284,8 +254,6 @@ def run_halo_optimization(
         raise FileNotFoundError(f"protein structure not found: {protein_path}")
 
     if ligand_sdf is None:
-        # Engine bookkeeping expects an SDF path; write a placeholder at the
-        # pocket centroid when the mode has no reference at all.
         ligand_sdf = run_dir / "reference.sdf"
         from rdkit import Chem
 
@@ -341,8 +309,6 @@ def run_halo_optimization(
     agent.to(device)
 
     if payload.get("mock_oracle"):
-        # CPU stand-in for pipeline tests: the loop, RL updates, and progress
-        # reporting all run unchanged; only the scoring head differs.
         from halo.loop.engine import MockOracle
 
         oracle = MockOracle(target, seed=cfg.seed)
@@ -367,8 +333,6 @@ def run_halo_optimization(
     try:
         loop.run()
     finally:
-        # The final round often lands between the last poll tick and loop
-        # exit — capture it (and emit its event) before shutting down.
         watcher._poll_once()
         watcher.stop()
         watcher.join(timeout=10)

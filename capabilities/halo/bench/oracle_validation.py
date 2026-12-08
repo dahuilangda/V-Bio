@@ -1,10 +1,4 @@
-"""Oracle validation: Boltz2Score score-mode vs experimental activity per target.
-
-Score mode on the crystal poses (confidence + affinity + ipSAE), then
-Spearman/Pearson correlation of affinity_pic50 (and affinity_pic50_mw, ipSAE)
-with experimental pIC50. Targets covered by the repo's mode benchmarks reuse
-their mode_benchmark_compare outputs; cdk2 is scored fresh.
-"""
+"""Oracle validation: Boltz2Score score-mode vs experimental activity per target."""
 
 from __future__ import annotations
 
@@ -96,7 +90,6 @@ def run_validation(target_names: list[str], *, out_dir: Path, gpus=(1, 2, 3),
             futs[pool.submit(run_score_cli, target, tdir / "score", gpus[gi % len(gpus)])] = name
         for f in futs:
             f.result()
-    # parse + correlate
     for name in target_names:
         target = get_target(name)
         tdir = out_dir / name

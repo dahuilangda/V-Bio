@@ -1,8 +1,4 @@
-"""Net-charge computation (Henderson-Hasselbalch at pH 7.4).
-
-Only residues with pKa near physiological range contribute: K/R/H/ORN/MLY
-positive, D/E negative. Cys (8.3) and Tyr (10.1) stay ~neutral at 7.4 and are
-intentionally excluded."""
+"""Net-charge computation (Henderson-Hasselbalch at pH 7.4)."""
 from __future__ import annotations
 
 PKA_N_TERM = 9.6
@@ -17,9 +13,9 @@ def net_charge(tokens: list[str], pH: float = 7.4) -> float:
         pka = SIDE_PKA.get(tok)
         if pka is None:
             continue
-        if pka > 7.0:  # basic side chain
+        if pka > 7.0:
             q += 1.0 / (1.0 + 10 ** (pH - pka))
-        else:          # acidic side chain
+        else:
             q -= 1.0 / (1.0 + 10 ** (pka - pH))
     q += 1.0 / (1.0 + 10 ** (pH - PKA_N_TERM))
     q -= 1.0 / (1.0 + 10 ** (PKA_C_TERM - pH))

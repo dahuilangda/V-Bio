@@ -1,19 +1,4 @@
-"""Single-candidate D-oracle CLI: mirror-space dock/score in ONE process.
-
-Runs inside the engine runtime container and owns all heavy state (model
-loading, sampler patching, input prep, inference, product flip).
-
-Contract:
-  python -m peplm.dpeptide.cli \
-      --staged INPUT.pdb        # D-target + placed L-peptide complex
-      --mode fixed              # fixed-receptor inpainting docking
-      --pocket-box 6.0          # anchoring box radius (0 disables)
-      --out-dir OUT             # outputs written here
-
-Outputs:
-  OUT/confidence.json           best-sample metrics (+ structure_dir)
-Exit code non-zero on failure; no fallbacks.
-"""
+"""Single-candidate D-oracle CLI: mirror-space dock/score in ONE process."""
 
 from __future__ import annotations
 
@@ -55,8 +40,6 @@ def main(argv=None) -> int:
             seed=args.seed, pocket_box=float(args.pocket_box),
         )
     else:
-        # score mode: confidence head scores the staged coordinates as-is
-        # (no re-diffusion)
         conf = score_complex(Path(args.staged), Path(args.out_dir), seed=args.seed)
 
     out_dir = Path(args.out_dir)

@@ -1,16 +1,5 @@
 #!/usr/bin/env python
-"""ESM3 RL binder-design loop against the Protenix oracle.
-
-Usage (staging template from a production run, 4 dock GPUs):
-  PY scripts/run_esm3_loop.py --template /path/to/staged_complex.pdb \
-      --peptide_len 14 --gpus 0 1 2 3 --rounds 8
-
-The template supplies the receptor and the peptide chain slots; the loop
-rewrites only the peptide identity per candidate. An
-optional masked-SFT warm-up grounds the receptor-conditioned distribution
-before RL (the open ESM3 checkpoint is per-protein pretrained; binder
-infilling is otherwise out-of-distribution -- docs/ARCHITECTURE.md).
-"""
+"""ESM3 RL binder-design loop against the Protenix oracle."""
 from __future__ import annotations
 
 import argparse
@@ -21,9 +10,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from peplm.residues import ONE_OF as THREE2ONE
 
-# Modified residues protenix2dock maps to standard letters (core/structure.py
-# _TO_STANDARD): the conditioned receptor sequence must keep them or every
-# residue after the modification shifts.
 MODIFIED_TO_ONE = {
     "MSE": "M", "SEC": "U", "CSO": "C", "CSD": "C", "CME": "C", "OCS": "C",
     "HYP": "P", "MLY": "K", "FME": "M",

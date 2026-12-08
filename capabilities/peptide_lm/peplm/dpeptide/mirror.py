@@ -1,17 +1,4 @@
-"""Structure mirroring for D-peptide design.
-
-Mirror algebra:
-    design goal        L-target + D-peptide
-    equivalent problem D-target + L-peptide   (= mirror of the goal)
-    answer reference   mirror(deposited complex)
-
-The mirror operation x -> -x is a geometrically exact enantiomerization:
-|phi_L + phi_D| = 0, |psi_L + psi_D| = 0, CA chiral volumes flip sign.
-
-D-amino-acid CCD names are NOT in the Boltz token vocabulary — they must be
-renamed to their L counterparts whenever a D-residue structure is fed to a
-model (chirality is then carried purely by coordinates).
-"""
+"""Structure mirroring for D-peptide design."""
 
 from __future__ import annotations
 
@@ -20,7 +7,6 @@ from dataclasses import dataclass
 import gemmi
 import numpy as np
 
-# terminal caps without model tokens — removed on ingest
 UNMAPPED_CAP_RESIDUES = {"NH2", "NHE", "ACE", "NMA", "FOR", "ACB"}
 
 WATER_RESIDUES = {"HOH", "WAT", "H2O"}
@@ -84,16 +70,7 @@ def chirality_violations(
     expect: str,
     min_volume: float = 0.5,
 ) -> list[tuple[int, str, float]]:
-    """Per-residue chirality violations on one chain.
-
-    expect='L' requires det[N-CA, C-CA, CB-CA] > +min_volume per residue,
-    expect='D' requires < -min_volume. A residue whose |volume| falls under
-    min_volume is a violation too: a near-plane CA is distorted geometry,
-    not a chirality we can trust. Glycine (no CB) is skipped — achiral.
-
-    The mean-volume report hides inversions (11 L / 9 D still averages
-    "L"); this per-residue form is the hard gate.
-    """
+    """Per-residue chirality violations on one chain."""
     expect = expect.strip().upper()
     if expect not in ("L", "D"):
         raise ValueError(f"expect must be 'L' or 'D', got {expect!r}")

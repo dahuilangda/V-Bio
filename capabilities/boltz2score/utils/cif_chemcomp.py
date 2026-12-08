@@ -1,24 +1,4 @@
-"""Inject _chem_comp_atom / _chem_comp_bond categories into output CIFs.
-
-Boltz2Score writes custom ligands with synthetic residue names (LIG, LIG1, ...)
-that do not exist in the PDB chemical component dictionary. MolStar (and most
-mmCFF viewers) bond non-polymer components from the chem_comp categories in the
-file, falling back to dictionary lookups by residue name. Without either, the
-ligand renders as disconnected atoms.
-
-This module re-attaches the true ligand bond graph (captured from the custom
-RDKit mol used during input preparation) to the output structures:
-
-  - job.py snapshots the processed ligand bond table per record
-    (``_snapshot_custom_ligand_bonds``).
-  - ``inject_chem_comp_into_record`` rewrites every output CIF of the record,
-    appending ``_chem_comp_atom`` / ``_chem_comp_bond`` loops for the ligand
-    residue and mapping model atom names to the captured table by name.
-
-Only heavy atoms are emitted (hydrogens are absent from the output anyway).
-Atom naming in the output is preserved; unmapped atoms are skipped with a
-warning rather than silently breaking the bond table.
-"""
+"""Inject _chem_comp_atom / _chem_comp_bond categories into output CIFs."""
 
 from __future__ import annotations
 
@@ -28,7 +8,6 @@ from typing import Sequence
 
 import gemmi
 
-# Bond types as expected in _chem_comp_bond.value_type (CCD subset used here)
 _BOND_TYPE_MAP = {
     "SINGLE": "SING",
     "DOUBLE": "DOUB",
@@ -40,9 +19,6 @@ _BOND_TYPE_MAP = {
 def _bond_type_name(bond_type) -> str:
     name = str(getattr(bond_type, "name", str(bond_type))).upper()
     if name == "AROMATIC":
-        # CCD has no delocalized aromatic flag; pick DOUBLE so the viewer
-        # renders conjugated systems with sensible bond orders. Alternating
-        # Kekulé orders are not reconstructed here.
         return "DOUB"
     return _BOND_TYPE_MAP.get(name, "SING")
 
@@ -51,11 +27,7 @@ def snapshot_custom_ligand_bonds(
     processed_dir: Path,
     record_id: str,
 ) -> dict[str, list[tuple[str, str, str]]]:
-    """Read the processed custom-ligand pkl and return resname -> bond list.
-
-    Each bond entry is (atom_name_a, atom_name_b, ccd_value_type). Returns {}
-    when the record used no custom ligands or the pickle is unreadable.
-    """
+    """Read the processed custom-ligand pkl and return resname -> bond list."""
     import pickle
 
     mols_path = processed_dir / "mols" / f"{record_id}.pkl"
@@ -102,10 +74,7 @@ def inject_chem_comp_into_record(
     ligand_bonds: dict[str, list[tuple[str, str, str]]],
     max_residues: int = 4,
 ) -> int:
-    """Append chem_comp categories for ligand residues to all CIFs in a record dir.
-
-    Returns the number of CIF files rewritten.
-    """
+    """Append chem_comp categories for ligand residues to all CIFs in a record dir."""
     if not ligand_bonds:
         return 0
 
@@ -114,20 +83,16 @@ def inject_chem_comp_into_record(
         try:
             text = cif_path.read_text()
             if "_chem_comp_bond." in text:
-                rewritten += 1  # already has bonding info
+                rewritten += 1
                 continue
 
             doc = gemmi.cif.read(str(cif_path))
             block = doc.sole_block()
 
-            # Resolve which ligand resnames actually appear as HETATM here.
             present = _het_resnames_in_block(block)
             matched = [res for res in ligand_bonds if res in present]
             if not matched:
                 continue
-            # Cap the number of injected components to keep files small for
-            # multi-ligand outputs; the common case is a single ligand. Name what was
-            # skipped so the truncation is visible, not silent.
             if len(matched) > max_residues:
                 skipped = [res for res in matched[max_residues:]]
                 print(
@@ -171,8 +136,6 @@ def _append_chem_comp_loops(block, resname: str, atoms: Sequence[str], bonds, do
         "_chem_comp_atom.",
         ["comp_id", "atom_id", "type_symbol", "model_Cartn_x", "model_Cartn_y", "model_Cartn_z"],
     )
-    # Positional values are irrelevant for bonding; zero coordinates keep the
-    # category valid without implying a reference conformer.
     for name in atoms:
         element = re.sub(r"[^A-Za-z]", "", name)[:1].upper() or "C"
         atom_loop.add_row([resname, name, element, "0.0", "0.0", "0.0"])

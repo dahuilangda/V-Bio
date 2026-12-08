@@ -1,25 +1,5 @@
 #!/usr/bin/env python3
-"""Mol-1 结构预测引擎封装（V-Bio capability）。
-
-在 vbio-mol1-runtime 镜像内运行，职责：
-  平台 yaml/JSON 输入 -> Mol-1 推理 JSON -> mol runner 推理 -> cif + 置信度汇总
-
-输入二选一：
-  --yaml       平台设计 yaml（constraints.bond / modifications 等平台约定）
-  --input-json Mol-1 推理 JSON（AF3 server 风格，顶层为 list，单个 dict 亦接受）
-
-支持：
-  modifications {position, ccd}   -> {ptmType: "CCD_<ccd>", ptmPosition}
-  ligand  {ccd: X} / {smiles: S}  -> {"ligand": "CCD_X"} / {"ligand": S}
-  ion     {ccd: X}                -> {"ion": X}
-  constraints.bond                -> covalent_bonds（含环肽头尾 N(1)-C(L)）
-  cyclic: true                    -> 自动生成头尾 N(1)-C(L) bond
-
-MSA 与模板由平台按输入文档逐链准备，经 --msa-manifest / --templates-manifest
-写入 proteinChain 的 unpairedMsaPath / templatesPath。
-
-输出：<output_dir>/summary.json（置信度与产物路径）+ predictions/*.cif
-"""
+"""Mol-1 结构预测引擎封装（V-Bio capability）。"""
 from __future__ import annotations
 import sys
 
@@ -86,8 +66,6 @@ def _build_ccd_overlay(custom_molecules: list[dict], work_dir: Path) -> Path:
     print(f"CCD overlay built: {overlay_root} ({len(custom_mols)} custom residues)", file=sys.stderr)
     return overlay_root
 
-
-# ---------------------------------------------------------------- 输入转换
 
 def _to_mol_modifications(mods: list | None) -> list[dict]:
     out = []
@@ -208,11 +186,7 @@ def _to_mol_bonds(bonds: list[dict] | None) -> list[dict]:
 
 
 def yaml_to_mol_jobs(yaml_path: Path) -> list[dict]:
-    """平台设计 yaml -> Mol-1 jobs。
-
-    cyclic: true 由 with_cyclic_bonds 换成头尾 N(1)-C(L) bond。constraints.bond
-    的 [chain,pos,atom] 寻址换算为 entity 序号。
-    """
+    """平台设计 yaml -> Mol-1 jobs。"""
     data = with_cyclic_bonds(yaml.safe_load(yaml_path.read_text()) or {})
     sequences = []
     used_chain_ids = set()
@@ -286,9 +260,6 @@ def yaml_to_mol_jobs(yaml_path: Path) -> list[dict]:
     }
     site = _pocket_site_from_yaml(data)
     if site:
-        # mol-1-constraint：SITE 钉住受体口袋与 binder 的接触关系。
-        # contacts 按输入序列的全序位置（b_residue=1）解释；作者编号与
-        # 序列编号不一致的上传由候选链路以序列号注入（--constraints-json）。
         job["constraints"] = {"site": site}
     return [job]
 
@@ -311,8 +282,6 @@ def _pocket_site_from_yaml(data: dict) -> dict | None:
         "residue_ids": sorted(contacts, key=lambda x: (x[0], x[1])),
     }
 
-
-# ---------------------------------------------------------------- 平台准备的输入
 
 def attach_templates(jobs: list[dict], manifest_path: Path) -> None:
     manifest = json.loads(manifest_path.read_text())
@@ -342,15 +311,10 @@ def attach_msa(jobs: list[dict], manifest_path: Path) -> None:
                 entity["unpairedMsaPath"] = matches[0]
 
 
-# ---------------------------------------------------------------- 推理与汇总
-
 def run_inference(input_json: Path, output_dir: Path, seed: int,
                   checkpoint_dir: str, use_msa: bool = True,
                   samples: int = 5, atom_confidence: bool = False,
                   use_template: bool = False) -> None:
-    # mol-1-constraint 为默认推理模型：接受与 base 完全相同的 job 格式，
-    # 额外支持 site/contact/exclusion 条件（无约束时等价 base，已实测）。
-    # constraint 分支的 cpred 子命令承载该模型（pred 只认 mol-1-base）。
     checkpoint = Path(checkpoint_dir) / "mol-1-constraint.pt"
     cmd = ["mol", "cpred",
            "--input", str(input_json),
@@ -485,9 +449,6 @@ def main() -> None:
 
     summaries, skipped = collect_summaries(output_dir)
 
-    # MSA stats per protein chain: depth plus per-column coverage (0-100 int),
-    # both from the a3m the inference actually consumed (cache / search /
-    # self). Feeds the results-view MSA coverage plot.
     msa_stats = None
     total_depth = 0
     chain_stats = []
@@ -501,8 +462,6 @@ def main() -> None:
                         if l and not l.startswith((">", "#"))]
             except OSError:
                 continue
-            # Lowercase = insertion vs the query; coverage is per alignment
-            # column of the query sequence.
             aligned = ["".join(ch for ch in r if not ch.islower()) for r in rows]
             depth = max(1, len(aligned))
             total_depth += depth
@@ -525,7 +484,6 @@ def main() -> None:
     if total_depth > 0:
         msa_stats = {"depth": total_depth, "chains": chain_stats}
 
-    # pae_block 进 confidence（confidence 整体会作为任务行 confidence 存储）
     best = (max(summaries, key=lambda s: s["confidence"].get("ranking_score", 0))
             if summaries else None)
     if best and best.get("pae_block"):

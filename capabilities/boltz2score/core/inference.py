@@ -67,16 +67,7 @@ def _expand_input_coords_for_sampling(
 
 
 def _safe_sample_schedule(self, num_sampling_steps=None):
-    """Karras sigma schedule identical to AtomDiffusion.sample_schedule except
-    the divisor is max(num_steps - 1, 1).
-
-    The upstream formula divides by (num_sampling_steps - 1); with a single
-    sampling step that is 0/0 = NaN, the whole sigma table goes NaN, every
-    network forward returns NaN, and the cuSOLVER SVD inside
-    weighted_rigid_align aborts with error code 3 ("failed to converge").
-    With the guard, N=1 resolves to sigmas=[sigma_max, 0]: one direct
-    denoising step, which is exactly the Karras schedule degenerate case.
-    """
+    """Karras sigma schedule identical to AtomDiffusion.sample_schedule except the divisor is max(num_steps - 1, 1)."""
     num_sampling_steps = diffusionv2_mod.default(num_sampling_steps, self.num_sampling_steps)
     inv_rho = 1 / self.rho
     steps = torch.arange(num_sampling_steps, device=self.device, dtype=torch.float32)
@@ -328,8 +319,6 @@ def _sample_with_optional_input_init(
     return dict(sample_atom_coords=atom_coords, diff_token_repr=token_repr)
 
 
-
-
 class Boltz2ScoreModel(Boltz2):
     """Boltz2 model with an explicit coordinate output policy."""
 
@@ -357,7 +346,6 @@ class Boltz2ScoreModel(Boltz2):
         """Build prediction coordinates directly from input structure coordinates."""
         coords = batch["coords"]
         if coords.dim() == 4:
-            # (B, S, L, 3) -> use first structure sample per batch item.
             coords = coords[:, 0]
         if coords.dim() == 3:
             if coords.size(0) != 1:
@@ -653,15 +641,7 @@ def _select_strategy(devices, num_records: int):
 
 
 class GPUCleanupCallback(Callback):
-    """Clear the CUDA cache before Lightning teardown when reusing a model.
-
-    PyTorch Lightning's ``strategy.teardown()`` calls ``model.cpu()`` which
-    needs a small amount of GPU memory for bookkeeping.  After a large forward
-    pass (PAE matrices, Pairformer activations) the caching allocator can hold
-    ~18 GB of cached memory, leaving no room for teardown and causing CUDA
-    OOM.  Flushing the cache in ``on_predict_end`` (which runs *before*
-    teardown) prevents this.
-    """
+    """Clear the CUDA cache before Lightning teardown when reusing a model."""
 
     def on_predict_end(self, trainer, pl_module):
         import gc
@@ -677,27 +657,7 @@ def fast_load_from_checkpoint(
     explicit_kwargs: dict,
     map_location: str = "cpu",
 ) -> object:
-    """Load a model from checkpoint using meta device + assign=True.
-
-    Standard ``load_from_checkpoint`` wastes time on random weight
-    initialisation that is immediately overwritten by ``load_state_dict``.
-    This function constructs the model on the ``meta`` device (no memory
-    allocation, no initialisation) and then uses ``assign=True`` to swap
-    in the real tensors from the checkpoint.
-
-    Benchmark (boltz2_conf.ckpt, 521 M params, PyTorch 2.10):
-      - Original ``load_from_checkpoint``:  23.1 ± 1.5 s
-      - Meta device + ``assign=True``:      17.4 ± 0.6 s  (1.33× faster)
-
-    The two approaches produce byte-identical models (verified on all
-    5102 tensors).
-    """
-    # Standard load_from_checkpoint (constructs model with random init then overwrites with
-    # checkpoint weights). The meta-device optimisation (1.33× faster on an isolated benchmark)
-    # is not robust with Boltz2's nested TensorDict modules in the full Trainer pipeline, so the
-    # reliable path is the production choice. The checkpoint is read exactly ONCE — an earlier
-    # draft pre-loaded it with torch.load for hparam inspection and doubled the 2.2 GB IO for
-    # values it never used.
+    """Load a model from checkpoint using meta device + assign=True."""
     model = model_cls.load_from_checkpoint(
         str(checkpoint_path),
         strict=True,
@@ -730,14 +690,7 @@ def load_score_model(
     gamma_0: float | None = None,
     gamma_min: float | None = None,
 ) -> Boltz2ScoreModel:
-    """Load the Boltz2Score confidence model from checkpoint.
-
-    ``boltz2_conf.ckpt`` is ~2.2 GB; deserialising it takes ~25-30 s.
-    For batch scoring (e.g. a multi-molecule SDF) call this *once* and pass the
-    returned model to :func:`run_scoring` via the *model_module* argument so
-    that the checkpoint is read only once for the entire batch instead of once
-    per ligand.
-    """
+    """Load the Boltz2Score confidence model from checkpoint."""
     cache_dir = Path(cache_dir or get_cache_path()).expanduser().resolve()
     os.environ["BOLTZ_CACHE"] = str(cache_dir)
 
@@ -766,9 +719,6 @@ def load_score_model(
     )
 
     steering_args = BoltzSteeringParams()
-    # Contact-guided ligand refinement needs Boltz2's geometry safeguards
-    # (PoseBusters bounds, connectivity, chirality, planarity) to keep
-    # small-molecule internal structure from drifting.
     ligand_geometry_guidance = bool(contact_guidance or use_potentials)
     steering_args.fk_steering = bool(use_potentials)
     steering_args.physical_guidance_update = ligand_geometry_guidance
@@ -823,8 +773,6 @@ def load_score_model(
         lambda: fast_load_from_checkpoint(Boltz2ScoreModel, checkpoint, explicit_kwargs=explicit_kwargs),
         cache_dir=cache_dir,
         checkpoint=checkpoint,
-        # explicit_kwargs fully determines the constructed model
-        # (predict_args, diffusion process, steering, structure flags).
         config={"model_class": "Boltz2ScoreModel", "explicit_kwargs": explicit_kwargs},
         prefix="score",
         log_tag="Boltz2Score confidence model",
@@ -863,22 +811,12 @@ def run_scoring(
     trainer_precision: int | str | None = None,
     model_module: Optional[Boltz2ScoreModel] = None,
 ) -> None:
-    """Run confidence inference on a processed directory.
-
-    When *model_module* is supplied (loaded once via :func:`load_score_model`),
-    the ~2.2 GB checkpoint is not re-read.  This is the key optimisation for
-    batch scoring: a 33-ligand SDF goes from 33 model loads to 1.
-    """
+    """Run confidence inference on a processed directory."""
     warnings.filterwarnings(
         "ignore", ".*that has Tensor Cores. To properly utilize them.*"
     )
     torch.set_grad_enabled(False)
 
-    # TF32 ("high") was previously enabled for speed, but it silently degrades
-    # the diffusion sampler's numerical precision: iterative denoising
-    # accumulates TF32 rounding errors, stretching ligand bonds to 2-6 Å in
-    # pose/refine/interface modes. Score mode is unaffected (no diffusion).
-    # March-era code (pre-c126e83) ran without TF32 and had correct geometry.
     torch.set_float32_matmul_precision("highest")
 
     if seed is not None:
@@ -890,7 +828,6 @@ def run_scoring(
 
     cache_dir = Path(cache_dir or get_cache_path()).expanduser().resolve()
 
-    # Set BOLTZ_CACHE environment variable to ensure consistent cache directory usage
     os.environ["BOLTZ_CACHE"] = str(cache_dir)
 
     mol_dir = cache_dir / "mols"
@@ -965,14 +902,6 @@ def run_scoring(
         write_embeddings=False,
     )
 
-    # Precision selection:
-    # - "32"            → pure fp32 (safest, slowest)
-    # - "bf16-mixed"    → bf16 AMP (~25% faster, safe for all modes)
-    # - None            → auto: bf16-mixed for all score/refine modes
-    # The model internally force-casts precision-critical blocks to fp32 via
-    # torch.autocast("cuda", enabled=False): the structure module's diffusion
-    # sampler (including weighted_rigid_align SVD) and the affinity head are
-    # always fp32 regardless of the trainer precision setting.
     resolved_precision: int | str
     if trainer_precision is not None:
         resolved_precision = 32 if str(trainer_precision).strip() == "32" else trainer_precision

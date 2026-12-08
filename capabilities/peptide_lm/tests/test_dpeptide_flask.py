@@ -1,12 +1,4 @@
-"""REAL Flask integration tests: POST /predict through the actual app.
-
-Exercises the genuine HTTP+route contract: real ``require_api_token`` (X-API-Token
-header against backend.core.config.VBIO_API_TOKEN), real multipart handling
-(the route requires a ``yaml_file`` FILE part), and the submission-time custom-CCD
-dry-run rejection. Nothing here touches GPUs or the celery broker: only request
-validation branches are driven; the success path that would enqueue GPU work is out
-of scope for unit CI and covered by the workers' own suites.
-"""
+"""REAL Flask integration tests: POST /predict through the actual app."""
 
 from __future__ import annotations
 
@@ -86,9 +78,6 @@ class TestPredictRouteRealApp:
         assert b"yaml_file" in resp.data
 
     def test_rejects_disconnected_custom_ccd_smiles_with_named_code(self, flask_app, api_token):
-        # Submission-time dry-run through the production CCD builders: dot-disconnected
-        # SMILES is a chemical-component violation and must fail here (HTTP 400 naming
-        # the CCD) instead of inside a GPU task later.
         custom_ccd_molecules = [
             {"ccd": "FRAG1", "smiles": "CC.CC", "kind": "residue",
              "baseResidue": "A"},

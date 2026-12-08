@@ -13,8 +13,6 @@ import numpy as np
 from utils.result_utils import confidence_model_stem, select_confidence_file
 
 
-# Standard polymer residue codes; the expanded fallback uses them to find
-# modified residues, which Protenix tokenizes per-atom in the PAE.
 STANDARD_POLYMER_COMPS = {
     "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE",
     "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL",
@@ -22,9 +20,6 @@ STANDARD_POLYMER_COMPS = {
     "ACE", "NMA",
 }
 
-# Polymer ligands (peptide binders) get one CB/CA token per residue, so the
-# atom-level 5 A cutoff finds almost no interface pairs; use the standard
-# 10 A CA/CB proxy instead (same rationale as peplm oracle chain_ipsae.py).
 RESIDUE_LIGAND_DIST_CUTOFF = 10.0
 
 
@@ -140,10 +135,6 @@ def _build_tokens(cif_path: Path, ligand_chain_id: str) -> tuple[list[Token], li
             dtype=float,
         )
 
-        # Non-polymer atoms map 1:1 to PAE tokens. Protenix writes custom
-        # residues (UAAs on protein chains) as HETATM records that still carry
-        # a label_seq_id, so treat all HETATM as atom-level or the PAE token
-        # count no longer matches; AF3/Boltz polymer atoms are ATOM records.
         is_non_polymer = residue_seq_num == "." or group_pdb == "HETATM"
         if is_non_polymer:
             if chain_id == ligand_chain_id:
@@ -222,12 +213,7 @@ def _build_tokens(cif_path: Path, ligand_chain_id: str) -> tuple[list[Token], li
 
 
 def _build_tokens_expanded(cif_path: Path, ligand_chain_id: str) -> tuple[list[Token], list[Token]]:
-    """Fallback token builder for backends that tokenize modified residues
-    per-atom in the PAE (Protenix does this for UAAs on protein chains):
-    emit tokens in CIF order, expanding non-standard residues to one token
-    per atom, to match the PAE token count and ordering. Only invoked when
-    the default builder's token count does not match the PAE.
-    """
+    """Fallback token builder for backends that tokenize modified residues per-atom in the PAE (Protenix does this for UAAs on protein chains)"""
     fields, rows = _read_atom_rows(cif_path)
     idx = {name: pos for pos, name in enumerate(fields)}
     chain_field = "auth_asym_id" if "auth_asym_id" in idx else "label_asym_id"
@@ -353,8 +339,6 @@ def compute_ligand_ipsae_from_files(
 
     protein_tokens, ligand_tokens = _build_tokens(cif_path, ligand_chain_id)
     if len(protein_tokens) + len(ligand_tokens) != pae.shape[0]:
-        # Protenix tokenizes modified residues per-atom; retry with the
-        # expanded builder when the token counts do not match.
         protein_tokens, ligand_tokens = _build_tokens_expanded(cif_path, ligand_chain_id)
     if not protein_tokens:
         raise RuntimeError("No protein tokens found for IPSAE.")

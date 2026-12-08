@@ -1,20 +1,4 @@
-"""HALO closed-loop engine.
-
-Per round:
-  1. propose   - agent SMILES samples + MMP moves on the elite pool + random
-                 seed mutants (mixture weights adapt by acceptance rate)
-  2. filter    - validity, property windows, PAINS, duplicate/scaffold memory
-  3. gate      - surrogate mean+uncertainty selects which candidates earn
-                 real Boltz2Score oracle calls (active learning)
-  4. score     - Boltz2Score (pose + affinity + ipSAE + pLDDT) on the gated set
-  5. learn     - surrogate online update; REINVENT agent RL update on the
-                 full filtered pool (oracle-scored where available, surrogate
-                 otherwise); preference model refit after human review
-  6. review    - every K rounds the human inspects top/uncertain molecules and
-                 gives preferences that shape the reward (HITL)
-
-All state is persisted under run_dir for resumability and analysis.
-"""
+"""HALO closed-loop engine."""
 
 from __future__ import annotations
 
@@ -57,7 +41,7 @@ class MockOracle:
             X = np.stack([descriptor_vector(Chem.MolFromSmiles(s)) for s in table["smiles"]])
             y = table["activity_pic50"].values
             self.rf = RandomForestRegressor(n_estimators=60, random_state=seed).fit(X, y)
-        else:  # no activity data (user-provided reference only): heuristic mock
+        else:
             mols = [Chem.MolFromSmiles(s) for s in table["smiles"].tolist()] or [Chem.MolFromSmiles("c1ccccc1")]
             mols = [m for m in mols if m is not None]
             X = np.stack([descriptor_vector(m) for m in mols])
@@ -128,10 +112,8 @@ class HaloLoop:
 
         ligand_table = load_ligand_table(target.ligands_sdf).dropna(subset=["activity_pic50"])
         if getattr(cfg.loop, "seed_ligands", None):
-            # benchmark protocol: reward anchors see only the seed half
             ligand_table = ligand_table[ligand_table["smiles"].isin(set(cfg.loop.seed_ligands))]
         self.known_ligands = [s for s in ligand_table["smiles"].tolist() if isinstance(s, str)]
-        # ChEMBL novelty index (reward term + memorization guard)
         from halo.score.novelty_index import load
 
         self.novelty_idx = load(cfg.asset_dir or None)
@@ -150,10 +132,10 @@ class HaloLoop:
         self.window = dict(DEFAULT_WINDOW)
         self.alpha = cfg.generator.alpha_init
         self.acceptance = {"agent": 0.5, "mmp": 0.5, "mut": 0.5}
-        self.proposal_stats = {"agent": [1, 1], "mmp": [1, 1], "mut": [1, 1]}  # [tried, passed]
+        self.proposal_stats = {"agent": [1, 1], "mmp": [1, 1], "mut": [1, 1]}
         self.elite_pool: list[str] = []
         self.best_machine: list[dict] = []
-        self.dpo = None  # lazy DPO updater (RLHF alignment on feedback)
+        self.dpo = None
         from halo.generate.rl_components import ScaffoldSoftPenalty, RNDIntrinsicReward
 
         self._ims = ScaffoldSoftPenalty(bucket=int(getattr(cfg.loop, "ims_bucket", 25)))
@@ -167,7 +149,6 @@ class HaloLoop:
         self.feedback_log: list[dict] = []
         self.rounds_log: list[dict] = []
 
-    # ------------------------------------------------------------------ paths
     @property
     def candidates_csv(self) -> Path:
         return self.run_dir / "candidates.csv"
@@ -176,12 +157,8 @@ class HaloLoop:
     def oracle_csv(self) -> Path:
         return self.run_dir / "oracle_scores.csv"
 
-    # ------------------------------------------------------------------ steps
     def _propose(self) -> dict[str, list[str]]:
-        """Three proposal channels, all from the same prior:
-        agent (de novo via the <cont> prompt), edit (unified_edit on elite
-        parents; the scaffold-hop fraction edits with the core dropped),
-        mut (local chemistry moves on known ligands)."""
+        """Three proposal channels, all from the same prior: agent (de novo via the <cont> prompt), edit (unified_edit on elite parents"""
         out = {"agent": [], "edit": [], "mut": []}
         self._proposal_parent = {}
         self._proposal_cond = {}
@@ -202,7 +179,6 @@ class HaloLoop:
         if cfg.n_mmp_samples > 0:
             out["edit"] = [s for s in (canonical_smiles(x) for x in
                                        self._edit_channel(take=cfg.n_mmp_samples)) if s]
-        # local moves for epsilon-exploration
         from halo.generate.mmp_moves import mutate_random
         muts: list[str] = []
         for s in self.rng.sample(self.known_ligands, k=min(6, len(self.known_ligands))):
@@ -219,7 +195,6 @@ class HaloLoop:
         m = Chem.MolFromSmiles(smi)
         if m is None:
             return False
-        # single organic component; mixtures distort property scores
         if "." in Chem.MolToSmiles(m):
             return False
         try:
@@ -235,7 +210,6 @@ class HaloLoop:
             return False
         if is_pains(smi):
             return False
-        # known ChEMBL compounds never enter the pool (seed ligands excepted)
         if self.novelty_idx is not None and self.novelty_idx.is_known(smi) \
                 and smi not in self.known_ligands:
             return False
@@ -252,7 +226,6 @@ class HaloLoop:
                     continue
                 if self._passes_filters(s):
                     keep.append(s)
-                    # channel + parent context for GRPO grouping
                     self._pool_meta[s] = (src, self._proposal_parent.get(s))
                     passed += 1
             stats = self.proposal_stats.setdefault(src, [0, 0])
@@ -266,18 +239,15 @@ class HaloLoop:
         if budget <= 0:
             return []
         if not cfg.use_surrogate or self.surrogate.n_obs < 12:
-            # cold start: diverse random+novelty-first selection
             self.rng.shuffle(pool)
             return pool[:budget]
         mu, sig = self.surrogate.predict(pool)
         aff_mu = mu[:, 0]
         aff_sig = sig[:, 0]
-        # acquisition: exploit predicted affinity + explore uncertainty
         acq = aff_mu + cfg.acquisition_kappa * aff_sig
         order = np.argsort(-acq)
         n_exploit = int(budget * cfg.exploit_fraction)
         chosen = [pool[i] for i in order[:n_exploit]]
-        # diversity-aware uncertainty fill
         from halo.loop.diversity import ScaffoldMemory
 
         smem = ScaffoldMemory(limit_per_scaffold=2)
@@ -316,10 +286,6 @@ class HaloLoop:
             else:
                 j = unscored.index(s)
                 aff, ips, plddt, src = mu[j, 0], mu[j, 1], mu[j, 2], "surrogate"
-                # conservative (risk-averse) surrogate score: pessimistic
-                # affinity AND pessimistic pose evidence (unverified molecules
-                # must not out-earn oracle-verified ones through the gate's
-                # iptm=None default of 0.6)
                 machine, parts = self.reward_fn.machine_reward(
                     s, float(aff), float(ips or 0), float(plddt or 0),
                     conservative_sigma=float(sig[j, 0]) * kappa,
@@ -334,8 +300,6 @@ class HaloLoop:
                          **{f"sur_{k}": None for k in TARGET_KEYS}})
             all_parts.append(parts)
         df = pd.DataFrame(rows)
-        # per-dimension batch normalization keeps saturated objectives from
-        # drowning the others in the combined reward
         if len(all_parts) == len(rows) and all_parts:
             try:
                 normed = self.reward_fn.combine_batch(all_parts)
@@ -346,7 +310,6 @@ class HaloLoop:
                 df = pd.DataFrame(rows)
             except Exception:
                 logging.warning("Reward normalization failed; keeping raw rewards this round.", exc_info=True)
-        # store surrogate uncertainty for unscored
         if len(unscored):
             for j, s in enumerate(unscored):
                 df.loc[df["smiles"] == s, "sur_sigma_affinity"] = sig[j, 0]
@@ -373,7 +336,6 @@ class HaloLoop:
             if self.pref.add_pair_from_smiles(a, b):
                 n_added += 1
                 rules_credited += 1
-        # accepted/rejected become implicit preferences vs the batch median
         if fb.accepted or fb.rejected:
             for s in fb.accepted:
                 for t in fb.rejected:
@@ -381,7 +343,6 @@ class HaloLoop:
                     if self.cfg.loop.use_dpo:
                         fb.pairs.append((s, t))
         info = self.pref.fit()
-        # DPO: align the generative agent directly on preference pairs
         dpo_info = {}
         if self.cfg.loop.use_dpo and fb.pairs:
             if self.dpo is None:
@@ -409,7 +370,6 @@ class HaloLoop:
                  f"dpo={dpo_info.get('implicit_acc', '-')}, "
                  f"pref train_acc={info.get('train_acc', float('nan')):.2f}")
 
-    # ------------------------------------------------------------------ main
     def run(self, n_rounds: int | None = None) -> dict:
         n_rounds = n_rounds or self.cfg.loop.n_rounds
         t_start = time.time()
@@ -440,18 +400,15 @@ class HaloLoop:
             rewards_df.insert(0, "round", self.round_i)
             rewards_df.to_csv(self.candidates_csv, mode="a", header=not self.candidates_csv.exists(), index=False)
 
-            # elite pool update (machine reward, oracle-scored preferred)
             pref_oracle = rewards_df[rewards_df["source"] == "oracle"]
             pool_rank = pref_oracle if len(pref_oracle) >= 4 else rewards_df
             top = pool_rank.sort_values("final_reward", ascending=False).head(12)
             self.elite_pool = (self.elite_pool + [s for s in top["smiles"] if s not in self.elite_pool])[-16:]
             self.best_machine = (top.to_dict("records") + self.best_machine)[:64]
 
-            # agent RL update with final rewards on the filtered pool
             if self.cfg.loop.use_agent:
                 samples = list(zip(rewards_df["smiles"], rewards_df["final_reward"],
                                    rewards_df["source"] if "source" in rewards_df else ["mix"] * len(rewards_df)))
-                # multi-objective shaping: TanhIMS soft diversity + RND novelty
                 if getattr(self.cfg.loop, "use_rnd_diversity", True):
                     import numpy as _np
                     from halo.generate.rl_components import compose_multiobjective_reward
@@ -464,10 +421,6 @@ class HaloLoop:
                     samples = list(zip(smiles_arr, shaped.tolist(),
                                        [src for _, _, src in samples]))
                 if isinstance(self.updater, GRPOUpdater):
-                    # GRPO trains on the SAFE text, grouped by proposal
-                    # context (parent for edits, scaffold otherwise); edit
-                    # proposals keep their conditioned trajectory so the RL
-                    # signal improves the edit operator itself
                     upd_samples = []
                     for s, r, src in samples:
                         chan, parent = self._pool_meta.get(s, (None, None))
@@ -482,7 +435,6 @@ class HaloLoop:
                         if not st:
                             continue
                         upd_samples.append((st, float(r), key, str(src)))
-                    # randomized traversals reuse each oracle score twice
                     import safe as _sl
 
                     for s, r, src in samples:
@@ -511,7 +463,6 @@ class HaloLoop:
             else:
                 upd = {}
 
-            # human review
             if self.cfg.loop.use_human and self.round_i % self.cfg.loop.human_every_rounds == 0:
                 fb = self._human_review(rewards_df)
                 self._apply_feedback(fb)

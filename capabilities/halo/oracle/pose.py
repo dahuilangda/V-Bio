@@ -1,10 +1,4 @@
-"""Pose construction for novel candidates: embed + MMFF + MCS-align into the pocket.
-
-Fast 'inplace' protocol: ETKDGv3 conformers are aligned onto the reference
-co-crystal ligand via a maximum-common-substructure map; the best-aligned
-conformer is kept. Candidates without a usable MCS fall back to shape/centroid
-placement (flagged as low-confidence poses).
-"""
+"""Pose construction for novel candidates: embed + MMFF + MCS-align into the pocket."""
 
 from __future__ import annotations
 

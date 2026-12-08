@@ -1,12 +1,4 @@
-"""CPU regression tests for the boltz2score dock pipeline.
-
-Covers: SMILES parsing, pose-ensemble generation (diversity + placement),
-ensemble record pruning, and the shared interface pose-ranking metric.
-GPU-dependent paths (fixed-polymer generation sampling) are validated by the
-GPU dock regression in docs/docking.md.
-
-Run:  <boltz2score venv> -m pytest tests/test_dock_utils.py -q
-"""
+"""CPU regression tests for the boltz2score dock pipeline."""
 
 from __future__ import annotations
 
@@ -77,14 +69,12 @@ def test_prepare_dock_ligands_ensemble_naming_and_placement() -> None:
     assert names == [f"ligand_1__pose{k:02d}" for k in range(6)]
     assert prep["n_poses_per_ligand"] == 6
     assert prep["pose_groups"]["ligand_1"] == names
-    # every pose placed at the pocket centre
     xyzs = [
         np.array([list(m.GetConformer().GetAtomPosition(i)) for i in range(m.GetNumAtoms())])
         for m in mols
     ]
     for xyz in xyzs:
         assert np.allclose(xyz.mean(0), [1.0, 27.0, 8.0], atol=1e-3)
-    # genuine orientation/conformer diversity
     pairwise = [
         float(np.sqrt(((xyzs[i] - xyzs[j]) ** 2).sum(1)).mean())
         for i in range(len(xyzs)) for j in range(i + 1, len(xyzs))
@@ -124,7 +114,7 @@ def test_ensemble_winner_pruning() -> None:
         _make_record(out, f"{rid}__pose00", 0.70)
         _make_record(out, f"{rid}__pose01", 0.60)
         _make_record(out, f"{rid}__pose02", 0.55)
-        _make_record(out, "prot__0002_ligand_2", 0.0)  # not an ensemble record
+        _make_record(out, "prot__0002_ligand_2", 0.0)
 
         _select_dock_ensemble_winners(out)
 
@@ -167,7 +157,6 @@ def test_conformer_generation_rejects_mmff_less_smiles() -> None:
     unrelaxed conformer silently."""
     from utils.docking import generate_conformer_from_smiles
 
-    # [Fe]-containing metallocene: valid SMILES, no MMFF parameters
     with pytest.raises(ValueError):
         generate_conformer_from_smiles("c1ccc2[Fe]3(c1ccc2)cccc3", seed=42)
 

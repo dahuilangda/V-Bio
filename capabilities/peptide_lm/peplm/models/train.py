@@ -8,9 +8,7 @@ from peplm.vocab import Vocab
 
 
 def load_prior(path: str, device: str = "cpu"):
-    """Load a Tier-1 prior checkpoint. Checkpoints without an explicit
-    arch are rejected — inferring it from tensor shapes can silently load
-    the wrong backbone. Returns (model, vocab)."""
+    """Load a Tier-1 prior checkpoint."""
     ckpt = torch.load(path, map_location=device, weights_only=False)
     arch = ckpt.get("arch")
     if arch == "modern":

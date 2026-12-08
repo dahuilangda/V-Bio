@@ -1,13 +1,4 @@
-"""HALO command-line interface.
-
-    python -m halo.cli pretrain --run_dir /data/vbio_runs/halo/cdk8
-    python -m halo.cli run --target cdk8 --run_dir /data/vbio_runs/halo/cdk8 [--mock-oracle]
-    python -m halo.cli validate-oracle --target cdk2 --gpus 1
-    python -m halo.cli analyze --run_dir /data/vbio_runs/halo/cdk8
-
-Priors and ChEMBL corpora are read from the HALO asset dir (--asset_dir,
-default VBIO_ASSET_DIR/halo); run outputs go wherever --run_dir points.
-"""
+"""HALO command-line interface."""
 
 from __future__ import annotations
 
@@ -136,7 +127,6 @@ def cmd_pretrain(args) -> None:
         bad = sum(1 for s in sample if "".join(tokenize(s, pattern)) != s)
         log(f"[pretrain] roundtrip mismatches: {bad}/{len(sample)}")
         assert bad < len(sample) * 0.01, "fragment tokenizer loses characters - refusing to train"
-        # report compression
         n_atom = sum(len(tokenize(s)) for s in sample)
         log(f"[pretrain] tokens/molecule on sample: {n_atom / len(sample):.1f}")
     else:
@@ -180,7 +170,6 @@ def cmd_pretrain(args) -> None:
         model.to("cpu")
         torch.save(model.state_dict(), args.run_dir / "agent.pt")
         model.to(device)
-    # MOSES-style evaluation
     from rdkit import Chem
 
     for temp in (1.0, 0.8):
@@ -190,7 +179,6 @@ def cmd_pretrain(args) -> None:
         log(f"[pretrain] best val loss {hist['best_val_loss']:.4f}; "
             f"validity {valid}/64 unique {uniq} (T={temp})")
 
-    # MOSES-style evaluation on a larger sample (train sample for novelty)
     try:
         from halo.bench.moses_eval import evaluate_samples, sample_reference
 
@@ -229,12 +217,7 @@ def load_corpus_smiles(path: Path, limit: int | None) -> list[str]:
 
 
 def cmd_focus(args) -> None:
-    """Focused prior: continue-pretrain a base prior on neighbours of a reference.
-
-    Retrieve the nearest ChEMBL neighbours of the reference lead (optionally
-    plus a target's ligand series) and transfer-learn the prior onto that
-    corpus so generation starts in the right chemical space.
-    """
+    """Focused prior: continue-pretrain a base prior on neighbours of a reference."""
     import json as _json
 
     import torch
@@ -260,7 +243,6 @@ def cmd_focus(args) -> None:
     cache = corpus_path.with_suffix(".fp2048.npz")
     neighbors, sims = find_neighbors(refs, corpus_path, cache, topk=args.topk)
     log(f"[focus] {len(neighbors)} ChEMBL neighbours (sim {sims.min():.2f}..{sims.max():.2f}, median {np_median(sims):.2f})")
-    # focused corpus: neighbours + upweighted reference series
     corpus = neighbors + refs * args.ref_repeat
 
     base = Path(args.base_prior)
@@ -285,7 +267,6 @@ def cmd_focus(args) -> None:
     model.to(device)
     vocab.save(out_dir / "vocab.json")
     (out_dir / "model_meta.json").write_text(_json.dumps(meta))
-    # quick focused-ness check: mean Tanimoto of samples to the references
     from rdkit.Chem import rdFingerprintGenerator
 
     gen = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=2048)
@@ -319,15 +300,7 @@ def np_median(a):
 
 
 def cmd_optimize(args) -> None:
-    """Unified lead-optimization entry point.
-
-    Scenarios:
-      (a) --protein + --reference (SDF/SMILES)     optimize around a lead
-      (b) --protein (+ --pocket x,y,z)             de novo from the pocket
-      (c) --protein + --keep_fragment SMILES/SDF   conserve a required fragment
-      (d) --protein + --reference + --edit_atoms   replace the fragment at a
-           user-specified position (or let Boltz2Score per-atom pLDDT pick it)
-    """
+    """Unified lead-optimization entry point."""
     import shutil
 
     import torch
@@ -344,7 +317,6 @@ def cmd_optimize(args) -> None:
     if not protein.exists():
         raise SystemExit(f"protein not found: {protein}")
 
-    # build the target: reference ligand bookkeeping
     refs: list[str] = []
     ligand_sdf = run_dir / "reference.sdf"
     if args.reference:
@@ -385,10 +357,8 @@ def cmd_optimize(args) -> None:
         w.close()
         refs = [args.keep_fragment]
     else:
-        # scenario b: pocket-only de novo; seed the loop from generated samples
         if not args.pocket:
             raise SystemExit("scenario (b) needs --pocket x,y,z (or provide a reference/fragment)")
-        # seed set: none yet - engine falls back to agent-only proposals
         ligand_sdf = None
 
     target = Target(name=protein.stem[:20], protein_pdb=protein,

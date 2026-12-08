@@ -1,16 +1,4 @@
-"""Direct Preference Optimization (DPO) for the molecular LLM.
-
-Standard RLHF recipe adapted to SMILES: human pairwise preferences
-(y_w preferred over y_l) directly fine-tune the generative agent against a
-frozen reference (the prior) with
-
-    L = -log sigmoid( beta * [ (log pi_a(y_w) - log pi_ref(y_w))
-                             - (log pi_a(y_l) - log pi_ref(y_l)) ] )
-
-which replaces the older "preference -> matched-pair rule" carrier with a
-pure large-model alignment signal (Rafailov et al. 2023; the standard
-post-RLHF alignment step applied here to molecular generation).
-"""
+"""Direct Preference Optimization (DPO) for the molecular LLM."""
 
 from __future__ import annotations
 
@@ -46,11 +34,9 @@ class DPOUpdater:
             return {"n": 0}
         stats = {"acc": [], "loss": []}
         for _ in range(epochs):
-            # batch all pairs (each row: [w, l])
             W = self._encode([w for w, _ in pairs])
             L_ = self._encode([l for _, l in pairs])
             if W is None or L_ is None or W.shape[0] < 1 or W.shape != L_.shape:
-                # length mismatch from filtering: fall back to per-pair update
                 for w, l in pairs:
                     lw = self._encode([w])
                     ll = self._encode([l])
@@ -67,8 +53,6 @@ class DPOUpdater:
         return out
 
     def _dpo_loss(self, lw, ll):
-        # per-token normalized log-probs: sequence sums would scale the DPO
-        # logits with length and saturate the sigmoid
         def norm_lp(model, x):
             lp = model.log_probs(x)
             ntok = (~x[:, 1:].eq(self.vocab.stoi["<pad>"])).float().sum(-1).clamp_min(1)

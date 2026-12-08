@@ -1,10 +1,4 @@
-"""Integration tests for the boltz2dock / protenix2dock peptide engines.
-
-Covers the route-level backend validation contract (no GPU needed):
-  - dock engines accepted for peptide_design, rejected for other workflows
-  - legacy engines still accepted everywhere
-  - chirality option plumbing into the worker's option parser
-"""
+"""Integration tests for the boltz2dock / protenix2dock peptide engines."""
 
 from __future__ import annotations
 
@@ -59,7 +53,6 @@ class TestRouteBackendValidation:
     VALID_PREDICTION = {"boltz", "alphafold3", "protenix"}
 
     def _validate(self, backend: str, workflow: str) -> bool:
-        # mirrors the route's validation order (prediction.py)
         backend = backend.strip().lower()
         workflow = workflow.strip().lower()
         if workflow in {"peptide", "peptide_designer", "designer"}:
@@ -117,7 +110,7 @@ class TestChiralityOptionParsing:
         for i in range(3):
             res = gemmi.Residue()
             res.name = "GLY"
-            res.seqid = gemmi.SeqId(i + 5, " ")  # author numbering offset
+            res.seqid = gemmi.SeqId(i + 5, " ")
             for j, name in enumerate(("N", "CA", "C")):
                 atom = gemmi.Atom()
                 atom.name = name
@@ -150,7 +143,6 @@ class TestFrontendContract:
     def test_normalize_prediction_backend(self):
         from pathlib import Path as _P
         src = (_P(__file__).resolve().parents[3] / "frontend" / "src" / "pages" / "apiAccessHelpers.ts").read_text()
-        # boltz2dock is retired; protenix2dock is the only docking token
         assert "'boltz2dock'" not in src
         assert "'protenix2dock'" in src and "return 'protenix2dock'" in src
 

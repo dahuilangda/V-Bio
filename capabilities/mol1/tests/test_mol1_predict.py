@@ -1,8 +1,4 @@
-"""mol1_predict 的单元测试：输入转换、键校验、平台输入挂载与汇总。
-
-不依赖 GPU 与 Mol-1 包（仅 yaml/json）；引擎的 Mol-1 调用路径由
-README 里的冒烟脚本覆盖。
-"""
+"""mol1_predict 的单元测试：输入转换、键校验、平台输入挂载与汇总。"""
 from __future__ import annotations
 
 import json
@@ -25,8 +21,6 @@ from mol1_predict import (  # noqa: E402
 )
 
 
-# ------------------------------------------------------------ yaml 转换
-
 def test_cyclic_yaml_adds_headtail_bond(tmp_path):
     yaml_text = """
 name: t
@@ -47,10 +41,8 @@ constraints:
     p.write_text(yaml_text)
     job = yaml_to_mol_jobs(p)[0]
     bonds = job["covalent_bonds"]
-    # 环肽头尾键：entity 2, pos 1 N <-> pos 10 C
     assert {"entity1": "2", "copy1": 1, "position1": "1", "atom1": "N",
             "entity2": "2", "copy2": 1, "position2": "10", "atom2": "C"} in bonds
-    # 跨链键 entity 换算
     assert {"entity1": "2", "copy1": 1, "position1": "2", "atom1": "N",
             "entity2": "1", "copy2": 1, "position2": "189", "atom2": "OD1"} in bonds
 
@@ -99,8 +91,6 @@ def test_ligand_and_ion_mapping():
     assert seqs[2]["ion"]["ion"] == "MG"
 
 
-# ------------------------------------------------------------ 键与修饰校验
-
 def test_bicyclic_bond_payload_passthrough():
     bonds = _to_mol_bonds([
         {"entity1": 2, "copy1": 1, "position1": 1, "atom1": "SG",
@@ -138,8 +128,6 @@ sequences:
     assert [bond["entity1"] for bond in job["covalent_bonds"]] == ["1", "1"]
     assert sorted((bond["position1"], bond["position2"]) for bond in job["covalent_bonds"]) == [("1", "10")] * 2
 
-
-# ------------------------------------------------------------ 平台输入
 
 def _jobs():
     return [{"name": "t", "sequences": [
@@ -205,8 +193,6 @@ def test_template_manifest_refuses_an_entity_covered_by_two_groups(tmp_path):
     with pytest.raises(ValueError, match=r"templates match 2 groups for chains \['A', 'B'\]"):
         attach_templates(_jobs(), manifest)
 
-
-# ------------------------------------------------------------ 汇总
 
 def test_collect_summaries_reports_skipped(tmp_path):
     out = tmp_path / "out" / "job" / "seed_101" / "predictions"

@@ -1,14 +1,4 @@
-"""Residue-monomer vocabulary and sequence parsing.
-
-A peptide is a string like ``AC[AIB]GK[CIT]W``: single letters are natural
-amino acids, bracketed triplets are NCAA monomer tokens. The same string is
-the token sequence (one token per monomer), so encode/decode are lossless
-regex splits/joins — no BPE needed at this vocabulary size (~55 types).
-
-Sequence <-> production format conversion (base one-letter sequence plus
-``modifications: [{position, ccd, baseResidue}]``) is exact, so candidates
-drop straight into the existing Boltz YAML protocol.
-"""
+"""Residue-monomer vocabulary and sequence parsing."""
 
 from __future__ import annotations
 
@@ -29,11 +19,10 @@ SPECIALS = ["<pad>", "<bos>", "<eos>"]
 STRUCTURE_TOKENS = ["<lin>", "<cyc>", "<bicy>"]
 EDIT_TOKENS = ["<cont>", "<mask>", "<pre>", "<suf>", "<mid>"]
 DEV_TAGS = ["<dev_hi>", "<dev_md>", "<dev_lo>"]
-# conditioning: per-property tags + length buckets (IgLM/ProGen style)
 PROP_TAGS = ["<sol_h>", "<sol_m>", "<sol_l>",
              "<syn_h>", "<syn_m>", "<syn_l>",
              "<liab_h>", "<liab_m>", "<liab_l>"]
-LEN_TAGS = [f"<L{5 * k}>" for k in range(1, 10)]  # <L5>..<L45>
+LEN_TAGS = [f"<L{5 * k}>" for k in range(1, 10)]
 
 ALL_RESIDUE_TOKENS = list(NATURAL_AA) + NCAA_TOKENS
 ALL_TOKENS = (SPECIALS + STRUCTURE_TOKENS + EDIT_TOKENS + DEV_TAGS
@@ -41,9 +30,7 @@ ALL_TOKENS = (SPECIALS + STRUCTURE_TOKENS + EDIT_TOKENS + DEV_TAGS
 
 
 def parse_tokens(seq: str) -> list[str]:
-    """Split a sequence string into monomer/special tokens. Raises on
-    characters that are neither tokens nor whitespace (protects silent
-    corruption of candidate sequences)."""
+    """Split a sequence string into monomer/special tokens."""
     out: list[str] = []
     pos = 0
     for m in _TOKEN_RE.finditer(seq):
@@ -69,10 +56,7 @@ def residue_tokens(tokens: list[str]) -> list[str]:
 
 
 def to_modifications(tokens: list[str]) -> tuple[str, list[dict]]:
-    """(base one-letter sequence, modifications list) — the production format.
-
-    Positions are 1-based over the full peptide, baseResidue is the natural
-    parent written into the base sequence (V-Bio contract)."""
+    """(base one-letter sequence, modifications list) — the production format."""
     base: list[str] = []
     mods: list[dict] = []
     for tok in residue_tokens(tokens):
@@ -141,21 +125,14 @@ DEFAULT_VOCAB = Vocab()
 
 
 class PlacementMask:
-    """Per-position allowed-token mask factory for residue sequences.
-
-    Track how many residues were already emitted (special tokens like dev tags
-    and <lin>/<cyc> do not count); placement rules then decide which NCAA
-    tokens remain legal at the current position. The NCAA pool is the preset
-    table plus any user-registered residues (peplm.residues.USER_RESIDUES)."""
+    """Per-position allowed-token mask factory for residue sequences."""
 
     def __init__(self, vocab: Vocab, max_len: int,
                  ncaa_max: int | None = None,
                  banned_ncaa: list[str] | None = None,
                  extra_tokens: list[str] | None = None,
                  pool_tokens: list[str] | None = None):
-        """pool_tokens: the explicit user-specified NCAA pool (strict — only
-        these bracket tokens are legal). None = the full catalog (preset
-        table + user-registered residues), used at training time."""
+        """pool_tokens: the explicit user-specified NCAA pool (strict — only these bracket tokens are legal)."""
         from peplm.residues import USER_RESIDUES, placement_lookup
 
         self.vocab = vocab
@@ -173,7 +150,6 @@ class PlacementMask:
                            if t not in banned]
         self._placement = placement_lookup
         self.ncaa_ids = {vocab.stoi[t] for t in self.tokens if t in vocab.stoi}
-        # strict pool: bracket tokens NOT in the user pool are banned outright
         self.strict_ban: set[int] = set()
         if pool_tokens is not None:
             allowed = set(self.tokens)

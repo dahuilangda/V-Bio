@@ -1,11 +1,4 @@
-"""Multitask SAFE dataset construction.
-
-Item formats (round-trip verified: decode(prompt-span + generation) is the
-source molecule):
-  unconditional:  <bos> SAFE(A) <eos>
-  decoration:     <bos> scaffold-prefix <cont> . decorations <eos>
-  hop:            <bos> env_frags <hop> . core_frags <eos>
-"""
+"""Multitask SAFE dataset construction."""
 
 from __future__ import annotations
 
@@ -18,7 +11,7 @@ from rdkit.Chem.Scaffolds import MurckoScaffold
 from halo.generate.safe_prior import CORE, CONT, HOP
 
 RDLogger.DisableLog("rdApp.*")
-try:  # safe's loguru stereo warnings flood build logs
+try:
     from loguru import logger as _loguru
 
     _loguru.disable("safe")
@@ -36,8 +29,8 @@ def safe_encode_robust(smiles: str, canonical: bool = True) -> str | None:
     except Exception:
         return None
 
-_MIN_CORE_HEAVY = 4      # a "core" fragment smaller than this stays env
-_MIN_FRAGS = 3           # molecules with <3 fragments are unusable for edits
+_MIN_CORE_HEAVY = 4
+_MIN_FRAGS = 3
 
 
 def _decode_frag(frag: str):
@@ -61,12 +54,7 @@ class FragmentClassifier:
         return self._mol_cache[frag]
 
     def classify(self, smiles: str, safe_str: str) -> tuple[list[int], list[int], str] | None:
-        """Return (core_idx, env_idx, scaffold_smiles) or None if unusable.
-
-        Core fragments = Murcko-scaffold fragments identified by substructure
-        match of the decoded fragment inside the Murcko scaffold (SAFE digits
-        differ from raw SMILES, so string matching would be wrong).
-        """
+        """Return (core_idx, env_idx, scaffold_smiles) or None if unusable."""
         mol = Chem.MolFromSmiles(smiles)
         if mol is None:
             return None
@@ -134,13 +122,7 @@ def digit_parity_ok(safe_str: str) -> bool:
 
 def build_t2_items(vocab, corpus_pairs, safe_encode_fn, *, max_len: int = 256,
                    frac: float = 0.25, seed: int = 0, log=print):
-    """T2 scaffold-decoration items from (smiles, safe) corpus pairs.
-
-    Prefix = scaffold fragments (+ optionally the first decoration fragment so
-    the model also learns decoration-to-decoration continuation), target =
-    remaining decoration fragments. Both come from the same SAFE string.
-    Digit-parity gate on every item; full decode on a 2% sample.
-    """
+    """T2 scaffold-decoration items from (smiles, safe) corpus pairs."""
     import safe as safe_lib
 
     rng = random.Random(seed)
@@ -157,7 +139,6 @@ def build_t2_items(vocab, corpus_pairs, safe_encode_fn, *, max_len: int = 256,
             stats["no_core_or_env"] += 1
             continue
         core_idx, env_idx, _ = cls
-        # scaffold first, decorations follow in original order
         ordered = reorder(core_idx, env_idx, frags, first="core")
         if not digit_parity_ok(ordered):
             stats["reorder_parity_fail"] += 1
@@ -166,8 +147,6 @@ def build_t2_items(vocab, corpus_pairs, safe_encode_fn, *, max_len: int = 256,
             decode_checked += 1
             decode_ok += roundtrip_ok(safe_lib, ordered, smi)
         o_frags = ordered.split(".")
-        # cut inside the decoration block only: prefix always contains ALL
-        # core fragments (scaffold conservation) + k decorations
         n_core = len(core_idx)
         if len(o_frags) - n_core < 1:
             stats["no_decorations"] += 1
@@ -175,10 +154,8 @@ def build_t2_items(vocab, corpus_pairs, safe_encode_fn, *, max_len: int = 256,
         k = n_core + rng.randrange(0, max(1, len(o_frags) - n_core))
         k = max(1, min(k, len(o_frags) - 1))
         prefix, target = ".".join(o_frags[:k]), ".".join(o_frags[k:])
-        # the target's leading '.' is INSIDE the loss span so prompt and
-        # generation concatenate to a well-formed SAFE string at inference
         ids = vocab.encode_text(prefix + CONT + "." + target)
-        n_pre = len(vocab.tok.encode(prefix + CONT).ids) + 1  # +1 for <bos>
+        n_pre = len(vocab.tok.encode(prefix + CONT).ids) + 1
         if len(ids) <= max_len and 1 < n_pre < len(ids) - 1:
             items.append((ids, n_pre))
             stats["ok"] += 1
@@ -188,12 +165,7 @@ def build_t2_items(vocab, corpus_pairs, safe_encode_fn, *, max_len: int = 256,
 
 def build_t3_items(vocab, hop_pairs, safe_encode_fn, *, max_len: int = 256,
                    upweight: int = 3, seed: int = 0, log=print):
-    """T3 environment->core items from (a_smiles, b_smiles) hop pairs.
-
-    Item: env_frags(B) <hop> core_frags(B); env keeps B's original fragment
-    order minus core fragments, target = core fragments (B's order).
-    Digit-parity gate on every item; full decode on a 5% sample.
-    """
+    """T3 environment->core items from (a_smiles, b_smiles) hop pairs."""
     import safe as safe_lib
 
     rng = random.Random(seed)
@@ -236,12 +208,9 @@ def build_t3_items(vocab, hop_pairs, safe_encode_fn, *, max_len: int = 256,
 
 
 def canonicalize_digits(safe_str: str) -> str:
-    """Renumber ring-closure digits by order of first appearance (1,2,...,9,
-    then %10,%11,...). Digits INSIDE bracket atoms ([3H], [11C]...) are
-    isotope/hydrogen labels, never ring closures, and are left untouched."""
+    """Renumber ring-closure digits by order of first appearance (1,2,...,9, then %10,%11,...)"""
     import re as _re
 
-    # tokenize into bracket atoms / %NN / single digits / other chars
     tokens = _re.findall(r"\[[^\]]*\]|%\d{2,3}|\d|.", safe_str)
     mapping: dict[str, str] = {}
     nxt = 1
@@ -271,11 +240,7 @@ def safe_encode_canonical(smiles: str) -> str | None:
 
 
 def decode_repaired(safe_str: str) -> str | None:
-    """SAFE's official decoder with repair (fix=True): unpaired ring digits
-    get dummy attachment atoms; dummies are replaced by carbons and removed.
-    Rescues generations that stopped one closure short. Canonical SMILES or
-    None; molecules that still carry dummies (multi-dangling fragments) are
-    rejected."""
+    """SAFE's official decoder with repair (fix=True): unpaired ring digits get dummy attachment atoms; dummies are replaced by carbons and removed."""
     try:
         import safe as safe_lib
         from rdkit import Chem as _Chem

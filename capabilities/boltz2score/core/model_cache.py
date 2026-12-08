@@ -1,25 +1,4 @@
-"""Whole-module pickle cache for the Boltz2 confidence/affinity models.
-
-Loading a Boltz2 checkpoint the standard way costs 25-50s per model:
-~15s of pure-Python module construction (even on the meta device),
-~10s of random weight initialisation that is immediately overwritten,
-and only ~2s of actual file reading.  Since checkpoints and model
-configurations are static, the fully-built module can be pickled once
-and reloaded in ~1s.  Validated bit-identical outputs (confidence and
-affinity) against the standard path.
-
-Safety design:
-  - Cache files are keyed by a digest of the checkpoint identity
-    (path/size/mtime) plus every constructor-affecting config value,
-    so a stale cache can never be silently reused for a different
-    configuration.
-  - Any failure loading a cache falls back to the standard path.
-  - Cache writing is atomic (temp file + os.replace).
-  - Set BOLTZ2SCORE_DISABLE_MODULE_CACHE=1 to bypass entirely.
-
-Cache files (~2 GB each) live under <cache_dir>/module_cache/ and can
-be deleted freely at any time.
-"""
+"""Whole-module pickle cache for the Boltz2 confidence/affinity models."""
 
 from __future__ import annotations
 
@@ -53,12 +32,12 @@ def _prune_cache_dir(cache_root: Path, keep: Path) -> None:
         return
     try:
         entries = [p for p in cache_root.glob("*.pt") if p != keep]
-        entries.sort(key=lambda p: p.stat().st_mtime, reverse=True)  # newest first
-        for stale in entries[limit - 1:]:  # keep newest limit-1 besides *keep*
+        entries.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        for stale in entries[limit - 1:]:
             stale.unlink(missing_ok=True)
             print(f"[Info] Module cache evicted (limit {limit}): {stale.name}")
     except OSError:
-        pass  # best-effort only
+        pass
 
 
 def module_cache_enabled() -> bool:
@@ -90,10 +69,7 @@ def load_or_build_model(
     prefix: str,
     log_tag: str,
 ) -> torch.nn.Module:
-    """Return the model from the pickle cache when possible, else build it.
-
-    *builder* must construct the model exactly as the standard path would.
-    """
+    """Return the model from the pickle cache when possible, else build it."""
     if not module_cache_enabled():
         return builder()
 

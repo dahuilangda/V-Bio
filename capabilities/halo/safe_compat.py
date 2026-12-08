@@ -1,15 +1,4 @@
-"""Runtime compatibility shim: `safe` (datamol-io) on transformers >= 5.x.
-
-The safe package imports symbols that transformers 5.x removed
-(DisjunctiveConstraint / PhrasalConstraint / several transformers.utils
-helpers), so a plain `import safe` fails on modern stacks. The shim restores
-those symbols in place before safe loads. Idempotent: every patch is guarded
-by hasattr, so running it on a transformers version that still ships the
-symbols is a no-op.
-
-Applied from halo/__init__ so any `halo.*` import patches transformers before
-the first lazy `import safe` inside the module bodies.
-"""
+"""Runtime compatibility shim: `safe` (datamol-io) on transformers >= 5.x."""
 
 
 def apply() -> None:

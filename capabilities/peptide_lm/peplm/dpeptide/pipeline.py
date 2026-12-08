@@ -1,9 +1,4 @@
-"""Product flip for the D-peptide route.
-
-The production D-route (backend/runtime/run_single_prediction.py) stages and
-refines in mirror space; `flip_product` maps the refined complex back to the
-display frame (L-target + D-peptide).
-"""
+"""Product flip for the D-peptide route."""
 
 from __future__ import annotations
 

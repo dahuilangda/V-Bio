@@ -74,12 +74,7 @@ def run_protenix(
     guidance_enable: bool,
     low_vram: bool,
 ) -> Path:
-    """Run one Protenix inference job via the stock InferenceRunner.
-
-    Mode behaviour (score-only bypass, input-coord init, contact injection) is
-    driven entirely by the PROTENIX_* side-channel env vars consumed by the
-    vendored protenix fork; see protenix/model/protenix.py::_load_p2d_side_channels.
-    """
+    """Run one Protenix inference job via the stock InferenceRunner."""
     import os
 
     if low_vram:
@@ -104,11 +99,7 @@ def run_protenix(
 
 
 def collect_results(output_dir: Path) -> dict[str, Any]:
-    """Summarise dumper outputs (per-seed confidence jsons + structures).
-
-    Layout: <dump_dir>/<sample_name>/seed_<seed>/predictions/*.cif and
-    *_summary_confidence_sample_<i>.json.
-    """
+    """Summarise dumper outputs (per-seed confidence jsons + structures)."""
     all_confidences: list[dict[str, Any]] = []
     structures: list[dict[str, str]] = []
     for conf_file in sorted(output_dir.glob("**/*_summary_confidence_sample_*.json")):

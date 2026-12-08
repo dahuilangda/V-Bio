@@ -1,19 +1,4 @@
-"""SAFE representation: vocabulary, pretraining and sampling helpers.
-
-Why SAFE (literature-validated):
-  * fragments are separated by '.' and attachment points are encoded as ring
-    closure numbers -> any fragment-boundary truncation decodes to a valid
-    molecule and PRESERVES the scaffold by construction (~100% vs our
-    measured 10% with raw-SMILES prefix continuation);
-  * scaffold decoration benchmarks (SAFE-GPT, Digital Discovery 2024) reach
-    validity 1.0 with this exact recipe.
-
-Pipeline: SAFE corpus (1.7M) -> BPE vocabulary (HF tokenizers, SAFE-style
-~1.1k merges) -> GPT-2 multitask training
-  T1 unconditional SAFE strings
-  T2 prefix continuation truncated at FRAGMENT boundaries only
-  T3 core-masked hop translation (scaffold fragments -> <core>)
-"""
+"""SAFE representation: vocabulary, pretraining and sampling helpers."""
 
 from __future__ import annotations
 
@@ -38,8 +23,6 @@ def train_bpe(safe_strings: list[str], vocab_size: int = 1180, save_path: Path |
     from tokenizers import Tokenizer, models, pre_tokenizers, trainers
 
     tok = Tokenizer(models.BPE(unk_token=None))
-    # SAFE strings are '.'-separated fragments; split on dots and whitespace,
-    # let BPE learn sub-fragment tokens (matches the SAFE-GPT recipe)
     tok.pre_tokenizer = pre_tokenizers.Split(pattern=r"(\.)", behavior="isolated")
     trainer = trainers.BpeTrainer(
         vocab_size=vocab_size, special_tokens=SPECIALS,
@@ -114,7 +97,6 @@ def mask_core_fragments(safe_str: str, scaffold_frags: set[str]) -> str | None:
     return ".".join(out) if masked else None
 
 
-
 def train(model, vocab: SafeVocab, items, *, epochs=1, batch_size=256, lr=4e-4,
              device="cuda", save_path=None, log=print, grad_accum=2, attach_weight=1.0,
              bf16: bool = True):
@@ -128,8 +110,6 @@ def train(model, vocab: SafeVocab, items, *, epochs=1, batch_size=256, lr=4e-4,
     steps = math.ceil(len(train) / (batch_size * grad_accum)) * epochs
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=max(steps, 10), pct_start=0.04)
 
-    # attachment decisions (digit-carrying tokens) are the bottleneck of
-    # edit correctness; precompute their ids once for loss upweighting
     _w_vec = None
 
     def _attach_w(attach_weight):
@@ -215,8 +195,8 @@ def train(model, vocab: SafeVocab, items, *, epochs=1, batch_size=256, lr=4e-4,
         import sys as _sys
         _sys.stdout.flush()
         if save_path:
-            torch.save(model.state_dict(), save_path)  # checkpoint every epoch
-            torch.save(model.state_dict(), f"{save_path}.ep{ep}")  # per-epoch snapshot
+            torch.save(model.state_dict(), save_path)
+            torch.save(model.state_dict(), f"{save_path}.ep{ep}")
     return {"val": vt / max(vn, 1)}
 
 
@@ -230,13 +210,7 @@ def digit_split_words(s: str) -> list[str]:
 
 
 class DigitBPEVocab:
-    """Digit-isolated vocabulary with in-word longest-match encoding.
-
-    Words come from digit_split_words: ring digits stand alone, chemistry
-    runs stay whole. Chemistry tokens are BPE-mined but constrained to be
-    digit-free; encoding is greedy longest-match per word with single-char
-    fallback - fully deterministic, no tokenizer-library pre-tokenization
-    involved (that path proved unreliable in tokenizers 0.22)."""
+    """Digit-isolated vocabulary with in-word longest-match encoding."""
 
     def __init__(self, tokens: list[str]):
         self._tokens = tokens
@@ -309,9 +283,7 @@ class DigitBPEVocab:
 
     @classmethod
     def load_extended(cls, path, extra_tokens: list[str]):
-        """Vocab plus appended special tokens (e.g. '<hop>' as the f-RAG
-        retrieval separator). New ids continue after the original table so
-        checkpoints load by row-prefix copy."""
+        """Vocab plus appended special tokens (e.g."""
         from pathlib import Path as _P
 
         tokens = json.loads(_P(path).read_text())
@@ -322,10 +294,7 @@ class DigitBPEVocab:
 
 
 def load_prior_extended(prior_dir, extra_tokens: list[str], device="cpu"):
-    """GPT2Prior from a checkpoint dir with an EXTENDED vocabulary: the
-    embedding/lm_head matrices grow by len(extra_tokens) rows; old rows
-    copy the trained weights, new rows keep their fresh initialization for
-    fine-tuning to learn. Returns (model, vocab)."""
+    """GPT2Prior from a checkpoint dir with an EXTENDED vocabulary: the embedding/lm_head matrices grow by len(extra_tokens) rows"""
     import json as _json
     import torch as _torch
     from pathlib import Path as _P

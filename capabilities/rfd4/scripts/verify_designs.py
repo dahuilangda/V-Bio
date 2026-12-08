@@ -1,12 +1,5 @@
 #!/usr/bin/env python3
-"""Dispatch RFD4-generated designs to V-Bio verification backends.
-
-Reads a generation output directory (binder CIFs), extracts each binder
-sequence, and submits co-folding verification tasks through the platform
-gateway to mol1 / protenix / alphafold3. The gateway records every task in
-the project; scores (ipTM/ipSAE/RMSD/DockQ) are compared once the tasks
-finish, using the same evaluator as the FadA campaign.
-"""
+"""Dispatch RFD4-generated designs to V-Bio verification backends."""
 from __future__ import annotations
 
 import argparse
@@ -117,8 +110,6 @@ def main() -> None:
     try:
         manifest_path.write_text(json.dumps(manifest, indent=1))
     except OSError:
-        # runs dir owned by the engine container; fall back to cwd, one file
-        # per run dir so consecutive dispatches do not overwrite each other
         manifest_path = Path.cwd() / (
             f"verification_manifest_{Path(args.runs_dir).name}.json")
         manifest_path.write_text(json.dumps(manifest, indent=1))

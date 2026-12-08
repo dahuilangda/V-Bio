@@ -66,7 +66,6 @@ def run_single_job(
 
     resolved_ligand_chain_id = plan.ligand_chains[0] if plan.ligand_chains else None
     if resolved_ligand_chain_id is None and reference_ligand_mol_for_alignment is not None:
-        # Separate protein+ligand inputs are merged by staging the explicit ligand as chain L.
         resolved_ligand_chain_id = "L"
 
     if plan.run_affinity:
@@ -258,9 +257,6 @@ def run_single_job(
             print(f"[Info] Injected ligand chem_comp bonds into {injected} output structure(s).")
 
     if getattr(args, "compute_interactions", False):
-        # Interaction analysis is enrichment on top of an already-completed scoring run; a PLIP /
-        # OpenBabel / gemmi failure on exotic chemistry must degrade to a skip note, not fail the
-        # whole task after the GPU work succeeded and the primary outputs were written.
         try:
             interactions_report = compute_and_write_interactions(
                 output_dir=plan.output_dir,
@@ -300,4 +296,3 @@ def run_single_job(
             recycling_steps=affinity_recycling,
             ligand_mw=affinity_summary.get("ligand_mw") if affinity_summary else None,
         )
-        # GPU cleanup is now handled inside run_affinity_prediction.

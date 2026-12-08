@@ -32,12 +32,7 @@ ION_RESNAMES = {
 
 
 def is_hydrogen_element(element: str) -> bool:
-    """True only for protium/deuterium/tritium element symbols.
-
-    Requires a real element assignment. Element symbols such as Hg/Ti/Ta
-    whose PDB atom *names* collide with hydrogen-name conventions are
-    correctly recognized as heavy atoms.
-    """
+    """True only for protium/deuterium/tritium element symbols."""
     return str(element or "").strip().upper() in {"H", "D", "T"}
 
 

@@ -23,7 +23,6 @@ def test_cache_key_matches_shared_scheme() -> None:
 
 def test_cache_validator_accepts_matching_alignment(tmp_path: Path) -> None:
     a3m = tmp_path / "msa_x.a3m"
-    # 小写字母是插入位：剥离后长度必须等于查询序列
     row = QUERY[:3] + "q" + QUERY[3:9] + "z" + QUERY[9:]
     a3m.write_text(f"#1\t{len(QUERY)}\n>101query\n{row}\n")
     assert _cached_msa_matches_query(a3m, QUERY) is True

@@ -1,8 +1,4 @@
-"""GRPO learn 的 KL 锚、熵奖励、多 epoch 与零优势跳过。
-
-用最小的桩 policy 驱动 _learn 的完整流程: 梯度必须真实流过可训练参数, KL 项
-必须把训练后的 logprob 拉向禁用 adapter 的基线, 零优势行必须被丢弃。
-"""
+"""GRPO learn 的 KL 锚、熵奖励、多 epoch 与零优势跳过。"""
 from __future__ import annotations
 
 import sys
@@ -72,7 +68,6 @@ class _StubPolicy:
         return None
 
     def _forward_sequence_logits(self, tokens: torch.Tensor, ss8=None):
-        # logits 依赖可训练参数 → 梯度可断言; 形状 [1, T, vocab]
         import torch.nn.functional as _F
         return _F.linear(self.model.embed(tokens), self.model.head.weight)
 
@@ -89,8 +84,6 @@ def learn_env(monkeypatch, tmp_path):
         "esm3_gpu_worker_under_test",
         PEPLM_ROOT / "peplm" / "integrate" / "_esm3_gpu_worker.py")
     mod = importlib.util.module_from_spec(spec)
-    # _esm3_gpu_worker 顶层 import 了 peplm.integrate.ss_modes 与 peplm.models.esm3_policy,
-    # 后者顶层依赖 torch/numpy(可用), 但会拼 ESM3 权重路径——只导入不实例化, 安全。
     spec.loader.exec_module(mod)
 
     policy = _StubPolicy()
@@ -130,7 +123,7 @@ def test_learn_takes_gradient_and_uses_kl(learn_env, tmp_path):
     }
     result = mod._learn(req)
     assert "skipped" not in result
-    assert result["steps"] >= 2  # 4 rollouts / micro_batch 4 × 2 epochs
+    assert result["steps"] >= 2
     assert result["beta_kl"] == pytest.approx(0.04)
 
 

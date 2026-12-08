@@ -1,15 +1,4 @@
-"""V-Bio production GA baseline (faithful port for head-to-head benchmarks).
-
-Replicates the backend peptide design loop exactly: strategy-weighted mutation
-(exploit .48 / diversify .24 / explore .18 / crossover .10), pLDDT-weighted
-position choice, conservative substitution table, random NCAA overlay
-(_sample_peptide_modifications semantics), the production composite score, and
-the production NSGA-II elite selection (including its first-front-only
-behavior — ported verbatim so the baseline IS the production algorithm).
-
-Both arms in a benchmark share the same Boltz oracle instance settings and the
-same per-round candidate/oracle budget.
-"""
+"""V-Bio production GA baseline (faithful port for head-to-head benchmarks)."""
 
 from __future__ import annotations
 
@@ -63,7 +52,6 @@ class GABaseline:
         self.all_results: list[dict] = []
         self.seen: set[str] = set()
 
-    # ------------------------------------------------- production moves
     def _random_sequence(self) -> str:
         return "".join(self.rng.choice(AA20) for _ in range(self.L))
 
@@ -152,7 +140,6 @@ class GABaseline:
         mods.sort(key=lambda m: m["position"])
         return "".join(seq), mods
 
-    # ------------------------------------------------- NSGA-II (verbatim)
     def _objectives(self, row):
         def f(key, default=0.0):
             v = row.get(key)
@@ -170,7 +157,6 @@ class GABaseline:
 
     def _select_elites(self, results):
         cands = [r for r in results if r.get("sequence")]
-        # domination counts / first front (production non-dominated fronts)
         dom_count, dominated = {}, {}
         first = []
         for i, row in enumerate(cands):
@@ -189,8 +175,6 @@ class GABaseline:
         selected = []
         front = [cands[i] for i in first]
         if front:
-            # crowding distance on the first front (production behavior:
-            # only the first front is used, then padding by composite rank)
             def crowd(front_rows):
                 if len(front_rows) <= 2:
                     return {i: float("inf") for i in range(len(front_rows))}
@@ -231,11 +215,8 @@ class GABaseline:
             return 0.0
         return sum(x == y for x, y in zip(a, b)) / max(1, len(a))
 
-    # ------------------------------------------------------------- run
     def run(self):
         t0 = time.time()
-        # init population (lead-opt: seeded with the provided initial
-        # sequence, mirroring the production peptideInitialSequence option)
         seqs = [self._random_sequence() for _ in range(self.pop)]
         if self.initial_sequence:
             seqs[0] = str(self.initial_sequence).upper()[: self.L] \
@@ -243,7 +224,6 @@ class GABaseline:
         elite_pop = []
         for gen in range(1, self.generations + 1):
             gen_rows = []
-            # build this generation's candidates (elites + mutants)
             tasks = list(elite_pop)
             while len(tasks) < self.pop:
                 parent = self.rng.choice(elite_pop) if elite_pop else self.rng.choice(seqs)
@@ -258,7 +238,6 @@ class GABaseline:
                         plddts = prev[-1]["plddts"]
                 mut = self._mutate(parent, strat, plddts, elite_seqs)
                 tasks.append(mut)
-            # dedup within generation
             uniq, seen = [], set()
             for s in tasks:
                 if s not in seen:
@@ -266,8 +245,6 @@ class GABaseline:
                     uniq.append(s)
             cands = []
             for s in uniq:
-                # genotype = natural base sequence (production contract);
-                # NCAAs are overlaid fresh per candidate, never mutated through
                 base, mods = self._overlay_ncaa(s)
                 key = f"{base}|{json.dumps(mods, sort_keys=True)}"
                 if key in self.seen:

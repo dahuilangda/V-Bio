@@ -1,11 +1,4 @@
-"""Targeted PDB binder mining: formula_weight search + sibling-entity fetch.
-
-The miner searches polymer entities BY MOLECULAR WEIGHT
-(500-4000 Da = 5-35 aa chains) which returns the peptide entities directly,
-then one GraphQL request per entity fetches both its sequence and every
-sibling entity of the entry, so binder+receptor pairs come out in a single
-pass.
-"""
+"""Targeted PDB binder mining: formula_weight search + sibling-entity fetch."""
 
 from __future__ import annotations
 
@@ -17,14 +10,12 @@ from pathlib import Path
 
 from peplm.paths import asset_path
 
-SEARCH_URL = "https://search.rcsb.org/rcsbsearch/v2/query"  # RCSB search API
+SEARCH_URL = "https://search.rcsb.org/rcsbsearch/v2/query"
 GRAPHQL_URL = "https://data.rcsb.org/graphql"
 
 
 def search_entries_brackets() -> list[tuple[str, str]]:
-    """Resolution-bracket slices of the multimeric-X-ray query. The search
-    API caps pagination at 10k rows per query; disjoint resolution brackets
-    each yield their own 10k, multiplying coverage (~40k entities)."""
+    """Resolution-bracket slices of the multimeric-X-ray query."""
     seen: set[str] = set()
     ids: list[tuple[str, str]] = []
     brackets = [(None, 1.5), (1.5, 2.0), (2.0, 2.5), (2.5, None)]
@@ -106,9 +97,7 @@ def search_peptide_entities(max_rows: int = 4000) -> list[tuple[str, str]]:
 def graphql_entry_entities(ids: list[tuple[str, str]],
                            batch: int = 40,
                            workers: int = 8) -> list[dict[str, str]]:
-    """One request per batch: peptide entity seq + all sibling entity seqs.
-    Batches run in a thread pool — the nested entry query is server-heavy and
-    sequential fetching would take an hour."""
+    """One request per batch: peptide entity seq + all sibling entity seqs."""
     from concurrent.futures import ThreadPoolExecutor
 
     batches = [ids[i:i + batch] for i in range(0, len(ids), batch)]
@@ -205,7 +194,6 @@ def main():
     entries = graphql_entry_entities(ids)
     print(f"[pdb2] {len(entries)} entity records with siblings")
     peptides, pairs = extract(entries)
-    # deduplicate across runs
     old = out / "binder_peptides.txt"
     if old.exists():
         for s in old.read_text().splitlines():

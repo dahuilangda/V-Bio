@@ -1,14 +1,4 @@
-"""Production RL components for GRPO (each with published gains).
-
-Measured behaviour on Boltz-2 rewards:
-  * prioritized experience replay (buffer=100... we use 512, batch=20% of
-    step batch): +10% effectiveness, +6% efficiency, no validity loss
-  * moving-average baseline (on top of group-relative baseline): +6%/+4%
-  * hill-climbing top-k retention: +10%/+6% (validity -3%)
-  * RND intrinsic reward: +18% diversity (best diversity/validity trade)
-  * TanhIMS soft scaffold penalty: soft
-    penalty superior to binary diversity filters; best combined with RND
-"""
+"""Production RL components for GRPO (each with published gains)."""
 
 from __future__ import annotations
 
@@ -69,12 +59,7 @@ class MovingAverageBaseline:
 
 
 class ScaffoldSoftPenalty:
-    """TanhIMS soft identical-scaffold penalty (IJCAI 2025 best practice).
-
-    Penalizes the k-th repetition of the same Murcko scaffold smoothly:
-        pen(scaffold with count c) = tanh((bucket - c) / bucket)
-    instead of zeroing reward outright (hard filter) - keeps gradient signal.
-    """
+    """TanhIMS soft identical-scaffold penalty (IJCAI 2025 best practice)."""
 
     def __init__(self, bucket: int = 25):
         self.bucket = bucket
@@ -108,11 +93,7 @@ class ScaffoldSoftPenalty:
 
 
 class RNDIntrinsicReward:
-    """Random Network Distillation novelty bonus (+18% diversity, IJCAI 2025).
-
-    A frozen random target network and a trained predictor both embed
-    fingerprints; prediction error = novelty. Pure-PyTorch, tiny.
-    """
+    """Random Network Distillation novelty bonus (+18% diversity, IJCAI 2025)."""
 
     def __init__(self, dim_in: int = 2048, dim_hidden: int = 256, lr: float = 1e-3, device="cpu"):
         import torch

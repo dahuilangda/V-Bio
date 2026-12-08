@@ -1,11 +1,4 @@
-"""Chemistry-aware proposal moves (V-Bio lead-opt spirit, RDKit-native).
-
-No external mmpdb dependency: we implement local matched-pair-style moves
-  * grow            - attach small med-chem substituents at H-bearing positions
-  * rgroup_transplant - transplant R-groups between nearest analogues (MMP-like)
-  * brics_recombine - fragment-pool recombination via BRICS labels
-All products pass RDKit sanitization + optional property windows / PAINS.
-"""
+"""Chemistry-aware proposal moves (V-Bio lead-opt spirit, RDKit-native)."""
 
 from __future__ import annotations
 
@@ -20,7 +13,6 @@ from rdkit import DataStructs
 
 from halo.score.properties import is_pains, passes_window, compute_descriptors, DEFAULT_WINDOW
 
-# small, common med-chem substituents (attachment via dummy atom [*])
 SMALL_GROUPS = [
     "F", "Cl", "Br", "C", "O", "N", "C(F)(F)F", "C#N", "C(=O)N", "S(=O)(=O)N",
     "C(=O)C", "OC", "OCC", "N(C)C", "NC", "N1CCCCC1", "C1CC1", "c1ccncc1",
@@ -36,7 +28,7 @@ def _valid(mol: Chem.Mol, window: dict | None = None, check_pains: bool = True) 
         Chem.SanitizeMol(mol)
     except Exception:
         return False
-    if any(a.GetAtomicNum() == 0 for a in mol.GetAtoms()):  # BRICS dummy labels
+    if any(a.GetAtomicNum() == 0 for a in mol.GetAtoms()):
         return False
     smi = Chem.MolToSmiles(mol)
     if not smi or mol.GetNumHeavyAtoms() < 10 or mol.GetNumHeavyAtoms() > 60:
@@ -68,11 +60,7 @@ def _neighbors_from_pool(smiles: str, pool: list[str], k: int = 8) -> list[str]:
 
 def grow(smiles: str, rng: random.Random, window: dict | None = None,
          target_atoms: list[int] | None = None) -> list[str]:
-    """Attach a random small group at a random attachable H position.
-
-    With `target_atoms` (canonical-SMILES atom indices, e.g. the low-pLDDT
-    atoms from Boltz2Score), growth is directed to those atoms first.
-    """
+    """Attach a random small group at a random attachable H position."""
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         return []
@@ -138,7 +126,6 @@ def rgroup_transplant(
             match_nb = nbmol.GetSubstructMatches(core)
             if not match_mol or not match_nb:
                 continue
-            # delete MCS atoms from neighbour, keep decorating atoms attached to core boundary
             keep_nb = set(match_nb[0])
             boundary = defaultdict(list)
             for a in nbmol.GetAtoms():
@@ -149,16 +136,13 @@ def rgroup_transplant(
                         boundary[b.GetIdx()].append(a.GetIdx())
             if not boundary:
                 continue
-            # build: mol minus atoms attached outside MCS at one site + nb side chain at same site
             out_core = Chem.RWMol(mol)
-            # find mol core boundary atom analogous to nb boundary: use MCS correspondence
             m2n = dict(zip(match_mol[0], match_nb[0]))
             n2m = {v: k for k, v in m2n.items()}
             for n_core_idx, side_atoms in list(boundary.items()):
                 m_core_idx = n2m.get(n_core_idx)
                 if m_core_idx is None:
                     continue
-                # remove mol's existing substituent on that core atom (one branch)
                 to_remove = [
                     n.GetIdx() for n in out_core.GetMol().GetAtomWithIdx(m_core_idx).GetNeighbors()
                     if n.GetIdx() not in match_mol[0]
@@ -174,20 +158,16 @@ def rgroup_transplant(
                 frag = _extract_side_chain(nbmol, set(side_atoms), n_core_idx)
                 if frag is None:
                     continue
-                # attach frag at remaining attachment position on core atom
                 try:
                     combined = Chem.CombineMols(build.GetMol(), frag)
                     att_frag = combined.GetNumAtoms() - frag.GetNumAtoms() + frag.GetAtomWithIdx(0).GetIdx()
-                    # anchor atom in build is the (possibly shifted) m_core_idx
                     anchor = None
                     for a in build.GetMol().GetAtoms():
                         if a.GetIdx() in match_mol[0]:
                             pass
-                    # find atom with same original idx via atom map numbers is complex; skip hard case
                     _ = att_frag
                 except Exception:
                     continue
-                # fallback handled by _extract_side_chain path below
                 smi = Chem.MolToSmiles(build.GetMol())
                 if smi and _valid(build.GetMol(), window):
                     out.append(smi)
@@ -284,7 +264,7 @@ class MMPPolicy:
                     break
             else:
                 out.extend(moves[-1][1]())
-            if not any(out[-8:]):  # avoid infinite loops
+            if not any(out[-8:]):
                 out.extend(grow(parent_smiles, rng, self.window))
         return list(dict.fromkeys(out))[:n]
 

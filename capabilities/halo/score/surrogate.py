@@ -1,10 +1,4 @@
-"""Online surrogate for the Boltz2Score oracle.
-
-ECFP fingerprints -> ensemble MLP predicting (affinity_pic50, ipsae, ligand_plddt_mean)
-with epistemic uncertainty used to decide which candidates deserve real
-(expensive) structure-based scoring. Ensembles are retrained from a replay
-buffer each round; a linear error-vs-sigma calibration is refit on holdouts.
-"""
+"""Online surrogate for the Boltz2Score oracle."""
 
 from __future__ import annotations
 
@@ -48,8 +42,8 @@ class Surrogate:
         self.cfg = cfg or SurrogateConfig()
         self.device = device or ("cuda" if torch.cuda.is_available() else "cpu")
         self.members: list[EnsembleMLP] = []
-        self.buffer: list[dict] = []  # {"smiles", affinity_pic50, ipsae, ligand_plddt_mean}
-        self.cal_a, self.cal_b = 1.0, 0.0  # |err| ~ a*sigma + b
+        self.buffer: list[dict] = []
+        self.cal_a, self.cal_b = 1.0, 0.0
         self._mean = np.zeros(len(TARGET_KEYS), dtype=np.float32)
         self._std = np.ones(len(TARGET_KEYS), dtype=np.float32)
         self._build()
@@ -60,12 +54,10 @@ class Surrogate:
             for _ in range(self.cfg.ensemble_size)
         ]
 
-    # ---- data ---------------------------------------------------------------
     def add_observations(self, rows: list[dict]) -> None:
         for r in rows:
             if all(k in r and r[k] is not None and np.isfinite(r[k]) for k in TARGET_KEYS):
                 self.buffer.append({k: float(r[k]) for k in TARGET_KEYS} | {"smiles": r.get("smiles")})
-        # normalize stats
         if len(self.buffer) >= 8:
             arr = np.array([[b[k] for k in TARGET_KEYS] for b in self.buffer], dtype=np.float32)
             self._mean = arr.mean(0)
@@ -75,7 +67,6 @@ class Surrogate:
     def n_obs(self) -> int:
         return len(self.buffer)
 
-    # ---- training -----------------------------------------------------------
     def fit(self, verbose=False) -> dict:
         n = len(self.buffer)
         if n < 12:
@@ -92,7 +83,6 @@ class Surrogate:
             val_mask[val_idx] = True
         Xv, Yv = X[val_mask], Yn[val_mask]
         Xt, Yt = X[~val_mask], Yn[~val_mask]
-        # fresh bagged members each refit keep the ensemble spread honest
         self._build()
         for m_i, model in enumerate(self.members):
             if len(Xt) == 0:
@@ -112,10 +102,9 @@ class Surrogate:
                     loss.backward()
                     opt.step()
             model.eval()
-        # calibration: ensemble sigma vs |error| on val fold
         if len(Xv) >= 5:
             with torch.no_grad():
-                preds = torch.stack([m(Xv) for m in self.members])  # (E, n, 3)
+                preds = torch.stack([m(Xv) for m in self.members])
                 mu = preds.mean(0)
                 sig = preds.std(0)
                 err = (mu - Yv).abs()
@@ -133,13 +122,12 @@ class Surrogate:
             print(f"[surrogate] n={n} val_mae(norm)={val_err:.3f} cal=({self.cal_a:.2f}*sig+{self.cal_b:.2f})")
         return {"n": n, "trained": True, "val_err": val_err, "cal_a": self.cal_a, "cal_b": self.cal_b}
 
-    # ---- prediction ---------------------------------------------------------
     @torch.no_grad()
     def predict(self, smiles_list: list[str]) -> tuple[np.ndarray, np.ndarray]:
         """Returns (mu, sigma) arrays (N, 3) in raw units; sigma calibrated."""
         n = len(smiles_list)
         mu = np.tile(self._mean, (n, 1))
-        sig = np.full((n, 3), 5.0, dtype=np.float32)  # untrained -> max uncertainty
+        sig = np.full((n, 3), 5.0, dtype=np.float32)
         if self.n_obs < 12 or not self.members:
             return mu, sig
         fps = [smiles_to_fp(s, self.cfg.fp_bits, self.cfg.fp_radius) for s in smiles_list]
@@ -147,7 +135,7 @@ class Surrogate:
         if not keep:
             return mu, sig
         X = torch.from_numpy(np.stack([fps[i] for i in keep])).to(self.device)
-        preds = torch.stack([m(X) for m in self.members])  # (E, n, 3)
+        preds = torch.stack([m(X) for m in self.members])
         m = preds.mean(0).cpu().numpy() * self._std + self._mean
         s = preds.std(0).cpu().numpy() * self._std
         for row, i in enumerate(keep):

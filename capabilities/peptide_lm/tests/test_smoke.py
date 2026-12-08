@@ -1,7 +1,4 @@
-"""CPU smoke tests: representation, oracles, reward, GRPO, closed loop.
-
-Run: /data/Boltz2Score/.venv/bin/python -m pytest tests/ -q   (~1 min)
-"""
+"""CPU smoke tests: representation, oracles, reward, GRPO, closed loop."""
 
 from __future__ import annotations
 
@@ -69,7 +66,7 @@ def test_yaml_builder():
     y = build_complex_yaml("MKTLLL", cand)
     assert "cyclic: true" in y
     assert "ccd: AIB" in y
-    assert "sequence: ACAK" in y.replace("- ", "")  # [AIB] writes back its base A
+    assert "sequence: ACAK" in y.replace("- ", "")
 
 
 def test_production_composite():
@@ -90,7 +87,7 @@ def test_reward_pose_gate():
     r1, p1 = rw.machine_reward(good)
     r2, p2 = rw.machine_reward(badpose)
     assert r1 > r2
-    assert p1["interface"] > p2["interface"]  # gated
+    assert p1["interface"] > p2["interface"]
 
 
 def _tiny_prior(device="cpu"):
@@ -102,7 +99,6 @@ def _tiny_prior(device="cpu"):
 def test_placement_mask():
     prior = _tiny_prior()
     pm = PlacementMask(DEFAULT_VOCAB, max_len=64, ncaa_max=2)
-    # PCA (n_term only) must never appear at position > 0
     toks = prior.sample_with_prompt(["<dev_hi>", "<lin>"], 8, "cpu",
                                     placement=pm, target_len=12,
                                     return_tokens=True,
@@ -125,14 +121,14 @@ def test_fixed_residues_and_lengths(tmp_path):
     from peplm.models.llama_prior import ModernPrior
     from peplm.oracle.peptide_boltz import MockPeptideOracle
 
-    fixed = [{"position": 1, "residue": "C"},      # bicyclic anchor pos 1
-             {"position": 5, "residue": "[AIB]"},  # user NCAA pinned mid
-             {"position": 18, "residue": "C"}]     # terminal anchor
+    fixed = [{"position": 1, "residue": "C"},
+             {"position": 5, "residue": "[AIB]"},
+             {"position": 18, "residue": "C"}]
     m = ModernPrior(DEFAULT_VOCAB, d_model=48, n_layers=1, n_heads=4,
                     max_len=64)
     cfg = LoopConfig(n_rounds=1, n_agent=10, n_edit=4, n_mut=4,
-                     oracle_budget=8, len_range=(18, 18),  # fixed length
-                     ncaa_range=(1, 3), ncaa_pool=("AIB",),  # user pool
+                     oracle_budget=8, len_range=(18, 18),
+                     ncaa_range=(1, 3), ncaa_pool=("AIB",),
                      device="cpu", use_surrogate=False,
                      elite_size=4, design_mode="bicyclic",
                      cys_positions=(8,), fixed_residues=tuple(fixed), seed=2)
@@ -186,9 +182,8 @@ def test_constraint_plan_decode_time():
         ncaa = [t for t in s if t.startswith("[")]
         assert all(t in ("[AIB]", "[CIT]") for t in ncaa), "off-pool NCAA!"
     assert any("[AIB]" in s or "[CIT]" in s for s in seqs) or all(
-        len(s) < 10 for s in seqs)  # min quota either satisfied or length<10
+        len(s) < 10 for s in seqs)
 
-    # empty pool = pure natural (no bracket tokens at all, even with bias)
     plan2 = build_plan(Cfg(), DEFAULT_VOCAB, length=10, fixed={},
                        ncaa_pool_tokens=[])
     outs2 = m.sample_with_prompt(["<lin>"], 12, "cpu", constraints=plan2,
@@ -269,9 +264,8 @@ def test_extract_pae_from_saved_outputs():
     if preds:
         import json as _json
 
-        # binder length comes from the run's input.json (candidates vary)
         pred_root = Path(preds[0])
-        run_dir = pred_root.parents[3]         # .../r001/g1/0000
+        run_dir = pred_root.parents[3]
         inp = run_dir / "input" / "input.json"
         seq = None
         if inp.exists():
@@ -280,7 +274,7 @@ def test_extract_pae_from_saved_outputs():
                 pc = s.get("proteinChain") or {}
                 if pc and 5 <= len(pc.get("sequence") or "") <= 40:
                     seq = pc["sequence"]
-        if not seq:  # fallback: any seq length that matches a group
+        if not seq:
             seq = "A" * 15
         pae = extract_protenix_pae(pred_root, binder_residues=len(seq))
         assert pae is not None
@@ -324,20 +318,16 @@ def test_consistency_guard_merges():
 
 
 def test_post_edit_runs_for_any_layout_string():
-    """apply_post_edit must key off plan.post_edit, not the layout string:
-    callers pass the layout VARIANT ('first_last'), so gating on
-    layout=='bicyclic' silently skips the bounded adaptive-length edit."""
+    """apply_post_edit must key off plan.post_edit, not the layout string: callers pass the layout VARIANT ('first_last')"""
     from peplm.loop.constraints import apply_post_edit, plan_for_post_edit
 
     plan = plan_for_post_edit({}, DEFAULT_VOCAB)
     out = apply_post_edit(list("AETFSDLWKLLPEN"), plan, "first_last")
     assert out[0] == "C" and out[-1] == "C" and out.count("C") == 3
-    # no post_edit marker -> untouched
     from peplm.loop.constraints import ConstraintPlan
 
     plain = ConstraintPlan(vocab=DEFAULT_VOCAB)
     assert apply_post_edit(list("ACDE"), plain, "first_last") == list("ACDE")
-
 
 
 def test_choose_bicyclic_anchors():
@@ -354,9 +344,7 @@ def test_choose_bicyclic_anchors():
 
 
 def test_manual_anchor_decode_time():
-    """Manual 3-position mode: decode forces C exactly at the user anchors
-    and bans non-anchor Cys (manual positions take precedence over
-    double-shifted and ignored on the fixed-length path)."""
+    """Manual 3-position mode: decode forces C exactly at the user anchors and bans non-anchor Cys"""
     torch.manual_seed(6)
     from peplm.loop.constraints import build_plan
     from peplm.models.llama_prior import ModernPrior
@@ -394,7 +382,7 @@ def test_allow_extra_cys_flag():
     loose = plan_for_post_edit({}, DEFAULT_VOCAB, (2, 7, 14),
                                allow_extra_cys=True)
     out = apply_post_edit(seq, loose, "first_last")
-    assert out[0] == "A" and out[1] == "C"  # position 0 untouched, stray kept
+    assert out[0] == "A" and out[1] == "C"
     assert out[2] == "C" and out[7] == "C" and out[14] == "C"
     strict = plan_for_post_edit({}, DEFAULT_VOCAB, (2, 7, 14))
     out2 = apply_post_edit(seq, strict, "first_last")
@@ -408,7 +396,6 @@ def test_modern_prior_and_user_residues():
     from peplm.residues import (USER_RESIDUES, placement_lookup,
                                 register_user_residues, residue_meta)
 
-    # modality augmentation produces all three structure tokens
     lines = ["<sol_h> <syn_h> <liab_h> <L15> <lin> ACDEFGHIKLMNPQRS",
              "<lin> ACDEFGHIKLMNPQRS"]
     import random as _r
@@ -417,25 +404,22 @@ def test_modern_prior_and_user_residues():
     mods = {l.split()[-2] for l in aug}
     assert mods <= {"<lin>", "<cyc>", "<bicy>"}
     assert "<bicy>" in mods and "<cyc>" in mods
-    # bicyclic lines get the 3-Cys first/interior/last layout
     bi = next(l for l in aug if l.split()[-2] == "<bicy>")
     seq = bi.split()[-1]
     assert seq[0] == "C" and seq[-1] == "C" and seq.count("C") == 3
 
-    # user residue registration + placement + meta
     added = register_user_residues([
         {"ccd": "UAA", "smiles": "NC(CSCH3)C(=O)O", "base": "A",
          "placement": "any"},
         {"ccd": "UBB", "smiles": "NC(Cc1ccccc1F)C(=O)O", "base": "F",
          "placement": "n_term"},
-        {"ccd": "AIB", "smiles": "junk"},  # preset collision -> ignored
+        {"ccd": "AIB", "smiles": "junk"},
     ])
     assert added == ["UAA", "UBB"]
     assert placement_lookup("[UBB]") == "n_term"
     assert residue_meta("UAA")["base"] == "A"
     assert residue_meta("AIB")["smiles"] != "junk"
 
-    # dynamic vocab extension keeps sampling working
     m = ModernPrior(DEFAULT_VOCAB, d_model=48, n_layers=1, n_heads=4, max_len=64)
     got = m.extend_vocab(["[UAA]", "[UBB]"])
     assert got == ["[UAA]", "[UBB]"]
@@ -456,7 +440,6 @@ def test_fim_edit_operator():
                           random.Random(0), ncaa_max=3)
     assert out, "FIM edit returned no candidates"
     for c in out:
-        # both flanks conserved outside the edited span
         assert c.residues[0] in ("E", "T") or c.residues[0].startswith("[")
         assert len(c.residues) >= 6
         assert c.cond_prompt and "<mid>" in c.cond_prompt
@@ -496,7 +479,7 @@ def test_grpo_improves_mock_objective():
         upd.update(s, epochs=2)
     s1, c1 = sample_batch()
     after_mean = sum(c.reward for c in c1) / len(c1)
-    assert after_mean >= base_mean - 0.05  # shouldn't collapse
+    assert after_mean >= base_mean - 0.05
 
 
 def test_closed_loop_mock(tmp_path):
@@ -508,7 +491,6 @@ def test_closed_loop_mock(tmp_path):
     loop = PeptideLoop(cfg, "MKTLLILAVF", prior, DEFAULT_VOCAB,
                        MockPeptideOracle(), run_dir=str(tmp_path / "loop"),
                        log=lambda *a: None)
-    # seed an elite so the edit channel has a parent
     seed = Candidate(tokens=parse_tokens("<lin>ETFSDLWKLLPEN"), origin="seed")
     loop.elites.append(seed)
     res = loop.run()
@@ -520,7 +502,6 @@ if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
 
 
-# --------------------------------------------------------------- no-fallback
 def test_load_prior_rejects_undeclared_arch(tmp_path):
     """A checkpoint without an explicit arch field must fail loudly — shape
     inference has historically loaded the wrong backbone silently."""
@@ -585,7 +566,6 @@ def test_geometry_tables_bond_graphs():
                 'SER': 2, 'THR': 3, 'TRP': 12, 'TYR': 10, 'VAL': 3}
     for aa, n in expected.items():
         assert len(STD_AA_BONDS[aa]) == n, f"{aa}: {len(STD_AA_BONDS[aa])} != {n}"
-    # ring closures
     assert ('CZ', 'CG') in STD_AA_BONDS['PHE']
     assert ('CZ', 'CG') in STD_AA_BONDS['TYR']
 
@@ -600,7 +580,6 @@ def test_geometry_tables_bond_lengths():
     assert abs(ideal_bond_length_residue('PHE', 'C', 'C', 'CD1', 'CE1') - 1.39) < 0.03
     assert abs(ideal_bond_length_residue('GLY', 'C', 'N', 'C', 'N') - 1.33) < 0.03
     assert abs(ideal_bond_length_residue('GLY', 'C', 'O', 'C', 'O') - 1.23) < 0.03
-    # angles
     assert abs(ideal_bond_angle('CA', 'C', 'N') - 116.1) < 0.5
     assert abs(ideal_bond_angle('CG', 'CD1', 'CE1', residue='PHE') - 120.0) < 1.0
 

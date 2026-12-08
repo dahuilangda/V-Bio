@@ -1,10 +1,4 @@
-"""Manifest-level record surgery for the fixed-receptor docking protocol.
-
-CRITICAL (validated the hard way): the inference data module reads the
-MANIFEST, not records/<id>.json — template edits must go through
-Manifest.load/Manifest.dump. Records are frozen dataclasses; mutations go
-through dataclasses.replace and are written back into manifest.records.
-"""
+"""Manifest-level record surgery for the fixed-receptor docking protocol."""
 
 from __future__ import annotations
 
@@ -35,11 +29,7 @@ def _strip_suffix(name: str) -> str:
 def filter_templates_to_receptor(
     processed_dir: Path, record_id: str, receptor_chains: Sequence[str]
 ) -> int:
-    """Drop template rows whose query chain is not a receptor (manifest edit).
-
-    The peptide must NOT be pinned to its input pose by a self-template while
-    the receptor template keeps the D-target fold hinted to the trunk.
-    """
+    """Drop template rows whose query chain is not a receptor (manifest edit)."""
     receptor_set = {c.strip() for c in receptor_chains}
 
     def mutate(record):
@@ -59,12 +49,7 @@ def configure_peptide_pocket_constraints(
     max_distance: float = 6.0,
     max_residues: int = 30,
 ) -> dict:
-    """Pocket conditioning for a POLYMER peptide binder.
-
-    Mirrors the production configure_anchored_refine_constraints but selects
-    the ligand chain by name — the production version only accepts
-    NONPOLYMER chains, which excludes peptides.
-    """
+    """Pocket conditioning for a POLYMER peptide binder."""
     import numpy as np
     from boltz.data import const
     from boltz.data.types import InferenceOptions, StructureV2

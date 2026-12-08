@@ -1,13 +1,4 @@
-"""IPSAE computation for protenix2dock outputs.
-
-Reuses boltz2score's ligand-aware IPSAE implementation
-(capabilities/boltz2score/metrics/ligand_ipsae.py) — a pure numpy module whose
-CIF token builder already handles Protenix tokenisation (HETATM records map
-1:1 to PAE tokens; per-atom expansion covers modified residues). Protenix's
-``*_full_data_sample_N.json`` carries the token-level PAE matrix
-(``token_pair_pae``), per-atom pLDDT and the atom→token map, which is
-everything IPSAE needs.
-"""
+"""IPSAE computation for protenix2dock outputs."""
 
 from __future__ import annotations
 
@@ -42,11 +33,7 @@ def compute_ipsae_for_output(
     pae_cutoff: float = 12.0,
     dist_cutoff: float = 5.0,
 ) -> dict[int, dict[str, Any]]:
-    """Compute IPSAE for every sample under <output_dir>/**/predictions/.
-
-    Returns {sample_index: ipsae_fields}. Writes ipsae_<name>_sample_<i>.json
-    next to the confidence files, mirroring boltz2score's layout.
-    """
+    """Compute IPSAE for every sample under <output_dir>/**/predictions/."""
     import numpy as np
 
     _ensure_b2s_importable()
@@ -65,16 +52,12 @@ def compute_ipsae_for_output(
             if pae.ndim != 2 or pae.shape[0] != pae.shape[1]:
                 continue
 
-            # Ligand-atom pLDDTs: ligand tokens are those whose asym differs
-            # from the most frequent (protein) asym.
             token_asym = np.asarray(full.get("token_asym_id") or [], dtype=int)
             atom_to_token = np.asarray(full.get("atom_to_token_idx") or [], dtype=int)
             atom_plddt = np.asarray(full.get("atom_plddt") or [], dtype=float)
             ligand_plddts: list[float] = []
             if token_asym.size and atom_to_token.size == atom_plddt.size:
                 protein_asym = np.bincount(token_asym).argmax()
-                # atom_to_token_idx maps each atom to its token; ligand atoms
-                # are those whose token belongs to a non-protein asym chain.
                 lig_mask = token_asym[atom_to_token] != protein_asym
                 ligand_plddts = atom_plddt[lig_mask].tolist()
 
@@ -101,9 +84,6 @@ def compute_ipsae_for_output(
 
             out_path = pred_dir / full_path.name.replace("_full_data_", "_ipsae_")
             out_path.write_text(json.dumps(ipsae, indent=2))
-            # Also merge the display fields into the per-sample summary
-            # confidence JSON so downstream consumers (frontend result parser)
-            # read ligand_ipsae_max / ipsae_dom alongside iptm/plddt.
             summary_conf = pred_dir / full_path.name.replace("_full_data_", "_summary_confidence_")
             if summary_conf.exists():
                 payload = json.loads(summary_conf.read_text())

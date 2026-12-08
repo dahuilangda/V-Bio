@@ -1,9 +1,4 @@
-"""Interface metrics for the peptide design oracle (Protenix full_data json).
-
-ipSAE is the reporting metric; interface PAE is the training signal, since
-ipSAE collapses to ~0 for every cold-start candidate. Per-residue vectors
-drive re-masking credit.
-"""
+"""Interface metrics for the peptide design oracle (Protenix full_data json)."""
 from __future__ import annotations
 
 import json
@@ -24,14 +19,14 @@ def _calc_d0(n: np.ndarray | float, min_value: float = 1.0) -> np.ndarray:
 class InterfaceMetrics:
     """Scalars plus the per-peptide-residue vectors used for credit."""
 
-    ipsae: float = 0.0                    # max over both directions
+    ipsae: float = 0.0
     ipsae_pep_to_rec: float = 0.0
     ipsae_rec_to_pep: float = 0.0
     min_interface_pae: float = 32.0
     mean_interface_pae: float = 32.0
-    contact_mass: float = 0.0             # summed cross-chain contact prob
-    binder_plddt: float = 0.0             # mean, 0-100
-    lowq_plddt: float = 0.0               # lowest-quartile mean, 0-100
+    contact_mass: float = 0.0
+    binder_plddt: float = 0.0
+    lowq_plddt: float = 0.0
     per_residue_plddt: list[float] = field(default_factory=list)
     per_residue_ipae: list[float] = field(default_factory=list)
     per_residue_contact: list[float] = field(default_factory=list)
@@ -55,10 +50,7 @@ class InterfaceMetrics:
 
 def _ipsae_directional(pae: np.ndarray, src: np.ndarray, dst: np.ndarray,
                        pae_cutoff: float) -> tuple[float, np.ndarray]:
-    """ipSAE for src->dst: per source residue, the pTM-style score over the
-    partners it aligns confidently to. Returns (max over src, per-src row).
-    d0 is per residue from that residue's own confident-partner count
-    (the paper's ``d0res`` variant)."""
+    """ipSAE for src->dst: per source residue, the pTM-style score over the partners it aligns confidently to."""
     if src.size == 0 or dst.size == 0:
         return 0.0, np.zeros(src.size)
     sub = pae[np.ix_(src, dst)]
@@ -75,13 +67,7 @@ def compute_interface_metrics(
     peptide_len: int,
     pae_cutoff: float = 10.0,
 ) -> InterfaceMetrics | None:
-    """Parse one Protenix ``full_data`` json into interface metrics.
-
-    The peptide is the LAST asym (staging writes receptor first, peptide
-    last) and its token count must equal ``peptide_len`` exactly; anything
-    else returns None so staging/caller bugs surface instead of being
-    guessed away.
-    """
+    """Parse one Protenix ``full_data`` json into interface metrics."""
     if peptide_len <= 0:
         return None
     data = json.loads(Path(full_data_path).read_text())
@@ -94,7 +80,7 @@ def compute_interface_metrics(
         return None
     pep_label = labels[-1]
     if counts[-1] != peptide_len:
-        return None          # staged length disagrees with the caller
+        return None
     pep = np.where(asym == pep_label)[0]
     rec = np.where(asym != pep_label)[0]
 
@@ -103,18 +89,13 @@ def compute_interface_metrics(
     m.ipsae_rec_to_pep, _ = _ipsae_directional(pae, rec, pep, pae_cutoff)
     m.ipsae = max(m.ipsae_pep_to_rec, m.ipsae_rec_to_pep)
 
-    # dense interface confidence: symmetrised cross-chain PAE
     cross = np.minimum(pae[np.ix_(pep, rec)], pae[np.ix_(rec, pep)].T)
     m.min_interface_pae = float(cross.min())
     per_res_ipae = cross.min(axis=1)
     m.per_residue_ipae = [float(v) for v in per_res_ipae]
-    # the interface is the confident tail: whole-matrix averaging washes
-    # every candidate out to the PAE ceiling
     k = max(1, int(0.1 * cross.shape[1]))
     m.mean_interface_pae = float(np.sort(cross, axis=1)[:, :k].mean())
 
-    # contact_probs is a trunk head: identical across a sequence's samples,
-    # so it ranks sequences but not poses -- never used for per-residue credit
     contacts = np.asarray(data.get("contact_probs") or [], dtype=float)
     if contacts.shape == pae.shape:
         cm = contacts[np.ix_(pep, rec)]
@@ -135,12 +116,7 @@ def compute_interface_metrics(
 
 
 def _per_token_plddt(data: dict) -> np.ndarray | None:
-    """Mean per-token pLDDT on a 0-100 scale.
-
-    ``atom_plddt`` is a probability in [0, 1] (the 0-100 scale lives only
-    in the CIF B-factor column); values above 1.5 count as already scaled.
-    NaN reads as zero confidence.
-    """
+    """Mean per-token pLDDT on a 0-100 scale."""
     atom = np.asarray(data.get("atom_plddt") or [], dtype=float)
     idx = np.asarray(data.get("atom_to_token_idx") or [], dtype=int)
     if atom.size == 0 or atom.size != idx.size:

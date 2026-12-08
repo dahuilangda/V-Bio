@@ -1,23 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-shot OpenBind EV-A71 evaluation for the protenix affinity head.
-
-Mirrors train_affinity.py's val loop exactly (frozen trunk representations +
-crystal coords + head readout) so the number is directly comparable to the
-trainer's [val] gate.
-
-Reference bars — official OpenBind EV-A71_2A benchmark table (n=490 compounds,
-compound-level Spearman, OpenBind-Consortium/EV-A71_2A_benchmark
-plotting/tables/affinity_prediction_metrics.csv):
-  - MW baseline:   +0.4859   (best zero-shot ranker in the official table)
-  - GNINA (redock): +0.4305
-  - Bolt-2:        +0.4011
-  - AEV-PLIG:      +0.2218 / smina +0.1886 / cLogP +0.1744 / AQAffinity +0.1145
-  - Nesso-1:       ~ +0.51  (bioRxiv 2026.08.01.742196, n=494 pre-curation;
-                              the only published method above MW)
-This eval's dedup column averages predictions per compound_group (494 groups
-over 639 complexes) — close to Nesso-1's 494-compound protocol, NOT the
-official 490-compound curated set; treat comparisons as approximate.
-"""
+"""Zero-shot OpenBind EV-A71 evaluation for the protenix affinity head."""
 from __future__ import annotations
 
 import argparse
@@ -57,7 +39,6 @@ def main() -> None:
     work_dir = Path(args.work_dir).expanduser().resolve()
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    # ---- trunk (identical boot to train_affinity.train) ----
     boot = [{"name": "eval", "sequences": [
         {"proteinChain": {"sequence": "MKVLAAALLASWQVQGTQASWQ", "count": 1}},
         {"ligand": {"ligand": "CCD_GOL", "count": 1}},
@@ -82,7 +63,6 @@ def main() -> None:
 
     trunk = T._FrozenTrunk(runner.model, dataset)
 
-    # ---- head from checkpoint ----
     blob = torch.load(args.ckpt, map_location=device, weights_only=False)
     head_cfg = blob["config"]
     head = ProtenixAffinityHead(**head_cfg).to(device)
@@ -112,8 +92,6 @@ def main() -> None:
             _cs = T._contact_stats(coords, feats["atom_to_token_idx"].to(device),
                                    feats["is_ligand"].to(device), device)
             if args.zero_fill_z:
-                # training-cache z semantics: zeros outside the ligand row/col
-                # slices; the head was trained exclusively on this distribution
                 lt = torch.unique(feats["atom_to_token_idx"].to(device).long()
                                   [feats["is_ligand"].to(device)])
                 _zf = torch.zeros_like(z)

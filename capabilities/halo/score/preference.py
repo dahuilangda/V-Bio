@@ -1,15 +1,4 @@
-"""Human preference model: online Bradley-Terry learning-to-rank reward shaping.
-
-The human provides pairwise preferences ("this candidate is better than that
-one") and molecule-level accept/reject judgements during batch review. These
-are converted into pairwise comparisons and a linear preference score
-
-    f_pref(x) = w . descriptives(x)
-
-is fit online (interpretable weights - chemists can inspect what the model
-learned). The preference bonus enters the final reward with a confidence
-weight lambda that grows with the amount of feedback.
-"""
+"""Human preference model: online Bradley-Terry learning-to-rank reward shaping."""
 
 from __future__ import annotations
 
@@ -31,7 +20,6 @@ class PreferenceModel:
         self.pairs: list[tuple[np.ndarray, np.ndarray]] = []
         self.fitted = False
 
-    # ---- data collection ----------------------------------------------------
     def add_pair(self, feats_a: np.ndarray, feats_b: np.ndarray) -> None:
         """Preference: a is BETTER than b."""
         self.pairs.append((np.asarray(feats_a, dtype=np.float64), np.asarray(feats_b, dtype=np.float64)))
@@ -52,7 +40,6 @@ class PreferenceModel:
     def n_pairs(self) -> int:
         return len(self.pairs)
 
-    # ---- training -----------------------------------------------------------
     def fit(self) -> dict:
         if not self.pairs:
             return {"n": 0}
@@ -60,7 +47,6 @@ class PreferenceModel:
         w.requires_grad_(True)
         A = torch.from_numpy(np.stack([p[0] for p in self.pairs]))
         B = torch.from_numpy(np.stack([p[1] for p in self.pairs]))
-        # feature standardization
         F_all = torch.cat([A, B])
         mu, sd = F_all.mean(0), F_all.std(0).clamp_min(1e-6)
         opt = torch.optim.LBFGS([w], lr=self.lr, max_iter=self.epochs, line_search_fn="strong_wolfe")
@@ -82,7 +68,6 @@ class PreferenceModel:
             acc = float((torch.sign(((A - mu) / sd) @ w - ((B - mu) / sd) @ w) > 0).float().mean())
         return {"n": len(self.pairs), "train_acc": acc}
 
-    # ---- scoring ------------------------------------------------------------
     def score(self, feats: np.ndarray) -> float:
         """Raw preference score f(x); 0 when unfitted."""
         if not self.fitted:

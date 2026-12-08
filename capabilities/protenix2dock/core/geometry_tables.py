@@ -1,14 +1,8 @@
-"""Covalent geometry reference tables (PDB CCD / Engh & Huber).
-
-Single source of truth for residue bond graphs, ideal bond lengths,
-and ring bond angles. All constraint builders import from here.
-"""
+"""Covalent geometry reference tables (PDB CCD / Engh & Huber)."""
 from __future__ import annotations
 
 import math
 
-# Standard amino acid side-chain bond graphs (heavy atoms, CA-CB included;
-# backbone N-CA / CA-C / C-O added separately by the constraint builder).
 STD_AA_BONDS = {
     'ALA': [('CA', 'CB')],
     'ARG': [('CA', 'CB'), ('CB', 'CG'), ('CG', 'CD'), ('CD', 'NE'),
@@ -43,9 +37,6 @@ STD_AA_BONDS = {
     'VAL': [('CA', 'CB'), ('CB', 'CG1'), ('CB', 'CG2')],
 }
 
-# Element-pair bond lengths (generic fallback when no residue-specific
-# value exists). Side-chain carbonyls and aromatic bonds must use
-# RESIDUE_BOND below — the element-pair table cannot distinguish them.
 IDEAL_BOND = {
     ('C', 'C'): 1.52, ('C', 'N'): 1.47, ('C', 'O'): 1.43,
     ('C', 'SE'): 1.96, ('C', 'S'): 1.81, ('S', 'S'): 2.05,
@@ -54,8 +45,6 @@ IDEAL_BOND = {
     ('N', 'P'): 1.70, ('S', 'P'): 2.05,
 }
 
-# Residue-specific bond length overrides keyed (residue, {atom_a, atom_b}).
-# Entries under 'ALL' apply to every residue.
 RESIDUE_BOND: dict[tuple[str, frozenset], float] = {}
 
 def _register(res: str, pairs: list[tuple[str, str, float]]) -> None:
@@ -63,10 +52,10 @@ def _register(res: str, pairs: list[tuple[str, str, float]]) -> None:
         RESIDUE_BOND[(res, frozenset((a, b)))] = length
 
 _register('ALL', [
-    ('C', 'N', 1.33),    # peptide amide
-    ('C', 'O', 1.23),    # carbonyl
+    ('C', 'N', 1.33),
+    ('C', 'O', 1.23),
     ('N', 'CA', 1.46),
-    ('C', 'OXT', 1.31),  # C-terminal
+    ('C', 'OXT', 1.31),
 ])
 _register('ASP', [('CB', 'CG', 1.52), ('CG', 'OD1', 1.25), ('CG', 'OD2', 1.25)])
 _register('ASN', [('CB', 'CG', 1.52), ('CG', 'OD1', 1.23), ('CG', 'ND2', 1.33)])
@@ -89,15 +78,11 @@ _register('HIS', [
     ('CB', 'CG', 1.51), ('CG', 'ND1', 1.38), ('CG', 'CD2', 1.35),
     ('ND1', 'CE1', 1.38), ('CE1', 'NE2', 1.38), ('NE2', 'CD2', 1.39)])
 
-# Ring bond angles keyed (residue, centre_atom, {neighbour_a, neighbour_b}).
-# Residue keying is required: the same atom name can be an sp2 aromatic
-# carbon in one residue and a fused-ring junction in another.
 RING_ANGLES: dict[tuple[str, str, frozenset], float] = {}
 
 def _ring(res: str, centre: str, a: str, b: str, deg: float) -> None:
     RING_ANGLES[(res, centre, frozenset((a, b)))] = deg
 
-# phenylalanine / tyrosine 6-ring
 for _r in ('PHE', 'TYR'):
     _ring(_r, 'CG', 'CD1', 'CD2', 120.0)
     _ring(_r, 'CG', 'CB', 'CD1', 120.0)
@@ -107,8 +92,7 @@ for _r in ('PHE', 'TYR'):
     _ring(_r, 'CE1', 'CD1', 'CZ', 120.0)
     _ring(_r, 'CE2', 'CD2', 'CZ', 120.0)
     _ring(_r, 'CZ', 'CE1', 'CE2', 120.0)
-    _ring(_r, 'CZ', 'CE1', 'OH', 120.0)  # TYR only; PHE won't query OH
-# histidine imidazole 5-ring
+    _ring(_r, 'CZ', 'CE1', 'OH', 120.0)
 for _c, _a, _b, _d in [
     ('CG', 'ND1', 'CD2', 106.0), ('CG', 'CB', 'ND1', 122.0),
     ('CG', 'CB', 'CD2', 122.0), ('ND1', 'CG', 'CE1', 108.0),
@@ -116,7 +100,6 @@ for _c, _a, _b, _d in [
     ('NE2', 'CE1', 'CD2', 108.0),
 ]:
     _ring('HIS', _c, _a, _b, _d)
-# tryptophan indole (fused 6+5)
 for _c, _a, _b, _d in [
     ('CG', 'CD1', 'CD2', 106.0), ('CG', 'CB', 'CD1', 126.0),
     ('CG', 'CB', 'CD2', 130.0), ('CD1', 'CG', 'NE1', 110.0),
@@ -129,35 +112,15 @@ for _c, _a, _b, _d in [
 ]:
     _ring('TRP', _c, _a, _b, _d)
 
-# Backbone bond angles (residue-independent)
-# sp2 terminal / ring-centre side-chain angles (Engh & Huber 2001 +
-# idealised aromatic geometry). Before this table the engine constrained
-# carboxylates toward 111 deg (chemistry: 123.3) and aromatic interiors
-# toward 111 (chemistry: 120) -- under docking stress GLU/ASP carboxyls
-# overshot to 164 deg and rings squashed to 86-92 deg interiors.
 SIDECHAIN_ANGLES = {
-    # carboxylates: ASP flank on CG, GLU flank on CD (audit: the GLU
-    # entries previously keyed CG-OE1 which is not a bond -- dead keys,
-    # GLU silently fell to the 111 default and its carboxyls overshot to
-    # 164 deg under stress). Values from crystal measurement:
-    # ASP CB-CG-OD1/OD2 119.1/117.6, GLN CG-CD-OE1/NE2 120.9/116.3.
     ("OE1", "CD", "OE2"): 123.3, ("OD1", "CG", "OD2"): 123.3,
-    # ASP flanks (sp2 sums with the centre: 119.1+117.6+123.3 = 360)
     ("CB", "CG", "OD1"): 119.1, ("CB", "CG", "OD2"): 117.6,
-    # GLU carboxylate vs GLN amide share the CG-CD-OE1/2 flanking
-    # geometry -- one shared value per
-    # triplet; sp2 sums close at 360 for both centres
     ("CG", "CD", "OE1"): 120.3, ("CG", "CD", "OE2"): 117.0,
-    # amides (Asn / Gln)
     ("OD1", "CG", "ND2"): 123.1, ("OE1", "CD", "NE2"): 123.1,
-    # ASP vs ASN share CB-CG-OD1 (delta 2.3 deg) -- shared value
     ("CB", "CG", "OD1"): 120.3, ("CB", "CG", "ND2"): 116.0,
     ("CG", "CD", "NE2"): 116.3,
 }
 
-# residue-resolved ring interiors (same atom triplet, different ring:
-# Phe/Tyr benzenoid 120 deg vs Trp indole 108 deg -- a flat dict would
-# collide, so these ride the residue-keyed RING_ANGLES lookup)
 _RING_INTERIOR = {
     ("PHE", "CG", ("CD1", "CD2")): 120.0,
     ("TYR", "CG", ("CD1", "CD2")): 120.0,
@@ -223,13 +186,9 @@ def ideal_bond_length_residue(
 def ideal_bond_angle(
     a: str, centre: str, b: str, residue: str | None = None,
 ) -> float:
-    """Bond angle at `centre` in degrees.
-
-    Amide sp2 backbone angles are planar (116-122 deg); aromatic ring
-    centres are ~120 deg; sp3 falls through to ~111 deg."""
+    """Bond angle at `centre` in degrees."""
     a = a.upper(); centre = centre.upper(); b = b.upper()
     triplet = (a, centre, b)
-    # try both orderings for asymmetric lookups
     angle = BACKBONE_ANGLES.get(triplet)
     if angle is None:
         angle = BACKBONE_ANGLES.get((b, centre, a))

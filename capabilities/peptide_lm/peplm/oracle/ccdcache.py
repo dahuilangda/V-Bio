@@ -1,12 +1,4 @@
-"""Run-local Boltz cache with NCAA residue CCDs registered.
-
-Boltz reads custom residue CCDs as RDKit Mol pickles in {cache}/mols/{CCD}.pkl.
-We build an isolated cache: top-level assets (ccd.pkl, checkpoints) and every
-base component pickle are symlinked from the shared cache, then the NCAA mols
-are written with the production builder (backend.runtime.custom_ccd_builder) so
-atom naming / backbone perception match the V-Bio pipeline exactly. The shared
-cache is never modified.
-"""
+"""Run-local Boltz cache with NCAA residue CCDs registered."""
 
 from __future__ import annotations
 
@@ -39,7 +31,6 @@ def prepare_run_cache(work_dir: Path, base_cache: str = DEFAULT_BASE_CACHE,
             if not link.exists() and not link.is_symlink():
                 link.symlink_to(p)
 
-    # register NCAA CCDs with the production mol builder
     sys.path.insert(0, "/data/V-Bio")
     try:
         from rdkit import Chem

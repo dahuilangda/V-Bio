@@ -1,16 +1,4 @@
-"""Protein-ligand interaction analysis via PLIP.
-
-Takes a Boltz2Score output structure (``best_model.cif``), prepares it for
-PLIP (short chain IDs, protonation via OpenBabel), runs the PLIP analysis,
-and writes a typed interaction list as JSON for downstream display.
-
-Pipeline: CIF -> PDB (chains remapped to single letters, ligand -> 'L')
--> OpenBabel AddHydrogens(pH 7.4) -> PLIP PDBComplex.analyze()
--> interactions_<record>.json (+ best_interactions.json alias).
-
-PLIP requires protonated structures for hydrogen-bond geometry; salt-bridge
-perception is name-based and unaffected by the added hydrogens.
-"""
+"""Protein-ligand interaction analysis via PLIP."""
 
 from __future__ import annotations
 
@@ -23,10 +11,7 @@ from pathlib import Path
 
 import gemmi
 
-# Scratch files must never land in /tmp (small root partition) — default to
-# the structure's own directory when the caller does not provide one.
 
-# PLIP interaction attribute -> unified type label
 _HBOND = "hydrogen_bond"
 _TYPE_SOURCES = (
     ("hbonds_pdon", _HBOND),
@@ -118,7 +103,6 @@ def _extract(site, table: dict[int, dict[str, object]], chain_back: dict[str, st
     for attr, label in _TYPE_SOURCES:
         for item in getattr(site, attr, []) or []:
             if attr.startswith("hbonds_"):
-                # Donor/acceptor assignment depends on which side is protein.
                 protisdon = bool(getattr(item, "protisdon", False))
                 prot_idx = item.d_orig_idx if protisdon else item.a_orig_idx
                 lig_idx = item.a_orig_idx if protisdon else item.d_orig_idx
@@ -205,8 +189,6 @@ def analyze_structure_interactions(
     pc.load_pdb(h_pdb, as_string=True)
     pc.analyze()
 
-    # Prefer the interaction set of the remapped ligand chain; fall back to
-    # the largest analyzed small molecule.
     chosen_key = None
     for key in pc.interaction_sets:
         parts = key.split(":")

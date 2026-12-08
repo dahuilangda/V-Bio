@@ -1,11 +1,4 @@
-"""Tier-1 pretraining corpus.
-
-50% of lines get the PSM/FIM transform (powers the Tier-2 edit operator);
-per-property conditioning tags <sol_x><syn_x><liab_x> are quantile-
-calibrated independently; explicit <Lnn> length buckets. Staged data:
-UniRef90 windows (bulk) + PDB binder peptides + PeptideGPT property
-sets (experimental labels override the corresponding tag).
-"""
+"""Tier-1 pretraining corpus."""
 
 from __future__ import annotations
 
@@ -26,7 +19,6 @@ CLASS_KEEP = {"hi": 1.0, "md": 0.6, "lo": 0.25}
 AA = set("ACDEFGHIKLMNPQRSTVWY")
 
 
-# helpers
 def props_of(seq: str) -> tuple[float, float, float]:
     toks = list(seq)
     return (solubility_score(toks), synthesizability_score(toks),
@@ -47,7 +39,7 @@ def tag_prefix(sol: float, syn: float, liab: float,
 
 
 def fim_line(tokens: list[str], rng: random.Random) -> str:
-    """PSM transform: <pre> P <suf> S <mid> M. Span width 3-12."""
+    """PSM transform: <pre> P <suf> S <mid> M."""
     n = len(tokens)
     if n < 8:
         return "".join(tokens)
@@ -62,7 +54,6 @@ def plain_line(tokens: list[str]) -> str:
     return "".join(tokens)
 
 
-# worker pass
 def _process_chunk(args):
     path, start, end, rate, seed, mode, cuts, fim_rate = args
     rng = random.Random(seed)
@@ -72,7 +63,6 @@ def _process_chunk(args):
             return
         if rng.random() > rate:
             return
-        # windows
         n = len(seq)
         if n < MIN_LEN:
             return
@@ -90,7 +80,6 @@ def _process_chunk(args):
                 scores.append((sol, syn, liab))
                 return
             sol, syn, liab = props_of(w)
-            # keep-downsample on the solubility class
             cls = "hi" if sol >= cuts["sol"][1] else (
                 "m" if sol >= cuts["sol"][0] else "l")
             if rng.random() > CLASS_KEEP[{"hi": "hi", "m": "md", "l": "lo"}[cls]]:
@@ -135,7 +124,6 @@ def _percentile_cuts(scores, lo_pct=25, hi_pct=55) -> dict:
     return cuts
 
 
-# binder
 def load_binder_lines(pdb_dir: Path, weight: int, cuts: dict,
                       rng: random.Random, fim_rate: float) -> list[str]:
     f = pdb_dir / "binder_peptides.txt"
@@ -201,7 +189,6 @@ def load_pepgpt_lines(pepgpt_dir: Path, cuts: dict, rng: random.Random,
     return lines
 
 
-# main
 def main():
     import multiprocessing as mp
 
@@ -216,7 +203,6 @@ def main():
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
 
-    # pass 1: calibration sample
     cuts = None
     cache = Path(args.calib_cache)
     if cache.exists():
@@ -242,7 +228,6 @@ def main():
         cache.parent.mkdir(parents=True, exist_ok=True)
         cache.write_text(json.dumps({k: list(v) for k, v in cuts.items()}))
 
-    # pass 2: build
     size = Path(args.uniref).stat().st_size
     chunk = size // args.workers + 1
     ranges = [(i * chunk, min((i + 1) * chunk, size) - 1)
@@ -256,7 +241,6 @@ def main():
     with mp.Pool(args.workers) as pool:
         for part in pool.imap_unordered(_process_chunk, tasks):
             lines.extend(part)
-    # 10% fully untagged CFG examples
     rng = random.Random(1)
     fixed = []
     for l in lines:
@@ -266,7 +250,6 @@ def main():
         else:
             fixed.append(l)
     lines = fixed
-    # binder + property corpora
     binder = load_binder_lines(asset_path("data_pdb"), 6, cuts, rng, args.fim_rate)
     pepgpt = load_pepgpt_lines(asset_path("data_pepgpt"), cuts, rng, args.fim_rate)
     print(f"[corpus] uniref {len(lines)}, binder {len(binder)}, pepgpt {len(pepgpt)}")

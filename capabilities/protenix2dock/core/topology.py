@@ -18,13 +18,7 @@ def free_atom_bonds(
     pin: np.ndarray,
     declared: list[tuple[int, int]],
 ) -> dict[str, np.ndarray] | None:
-    """The covalent bonds with at least one unpinned atom, and which of them rotate.
-
-    Intra-residue bonds come from the chemical components; ``declared`` holds
-    (row, row) bonds outside them, such as a ring closure or a linker
-    attachment. A bond rotates when its component lists it as a single bond
-    outside every ring; peptide links never rotate. None without free atoms.
-    """
+    """The covalent bonds with at least one unpinned atom, and which of them rotate."""
     asym = np.asarray(info["asym"])
     res_id = np.asarray(info["res_id"])
     names = np.asarray(info["atom_names"]).astype(str)

@@ -1,9 +1,4 @@
-"""Surrogate model for oracle-budget gating (HALO pattern).
-
-Bagged gradient-boosted trees over cheap features (composition + property
-oracles) predict the interface metric and binder pLDDT; UCB (mu + kappa*sigma
-across the bag) decides which candidates earn real Boltz calls.
-"""
+"""Surrogate model for oracle-budget gating (HALO pattern)."""
 
 from __future__ import annotations
 

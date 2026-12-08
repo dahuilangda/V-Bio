@@ -1,9 +1,4 @@
-"""Score-mode validation of a D-target + L-peptide complex.
-
-Score mode never runs diffusion: coordinates pass through the Boltz2
-confidence head unchanged. This is the only safe way to certify a pose —
-diffusion refinement actively drifts correct poses without MSA.
-"""
+"""Score-mode validation of a D-target + L-peptide complex."""
 
 from __future__ import annotations
 
@@ -68,22 +63,14 @@ def load_model_once(cache_dir: Path | None = None, **overrides):
 
 
 def _use_msa() -> bool:
-    """MSA is mandatory for the D-peptide oracle (user contract). The env knob
-    only exists for the crystal-validation script to assert the negative path;
-    production keeps it on."""
+    """MSA is mandatory for the D-peptide oracle (user contract)."""
     import os
 
     return os.environ.get("DPEPTIDE_USE_MSA", "1").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _assert_msa_fetched(work_dir: Path) -> None:
-    """Fail fast unless every protein chain carries an MSA source.
-
-    Ground truth is the featurized record: each receptor must reference a
-    non-sentinel msa_id whose npz exists under processed/msa (receptor
-    MSAs may live in the shared sequence cache; designed peptide chains
-    may legitimately be query-only).
-    """
+    """Fail fast unless every protein chain carries an MSA source."""
     import json
 
     records = sorted((work_dir / "processed" / "records").glob("*.json"))
@@ -99,8 +86,6 @@ def _assert_msa_fetched(work_dir: Path) -> None:
         protein_chains = [c for c in record.get("chains", []) if c.get("mol_type") == 0]
         if not protein_chains:
             continue
-        # the RECEPTOR (largest protein chain) must carry an MSA source;
-        # a designed peptide chain may legitimately be query-only
         receptor_chain = max(
             protein_chains, key=lambda c: int(c.get("num_residues") or 0))
         msa_id = receptor_chain.get("msa_id")
@@ -139,7 +124,7 @@ def _prepare_and_run(
     from core.results import write_chain_map
     from core.inference import run_scoring
 
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # peplm root
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from peplm.dpeptide.manifest import (
         configure_peptide_pocket_constraints,
         filter_templates_to_receptor,
@@ -162,8 +147,6 @@ def _prepare_and_run(
         cache_dir=_boltz_cache(),
         recursive=False,
         use_msa_server=use_msa,
-        # msa_server_url deliberately omitted: prepare_inputs defaults to the
-        # MSA_SERVER_URL env, which the dock container injects.
         self_template=(mode == "fixed"),
         self_template_threshold=2.0,
     )

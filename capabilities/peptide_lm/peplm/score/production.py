@@ -1,8 +1,4 @@
-"""Production composite score (V-Bio backend, verbatim semantics).
-
-Both benchmark arms are scored with this exact formula so numbers stay
-comparable to the production system.
-"""
+"""Production composite score (V-Bio backend, verbatim semantics)."""
 
 from __future__ import annotations
 
@@ -47,10 +43,7 @@ def production_liability_penalty(sequence: str, modifications: Optional[list] = 
 
 
 def production_composite(metrics: dict, base_sequence: str) -> float | None:
-    """0.58*interface + 0.22*binder + 0.12*pair_ipTM + 0.08*developability.
-
-    interface metric preference: ipsae_dom -> ligand_ipsae_max -> pair ipTM
-    (production resolve_preferred_interface_metric order)."""
+    """0.58*interface + 0.22*binder + 0.12*pair_ipTM + 0.08*developability."""
     ipsae = metrics.get("ipsae_dom")
     lig_max = metrics.get("ligand_ipsae_max")
     pair_iptm = metrics.get("pair_iptm")

@@ -1,10 +1,4 @@
-"""Input preparation for protenix2dock.
-
-Builds the Protenix input json, resolves MSAs (cache-first, then the
-ColabFold MSA server), and places ligand conformers. Coordinate
-alignment lives in alignment.py; TFG constraint builders live in
-constraints.py; geometry reference tables live in geometry_tables.py.
-"""
+"""Input preparation for protenix2dock."""
 from __future__ import annotations
 
 import hashlib
@@ -51,16 +45,7 @@ MSA_ENV_MIN_AA = 50
 
 
 def auto_msa_mode(sequence: str, min_env_aa: int = MSA_ENV_MIN_AA) -> str:
-    """Length-predicted search tier (the a-priori cost model).
-
-    The env-db cost sits in the CPU result2msa stage and scales with the
-    weak-hit count, which explodes for SHORT queries --
-    a 20-aa designed peptide ran 30-60 min while a 22-aa protein-like
-    sequence took 20 s and an 83-aa receptor minutes (long chains have
-    specific k-mer matches, so the env stage stays well-behaved). Length is
-    the best predictor available before running the search; explicit tiers
-    override it when the caller knows better.
-    """
+    """Length-predicted search tier (the a-priori cost model)."""
     seq = "".join(
         aa if aa in "ACDEFGHIKLMNPQRSTVWY" else "A"
         for aa in str(sequence or "").strip().upper())
@@ -76,30 +61,7 @@ def resolve_msa(
     timeout: int = 600,
     msa_mode: str = "auto",
 ) -> str:
-    """Return the path of an a3m MSA for the sequence (cache-first).
-
-    Official contract (AF3 / ColabFold / Boltz): the MSA is OPTIONAL input.
-      - search completes with no homologs -> the a3m keeps the query row only
-        (N_msa=1); the engine featurizes it natively. This is the requested
-        input, not a degraded run.
-      - no MSA server configured      -> same representation (query-only a3m);
-        the caller opted out of external MSA generation.
-      - transport failure / timeout with a server configured -> raises:
-        infrastructure errors must surface, never masquerade as "no hits".
-
-    Two search tiers (efficiency policy, both real searches — never a stub):
-      env     UniRef30 (3 iterations) + metagenome env-db. Minutes for
-              proteins; 30-60 min for designed short peptides (thousands of
-              weak env hits make the CPU result2msa stage explode — the GPU
-              prefilter is not the bottleneck).
-      uniref  UniRef30 only. Seconds; the screening tier for peptide chains.
-
-    The sequence is normalized to the standard 20 amino acids before hashing
-    (same rule boltz2score applies) so both engines share cache keys. The
-    scratch file is keyed by chain label + sequence hash + tier: label-only
-    keys made later samples read the first protein's MSA, and tier-blind keys
-    would serve a uniref screening MSA to an env request.
-    """
+    """Return the path of an a3m MSA for the sequence (cache-first)."""
     msa_dir.mkdir(parents=True, exist_ok=True)
     sequence = "".join(
         aa if aa in "ACDEFGHIKLMNPQRSTVWY" else "A"
@@ -127,8 +89,6 @@ def resolve_msa(
                   f"({h}, tier={msa_mode}).")
             return str(out)
     if not msa_server_url:
-        # Official semantics: MSA is optional input. No server == the caller
-        # opted out; represent it exactly like a completed no-hits search.
         _atomic_write(out, f">query\n{sequence}\n".encode("utf-8"))
         print(f"[Info] no MSA server configured for chain {chain_label}; "
               "using the query-only MSA (official N_msa=1 contract).")
@@ -140,7 +100,6 @@ def resolve_msa(
             f"{chain_label} (first sequence length != {query_len})")
     _atomic_write(out, a3m.encode("utf-8"))
     if msa_cache_dir:
-        # 回写共享缓存，避免各链路重复拉取
         try:
             _atomic_write((msa_cache_dir / cache_name), a3m.encode("utf-8"))
         except OSError as exc:
@@ -151,10 +110,7 @@ def resolve_msa(
 
 
 def _merge_a3m(first: str, second: str) -> str:
-    """Concatenate two a3m texts, dropping duplicate aligned sequences.
-
-    The query (first entry) is kept exactly once; the second file's query
-    row and any sequence already present are skipped."""
+    """Concatenate two a3m texts, dropping duplicate aligned sequences."""
     def _entries(text):
         header, block = None, []
         for line in text.splitlines():
@@ -179,11 +135,7 @@ def _merge_a3m(first: str, second: str) -> str:
 def _fetch_msa_from_server(
     sequence: str, server_url: str, timeout: int, msa_mode: str = "env",
 ) -> str:
-    """ColabFold-compatible MSA fetch: submit ticket, poll, download, extract
-    and merge the uniref + metagenome a3m (mode=env enables the server's
-    environmental database stage — metagenome hits raise interface
-    confidence substantially over UniRef alone).  Raises on transport,
-    ticket-status, or timeout failure."""
+    """ColabFold-compatible MSA fetch: submit ticket, poll, download, extract and merge the uniref + metagenome a3m"""
     import gzip
     import io
     import tarfile
@@ -193,8 +145,6 @@ def _fetch_msa_from_server(
 
     base = server_url.rstrip("/")
     q = sequence if sequence.startswith(">") else f">query\n{sequence}"
-    # 提交对瞬时故障（服务器恰在重启/网络抖动）做有限重试：一次连接错误直接失败
-    # 会把一个本可正常完成的候选降级成无 MSA。
     resp = None
     for attempt in range(3):
         try:
@@ -215,8 +165,6 @@ def _fetch_msa_from_server(
     deadline = time.time() + timeout
     download_url = None
     while time.time() < deadline:
-        # 轮询途中的瞬时故障（服务器重启、502、非 JSON 响应）不立即失败，
-        # 继续在同一个 deadline 内重试——deadline 本身就是总超时上限。
         try:
             st = requests.get(f"{base}/ticket/{ticket}", timeout=30).json()
             status = st.get("status")
@@ -225,17 +173,12 @@ def _fetch_msa_from_server(
             time.sleep(5)
             continue
         if status == "COMPLETE":
-            # Prefer the server-provided result_url; the conventional
-            # /result/download endpoint is the documented fallback.
             download_url = st.get("result_url") or f"{base}/result/download/{ticket}"
             break
         if status in ("ERROR", "FAILURE"):
             raise RuntimeError(f"MSA ticket {ticket} failed: {status}")
         time.sleep(5)
     else:
-        # Client gave up: cancel the ticket so the server does not keep
-        # burning a worker slot + GPU lease on an orphan. Best-effort — cancellation must never mask the
-        # original timeout.
         try:
             requests.delete(f"{base}/ticket/{ticket}", timeout=15)
         except requests.RequestException:
@@ -246,15 +189,15 @@ def _fetch_msa_from_server(
     if r.status_code != 200:
         raise RuntimeError(f"MSA download failed: HTTP {r.status_code}")
     blob = r.content
-    if blob[:2] == b"\x1f\x8b":  # gzip container — unwrap first
+    if blob[:2] == b"\x1f\x8b":
         blob = gzip.decompress(blob)
 
     def _decode(raw: bytes) -> str:
         return raw.decode("utf-8", errors="replace").replace("\x00", "")
 
-    if blob.lstrip()[:1] == b">":  # bare a3m text
+    if blob.lstrip()[:1] == b">":
         return _decode(blob)
-    if blob[:2] == b"PK":  # zip
+    if blob[:2] == b"PK":
         with zipfile.ZipFile(io.BytesIO(blob)) as zf:
             for name in zf.namelist():
                 if name.endswith(".a3m"):
@@ -264,7 +207,6 @@ def _fetch_msa_from_server(
                     return _decode(raw)
         raise ValueError(
             f"zip payload carries no .a3m member: {sorted(zf.namelist())[:5]}")
-    # tar container (tarfile handles gz/bz2 transparently)
     try:
         with tarfile.open(fileobj=io.BytesIO(blob), mode="r:*") as tf:
             members = {m.name: m for m in tf.getmembers()}
@@ -362,13 +304,7 @@ def build_peptide_complex_input(
     sample_name: str,
     seeds: list[int],
 ) -> dict:
-    """Input json for receptor-fixed peptide design/refinement.
-
-    The peptide is a first-class proteinChain (never an SDF ligand): the
-    pairformer and the diffusion condition on it exactly like the protein it
-    is. An optional linker is a CCD ligand covalently bonded to the peptide
-    via input.json covalent_bonds — the bicyclic ring constraint.
-    """
+    """Input json for receptor-fixed peptide design/refinement."""
     sequences: list[dict] = []
     for chain in receptor_chains:
         protein: dict[str, Any] = {"sequence": chain.sequence, "count": 1}
@@ -385,8 +321,6 @@ def build_peptide_complex_input(
         peptide["modifications"] = mods
     peptide_msa = msa_paths.get(peptide_chain.chain_name)
     if peptide_msa:
-        # MSA is enabled for the designed peptide too (user policy: MSA everywhere);
-        # a hit-free search degrades to a single-sequence MSA server-side.
         peptide["unpairedMsaPath"] = peptide_msa
     sequences.append({"proteinChain": peptide})
     if linker_ccd:
@@ -401,10 +335,6 @@ def build_peptide_complex_input(
     }
 
 
-
-# --- Backward-compatible re-exports ---
-# Constraint builders and coordinate alignment now live in their own modules;
-# these aliases keep existing imports working.
 from core.alignment import (  # noqa: F401
     align_init_coords,
     align_complex_init_coords,

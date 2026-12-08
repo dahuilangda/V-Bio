@@ -1,6 +1,4 @@
-"""PeptideLM closed-loop engine: propose (de novo / structure-guided
-edits / point moves), filter, surrogate-gate, Boltz score, reward, GRPO
-learn, report. All state persists under run_dir."""
+"""PeptideLM closed-loop engine: propose (de novo / structure-guided edits / point moves), filter, surrogate-gate, Boltz score, reward, GRPO learn, report."""
 
 from __future__ import annotations
 
@@ -42,15 +40,11 @@ class PeptideLoop:
         self.rng = random.Random(cfg.seed)
         torch.manual_seed(cfg.seed)
 
-        # agent = trainable copy of the prior (prior stays frozen as the
-        # KL anchor)
         import copy
 
         self.agent = copy.deepcopy(prior)
         self.agent.to(cfg.device)
         self.prior.to(cfg.device)
-        # user residues: extend both vocabularies identically (prior rows
-        # copied from the agent so the KL anchor starts exact)
         from peplm.residues import register_user_residues
 
         if cfg.user_residues:
@@ -74,8 +68,6 @@ class PeptideLoop:
                                    kl_beta=cfg.kl_beta)
         self.reward_fn = PeptideReward(ncaa_range=tuple(cfg.ncaa_range),
                                        len_range=tuple(cfg.len_range))
-        # fixed positions must not collide with the bicyclic Cys anchors —
-        # a config error, not a silent layout corruption
         if cfg.design_mode == "bicyclic" and cfg.fixed_residues:
             fixed = self._fixed_map()
             Lmax = cfg.len_range[1]
@@ -100,13 +92,12 @@ class PeptideLoop:
         self.surrogate = Surrogate(seed=cfg.seed)
         self.seen: set[str] = set()
         self.elites: list[Candidate] = []
-        self.anchor_elites: list[Candidate] = []  # permanent seed anchors
-        self.best: list[Candidate] = []  # cross-round top by composite
+        self.anchor_elites: list[Candidate] = []
+        self.best: list[Candidate] = []
         self.round_i = 0
         self.rounds_log: list[dict] = []
         self.seed_sequences: list[str] = []
 
-    # helpers
     def _struct_token(self) -> str:
         if self.cfg.design_mode == "bicyclic":
             return "<bicy>"
@@ -121,8 +112,7 @@ class PeptideLoop:
                 if e.get("position") and e.get("residue")}
 
     def _ncaa_pool_tokens(self) -> list[str]:
-        """Effective NCAA pool = the user-specified pool (CCD codes) plus
-        user custom residues. Empty = pure natural design."""
+        """Effective NCAA pool = the user-specified pool (CCD codes) plus user custom residues."""
         ccds = [str(c).strip().upper() for c in self.cfg.ncaa_pool]
         for e in self.cfg.user_residues:
             c = str(e.get("ccd") or "").strip().upper()
@@ -158,13 +148,11 @@ class PeptideLoop:
         if n_ncaa > max_ncaa:
             return False
         if n_ncaa < self.cfg.ncaa_range[0]:
-            return False  # decode-time guarantee failed -> reject (never repair)
-        # fixed residues must survive (decoder forced them; verify)
+            return False
         fixed = self._fixed_map()
         for pos, tok in fixed.items():
             if pos >= L or res[pos] != tok:
                 return False
-        # bicyclic layout invariants
         if self.cfg.design_mode == "bicyclic":
             resolved = resolve_bicyclic_anchors(
                 L, fixed, tuple(self.cfg.cys_positions),
@@ -178,7 +166,6 @@ class PeptideLoop:
                 return False
             if not self.cfg.allow_extra_cys and res.count("C") != 3:
                 return False
-        # placement legality (PCA n-term only etc.)
         for i, t in enumerate(res):
             if t.startswith("["):
                 from peplm.residues import placement_of
@@ -197,7 +184,6 @@ class PeptideLoop:
         self.seen.add(key)
         return True
 
-    # propose
     def _propose(self) -> list[Candidate]:
         cfg = self.cfg
         out: list[Candidate] = []
@@ -205,13 +191,9 @@ class PeptideLoop:
         target_len = self.rng.randint(*cfg.len_range)
         parents = self.elites[-8:]
         if self.cfg.anchor_seed and self.anchor_elites:
-            # lead-opt: the seed lead is always an edit parent (it carries
-            # the pLDDT edit map after round-1 scoring)
             parents = self.anchor_elites + parents
         n_agent = cfg.n_agent
         if not parents:
-            # round 1: fold the edit/mut budget into de novo so the pool
-            # stays full
             n_agent += cfg.n_edit + cfg.n_mut
         fixed_abs = self._fixed_map()
         pool_tokens = self._ncaa_pool_tokens()
@@ -222,7 +204,6 @@ class PeptideLoop:
             plan_len = target_len if fixed_len else None
             plan = build_plan(cfg, self.vocab, length=plan_len,
                               fixed=fixed_abs, ncaa_pool_tokens=pool_tokens)
-            # oversample 4x: filters + duplicate memory still eat samples
             toks_list = self.agent.sample_with_prompt(
                 prompt, min(4 * n_agent, 160), cfg.device,
                 temperature=cfg.temperature,
@@ -239,8 +220,6 @@ class PeptideLoop:
                                        if not t.startswith("<")],
                                      cyclic=cfg.cyclic, origin="agent"))
         for p in parents[:4]:
-            # FIM edits: the emitted-position fixed map is built inside
-            # edit_candidates (only there is the span origin known)
             plan_kwargs = {
                 "len_range": tuple(cfg.len_range),
                 "design_mode": cfg.design_mode,
@@ -280,7 +259,6 @@ class PeptideLoop:
                     ncaa_max=cfg.ncaa_range[1]))
         return out
 
-    # gate
     def _select_for_oracle(self, pool: list[Candidate]) -> list[Candidate]:
         cfg = self.cfg
         budget = min(cfg.oracle_budget, len(pool))
@@ -288,7 +266,6 @@ class PeptideLoop:
             return []
         if not cfg.use_surrogate or self.surrogate.n_obs < 12:
             self.rng.shuffle(pool)
-            # diversity: at most 2 candidates per 6-mer prefix signature
             sig_mem: dict[str, int] = {}
             chosen = []
             for c in pool:
@@ -309,7 +286,6 @@ class PeptideLoop:
             chosen.append(pool[i])
         return chosen
 
-    # reward
     def _compute_rewards(self, pool: list[Candidate],
                          scored_keys: set[str]) -> list[Candidate]:
         unscored = [c for c in pool if c.key not in scored_keys]
@@ -327,18 +303,15 @@ class PeptideLoop:
                     j = unscored.index(c)
                     pred = {"ipsae_dom": mu[j, 0],
                             "binder_avg_plddt": mu[j, 1] * 100.0}
-                    s = float(sig[j, 0]) * 0.3  # risk-averse discount
+                    s = float(sig[j, 0]) * 0.3
                 c.reward, parts = self.reward_fn.machine_reward(
                     c, surrogate_pred=pred, surrogate_sigma=s)
             parts_list.append(parts)
-        # batch z-norm mixing (30%); a failure propagates rather than
-        # silently dropping the normalization term
         normed = self.reward_fn.combine_batch(parts_list)
         for c, n in zip(pool, normed):
             c.final_reward = 0.7 * c.reward + 0.3 * n
         return pool
 
-    # run
     def run(self, n_rounds: int | None = None) -> dict:
         n_rounds = n_rounds or self.cfg.n_rounds
         t_start = time.time()
@@ -358,8 +331,6 @@ class PeptideLoop:
                     selected = [anchor] + list(selected)
             if selected:
                 self.oracle.score(selected, tag=f"r{self.round_i:03d}")
-                # production composite (reporting) + ipSAE-led best
-                # (ranking); both land in scored.jsonl
                 for c in selected:
                     base, _ = to_modifications(c.residues)
                     comp = production_composite(c.metrics, base)
@@ -379,8 +350,6 @@ class PeptideLoop:
                     [c for c in selected if c.metrics])
             self._compute_rewards(pool, scored_keys)
 
-            # lead-opt anchor: once scored, joins the elites and the GRPO
-            # batch
             anchor = self.anchor_elites[0] if self.cfg.anchor_seed and self.anchor_elites else None
             if anchor is not None and anchor.metrics and anchor.reward is None:
                 anchor.reward, _ = self.reward_fn.machine_reward(anchor)
@@ -388,7 +357,6 @@ class PeptideLoop:
                 if not any(c.key == anchor.key for c in self.elites):
                     self.elites.insert(0, anchor)
 
-            # elite update: oracle-scored preferred, ranked by final reward
             scored = [c for c in pool if c.metrics]
             ranked = (sorted(scored, key=lambda c: -(c.final_reward or 0))
                       if len(scored) >= 4 else
@@ -399,8 +367,6 @@ class PeptideLoop:
                     self.elites.append(c)
                     elite_keys.add(c.key)
             self.elites = self.elites[-16:]
-            # cross-round best pool, tracked separately from the elites
-            # (those rank by final reward, not the reported metric)
             scored_now = [c for c in pool if c.metrics.get("best") is not None]
             if scored_now:
                 merged = self.best + scored_now
@@ -412,7 +378,6 @@ class PeptideLoop:
                         dedup.append(c)
                 self.best = dedup[:64]
 
-            # GRPO: train on the whole filtered pool (+ the anchor when present)
             samples = []
             grpo_pool = list(pool)
             if anchor is not None and anchor.metrics and anchor.reward is not None:
@@ -430,8 +395,6 @@ class PeptideLoop:
             upd = self.updater.update(samples, epochs=self.cfg.rl_epochs,
                                       log=self.log) if len(samples) >= 4 else {}
 
-            # full audit trail: every oracle-scored candidate must be
-            # recoverable from the run dir alone
             with open(self.run_dir / "scored.jsonl", "a") as f:
                 for c in selected:
                     if not c.metrics:
@@ -447,7 +410,6 @@ class PeptideLoop:
                             "self_consistency", "corr", "d_min_ipae")},
                     }, default=str) + "\n")
 
-            # round report
             comps = [c.metrics.get("composite") for c in pool
                      if c.metrics.get("composite") is not None]
             stats = {

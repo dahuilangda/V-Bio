@@ -11,24 +11,18 @@ from core.modes import SCORE_MODE
 from core.pipeline import run_high_level_mode_pipeline
 
 
-
 def main() -> None:
     parser = build_main_parser()
     args = normalize_main_args(parser.parse_args(), parser)
 
-    # Validate input contract for all modes (including dock) before dispatch.
     validate_main_args(args, parser)
 
     output_dir = Path(args.output_dir).expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     if args.mode != SCORE_MODE:
-        # High-level modes (pose/refine/interface/dock) only prepare inputs and
-        # spawn a score-mode subprocess — heavy imports (~7s of torch + boltz)
-        # are deferred into that subprocess.
         run_high_level_mode_pipeline(args, output_dir)
         return
 
-    # Score-mode-only imports (torch/boltz stack, ~7s).
     from core.affinity import load_affinity_model
     from core.cli import build_execution_plan
     from core.inference import load_score_model
@@ -42,15 +36,6 @@ def main() -> None:
         slugify_identifier=slugify_identifier,
     )
 
-    # Load the ~2.2 GB Boltz2 confidence checkpoint ONCE and reuse it for
-    # every ligand in the batch.  This avoids re-reading the checkpoint for
-    # each job, which alone saves ~25-30 s per ligand.
-    #
-    # The steering configuration (contact_guidance, use_potentials) is
-    # determined by mode-level flags, not per-job state — the per-job
-    # variation is only in the input constraints (data-level), which are
-    # handled by the data module, not the model.  So batch loading is safe
-    # for all modes including structure_refine.
     checkpoint = Path(args.checkpoint) if args.checkpoint else None
     plan_contact_guidance = bool(plan.structure_refine and args.anchored_refine)
     model_module = load_score_model(
@@ -75,18 +60,10 @@ def main() -> None:
         gamma_min=args.gamma_min,
     )
 
-    # Similarly, pre-load the affinity model (~2.2 GB) once if affinity is
-    # enabled.  This saves ~25-30 s per ligand of checkpoint deserialization.
     affinity_model = None
     if plan.run_affinity:
-        # Default affinity recycling = 1 (ablation-optimized: matches upstream
-        # R=5 quality at lower cost).  Override via --affinity_recycling_steps.
         affinity_recycling = int(args.affinity_recycling_steps or 1)
         try:
-            # `checkpoint` is the CONFIDENCE checkpoint; the affinity head needs its own
-            # boltz2_aff.ckpt. Passing the confidence path would strict-load mismatched head
-            # weights and corrupt every affinity value in the batch — always let
-            # load_affinity_model resolve its dedicated checkpoint.
             affinity_model = load_affinity_model(
                 plan.cache_dir,
                 affinity_refine=args.affinity_refine,

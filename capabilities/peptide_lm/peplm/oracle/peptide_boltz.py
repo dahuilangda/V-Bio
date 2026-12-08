@@ -1,8 +1,4 @@
-"""Peptide-protein Boltz-2 oracle (multi-GPU, local CLI): candidate
-tokens -> Boltz YAML (base sequence + NCAA modifications + cyclic flag)
--> `boltz predict` per GPU chunk -> parse ipTM / pair ipTM / pLDDT /
-ipSAE. One CLI process per GPU chunk amortizes model loading; failed
-chunks are bisected to isolate offending candidates."""
+"""Peptide-protein Boltz-2 oracle (multi-GPU, local CLI): candidate tokens -> Boltz YAML"""
 
 from __future__ import annotations
 
@@ -22,8 +18,6 @@ from peplm.oracle.ccdcache import prepare_run_cache
 from peplm.paths import boltz2score_python
 from peplm.vocab import to_modifications
 
-# Boltz-2 runs in the platform's own boltz2score runtime (pinned install);
-# no external project paths.
 
 BICYCLIC_LINKER_ATOM_MAP = {
     "ZBR": ["C7", "C8", "C9"],
@@ -36,14 +30,7 @@ def enforce_bicyclic_cys(residues: list[str], cys_positions: list[int],
                          rng: random.Random | None = None,
                          layout: str = "first_last",
                          protected: set[int] | None = None) -> list[str]:
-    """Bicyclic Cys layout enforcement.
-
-    layout="first_last": Cys at position 1, one interior anchor (the first
-    user-pinned Cys if any, else cys_positions if valid, else the midpoint),
-    and the terminal position. layout="interior_terminal": two interior
-    anchors + terminal. protected: 0-based user-pinned positions — never
-    modified (anchor correctness on them is validated by
-    PeptideLoop.__init__, not here). Every other C is replaced."""
+    """Bicyclic Cys layout enforcement."""
     import random as _r
 
     rng = rng or _r.Random(0)
@@ -56,8 +43,6 @@ def enforce_bicyclic_cys(residues: list[str], cys_positions: list[int],
     if layout == "first_last":
         anchors.update({0, terminal})
         interior = None
-        # free-optimization default: prefer the midpoint when the user
-        # gave no interior anchor (a user-pinned Cys wins over both)
         for pos in cys_positions:
             if isinstance(pos, int) and 0 < pos < terminal and pos not in protected:
                 interior = pos
@@ -88,7 +73,7 @@ def enforce_bicyclic_cys(residues: list[str], cys_positions: list[int],
     out = []
     for i, t in enumerate(seq):
         if i in protected:
-            out.append(t)          # user-pinned residue wins
+            out.append(t)
         elif i in anchors:
             out.append("C")
         elif t == "C":
@@ -101,10 +86,7 @@ def enforce_bicyclic_cys(residues: list[str], cys_positions: list[int],
 def build_complex_yaml(target_sequence: str, cand: Candidate,
                        target_id: str = "A", binder_id: str = "B",
                        bicyclic: dict | None = None) -> str:
-    """bicyclic: {"cys_positions": [i, j] (0-based interior), "linker_ccd":
-    "SEZ", "anchor_positions": [i, j, k] (explicit 0-based anchors; when
-    absent the exactly-3 Cys in the sequence are the anchors)} -> peptide +
-    linker ligand chain + 3 SG-bond constraints."""
+    """bicyclic: {"cys_positions": [i, j] (0-based interior), "linker_ccd": "SEZ", "anchor_positions": [i, j, k] (explicit 0-based anchors"""
     res = cand.residues
     base, mods = to_modifications(res)
     binder: dict = {"id": binder_id, "sequence": base, "msa": "empty"}
@@ -141,7 +123,6 @@ def build_complex_yaml(target_sequence: str, cand: Candidate,
     return yaml.safe_dump(data, sort_keys=False)
 
 
-# parsing
 def parse_cif_plddts(cif_path: Path, chain_id: str) -> list[float]:
     """CA-atom B-factors of one chain from an mmCIF atom_site loop."""
     lines = cif_path.read_text().splitlines()
@@ -203,8 +184,6 @@ def _parse_record(record_dir: Path, binder_id: str, use_ipsae: bool,
     out["iptm"] = conf.get("iptm")
     out["ptm"] = conf.get("ptm")
     out["complex_plddt"] = conf.get("complex_plddt")
-    # boltz writes pair_chains_iptm keyed by internal numeric chain
-    # indices; our YAML always orders target=0, binder=1
     pair = conf.get("pair_chains_iptm") or {}
     try:
         out["pair_iptm"] = pair["0"]["1"]
@@ -213,7 +192,6 @@ def _parse_record(record_dir: Path, binder_id: str, use_ipsae: bool,
             out["pair_iptm"] = pair["1"]["0"]
         except (KeyError, TypeError):
             out["pair_iptm"] = conf.get("iptm")
-    # per-token pLDDT from the npz: last n_binder tokens are the peptide
     if plddt_path.exists() and n_binder_tokens:
         import numpy as np
 
@@ -228,14 +206,11 @@ def _parse_record(record_dir: Path, binder_id: str, use_ipsae: bool,
         out["ipsae_dom"] = r.get("ipsae_dom")
         out["ligand_ipsae_max"] = r.get("ligand_ipsae_max")
         out["interface_pairs"] = r.get("interface_pairs")
-        # interchain pAE: min/mean over all target x binder PAE entries,
-        # in Angstrom (lower = more confident)
         out["min_ipae"] = r.get("min_ipae")
         out["mean_ipae"] = r.get("mean_ipae")
     return out
 
 
-# oracle
 class PeptideBoltzOracle:
     def __init__(self, target_sequence: str, work_dir, gpus=(0, 1, 2, 3),
                  base_cache: str = "/data/boltz_cache", model: str = "boltz2",
@@ -244,9 +219,7 @@ class PeptideBoltzOracle:
                  use_ipsae: bool = True, timeout_s: int = 5400, seed: int = 42,
                  bicyclic: dict | None = None,
                  extra_molecules: list[dict] | None = None, log=print):
-        """extra_molecules: user residue entries ({ccd, smiles, base,
-        placement}) — registered into the run-local boltz CCD cache so any
-        user amino acid scores identically to presets."""
+        """extra_molecules: user residue entries ({ccd, smiles, base, placement})"""
         self.target_sequence = str(target_sequence).upper()
         self.work_dir = Path(work_dir)
         self.work_dir.mkdir(parents=True, exist_ok=True)
@@ -259,7 +232,7 @@ class PeptideBoltzOracle:
         self.use_ipsae = use_ipsae
         self.timeout_s = timeout_s
         self.seed = seed
-        self.bicyclic = bicyclic  # {"cys_positions": [...], "linker_ccd": "SEZ"}
+        self.bicyclic = bicyclic
         self.log = log
         self.cache = prepare_run_cache(self.work_dir / "oracle", base_cache,
                                        extra_molecules=extra_molecules)
@@ -295,7 +268,6 @@ class PeptideBoltzOracle:
         try:
             ok = self._attempt(indexed, out_dir, gpu)
         except Exception as exc:
-            # 进程失败按契约返回 None 交给调用方二分，而不是让异常穿透炸掉整轮优化
             self.log(f"[oracle] chunk attempt raised ({exc}); bisecting.")
             ok = None
         if ok is not None:
@@ -310,8 +282,7 @@ class PeptideBoltzOracle:
                      f"{indexed[0][1].seq_str[:40]}")
 
     def _attempt(self, indexed, out_dir: Path, gpu) -> set[int] | None:
-        """One boltz run over the chunk. Returns parsed indices or None on
-        process failure (caller bisects). Per-candidate parse gaps are okay."""
+        """One boltz run over the chunk."""
         yaml_dir = out_dir / "yaml"
         for i, cand in indexed:
             (yaml_dir / f"{i:04d}.yaml").write_text(
@@ -355,15 +326,11 @@ class PeptideBoltzOracle:
                 cand.metrics.update(metrics)
                 cand.metrics["record_dir"] = str(rd)
                 parsed.add(i)
-        # nothing parsed counts as a chunk failure -> bisect
         return parsed if parsed else None
 
 
-# mock
 class MockPeptideOracle:
-    """CPU stand-in for smoke tests: score tracks an artificial but learnable
-    motif objective (hydrophobic-at-2/charged-at-center pattern), so GRPO has
-    a real optimization problem without GPU calls."""
+    """CPU stand-in for smoke tests: score tracks an artificial but learnable motif objective (hydrophobic-at-2/charged-at-center pattern)"""
 
     def __init__(self, motif: str = "W..D", noise: float = 0.02, seed: int = 0):
         import random as _r

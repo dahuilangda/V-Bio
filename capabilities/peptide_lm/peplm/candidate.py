@@ -9,13 +9,13 @@ from peplm.vocab import residue_tokens, sequence_key
 
 @dataclass
 class Candidate:
-    tokens: list[str]                      # full token list incl. <lin>/<cyc> and tags
+    tokens: list[str]
     cyclic: bool = False
-    origin: str = "agent"                  # agent | edit | mut | seed
-    parent: str | None = None              # parent sequence key (GRPO grouping)
-    cond_prompt: list[str] | None = None   # conditioned-trajectory prompt tokens
+    origin: str = "agent"
+    parent: str | None = None
+    cond_prompt: list[str] | None = None
     props: dict = field(default_factory=dict)
-    metrics: dict = field(default_factory=dict)   # oracle results
+    metrics: dict = field(default_factory=dict)
     reward: float | None = None
     final_reward: float | None = None
 

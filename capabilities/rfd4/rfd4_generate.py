@@ -1,15 +1,5 @@
 #!/usr/bin/env python3
-"""RFD4-Proteina generation wrapper for V-Bio.
-
-Runs inside the rfd4-proteina-engine image: condition spec YAML/JSON ->
-rfd4-generate -> structure CIFs + summary.json.
-
-GPU contract: one container per GPU, dispatched host-side via
-`--runtime nvidia --gpus device=N`. This wrapper asserts device availability
-and logs the assigned device; it never schedules across GPUs.
-Failures are explicit: non-zero exits, timeouts, and missing artifacts all
-raise — no silent retries.
-"""
+"""RFD4-Proteina generation wrapper for V-Bio."""
 from __future__ import annotations
 
 import argparse
@@ -56,22 +46,16 @@ def _assert_gpu(allow_cpu: bool) -> None:
 
 
 def _resolve_spec(spec: Path, out_dir: Path) -> Path:
-    """Resolve relative input paths in the condition spec to absolute
-    paths and write a resolved copy.
-
-    Hydra switches cwd at runtime, breaking relative input paths in the
-    spec; absolute paths are immune. `input` may be a single path or a
-    list (upstream combines list entries into one structure).
-    """
+    """Resolve relative input paths in the condition spec to absolute paths and write a resolved copy."""
     import yaml
 
     def resolve_one(raw: str) -> str:
         input_path = Path(raw)
         if input_path.is_absolute():
             resolved = input_path
-        elif input_path.exists():  # relative to cwd (container /workspace) hits directly
+        elif input_path.exists():
             resolved = input_path.resolve()
-        else:  # relative to the spec directory
+        else:
             resolved = (spec_dir / input_path).resolve()
         if not resolved.exists():
             raise FileNotFoundError(
@@ -166,7 +150,7 @@ def _write_summary(args: argparse.Namespace, out_dir: Path,
         entry = {"cif": str(cif)}
         try:
             entry["chains"] = _chain_summary(cif)
-        except Exception as exc:  # keep the path, blank the chain digest
+        except Exception as exc:
             entry["chains_error"] = str(exc)
         summary["outputs"].append(entry)
     summary_path = out_dir / "summary.json"

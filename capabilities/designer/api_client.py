@@ -1,4 +1,3 @@
-# /V-Bio/designer/api_client.py
 
 import requests
 import time
@@ -18,25 +17,16 @@ class BoltzApiClient:
         print(f"API Client initialized for server: {self.server_url}")
 
     def submit_job(self, yaml_path: str, use_msa_server: bool = False, model_name: str = None, backend: str = 'boltz') -> Optional[str]:
-        """Submits a prediction job using a YAML file.
-        
-        Args:
-            yaml_path: Path to the YAML configuration file
-            use_msa_server: Whether to use MSA server when sequences don't have cached MSAs
-            model_name: Specific model to use (e.g., 'boltz1' for glycopeptide design)
-            backend: Prediction backend to use ('boltz' or 'alphafold3')
-        """
+        """Submits a prediction job using a YAML file."""
         predict_url = f"{self.server_url}/predict"
         try:
             with open(yaml_path, 'rb') as f:
                 files = {'yaml_file': (os.path.basename(yaml_path), f)}
-                # 添加参数
                 data = {
                     'use_msa_server': str(use_msa_server).lower(),
                     'priority': 'default',
                     'backend': backend
                 }
-                # 如果指定了模型，添加模型参数
                 if model_name:
                     data['model'] = model_name
                 response = requests.post(predict_url, headers=self.headers, files=files, data=data, timeout=30)
@@ -57,10 +47,7 @@ class BoltzApiClient:
             return None
 
     def poll_status(self, task_id: str, poll_interval: int = 15, max_wait_seconds: int = 3600) -> Optional[Dict]:
-        """Polls the status of a task until terminal, the deadline passes, or the task disappears.
-
-        Returns the final status dict, or None when the deadline elapsed or the server
-        lost the task (404) — callers must treat None as a failed poll, never retry forever."""
+        """Polls the status of a task until terminal, the deadline passes, or the task disappears."""
         status_url = f"{self.server_url}/status/{task_id}"
         deadline = time.monotonic() + max(60, max_wait_seconds)
         consecutive_errors = 0
@@ -113,7 +100,7 @@ class BoltzApiClient:
                 with zipfile.ZipFile(zip_path, 'r') as zip_ref:
                     zip_ref.extractall(extract_path)
                 
-                os.remove(zip_path) # Clean up the zip file
+                os.remove(zip_path)
                 return extract_path
             else:
                 print(f"Error downloading results: {response.status_code} - {response.text}")

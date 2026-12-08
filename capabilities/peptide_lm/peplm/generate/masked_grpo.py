@@ -1,7 +1,4 @@
-"""Per-step GRPO for masked-LM policies: per-step ratios on the recorded
-trajectory, Dr.GRPO mean-centered advantages with constant loss
-normalization, k3 KL to the frozen adapter-disabled base, per-dimension
-group advantages, frozen old log-probs across inner updates."""
+"""Per-step GRPO for masked-LM policies: per-step ratios on the recorded trajectory"""
 from __future__ import annotations
 
 import math
@@ -15,37 +12,30 @@ import torch.nn.functional as F
 @dataclass
 class MaskedGRPOConfig:
     lr: float = 5e-6
-    clip_low: float = 0.2            # Dr.GRPO/DAPO asymmetric clip
+    clip_low: float = 0.2
     clip_high: float = 0.28
     beta_kl: float = 0.04
-    kl_target: float = 0.02          # nats/token deadband centre
+    kl_target: float = 0.02
     kl_bounds: tuple = (0.004, 0.4)
     entropy_coef: float = 0.003
-    max_pep_len: int = 25            # CONSTANT loss normalizer (Dr.GRPO)
+    max_pep_len: int = 25
     grad_clip: float = 1.0
-    inner_updates: int = 4           # μ, with frozen old log-probs
-    micro_batch: int = 4             # rollouts per optimizer step
-    event_chunk: int = 8             # backward fires per chunk so the
-    # graph never spans more than one chunk (full micro-batch graphs OOM
-    # a 24 GB card)
+    inner_updates: int = 4
+    micro_batch: int = 4
+    event_chunk: int = 8
 
 
 @dataclass
 class Rollout:
     """One scored trajectory for the updater."""
-    states: list = field(default_factory=list)      # [T] x [L] cpu tensors
-    revealed: list = field(default_factory=list)    # [(pos, token)]
-    old_logprob: list = field(default_factory=list) # [T]
-    temps: list = field(default_factory=list)       # [T] sampling temps
-    rewards: tuple = (0.0,)                         # (binding, conf, geo)
+    states: list = field(default_factory=list)
+    revealed: list = field(default_factory=list)
+    old_logprob: list = field(default_factory=list)
+    temps: list = field(default_factory=list)
+    rewards: tuple = (0.0,)
     group: str = ""
-    # per-position credit in [0, 1]: scales each token's share of the
-    # advantage toward the positions the oracle blamed; empty = uniform
     credit: list = field(default_factory=list)
     pep_start: int = 0
-    # ss8 conditioning recorded at sampling time: replay must forward
-    # the same track, or new/old logprobs come from different policies.
-    # [L] cpu tensor of ss8 token ids, None when sampling was unconditional.
     ss8: object = None
 
     def __len__(self):
@@ -74,9 +64,8 @@ class MaskedGRPOUpdater:
         self._beta = self.cfg.beta_kl
         self.stats: dict = {}
 
-    # utils
     def _group_advantage(self, rewards: list[float]) -> list[float]:
-        """Dr.GRPO: mean-center only. All-equal rewards carry no signal."""
+        """Dr.GRPO: mean-center only."""
         m = sum(rewards) / len(rewards)
         return [r - m for r in rewards]
 
@@ -87,14 +76,8 @@ class MaskedGRPOUpdater:
         elif mean_kl < 0.5 * self.cfg.kl_target:
             self._beta = max(self._beta * 0.5, self.cfg.kl_bounds[0])
 
-    # step
     def update(self, rollouts: list[Rollout], log=print) -> dict:
-        """One GRPO update over a generation's scored rollouts.
-
-        Groups split by ``Rollout.group``; each reward dimension gets its
-        own group-relative advantage, averaged per rollout. Backward fires
-        per event chunk, so peak memory is one chunk's graph.
-        """
+        """One GRPO update over a generation's scored rollouts."""
         live = [r for r in rollouts if len(r.revealed) > 0
                 and len(r.rewards) >= 2]
         if len(live) < 4:
@@ -110,7 +93,7 @@ class MaskedGRPOUpdater:
             for idxs in groups.values():
                 r_d = [live[i].rewards[d] for i in idxs]
                 if all(abs(x - r_d[0]) < 1e-9 for x in r_d):
-                    continue  # degenerate dimension carries no signal
+                    continue
                 for i, a in zip(idxs, self._group_advantage(r_d)):
                     adv[i] += a / n_dim
 
@@ -118,7 +101,6 @@ class MaskedGRPOUpdater:
                  "clip_frac": 0.0, "beta": self._beta,
                  "groups": len(groups), "rollouts": len(live)}
         self.policy.model.train()
-        # Dr.GRPO constant normalizer, per inner update
         norm = self.cfg.max_pep_len * max(1, self.cfg.micro_batch)
         n_backward = 0
         for _ in range(self.cfg.inner_updates):
@@ -132,7 +114,7 @@ class MaskedGRPOUpdater:
                 for ev_chunk in self._chunks(events, self.cfg.event_chunk):
                     loss, kl_sum, ent_sum, clipped, toks = self._chunk_loss(
                         ev_chunk)
-                    (loss / norm).backward()   # graph freed per chunk
+                    (loss / norm).backward()
                     torch.nn.utils.clip_grad_norm_(
                         self.policy.adapter_parameters(), self.cfg.grad_clip)
                     stats["loss"] += float(loss) / norm
@@ -147,9 +129,6 @@ class MaskedGRPOUpdater:
             for k in ("loss", "kl", "entropy", "clip_frac"):
                 stats[k] /= n_backward
         if n_backward:
-            # adjust the KL leash only on rounds that produced gradient:
-            # signal-free rounds report kl=0 and would loosen the leash on
-            # a collapsed policy
             self._adjust_beta(stats["kl"])
         stats["beta"] = self._beta
         self.stats = stats
@@ -158,11 +137,7 @@ class MaskedGRPOUpdater:
 
     @staticmethod
     def _flatten_events(chunk, advs):
-        """Per-token events with credit-weighted advantage. Credit is
-        blame, so the weight direction depends on the advantage sign: a
-        positive advantage reinforces the positions that worked
-        (1 - blame), a negative one penalises the blamed positions.
-        Weights are renormalised to mean 1 per rollout."""
+        """Per-token events with credit-weighted advantage."""
         events = []
         for r, a in zip(chunk, advs):
             if abs(a) < 1e-9:
@@ -183,16 +158,11 @@ class MaskedGRPOUpdater:
         for i in range(0, len(events), size):
             yield events[i:i + size]
 
-    # per-chunk
     def _chunk_loss(self, events: list):
-        """PPO-clip surrogate + k3 KL + entropy over ONE event chunk,
-        batched into a single policy forward and a single
-        adapter-disabled reference forward.
-        Returns (loss, kl_sum, entropy_sum, clip_count, token_count).
-        """
+        """PPO-clip surrogate + k3 KL + entropy over ONE event chunk, batched into a single policy forward and a single adapter-disabled reference forward."""
         pol = self.policy.model
         device = self.policy.device
-        batch = torch.stack([ev[0].to(device) for ev in events])  # [E, L]
+        batch = torch.stack([ev[0].to(device) for ev in events])
         ss8_src = events[0][6]
         ss8_batch = (torch.stack([ev[6].to(device) for ev in events])
                      if ss8_src is not None else None)
@@ -212,7 +182,7 @@ class MaskedGRPOUpdater:
             (pos, token) plus the tempered AA-restricted distribution."""
             raw = logits.gather(
                 1, pos_t.view(-1, 1, 1).expand(-1, 1, logits.shape[-1])
-            ).squeeze(1)                                  # [E, V]
+            ).squeeze(1)
             keep = torch.full_like(raw, float("-inf"))
             keep[:, aa] = raw[:, aa]
             tempered = keep / temp_t.view(-1, 1)
@@ -237,13 +207,11 @@ class MaskedGRPOUpdater:
             _, ref_full = _tempered_gather(ref_out.sequence_logits.float())
             ref_lp = ref_full.gather(1, tok_t.view(-1, 1)).squeeze(1)
             d = ref_lp - new_lp
-            kl_term = torch.exp(d) - d - 1.0     # k3; grad flows via new_lp
+            kl_term = torch.exp(d) - d - 1.0
             kl_sum = float(kl_term.sum().item())
 
-        # entropy over the AA-restricted support only: masked entries are
-        # -inf and exp(-inf)*(-inf) = NaN
         lp_aa = ev_logp[:, aa]
-        entropy = -(lp_aa.exp() * lp_aa).sum(dim=-1)      # [E], tempered
+        entropy = -(lp_aa.exp() * lp_aa).sum(dim=-1)
         ent_sum = float(entropy.sum().item())
 
         loss = (-surr.sum() + self._beta * kl_term.sum()

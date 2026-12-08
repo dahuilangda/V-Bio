@@ -26,10 +26,8 @@ def test_profile_length_is_exact(mode, n):
 
 
 def test_resolve_priority_legacy_wins():
-    # an explicit raw ss_profile string overrides the mode (legacy callers)
     assert resolve_ss_profile("hairpin", "HHHH", 16) == "HHHH"
     assert resolve_ss_profile(None, "H", 14) == "H"
-    # otherwise the length-aware builder decides
     assert resolve_ss_profile("hairpin", None, 16) == hairpin_profile(16)
     assert resolve_ss_profile("auto", None, 16) is None
     assert resolve_ss_profile(None, None, 16) is None
@@ -39,7 +37,6 @@ def test_auto_and_env_and_unknown_return_none():
     assert build_ss_profile("auto", 14) is None
     assert build_ss_profile(None, 14) is None
     assert build_ss_profile("bogus", 14) is None
-    # "env" resolves to the deployment profile at the proposer, never here
     assert build_ss_profile("env", 14) is None
 
 
@@ -50,14 +47,12 @@ def test_helix_caps_only_when_long_enough():
 
 
 def test_hairpin_turn_sits_midchain():
-    # validated shape: strands flank a central turn, split near-evenly
     assert hairpin_profile(12) == "EEEEE" + "TT" + "EEEEE"
     p16 = hairpin_profile(16)
     assert len(p16) == 16 and p16.count("T") == 2
     assert set(p16) == {"E", "T"}
     first_t = p16.index("T")
-    assert abs(first_t - (16 - 2) / 2) <= 1  # turn starts mid-chain
-    # longer peptides widen the turn to 3
+    assert abs(first_t - (16 - 2) / 2) <= 1
     assert hairpin_profile(20).count("T") == 3
 
 

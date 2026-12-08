@@ -1,9 +1,4 @@
-"""MOSES-style generative-quality evaluation for chemical LMs.
-
-Metrics: validity, unique@k (samples & scaffolds), internal diversity
-(Tanimoto), novelty vs the training set, and Fréchet ChemNet Distance (FCD)
-against a reference sample (via fcd_torch on GPU when available).
-"""
+"""MOSES-style generative-quality evaluation for chemical LMs."""
 
 from __future__ import annotations
 
@@ -34,7 +29,6 @@ def evaluate_samples(samples: list[str], train_sample: list[str], reference: lis
     validity = len(valid) / max(n, 1)
     uniq = len(set(valid)) / max(len(valid), 1)
 
-    # unique@k on the first k valid
     firstk = valid[:k]
     unique_at_k = len(set(firstk)) / max(len(firstk), 1)
     scaffs = {MurckoScaffold.MurckoScaffoldSmiles(mol=Chem.MolFromSmiles(s)) for s in firstk

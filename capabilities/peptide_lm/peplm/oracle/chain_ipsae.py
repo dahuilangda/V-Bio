@@ -1,11 +1,4 @@
-"""Chain-pair ipSAE for peptide-protein complexes.
-
-Same math as the production metrics.ligand_ipsae (ptm_func on the PAE of
-interface pairs, d0 from interface size), generalized to two arbitrary chains:
-the binder is a protein chain, not a NONPOLYMER ligand, so the production
-ligand-aware module cannot classify it. Token order follows the input YAML
-(target chain first, binder second), matching boltz's PAE/plddt token layout.
-"""
+"""Chain-pair ipSAE for peptide-protein complexes."""
 
 from __future__ import annotations
 
@@ -59,9 +52,7 @@ def _d0(length: int) -> float:
 def chain_pair_ipsae(cif_path: Path, pae_npz: Path, binder_chain: str = "B",
                      pae_cutoff: float = 12.0,
                      dist_cutoff: float = 10.0) -> dict:
-    """CA-CA 10 A is the residue-contact proxy (side-chain contact implies
-    CA-CA < ~10 A); the production 5 A cutoff applies to atom-level ligand
-    tokens and yields zero pairs for CA-level chain pairs."""
+    """CA-CA 10 A is the residue-contact proxy (side-chain contact implies CA-CA < ~10 A)"""
     ca = parse_cif_ca(cif_path)
     if not ca:
         raise ValueError("no CA atoms parsed")
@@ -70,9 +61,6 @@ def chain_pair_ipsae(cif_path: Path, pae_npz: Path, binder_chain: str = "B",
     target_idx = np.array([i for i, (c, _) in enumerate(ca) if c != binder_chain], int)
     if not len(binder_idx) or not len(target_idx):
         raise ValueError("empty chain split for ipSAE")
-    # protein CA tokens may be fewer than pae.shape[0] when non-protein
-    # tokens (bicyclic linker ligand) are present at the tail — the
-    # protein-pair submatrix is unaffected
     if len(ca) > pae.shape[0]:
         raise ValueError(f"token mismatch {len(ca)} vs {pae.shape[0]}")
     t_xyz = np.stack([ca[i][1] for i in target_idx])
@@ -85,7 +73,6 @@ def chain_pair_ipsae(cif_path: Path, pae_npz: Path, binder_chain: str = "B",
                 "interface_pairs": 0}
     n0 = int(valid.any(1).sum() + valid.any(0).sum())
     ipsae_dom = float(_ptm(pae_tb[valid], _d0(n0)).mean())
-    # best single binder-residue interface score (production ligand_ipsae_max)
     best = 0.0
     for j in range(valid.shape[1]):
         m = valid[:, j]
@@ -93,7 +80,5 @@ def chain_pair_ipsae(cif_path: Path, pae_npz: Path, binder_chain: str = "B",
             best = max(best, float(_ptm(pae_tb[m, j], _d0(int(m.sum()))).mean()))
     return {"ipsae_dom": ipsae_dom, "ligand_ipsae_max": best,
             "interface_pairs": int(valid.sum()),
-            # SOTA interchain confidence terms (Latent-X / AlphaProteo):
-            # min/mean over ALL target x binder PAE entries (no distance gate)
             "min_ipae": float(pae_tb.min()),
             "mean_ipae": float(pae_tb.mean())}

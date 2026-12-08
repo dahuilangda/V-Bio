@@ -1,26 +1,5 @@
 #!/usr/bin/env python3
-"""ESMFold2 prediction capability.
-
-Runs inside the vbio-esmfold2-runtime container. Parses the platform
-prediction request (boltz-style sequences + constraints), folds it with
-ESMFold2, and writes results in the mol1/protenix output contract so the
-platform's downstream (result archive metrics, PAE heatmap, ipSAE, MSA
-depth) consumes it unchanged:
-  <output>/input/seed_<seed>/predictions/
-    input_sample_<i>.cif                      all-atom model
-    input_full_data_sample_<i>.json           token_pair_pae, token_asym_id,
-                                              token_plddt
-    input_summary_confidence_sample_<i>.json  iptm, ptm, ranking_score, plddt
-  <output>/summary.json                        engine, best, n_summaries
-
-Boundary notes (see configs/engine_capabilities.json):
-  - L-peptides only; D positions would need D-form CCD modifications.
-  - Supported constraints: bond (head-to-tail cyclization, staples, linker
-    anchors) via StructurePredictionInput.covalent_bonds. Contact/pocket
-    belong to protenix2dock.
-  - No MSA input (single-sequence mode; the full model still benefits from
-    its language-model priors).
-"""
+"""ESMFold2 prediction capability."""
 from __future__ import annotations
 
 import argparse

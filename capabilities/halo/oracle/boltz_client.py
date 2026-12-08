@@ -1,10 +1,4 @@
-"""Boltz2Score oracle client: multi-GPU parallel score-mode invocations.
-
-Candidates are posed into the pocket (MCS alignment to the co-crystal
-reference) and scored in score mode (confidence + affinity + ipSAE),
-~8 s/ligand on an RTX 4090. Batches are split across GPUs; one CLI
-process per GPU chunk amortizes model loading.
-"""
+"""Boltz2Score oracle client: multi-GPU parallel score-mode invocations."""
 
 from __future__ import annotations
 
@@ -43,9 +37,8 @@ class BoltzOracle:
         self.n_calls = 0
         self.n_gpu_seconds = 0.0
 
-    # ------------------------------------------------------------------
     def score_smiles(self, smiles_list: list[str], tag: str = "batch") -> pd.DataFrame:
-        """Pose + score a list of SMILES. Returns one row per molecule."""
+        """Pose + score a list of SMILES."""
         if not smiles_list:
             return pd.DataFrame()
         self.n_calls += len(smiles_list)
@@ -55,7 +48,6 @@ class BoltzOracle:
         base = self.work_dir / tag
         base.mkdir(parents=True, exist_ok=True)
 
-        # split into per-GPU chunks
         chunks = [remaining[i:: len(self.gpus)] for i in range(len(self.gpus))]
         rows: list[dict] = []
         with ThreadPoolExecutor(max_workers=len(self.gpus)) as pool:
@@ -74,14 +66,8 @@ class BoltzOracle:
         df.attrs["wall_s"] = time.time() - t0
         return df
 
-    # ------------------------------------------------------------------
     def _run_chunk(self, indexed_smiles: list[tuple[int, str]], out_dir: Path, gpu) -> list[dict]:
-        """Pose + score a chunk; on numerical failures bisect to isolate bad molecules.
-
-        A single degenerate molecule can crash Boltz's SVD for the whole batch
-        (ill-conditioned), so failed batches are split in half recursively and
-        only the offending molecules are dropped.
-        """
+        """Pose + score a chunk; on numerical failures bisect to isolate bad molecules."""
         out_dir.mkdir(parents=True, exist_ok=True)
         sdf = out_dir / "poses.sdf"
         infos = build_poses([s for _, s in indexed_smiles], self.ref_ligand, sdf)
@@ -90,7 +76,6 @@ class BoltzOracle:
             return self._parse_output(infos, out_dir / "score")
         score_out = self._invoke_cli(sdf, out_dir, gpu, expect=n_poseable)
         if score_out is None and len(indexed_smiles) > 1:
-            # bisect: score halves separately, isolating the offender(s)
             mid = len(indexed_smiles) // 2
             rows = []
             for part, name in ((indexed_smiles[:mid], "h1"), (indexed_smiles[mid:], "h2")):
@@ -99,7 +84,6 @@ class BoltzOracle:
             return rows
         return self._parse_output(infos, out_dir / "score")
 
-    # ------------------------------------------------------------------
     def _invoke_cli(self, sdf: Path, out_dir: Path, gpu, expect: int) -> Path | None:
         """Run the scoring CLI; returns score dir on success, None on failure."""
         cmd = [
@@ -140,8 +124,6 @@ class BoltzOracle:
                 n_ok = len(list(score_out.glob("*/best_confidence.json"))) if score_out.exists() else 0
                 if r.returncode == 0 and n_ok >= expect:
                     return score_out
-                # numerical failures (ill-conditioned SVD) or silent crashes:
-                # retry once in full fp32, caller bisects if still failing
             except subprocess.TimeoutExpired:
                 try:
                     (out_dir / f"cli{'' if attempt == 0 else '_retry32'}.log").write_text("TIMEOUT")
@@ -149,7 +131,6 @@ class BoltzOracle:
                     pass
         return None
 
-    # ------------------------------------------------------------------
     def _parse_output(self, infos: list[dict], score_dir: Path) -> list[dict]:
         rows = []
         score_dir = Path(score_dir)
@@ -161,7 +142,6 @@ class BoltzOracle:
                 m = re.search(r"__(\d{4})_", d.name)
                 if m:
                     record_dirs[int(m.group(1))] = d
-        # records exist only for non-failed poses, numbered 1..n in order
         record_dir_iter = iter(record_dirs[i] for i in sorted(record_dirs))
         for info in infos:
             row = {"smiles": info["smiles"], "pose_method": info["method"], "pose_rmsd": info["rmsd"]}
@@ -182,7 +162,6 @@ class BoltzOracle:
                     "iptm": c.get("iptm"),
                     "ligand_iptm": c.get("ligand_iptm"),
                 })
-                # per-atom pLDDT in canonical-SMILES order -> structure-guided editing
                 plddts = c.get("ligand_atom_smiles_order_plddts") or c.get("ligand_atom_plddts__smiles_order_")
                 if isinstance(plddts, list) and plddts:
                     row["atom_plddts_smiles_order"] = json.dumps([round(float(v), 1) for v in plddts])

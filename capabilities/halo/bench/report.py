@@ -48,7 +48,6 @@ def write_report(runs_root: Path, out_md: Path, asset_dir: Path) -> Path:
                   df_val.to_markdown(index=False), "",
                   "Congeneric FEP series (cdk2 0.93, cdk8 0.75 Spearman) show strong",
                   "oracle fidelity in the regime where HALO operates.", ""]
-    # novelty + quality metrics of top molecules per variant
     from halo.bench.analyze import novelty_metrics
     from halo.data.ligands import load_ligand_table
     from halo.data.targets import get_target
@@ -84,7 +83,6 @@ def write_report(runs_root: Path, out_md: Path, asset_dir: Path) -> Path:
         lines += ["## Run progression plots", ""]
         for p in plots:
             lines.append(f"![{p.parent.parent.name}/{p.parent.name}]({p.relative_to(runs_root.parent)})")
-    # example top molecules
     top_rows = []
     for run_dir in sorted(runs_root.glob("closed_loop/*/full/")):
         data_json = run_dir / "final_state.json"

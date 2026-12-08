@@ -33,13 +33,7 @@ def element_prefix_for_atom(atom: Chem.Atom) -> str:
 
 
 def _digit_stripped_name_collides(atom_name: str, element_symbol: str) -> bool:
-    """True if the upstream Boltz writer would misread this name's element.
-
-    The boltz2 mmCIF writer strips digits from the atom name and looks the
-    remainder up in ``const.ambiguous_atoms``; the '*' default then REPLACES
-    the true element (e.g. name "C00L" -> key "CL" -> chlorine). Names whose
-    stripped key maps to a different element must never be generated.
-    """
+    """True if the upstream Boltz writer would misread this name's element."""
     try:
         from boltz.data import const
     except ImportError:
@@ -260,15 +254,7 @@ def fix_cif_entity_ids(cif_file: Path) -> None:
 
 
 def sync_entity_sequences_from_first_subchain(structure: gemmi.Structure) -> None:
-    """Rebuild each polymer entity's full_sequence from its FIRST subchain only.
-
-    One gemmi entity can own several subchains (a homodimer's two copies share
-    an entity). Collecting residues across ALL subchains concatenates the copies
-    into a single N*len sequence; the mmCIF writer then attaches that sequence
-    to every chain of the entity, and downstream parsing gives each chain the
-    doubled polymer — the model folds the duplicated half into garbage.
-    Mirrors the first-subchain convention in core.prepare_inputs.
-    """
+    """Rebuild each polymer entity's full_sequence from its FIRST subchain only."""
     for entity in structure.entities:
         if entity.entity_type.name != "Polymer" or not entity.subchains:
             continue
@@ -354,15 +340,7 @@ def load_ligand_entries_from_file(ligand_path: Path) -> list[dict[str, object]]:
 
 
 def _strip_nonpolymer_artifacts(structure: gemmi.Structure) -> int:
-    """Drop non-polymer hetero artifacts (UNX/SO4/GOL/free ions) from every chain.
-
-    Raw crystal structures carry buffer/unknown components inside the protein
-    auth chains (e.g. 1H1A: UNX, SO4, GOL, CA subchains within chains A/B).
-    Boltz's writer re-emits them as ligands without element annotations, which
-    crashes the downstream atom-confidence diagnostics. Upstream benchmark
-    inputs are pre-cleaned to polymer + waters; this applies the same rule so
-    user-uploaded crystal files work without manual preparation.
-    """
+    """Drop non-polymer hetero artifacts (UNX/SO4/GOL/free ions) from every chain."""
     keep_subchains: set[str] = set()
     for entity in structure.entities:
         if entity.entity_type.name in ("Polymer", "Water"):
@@ -374,7 +352,7 @@ def _strip_nonpolymer_artifacts(structure: gemmi.Structure) -> int:
                 idx for idx, residue in enumerate(chain)
                 if residue.subchain not in keep_subchains
             ]
-            for idx in reversed(drop_indices):  # gemmi Chain exposes __delitem__
+            for idx in reversed(drop_indices):
                 del chain[idx]
                 removed += 1
     structure.remove_empty_chains()

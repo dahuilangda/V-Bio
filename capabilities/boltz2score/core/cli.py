@@ -192,7 +192,6 @@ def _add_docking_arguments(parser: argparse.ArgumentParser) -> None:
                        help="SMILES string for dock mode (generates a 3-D conformer automatically).")
     group.add_argument("--ligand_smiles_file", type=str, default=None,
                        help="File containing SMILES for dock mode. .smi (tab-sep SMILES+name) or .csv (with SMILES column).")
-    # Pocket center
     group.add_argument("--center_x", type=float, default=None,
                        help="X coordinate of the pocket center.")
     group.add_argument("--center_y", type=float, default=None,
@@ -205,7 +204,6 @@ def _add_docking_arguments(parser: argparse.ArgumentParser) -> None:
                        help="Reference ligand file (.sdf/.mol2/.pdb) defining the pocket center.")
     group.add_argument("--pocket_residues", type=str, default=None,
                        help="Pocket residues 'CHAIN:RESNUM,...' (e.g. 'A:100,A:101,A:102'). Uses their Cα centroid as pocket center.")
-    # Pocket size
     group.add_argument("--size_x", type=float, default=None,
                        help="Pocket box size in X (Å).")
     group.add_argument("--size_y", type=float, default=None,
@@ -245,8 +243,6 @@ def normalize_main_args(
     except ValueError as exc:
         parser.error(str(exc))
     if args.accelerator is None:
-        # Deferred import: high-level modes only spawn a score-mode subprocess
-        # and never touch torch themselves.
         import torch
 
         args.accelerator = "gpu" if torch.cuda.is_available() else "cpu"
@@ -288,7 +284,6 @@ def validate_main_args(args: argparse.Namespace, parser: argparse.ArgumentParser
     has_input = args.input is not None
     has_separate = args.protein_file is not None and args.ligand_file is not None
 
-    # Dock mode has its own input contract: protein + SMILES + pocket definition.
     if args.mode == DOCK_MODE:
         return _validate_dock_args(args, parser)
 
@@ -307,11 +302,7 @@ def validate_main_args(args: argparse.Namespace, parser: argparse.ArgumentParser
 
 
 def _validate_dock_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> tuple[bool, bool]:
-    """Validate the input contract for dock mode.
-
-    Required: ``--protein_file`` + (``--ligand_smiles`` or ``--ligand_smiles_file``)
-              + exactly one pocket definition (``--pocket_ligand``, ``--pocket_center``, or ``--pocket_residues``).
-    """
+    """Validate the input contract for dock mode."""
     if args.input is not None:
         parser.error("dock mode does not support --input. Use --protein_file + --ligand_smiles.")
     if args.protein_file is None:
@@ -328,7 +319,6 @@ def _validate_dock_args(args: argparse.Namespace, parser: argparse.ArgumentParse
     if has_smiles and has_smiles_file:
         parser.error("Provide either --ligand_smiles or --ligand_smiles_file, not both.")
 
-    # Pocket center: exactly one method.
     has_center_axes = args.center_x is not None or args.center_y is not None or args.center_z is not None
     center_axes_complete = args.center_x is not None and args.center_y is not None and args.center_z is not None
     if has_center_axes and not center_axes_complete:
@@ -352,7 +342,6 @@ def _validate_dock_args(args: argparse.Namespace, parser: argparse.ArgumentParse
             "(--center_x/y/z, --pocket_center, --pocket_ligand, or --pocket_residues)."
         )
 
-    # Pocket size: either all three size axes or none.
     has_size = args.size_x is not None or args.size_y is not None or args.size_z is not None
     if has_size and not (args.size_x is not None and args.size_y is not None and args.size_z is not None):
         parser.error("--size_x/y/z must all be provided together.")
@@ -376,9 +365,6 @@ def _resolve_sampling_defaults(args: argparse.Namespace) -> tuple[bool, int, int
             args.sampling_steps if args.sampling_steps is not None else 200,
             args.diffusion_samples if args.diffusion_samples is not None else 5,
         )
-    # Score mode skips diffusion (structure comes from the input), so recycling
-    # barely affects the confidence head: recycling_steps=1 scores within ~0.5%
-    # of 20 at ~5x speed. Pass --recycling_steps 20 for bit-for-bit parity.
     return (
         structure_refine,
         args.recycling_steps if args.recycling_steps is not None else 1,
@@ -498,8 +484,6 @@ def build_execution_plan(
     output_dir = Path(args.output_dir).expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Deferred import: pulls in torch + the boltz stack (~7s); only the
-    # score-mode path needs it.
     from boltz.main import get_cache_path
 
     cache_dir = Path(args.cache or get_cache_path()).expanduser().resolve()

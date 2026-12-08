@@ -1,12 +1,4 @@
-"""Learned property heads (Vilya-style, trained on experimental labels).
-
-Small GradientBoosting classifiers over sequence-composition features trained
-on the PeptideGPT experimental sets (soluble / non-fouling / non-hemolytic).
-Used as reward terms: P(predictive soluble), P(non-fouling), P(non-hemolytic).
-sklearn GradientBoosting (no GPU needed, ~1 min on 10k rows) keeps with the
-field pattern of calibrated, data-driven developability signals on top of
-structure confidence (RL-PLM: reward fidelity determines RL gains).
-"""
+"""Learned property heads (Vilya-style, trained on experimental labels)."""
 
 from __future__ import annotations
 
@@ -40,8 +32,6 @@ def _features(tokens: list[str]) -> np.ndarray:
 def _features_from_props(p: dict) -> np.ndarray:
     toks = [_ORDER[0]] * max(int(p.get("length", 12)), 1)
     comp = np.zeros(len(_ORDER))
-    # approximate composition from the descriptor dict is not available; use
-    # the stored token composition when present, else neutral features
     if "token_comp" in p:
         comp = np.asarray(p["token_comp"], dtype=float)
     n = max(int(p.get("length", 12)), 1)
@@ -76,8 +66,6 @@ def train_heads(out_path: str | None = None):
     hets = [l.split(",")[0] for l in hemo if l.strip()]
     nfs = [l.split(",")[0] for l in nf if l.strip()]
     sols = [l.split(",")[0] for l in sol if l.strip()]
-    # PeptideGPT sets are single-class; build binary heads with the other
-    # sets as the (antagonistic) negative class (Peptide-GPT practice)
     add("nonhemo", sols + nfs, 1)
     add("nonhemo", hets, 0)
     add("nonfouling", nfs, 1)

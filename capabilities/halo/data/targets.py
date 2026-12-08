@@ -7,9 +7,8 @@ from pathlib import Path
 
 from halo import REPO_ROOT
 
-DATA_ROOT = REPO_ROOT / "data"  # V-Bio data dir; benchmark targets are optional
+DATA_ROOT = REPO_ROOT / "data"
 
-# name -> (protein file, target chain)  ligands.sdf assumed alongside
 _TARGET_REGISTRY: dict[str, tuple[str, str]] = {
     "cdk8": ("5hnb-chainA-prepared.pdb", "A"),
     "cmet": ("4r1y-chainA-prepared.pdb", "A"),
@@ -21,7 +20,6 @@ _TARGET_REGISTRY: dict[str, tuple[str, str]] = {
     "tnks2": ("4ui5-chainA-prepared.pdb", "A"),
 }
 
-# targets prepared inside this package (e.g. CDK2 from the public FEP+ benchmark)
 _EXTRA_REGISTRY: dict[str, tuple[str, str]] = {
     "cdk2": ("1h1q-chainA-prepared.pdb", "A"),
 }

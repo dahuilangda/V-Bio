@@ -1,9 +1,4 @@
-"""Reward for the ESM3 peptide RL loop: relative shaping + residue credit.
-
-All terms are normalised within the round so a cold policy always splits
-into better/worse halves; per-residue credit drives re-masking and the
-GRPO token weights.
-"""
+"""Reward for the ESM3 peptide RL loop: relative shaping + residue credit."""
 from __future__ import annotations
 
 import math
@@ -18,14 +13,12 @@ from peplm.score.interface import InterfaceMetrics
 
 @dataclass
 class QualityBar:
-    """Reported acceptance bar (BindCraft-style). Never zeroes reward."""
+    """Reported acceptance bar (BindCraft-style)."""
 
     ipsae_min: float = 0.30
     binder_plddt_min: float = 70.0
     lowq_plddt_min: float = 60.0
     interface_pae_max: float = 10.0
-    # crystal bound-peptide reference (3LNJ D-pep): min interdist 2.52,
-    # CA-CA 3.73 -- heavy-atom contacts at 2.5-2.7 A are physical
     min_clash_dist: float = 2.3
     caca_min: float = 3.2
 
@@ -92,34 +85,25 @@ def residue_credit(
     plddt_weight: float = 0.5,
     floor: float = 0.05,
 ) -> np.ndarray:
-    """Per-residue blame in [floor, 1]: high = this position is the problem.
-
-    Blends per-residue pLDDT and interface PAE, both ranked within the
-    peptide so the vector stays informative even when the whole peptide
-    is bad in absolute terms.
-    """
+    """Per-residue blame in [floor, 1]: high = this position is the problem."""
     n = max(len(m.per_residue_plddt), len(m.per_residue_ipae))
     if n == 0:
         return np.zeros(0)
     blame = np.zeros(n)
     w_sum = 0.0
     if len(m.per_residue_plddt) == n:
-        # low pLDDT -> high blame
         blame += plddt_weight * _rank01(-np.asarray(m.per_residue_plddt))
         w_sum += plddt_weight
     if len(m.per_residue_ipae) == n:
-        # high interface PAE -> high blame
         blame += (1.0 - plddt_weight) * _rank01(np.asarray(m.per_residue_ipae))
         w_sum += 1.0 - plddt_weight
-    # one missing signal: renormalise instead of halving the range
     if w_sum > 0:
         blame /= w_sum
     return np.clip(blame, floor, 1.0)
 
 
 def _rank01(a: np.ndarray) -> np.ndarray:
-    """Rank-normalise to [0, 1]. Ties get arbitrary distinct ranks (the
-    ordering is what the credit uses; exact float ties are rare)."""
+    """Rank-normalise to [0, 1]."""
     if a.size <= 1:
         return np.zeros_like(a)
     order = a.argsort()
@@ -129,15 +113,7 @@ def _rank01(a: np.ndarray) -> np.ndarray:
 
 
 class RelativeReward:
-    """Turns a round's oracle metrics into GRPO reward tuples.
-
-    Reward dimensions map to the updater's group-advantage axes:
-      binding    -- interface PAE (dense) blended with ipSAE (sparse)
-      confidence -- mean pLDDT blended with the lowest-quartile value
-      geometry   -- CA-CA, clash distance and deep-interpenetration
-                    pairs, calibrated to the crystal bound-peptide
-                    envelope (3LNJ)
-    """
+    """Turns a round's oracle metrics into GRPO reward tuples."""
 
     def __init__(self, bar: QualityBar | None = None,
                  memory: DiversityMemory | None = None):
@@ -145,12 +121,7 @@ class RelativeReward:
         self.memory = memory or DiversityMemory()
 
     def score_round(self, records: list[dict]) -> list[dict]:
-        """Annotate each record in place with ``rewards`` and ``credit``.
-
-        Entries carry ``metrics`` (InterfaceMetrics) plus the CIF-audit
-        geometry fields; failed docks (``metrics=None``) get the round's
-        minimum reward so they still count as negative examples.
-        """
+        """Annotate each record in place with ``rewards`` and ``credit``."""
         ok = [r for r in records if r.get("metrics") is not None]
         if not ok:
             for r in records:
@@ -158,9 +129,6 @@ class RelativeReward:
                 r["credit"] = np.zeros(0)
             return records
 
-        # binding: -PAE, z-scored within the round; the additive clash
-        # penalty applies before normalisation so a buried pose loses even
-        # at the round's best PAE
         def _binding_pae(r: dict) -> float:
             clash = float(r.get("min_clash_dist") or 0.0)
             burial = 3.0 * max(0.0, 2.2 - clash)
@@ -174,14 +142,9 @@ class RelativeReward:
         z_lowq = _zscore([r["metrics"].lowq_plddt for r in ok])
         z_contacts = _zscore([float(r.get("nonlocal_contacts") or 0)
                               for r in ok])
-        # backbone integrity is the collapse signal: crystal bound peptides
-        # keep CA-CA >= 3.6 while de novo failures crush to 1.8-2.5
         z_caca = _zscore([float(r.get("caca_min") or 0.0) for r in ok])
         z_clash = _zscore([float(r.get("min_clash_dist") or 0.0) for r in ok])
         z_pairs = _zscore([-float(r.get("pairs_deep") or 0) for r in ok])
-        # stereochemical integrity: mixed chirality and twisted peptide
-        # bonds; missing stereo keys fill with the round's worst measured
-        # value, not "perfect"
         def _worst_filled(key):
             vals = [float(r[key]) for r in ok if r.get(key) is not None]
             return max(vals) if vals else 0.0
@@ -204,8 +167,6 @@ class RelativeReward:
             r["passes_bar"] = self.bar.passes(
                 m, r.get("min_clash_dist", 0.0), r.get("caca_min"))
 
-        # failed docks: one sd below the worst real candidate -- a definite
-        # negative, not a tie
         worst = min(min(r["rewards"]) for r in ok)
         for r in records:
             if r.get("metrics") is None:

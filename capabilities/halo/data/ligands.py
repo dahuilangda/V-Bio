@@ -8,20 +8,16 @@ from pathlib import Path
 import pandas as pd
 from rdkit import Chem
 
-RT_KCAL = 0.0019872041 * 298.15  # kcal/mol at 298.15 K
+RT_KCAL = 0.0019872041 * 298.15
 
 
 def _pic50_to_dg(pic50: float) -> float:
     """pIC50 (M) -> binding free energy in kcal/mol (approximation)."""
-    return -RT_KCAL * pic50 * math.log(10) / 1.0  # = -RT*ln(10)*pIC50
+    return -RT_KCAL * pic50 * math.log(10) / 1.0
 
 
 def load_ligand_table(sdf_path: Path) -> pd.DataFrame:
-    """Load a benchmark ligand SDF with an IC50[uM] property.
-
-    Returns rows: smiles (canonical), mol_name, ic50_um, activity_pic50, activity_dg,
-    plus 3D coords availability.
-    """
+    """Load a benchmark ligand SDF with an IC50[uM] property."""
     rows = []
     supp = Chem.SDMolSupplier(str(sdf_path), removeHs=False)
     for i, mol in enumerate(supp):
@@ -62,7 +58,7 @@ def load_reference_ligand(sdf_path: Path, prefer_best_activity: bool = True) -> 
 
 
 def load_chembl_tsv(path: Path, limit: int | None = None) -> list[str]:
-    """Load ChEMBL raw tsv (chembl_id<TAB>canonical_smiles<TAB>inchi...) with drug-like filtering."""
+    """Load ChEMBL raw tsv (chembl_id<TAB>canonical_smiles<TAB>inchi...)"""
     out = []
     for line in Path(path).read_text().splitlines()[1:]:
         parts = line.split("\t")

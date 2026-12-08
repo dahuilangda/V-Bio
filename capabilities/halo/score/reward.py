@@ -1,9 +1,4 @@
-"""Multi-objective reward composition (REINVENT-style weighted product).
-
-Machine reward combines structure-based terms (affinity pIC50, ipSAE,
-ligand pLDDT - from the Boltz oracle or the surrogate), property terms
-(QED window, SAS, cLogP) and the human preference bonus.
-"""
+"""Multi-objective reward composition (REINVENT-style weighted product)."""
 
 from __future__ import annotations
 
@@ -37,12 +32,7 @@ def affinity_term(pic50: float, target_pic50: float = 8.0) -> float:
 
 
 def pose_evidence(iptm: float, ipsae: float, plddt: float) -> float:
-    """Pose-evidence weight in [0,1].
-
-    Boltz-2's affinity head is unreliable when the pose is wrong (Corso et
-    al. 2025); ipTM / ipSAE / ligand pLDDT gate the affinity reward, so a
-    high affinity score on an ill-posed complex earns almost nothing.
-    """
+    """Pose-evidence weight in [0,1]."""
     w_iptm = float(np.clip((iptm - 0.35) / 0.35, 0, 1)) ** 0.5
     w_ipsae = float(np.clip(ipsae / 0.5, 0, 1)) ** 0.5
     w_plddt = float(np.clip((plddt - 45) / 35.0, 0, 1)) ** 0.5
@@ -78,7 +68,7 @@ class RewardFunction:
         self.pref_lambda_max = pref_lambda_max
         self.use_pose_gate = use_pose_gate
         self.novelty_index = novelty_index
-        self.pref_model = None  # set by engine
+        self.pref_model = None
         self.weights = {
             "affinity": 3.0,
             "pose": 2.0,
@@ -119,25 +109,20 @@ class RewardFunction:
         smiles = Chem.MolToSmiles(mol)
         eff_pic50 = affinity_pic50
         if conservative_sigma is not None and conservative_sigma > 0:
-            eff_pic50 = affinity_pic50 - conservative_sigma  # risk-averse surrogate score
+            eff_pic50 = affinity_pic50 - conservative_sigma
         parts["affinity_raw"] = affinity_term(affinity_pic50, self.target_pic50)
         if surrogate_uncertainty is not None:
-            # surrogate row: pose evidence from pessimistic ipsae/plddt plus
-            # a discounted iptm prior, removing the gate advantage unverified
-            # molecules had over oracle-verified ones
             s_ips, s_pl = surrogate_uncertainty
             ipsae = float(ipsae or 0) - 0.5 * float(s_ips or 0)
             plddt = float(plddt or 0) - 0.5 * float(s_pl or 0)
             iptm = 0.45
         evidence = pose_evidence(iptm if iptm is not None else 0.6, ipsae, plddt) if self.use_pose_gate else 1.0
         parts["pose_evidence"] = evidence
-        # pose-gated affinity: untrustworthy complexes do not earn affinity credit
         parts["affinity"] = evidence * affinity_term(eff_pic50, self.target_pic50)
         parts["pose"] = pose_quality_term(ipsae, plddt)
         parts.update(property_terms(desc))
         parts["similarity"] = self.similarity_term(smiles, similarity_band)
         if self.novelty_index is not None:
-            # 1 - max Tanimoto to ChEMBL; exact copies score ~0
             nov = self.novelty_index.novelty(smiles)
             parts["novelty"] = _ramp(nov, 0.35, 0.15)
         log_r = 0.0
@@ -149,9 +134,7 @@ class RewardFunction:
         return float(np.clip(machine, 0.0, 1.0)), parts
 
     def combine_batch(self, parts_list: list[dict]) -> list[float]:
-        """Combine per-molecule reward parts across the pool: each dimension is
-        z-scored within the batch and squashed to (0,1) before the weighted
-        geometric mean, so saturated dimensions do not drown the others."""
+        """Combine per-molecule reward parts across the pool: each dimension is z-scored within the batch and squashed to (0"""
         if not parts_list:
             return []
         keys = [k for k in self.weights if any(k in p for p in parts_list)]
@@ -168,7 +151,7 @@ class RewardFunction:
             log_r = 0.0
             for k in keys:
                 mu, sd = stats[k]
-                zn = 1.0 / (1.0 + math.exp(-(p.get(k, 0.0) - mu) / sd))  # (0,1)
+                zn = 1.0 / (1.0 + math.exp(-(p.get(k, 0.0) - mu) / sd))
                 log_r += self.weights[k] * math.log(max(zn, eps))
             out.append(float(np.clip(math.exp(log_r / total_w), 0.0, 1.0)))
         return out
@@ -178,7 +161,7 @@ class RewardFunction:
         bonus = 0.0
         if self.pref_model is not None and self.pref_model.fitted:
             f = self.pref_model.score_smiles(smiles)
-            bonus = float(np.clip(0.5 + f / 4.0, 0.0, 1.0))  # squashed to [0,1]
+            bonus = float(np.clip(0.5 + f / 4.0, 0.0, 1.0))
         lam = self.pref_lambda_max * pref_conf
         final = (1 - lam) * machine + lam * bonus
         return float(final), bonus

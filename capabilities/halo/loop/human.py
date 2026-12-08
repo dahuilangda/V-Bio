@@ -1,19 +1,4 @@
-"""Human-in-the-loop feedback interfaces.
-
-Three interchangeable backends:
-  * CLIHuman      - interactive terminal review (draws 2D depictions to PNG)
-  * FileHuman     - reads structured feedback from a JSON file (asynchronous,
-                    expert-friendly: pairwise prefs + rule edits)
-  * SimulatedChemist - rule-based synthetic chemist for closed-loop
-                    benchmarking; optional access to ground-truth activity
-                    (measures how much human expertise accelerates the loop).
-
-Feedback schema (list of records):
-  {"type": "prefer", "better": <smiles>, "worse": <smiles>}
-  {"type": "accept"|"reject", "smiles": <smiles>, "reason": str}
-  {"type": "rule", "key": "mw_max", "value": 480}
-  {"type": "weight", "key": "affinity", "value": 4.0}
-"""
+"""Human-in-the-loop feedback interfaces."""
 
 from __future__ import annotations
 
@@ -26,7 +11,7 @@ from halo.score.properties import compute_descriptors
 
 class FeedbackBatch:
     def __init__(self):
-        self.pairs: list[tuple[str, str]] = []  # (better, worse)
+        self.pairs: list[tuple[str, str]] = []
         self.accepted: list[str] = []
         self.rejected: list[str] = []
         self.rules: dict[str, float] = {}
@@ -166,15 +151,7 @@ class FileHuman(HumanInterface):
 
 
 class SimulatedChemist(HumanInterface):
-    """Synthetic expert for benchmarking the HITL loop.
-
-    Two knowledge components (weight configurable):
-      * structural priors ("med-chem taste"): penalises high MW / cLogP /
-        flatness, rewards moderate polar surface and sp3 fraction;
-      * ground-truth oracle: uses measured activity of nearest known ligand
-        (noisy) - models a chemist with deep SAR knowledge of the series.
-    Emits pairwise preferences among reviewed candidates + occasional rules.
-    """
+    """Synthetic expert for benchmarking the HITL loop."""
 
     name = "sim"
 
@@ -196,11 +173,11 @@ class SimulatedChemist(HumanInterface):
             return -1.0
         d = compute_descriptors(m)
         s = 0.0
-        s += max(0.0, (d["mw"] - 420) / 200) * -1.0      # dislikes heavy
-        s += max(0.0, (d["clogp"] - 4.0) / 3.0) * -1.0   # dislikes greasy
-        s += max(0.0, (2.5 - d["tpsa"]) / 60) * -0.5     # dislikes very low TPSA
-        s += (d["frac_csp3"] - 0.25) * 0.6               # likes some 3D shape
-        s += max(0.0, (d["sas"] - 5.0) / 4.0) * -1.0     # dislikes hard synthesis
+        s += max(0.0, (d["mw"] - 420) / 200) * -1.0
+        s += max(0.0, (d["clogp"] - 4.0) / 3.0) * -1.0
+        s += max(0.0, (2.5 - d["tpsa"]) / 60) * -0.5
+        s += (d["frac_csp3"] - 0.25) * 0.6
+        s += max(0.0, (d["sas"] - 5.0) / 4.0) * -1.0
         return s
 
     def _gt_score(self, smiles: str) -> float | None:
@@ -242,7 +219,6 @@ class SimulatedChemist(HumanInterface):
                 total = (1 - self.gt_weight) * taste + self.gt_weight * (gt / 10.0)
             scored.append((total + self.rng.gauss(0, 0.05), c["smiles"]))
         scored.sort(reverse=True)
-        # pairwise feedback: top third vs bottom third of reviewed batch
         k = max(2, len(scored) // 3)
         top, bottom = scored[:k], scored[-k:]
         for (_, smi_a), (_, smi_b) in zip(top, reversed(bottom)):
@@ -251,7 +227,6 @@ class SimulatedChemist(HumanInterface):
             fb.accepted.append(s)
         for _, s in scored[-max(1, k // 4):]:
             fb.rejected.append(s)
-        # occasional hard rule from the simulated chemist
         if self.rng.random() < 0.4:
             fb.rules["mw_max"] = float(self.rng.choice([440, 480, 500]))
         return fb

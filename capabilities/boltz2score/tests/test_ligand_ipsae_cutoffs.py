@@ -1,11 +1,4 @@
-"""Distance-cutoff selection for polymer vs small-molecule ligand chains.
-
-A polymer "ligand" (peptide/protein binder) is tokenized as one CB/CA atom per
-residue; the atom-level 5 A heavy-atom cutoff then matches almost nothing and
-collapses ipsae to a few token pairs (seen on protenix peptide binders: 4 pairs
-→ ipsae 0.38 despite iptm 0.92). Residue-level ligand tokens must widen the
-cutoff to the 10 A CA/CB contact proxy; atom-level (HETATM) ligands keep 5 A.
-"""
+"""Distance-cutoff selection for polymer vs small-molecule ligand chains."""
 
 from __future__ import annotations
 
@@ -80,7 +73,6 @@ def _run(tmp_path: Path, cif_path: Path) -> dict:
 
 
 def test_small_molecule_ligand_keeps_atom_cutoff(tmp_path: Path) -> None:
-    # tokens: 0 ALA(CB) 1 GLY(CA) | ligand atoms 2 C1 3 C2 4 O1
     ligand_rows = [
         _atom_row("HETATM", 6, "C1", "LIG", ".", "B", 1.6, 1.3),
         _atom_row("HETATM", 7, "C2", "LIG", ".", "B", 2.6, 1.3),
@@ -101,8 +93,6 @@ def test_small_molecule_ligand_keeps_atom_cutoff(tmp_path: Path) -> None:
 
 
 def test_polymer_ligand_widens_to_residue_cutoff(tmp_path: Path) -> None:
-    # Chain B is a peptide: standard residues are one token per residue (CB),
-    # so the token layout matches the small-molecule case — only the kind differs.
     ligand_rows = [
         _atom_row("ATOM", 6, "N", "LYS", "1", "B", 1.6, 1.3),
         _atom_row("ATOM", 7, "CB", "LYS", "1", "B", 2.6, 1.3),
@@ -122,7 +112,6 @@ def test_polymer_ligand_widens_to_residue_cutoff(tmp_path: Path) -> None:
 
 
 def test_polymer_ligand_cutoff_never_narrows_request(tmp_path: Path) -> None:
-    # An explicit larger requested cutoff must be preserved, not clamped down.
     ligand_rows = [
         _atom_row("ATOM", 6, "CB", "LYS", "1", "B", 1.6, 1.3),
         _atom_row("ATOM", 7, "CB", "HIS", "2", "B", 2.6, 2.2),

@@ -1,7 +1,4 @@
-"""CPU tests for the strict MSA resolution and SMILES canonicalization.
-
-Run: <protenix venv> -m pytest tests/ -q
-"""
+"""CPU tests for the strict MSA resolution and SMILES canonicalization."""
 
 from __future__ import annotations
 
@@ -26,9 +23,7 @@ def test_resolve_msa_without_server_returns_query_only(tmp_path):
 
 
 def test_resolve_msa_length_mismatched_cache_raises(tmp_path):
-    """A cached a3m whose first sequence disagrees with the query is data
-    corruption and must fail loudly, not be silently reused (only checked
-    when a cache dir is supplied)."""
+    """A cached a3m whose first sequence disagrees with the query is data corruption and must fail loudly, not be silently reused"""
     import sys
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -41,7 +36,6 @@ def test_resolve_msa_length_mismatched_cache_raises(tmp_path):
 
     (cache / f"msa_{_md5('MKT')}.a3m").write_text(bad)
     with pytest.raises(ValueError, match="does not match"):
-        # explicit env tier: its cache name (msa_<h>.a3m) is the one written above
         resolve_msa("MKT", "A", cache, None, tmp_path / "scratch", msa_mode="env")
 
 
@@ -89,11 +83,7 @@ def test_fetch_msa_unrecognized_payload_raises(tmp_path):
 
 
 def _mini_table():
-    """Assembled table (info, coords, mask) matching align_complex_init_coords.
-
-    Chain A (entity 0): 3 residues x backbone; chain B (entity 1): SER-TYR
-    with full side chains; the TYR OH sits 1.3 A from A:CA2 (hard clash).
-    """
+    """Assembled table (info, coords, mask) matching align_complex_init_coords."""
     import numpy as np
 
     asym = [1] * 8 + [2] * 10
@@ -138,7 +128,7 @@ def test_geometry_bonds_follow_the_chemical_graph():
     out = compute_free_chain_tfg_constraints(info, coords, mask, free_entities={1})
     assert out is not None
     idx = out["pairwise_distance_index"]
-    assert idx.shape[0] == 2  # [2, M]
+    assert idx.shape[0] == 2
 
     pairs = {frozenset((int(idx[0, k]), int(idx[1, k])))
              for k in range(idx.shape[1])}
@@ -150,10 +140,10 @@ def test_geometry_bonds_follow_the_chemical_graph():
               if out["pairwise_distance_is_angle"][k] == 1}
 
     expected_bonds = {
-        frozenset((8, 9)), frozenset((9, 10)),      # SER N-CA, CA-C
-        frozenset((9, 11)), frozenset((11, 12)),    # SER CA-CB, CB-OG
-        frozenset((13, 14)), frozenset((14, 15)),   # TYR N-CA, CA-C
-        frozenset((10, 13)),                         # peptide C-N
+        frozenset((8, 9)), frozenset((9, 10)),
+        frozenset((9, 11)), frozenset((11, 12)),
+        frozenset((13, 14)), frozenset((14, 15)),
+        frozenset((10, 13)),
     }
     assert expected_bonds <= bonds, f"missing bonds: {expected_bonds - bonds}"
     assert angles, "no angle constraints derived"

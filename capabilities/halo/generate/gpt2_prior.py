@@ -1,20 +1,4 @@
-"""GPT-2-style fragment-tokenizer prior, pretrained on full ChEMBL36.
-
-Architecture and training follow the standard chemical-language-model recipe
-(GPT-2 decoder over SMILES, as in MolGPT / REINVENT4's transformer prior),
-upgraded with:
-
-  * a fragment-level vocabulary (frequent ring systems, Murcko frameworks and
-    BRICS pieces mined from the corpus - molecules are sequences of drug-like
-    fragments, not bare atoms),
-  * full-corpus pretraining (1.5M+ ChEMBL36 clean compounds from the V-Bio
-    matched-pair database), bf16 + cosine schedule + early stopping,
-  * an evaluation suite with MOSES-style metrics (validity, unique@k,
-    internal diversity, novelty, FCD via fcd_torch).
-
-The model exposes the same interface the HALO loop expects from a prior:
-sample() and log_probs() over the fragment vocab.
-"""
+"""GPT-2-style fragment-tokenizer prior, pretrained on full ChEMBL36."""
 
 from __future__ import annotations
 
@@ -83,13 +67,7 @@ class GPT2Prior(nn.Module):
     def beam_edit(self, prompt_tokens, n: int, device, beam_width: int = 8,
                   max_len=None, temperature: float = 1.0, ban_tokens: list[str] | None = None,
                   alpha_len_norm: float = 0.6):
-        """Closure-aware beam search for edit operators.
-
-        A beam completes only when it emits <eos> with every ring number
-        paired (the prompt's dangling digits included). Returns the n best
-        completions by length-normalized logprob, so the model's own
-        confidence ranks the candidates.
-        """
+        """Closure-aware beam search for edit operators."""
         import re
 
         max_len = max_len or self.max_len - 2
@@ -124,7 +102,6 @@ class GPT2Prior(nn.Module):
         seed = {d: c for d, c in seed.items() if c % 2 == 1}
 
         self.eval()
-        # beams: (score, ids, open_rings)
         beams = [(0.0, list(base), dict(seed))]
         finished: list[tuple[float, list[int]]] = []
         for _ in range(max(4, max_len - len(prompt_ids))):
@@ -143,7 +120,7 @@ class GPT2Prior(nn.Module):
                     if tok == self.eos:
                         if sum(rings.values()) == 0:
                             finished.append((score, ids))
-                        continue  # unbalanced eos: this branch dies here
+                        continue
                     tok_str = self.vocab.itos.get(tok, "")
                     nrs = dict(rings)
                     if not (tok_str.startswith("<") and tok_str.endswith(">")):
@@ -153,7 +130,6 @@ class GPT2Prior(nn.Module):
                 break
             cands.sort(key=lambda c: -c[0])
             beams = cands[:beam_width]
-        # length-normalized ranking (GPUS-style alpha)
         def norm(entry):
             s, ids = entry
             gen_len = max(len(ids) - len(base), 1)
@@ -186,20 +162,7 @@ class GPT2Prior(nn.Module):
                            canonical_fsm: bool = False,
                            guidance_alpha: float = 0.0,
                            return_logprobs: bool = False):
-        """Autoregressive continuation after a prompt (scaffold conditioning).
-
-        ban_tokens forbids special tokens in the generation. With
-        require_digit_closure, <eos> stays masked while any SAFE ring number
-        is unpaired, blocking truncated-fragment endings. canonical_fsm
-        (FG vocab only, digits as separate tokens) masks every digit token
-        except {digits closing an open ring} + {the next unused number}:
-        numbering determinism becomes a decoder guarantee, not a learned
-        behaviour. guidance_alpha > 0 applies classifier-free guidance:
-        logits = (1+a) * P(y|prompt) - a * P(y|bare <cont>) - amplifying how
-        much the model depends on the visible environment (the unconditional
-        head is well-defined because training includes dropped-context
-        examples). return_logprobs adds the length-normalized logprob.
-        """
+        """Autoregressive continuation after a prompt (scaffold conditioning)."""
         max_len = max_len or self.max_len - 2
         was_training = self.training
         self.eval()
@@ -226,7 +189,6 @@ class GPT2Prior(nn.Module):
                     evs.append(ch)
             return evs
 
-        # per-row open-ring multiset (prompt tokens seed the state)
         open_rings: list[dict[str, int]] = []
         if require_digit_closure:
             prompt_events = []
@@ -243,8 +205,7 @@ class GPT2Prior(nn.Module):
         gen_len = torch.zeros(n, device=device)
         eos_id = self.eos
 
-        # canonical FSM state (FG vocab: digits are standalone tokens)
-        digit_val = {}          # token id -> integer digit value
+        digit_val = {}
         if canonical_fsm:
             import re as _re0
 
@@ -260,7 +221,6 @@ class GPT2Prior(nn.Module):
                 if v is None:
                     continue
                 prompt_used = max(prompt_used, v)
-            # rings still open in the prompt (appeared odd times)
             from collections import Counter as _Ctr
 
             pc = _Ctr(digit_val.get(t) for t in prompt_ids if t in digit_val)
@@ -281,7 +241,6 @@ class GPT2Prior(nn.Module):
             if len(banned):
                 logits.index_fill_(1, banned, float("-inf"))
             if canonical_fsm:
-                # allowed: close any open ring, or open exactly max_used+1
                 for i in range(n):
                     if finished[i]:
                         continue
@@ -295,8 +254,6 @@ class GPT2Prior(nn.Module):
                 for i in range(n):
                     if finished[i]:
                         continue
-                    # FG vocab: pattern tokens contain '0' placeholders that
-                    # would poison the string-based tracker; use the FSM state
                     if canonical_fsm:
                         if fsm_open[i]:
                             logits[i, eos_id] = float("-inf")
@@ -314,9 +271,8 @@ class GPT2Prior(nn.Module):
             probs = probs / probs.sum(-1, keepdim=True).clamp_min(1e-12)
             zero_rows = probs.sum(-1) <= 0
             if bool(zero_rows.any()):
-                probs[zero_rows] = 1.0 / probs.size(-1)  # uniform fallback
+                probs[zero_rows] = 1.0 / probs.size(-1)
                 if canonical_fsm:
-                    # the fallback must not resurrect FSM-forbidden digits
                     for i in range(n):
                         if not zero_rows[i] or finished[i]:
                             continue
@@ -327,8 +283,6 @@ class GPT2Prior(nn.Module):
                         probs[i] = probs[i] / probs[i].sum().clamp_min(1e-12)
             nxt = torch.multinomial(probs, 1)
             if canonical_fsm:
-                # multinomial can numerically pick zero-probability entries;
-                # hard-guard: an illegal digit becomes the best allowed digit
                 for i in range(n):
                     if finished[i]:
                         continue
@@ -357,7 +311,7 @@ class GPT2Prior(nn.Module):
                         continue
                     for d in _digit_events(tok):
                         cur = open_rings[i].get(d, 0)
-                        if cur > 0:      # second occurrence closes the ring
+                        if cur > 0:
                             open_rings[i][d] = cur - 1
                             if open_rings[i][d] == 0:
                                 del open_rings[i][d]

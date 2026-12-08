@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# RFD4-Proteina deployment smoke: four validated cases (binder / short
-# peptide / NCAA motif / SEZ bicyclic), generated sequentially with
-# structure-count assertions. GPU contract: one case at a time.
-#
-# Usage: GPU=0 bash scripts/run_smoke.sh
-# Requires the wrapper image (rfd4-proteina-engine:cu13). The entry point
-# is bound to /app/rfd4_generate.py; the upstream image rfd4-proteina:cu13
-# has no /app and cannot be swapped in via IMAGE=.
-# HF weights cache is mounted at /workspace/hf_cache; the first run pulls
-# ~1.7 GB, later runs reuse it.
 set -euo pipefail
 
 GPU="${GPU:-0}"

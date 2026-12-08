@@ -1,8 +1,4 @@
-"""ChEMBL-backed novelty lookup for reward shaping and pool filtering.
-
-Exact-copy membership over the full corpus plus max-Tanimoto against a
-diverse reference subset, fast enough for per-round use on the whole pool.
-"""
+"""ChEMBL-backed novelty lookup for reward shaping and pool filtering."""
 
 from __future__ import annotations
 
@@ -27,7 +23,6 @@ class NoveltyIndex:
             fps_arr = z[k0]
             smi_arr = None
         n_bits = fps_arr.shape[1] * 8 if fps_arr.dtype == np.uint8 else fps_arr.shape[1]
-        # exact-copy set from the full corpus (cheap hash membership)
         self._known_smiles = set()
         if smi_arr is not None:
             self._known_smiles = {s for s in smi_arr.tolist() if isinstance(s, str)}
@@ -36,8 +31,6 @@ class NoveltyIndex:
                 parts = ln.replace("\t", " ").split()
                 if parts:
                     self._known_smiles.add(parts[0])
-        # reference subset for Tanimoto: exact copies are caught by the full
-        # hash set above; the subset catches near-copies
         rng = np.random.default_rng(0)
         n = fps_arr.shape[0]
         idx = rng.choice(n, size=min(n_reference, n), replace=False)
@@ -63,7 +56,7 @@ class NoveltyIndex:
         if isinstance(smiles_or_fp, str):
             m = Chem.MolFromSmiles(smiles_or_fp)
             if m is None:
-                return 1.0  # unparseable -> treat as "known" (no novelty credit)
+                return 1.0
             gen = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=self.n_bits)
             fp = gen.GetFingerprint(m)
         else:

@@ -47,10 +47,7 @@ def cif_interface_geometry(cif_path, ligand_chain: str):
 
 
 def interface_weights() -> tuple[float, float, float]:
-    """(ipsae_dom, iptm, ligand_ipsae_max) ranking weights.
-
-    Defaults favor ipsae_dom; override via P2D_INTERFACE_WEIGHTS.
-    """
+    """(ipsae_dom, iptm, ligand_ipsae_max) ranking weights."""
     raw = os.environ.get("P2D_INTERFACE_WEIGHTS", "").strip()
     if raw:
         parts = tuple(float(x) for x in raw.split(","))
@@ -60,18 +57,9 @@ def interface_weights() -> tuple[float, float, float]:
     return (0.5, 0.3, 0.2)
 
 
-
 def add_interface_metrics(summary: dict, output_dir: Path, ligand_chain="B",
                           interface: str | None = None):
-    """ipSAE + interface-scoped iptm per sample plus the best-by-interface
-    entry (mutates in place).
-
-    `interface` is two comma-separated groups of chain letters ("A,B" or
-    "AB,C"): pair_iptm is the WEAKEST cross-group pair from the engine's
-    chain-pair matrix — the all-pairs global averages in linkers and
-    receptor-receptor contacts, which misreports the interface the caller
-    cares about. When unset it falls back to the global iptm.
-    """
+    """ipSAE + interface-scoped iptm per sample plus the best-by-interface entry (mutates in place)."""
     by_sample = compute_ipsae_for_output(output_dir, ligand_chain_id=ligand_chain)
 
     def _pair_iptm_of(conf_file: str):
@@ -104,7 +92,6 @@ def add_interface_metrics(summary: dict, output_dir: Path, ligand_chain="B",
         pair = _pair_iptm_of(entry.get("file") or "")
         if pair is not None:
             entry["pair_iptm"] = round(pair, 4)
-        # Per-sample interface geometry for the best-sample gate below.
         conf_file = entry.get("file") or ""
         if conf_file:
             sample_idx = entry.get("sample")
@@ -122,10 +109,6 @@ def add_interface_metrics(summary: dict, output_dir: Path, ligand_chain="B",
         return (w_dom * float(entry.get("ipsae_dom") or 0.0)
                 + w_iptm * float(entry.get("iptm") or 0.0)
                 + w_max * float(entry.get("ligand_ipsae_max") or 0.0))
-    # Geometric gate on the shipped best: among samples with a physically
-    # clean interface (no heavy-atom pair under 2.2 A), ship the
-    # highest-scoring one; when none is clean the score winner ships but
-    # gets geometry_flagged so downstream consumers can demand a re-run.
     clean = [e for e in summary["confidences"]
              if e.get("interface_clash_pairs") == 0
              and float(e.get("interface_min_dist") or 0.0) >= 2.3]
@@ -141,6 +124,5 @@ def add_interface_metrics(summary: dict, output_dir: Path, ligand_chain="B",
             int(best.get("interface_clash_pairs") or 0))
     summary["n_geometrically_clean"] = len(clean)
     summary["best_by_interface"] = best
-
 
 

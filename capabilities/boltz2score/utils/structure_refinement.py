@@ -176,11 +176,7 @@ def _iter_chain_residues(structure: StructureV2, chain: object):
 
 
 def _atom_coords_from_atom_block(atom_block: object) -> list[tuple[float, float, float]]:
-    """All atom coordinates from an AtomV2 block.
-
-    AtomV2 carries no element field, so no hydrogen filtering is applied;
-    inputs are expected to be heavy-atom structures.
-    """
+    """All atom coordinates from an AtomV2 block."""
     coords: list[tuple[float, float, float]] = []
     for atom in atom_block:
         xyz = atom["coords"]
@@ -399,11 +395,6 @@ def configure_anchored_refine_constraints(
                 )
             )
 
-    # Boltz2 contact constraints are soft token-contact potentials, not
-    # rigid-body restraints: many ligand atom-level contacts get satisfied by
-    # tearing the ligand internal geometry instead of moving the ligand. Keep
-    # the computed atom anchors for diagnostics; emit pocket-level constraints
-    # into inference only.
     pocket_constraints = [(ligand_asym_id, pocket_contacts, float(max_distance), True)]
     contact_constraints = None
     applied_anchor_strategy = "pocket_only"

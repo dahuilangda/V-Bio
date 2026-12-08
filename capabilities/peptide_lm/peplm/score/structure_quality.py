@@ -1,26 +1,20 @@
-"""All-atom structure quality battery for designed peptide complexes.
-
-Checks interchain clash, backbone integrity, CA chirality, omega
-planarity, aromatic rings and interface shape. The reference envelope
-is measured from crystal bound peptides (3LNJ), not protein domains.
-"""
+"""All-atom structure quality battery for designed peptide complexes."""
 from __future__ import annotations
 
 from pathlib import Path
 
 import numpy as np
 
-# crystal bound-peptide reference (3LNJ chain F D-peptide, 10 res)
 CRYSTAL_BOUND_PEPTIDE = {
     "contact_frac": 0.81, "min_interdist": 2.52, "caca_min": 3.73,
 }
 
 ACCEPT = {
-    "min_interdist": 2.3,     # deep interpenetration floor
-    "caca_min": 3.2,          # backbone collapse floor
-    "omega_med_deg": 15.0,    # median |phi-180| over non-Pro bonds
-    "omega_bad": 0,           # bonds twisted > 60 deg
-    "chir_mixed": 0,          # sign flips within the chain
+    "min_interdist": 2.3,
+    "caca_min": 3.2,
+    "omega_med_deg": 15.0,
+    "omega_bad": 0,
+    "chir_mixed": 0,
 }
 
 _RING_ATOMS = {
@@ -48,7 +42,7 @@ def _clean_rn(name: str) -> str:
 
 
 def audit_complex(cif_path: Path | str, peptide_len_range=(8, 40)):
-    """Full battery on one predicted complex. Returns a flat dict."""
+    """Full battery on one predicted complex."""
     import gemmi
 
     st = gemmi.read_structure(str(cif_path))
@@ -74,17 +68,14 @@ def audit_complex(cif_path: Path | str, peptide_len_range=(8, 40)):
             i += 1
         res_atoms.append(at)
 
-    # clash
     out = {"min_interdist": float(d.min()),
            "pairs_deep": int((d < 2.3).sum()),
            "contact_frac": float((d < 5.0).any(axis=0).mean())}
 
-    # backbone
     ca = np.array([at["CA"] for at in res_atoms if "CA" in at])
     out["caca_min"] = (float(np.linalg.norm(np.diff(ca, axis=0), axis=1).min())
                        if len(ca) >= 2 else None)
 
-    # chirality
     signs = []
     for at in res_atoms:
         if all(k in at for k in ("N", "CA", "C", "CB")):
@@ -94,7 +85,6 @@ def audit_complex(cif_path: Path | str, peptide_len_range=(8, 40)):
     out["chir_mixed"] = (int(((np.array(signs) > 0) != (signs[0] > 0)).sum())
                          if signs else 0)
 
-    # omega (cis-Pro excluded by design)
     devs = []
     for i in range(len(res_atoms) - 1):
         a, b = res_atoms[i], res_atoms[i + 1]
@@ -107,7 +97,6 @@ def audit_complex(cif_path: Path | str, peptide_len_range=(8, 40)):
     out["omega_med_deg"] = float(np.median(devs))
     out["omega_bad"] = int((devs > 60).sum())
 
-    # aromatic rings
     ring_dev = 0.0
     for at, r in zip(res_atoms, pep):
         rn = _clean_rn(r.name)
@@ -126,9 +115,6 @@ def audit_complex(cif_path: Path | str, peptide_len_range=(8, 40)):
         and out["omega_med_deg"] <= ACCEPT["omega_med_deg"]
         and out["omega_bad"] <= ACCEPT["omega_bad"])
     return out
-
-
-
 
 
 def summary_line(metrics: dict) -> str:

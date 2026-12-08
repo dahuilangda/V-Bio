@@ -1,12 +1,4 @@
-"""Structure parsing for protenix2dock.
-
-Parses a user-uploaded protein structure (PDB/mmCIF), strips crystallographic
-artifacts the same way Boltz2Score's dock pipeline does (polymer chains only;
-waters/ions/buffers dropped — Protenix's input schema has no water entity),
-normalizes non-standard residues to either a CCD modification or the closest
-standard amino acid, and exposes per-residue atom coordinates for diffusion
-initialisation.
-"""
+"""Structure parsing for protenix2dock."""
 
 from __future__ import annotations
 
@@ -15,42 +7,33 @@ from pathlib import Path
 
 import gemmi
 
-# Common non-standard residues -> closest standard amino acid. Residues that
-# exist as CCD entries are kept as modifications instead (CCD_ prefix in the
-# input json) so their real geometry survives.
-# MSE/SEC/MLY stay out of this table: the designer's NCAA presets include
-# them and they must keep real geometry as CCD modifications (see
-# _CCD_MODIFICATIONS); downgrading to canonical residues drops sidechains
-# and misaligns anchors.
 _TO_STANDARD: dict[str, str] = {
     "CSO": "C", "CSD": "C", "CME": "C", "OCS": "C",
     "HYP": "P",
     "FME": "M",
 }
-# Residues kept as CCD modifications (base letter must be a valid standard AA).
 _CCD_MODIFICATIONS: dict[str, str] = {
-    "PCA": "Q",  # pyroglutamate (from Gln)
+    "PCA": "Q",
     "CSX": "C",
     "SEP": "S", "TPO": "T",
-    "AIB": "A",  # alpha-aminoisobutyric acid
-    "NLE": "L",  # norleucine
-    "NVA": "V",  # norvaline
-    "ORN": "K",  # ornithine
-    "CIT": "R",  # citrulline
-    "HSE": "S",  # homoserine
-    "HCY": "C",  # homocysteine
-    "MSE": "M",  # selenomethionine
-    "SEC": "C",  # selenocysteine
-    "MLY": "K",  # N6-methyllysine
-    "DAL": "A",  # D-alanine
-    "BALA": "A",  # beta-alanine
-    "PTR": "Y",  # phosphotyrosine
-    "MANS": "S", "MANT": "T", "MANN": "N",  # O-Man / N-Man
-    "NAGS": "S", "NAGT": "T", "NAGN": "N",  # O/N-GlcNAc
-    "GALS": "S", "GALT": "T",  # O-Gal
-    "FUCS": "S", "GLCS": "S", "XYLS": "S",  # O-Fuc / O-Glc / O-Xyl
+    "AIB": "A",
+    "NLE": "L",
+    "NVA": "V",
+    "ORN": "K",
+    "CIT": "R",
+    "HSE": "S",
+    "HCY": "C",
+    "MSE": "M",
+    "SEC": "C",
+    "MLY": "K",
+    "DAL": "A",
+    "BALA": "A",
+    "PTR": "Y",
+    "MANS": "S", "MANT": "T", "MANN": "N",
+    "NAGS": "S", "NAGT": "T", "NAGN": "N",
+    "GALS": "S", "GALT": "T",
+    "FUCS": "S", "GLCS": "S", "XYLS": "S",
 }
-# Capping groups and misc artifacts that are dropped entirely.
 _DROP_RESIDUES = {"ACE", "NMA", "HOH", "DOD"}
 
 THREE_TO_ONE = {
@@ -66,13 +49,8 @@ class ProteinChainData:
     """One parsed protein chain, ordered for the Protenix input json."""
 
     chain_name: str
-    # One-letter sequence written to proteinChain.sequence.
     sequence: str
-    # Per-sequence-position entries: {residue_name, ccd_or_none, atoms: {atom_name: (x,y,z)}}
     residues: list[dict] = field(default_factory=list)
-    # Author seqid per kept residue (parallel to `residues`); the assembled
-    # atom table keys on sequence ordinals, so pocket/bond specs written in
-    # the source file's author numbering must be translated through this.
     seqids: list[tuple[int, str]] = field(default_factory=list)
 
     @property
@@ -107,11 +85,7 @@ def polymer_chain(chain: gemmi.Chain, chain_id: str | None = None) -> gemmi.Chai
 
 
 def parse_protein_chains(structure_path: Path, keep_chains: list[str] | None = None) -> list[ProteinChainData]:
-    """Parse polymer chains from a structure file into Protenix-ready data.
-
-    ``keep_chains`` optionally restricts output to the given auth chain ids
-    (order preserved as given). All non-polymer artifacts are dropped.
-    """
+    """Parse polymer chains from a structure file into Protenix-ready data."""
     structure = gemmi.read_structure(str(structure_path))
     structure.setup_entities()
 

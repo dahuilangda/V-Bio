@@ -100,7 +100,6 @@ def parse_args(argv=None):
                         "Uses the FULL noise schedule (sigma_max 160, 200 "
                         "steps) instead of the local refine schedule"
                         "guidance is pose-independent and composes with it.")
-    # peptide mode (receptor-fixed peptide design/refinement)
     p.add_argument("--peptide_chain",
                    help="peptide chain(s) in the input complex (free, proteinChain)")
     p.add_argument("--linker_chain",
@@ -160,14 +159,7 @@ def _is_solvent_or_ion(residue) -> bool:
 
 
 def split_complex_file(complex_path: Path, work_dir: Path):
-    """Split a combined complex into protein PDB + ligand SDF.
-
-    Classification is by ENTITY TYPE, not chain name: every polymer chain
-    (peptide or protein) stays on the protein side; only non-polymer
-    entities become the ligand. The old name-based rule turned peptide
-    chains into SDF ligands — scored without proteinChain identity or MSA
-    (measured on 1YCR: peptide pLDDT 0.51 as ligand vs 0.92 as
-    proteinChain)."""
+    """Split a combined complex into protein PDB + ligand SDF."""
     import gemmi
     from rdkit import Chem
 
@@ -175,8 +167,6 @@ def split_complex_file(complex_path: Path, work_dir: Path):
     structure.setup_entities()
 
     def _short(chain_name: str, used: set) -> str:
-        # PDB chain IDs are one character; mmCIF-style ids ('Axp') get a
-        # deterministic unused letter
         base = (chain_name.strip().upper() or "A")[0]
         out = base
         while out in used:
@@ -302,10 +292,6 @@ def resolve_inputs(args, work_dir: Path):
     if args.mode == "dock":
         if not args.ligand_smiles:
             raise SystemExit("dock mode requires --ligand_smiles")
-        # Native inpainting: the ligand input pose is NOT a start — its rows
-        # are re-noised (mask=0) and only the molecular identity (tokens/
-        # ref_pos) is consumed. Any placement position works; the centroid
-        # keeps the input file geometrically sane for parsers.
         import gemmi
 
         st = gemmi.read_structure(str(args.protein_file))
@@ -330,12 +316,7 @@ def resolve_inputs(args, work_dir: Path):
 
 
 def build_engine_inputs(args, protein_path, ligand_sdf, ligand_mol, work_dir):
-    """MSA + input.json + aligned init coords for the engine.
-
-    Returns (input_json, coords, mask, info, chains) — `chains` is the parsed
-    ProteinChainData list in entity order
-    translation (author seqid -> assembled ordinal).
-    """
+    """MSA + input.json + aligned init coords for the engine."""
     keep_chains = [c for c in (args.target_chain or "").split(",") if c.strip()] or None
     chains = parse_protein_chains(protein_path, keep_chains=keep_chains)
     log.info("parsed %d chain(s): %s", len(chains),
@@ -394,8 +375,6 @@ def main(argv=None):
             args.score_only = True
             args._rerouted = True
             if not args.peptide_chain or args.peptide_chain == "B":
-                # production staged-complex contract: the LAST polymer
-                # chain is the designed peptide
                 args.peptide_chain = polymers[-1]
 
     peptide_info = None
@@ -414,9 +393,6 @@ def main(argv=None):
             args, protein_path, ligand_sdf, ligand_mol, work_dir
         )
 
-    # Engine side-channels (env contract, see vendor patches). The dock/
-    # peptide engines write their own init/pin npz files and set this env
-    # themselves; the ligand score path passes coordinates without diffusion.
     os.environ["PROTENIX_INIT_COORDS_PATH"] = str(work_dir / "init_coords.npz")
     if args.mode == "score":
         os.environ["PROTENIX_SCORE_ONLY"] = "1"
@@ -454,10 +430,6 @@ def main(argv=None):
     sigma_max = float(args.sigma_max
                       if args.sigma_max is not None else config["sigma_max"])
     if getattr(args, "blind_peptide", False) and args.mode == "peptide":
-        # Blind inpainting overrides the peptide local-refine ladder with the
-        # ORIGINAL full noise schedule — the peptide starts from pure noise.
-        # (dock mode's config already carries the full schedule.) Explicit
-        # --sigma_max/--sampling_steps win.
         if args.sigma_max is None:
             sigma_max = 160.0
         if args.sampling_steps is None:
@@ -473,7 +445,6 @@ def main(argv=None):
         seeds=[args.seed],
         n_step=max(n_steps, 1),
         n_sample=max(n_samples, 1),
-        # score mode carries no schedule; the engine default covers it.
         sigma_max=sigma_max if sigma_max > 0 else 160.0,
         guidance_enable=guidance,
         low_vram=args.low_vram,
@@ -491,7 +462,6 @@ def main(argv=None):
     add_interface_metrics(summary, output_dir, ligand_chain=ligand_chain,
                           interface=interface)
 
-    # Engine can fail while exiting 0; empty confidences are a task failure.
     if not summary.get("confidences"):
         err_text = ""
         err_dir = output_dir / "ERR"
@@ -504,10 +474,6 @@ def main(argv=None):
         )
 
     summary_path = output_dir / "protenix2dock_summary.json"
-    # Align the ranking-best pointer with the geometric gate: when the
-    # interface-best is a physically clean sample it becomes THE best;
-    # a clash-flagged interface-best leaves ranking-best in place (the
-    # flag travels with the entry so consumers can see why).
     bbi = summary.get("best_by_interface")
     if (bbi and not bbi.get("geometry_flagged")
             and summary.get("best", {}).get("sample") != bbi.get("sample")):

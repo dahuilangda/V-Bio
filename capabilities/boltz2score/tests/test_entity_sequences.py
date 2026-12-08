@@ -1,14 +1,4 @@
-"""Regression tests for per-chain polymer entity sequences.
-
-A gemmi entity may own several subchains (a homodimer's two copies share one
-entity). The combined-input writer used to rebuild entity.full_sequence from
-residues across ALL subchains, concatenating the copies into a 2x sequence.
-The mmCIF writer attaches that sequence to every chain of the entity, and
-downstream parsing gives each chain the doubled polymer — the structure model
-then folds the duplicated half into garbage (broken geometry, low pLDDT).
-
-Run:  <boltz2score venv> -m pytest tests/test_entity_sequences.py -q
-"""
+"""Regression tests for per-chain polymer entity sequences."""
 
 from __future__ import annotations
 
@@ -71,7 +61,7 @@ def _ligand_mol() -> Chem.Mol:
 def test_sync_entity_sequences_uses_first_subchain_only() -> None:
     structure = _two_chain_structure()
     entity = next(e for e in structure.entities if e.entity_type.name == "Polymer")
-    entity.full_sequence = ["ALA", "GLY", "SER", "ALA", "GLY", "SER"]  # poisoned: both copies
+    entity.full_sequence = ["ALA", "GLY", "SER", "ALA", "GLY", "SER"]
 
     sync_entity_sequences_from_first_subchain(structure)
 
@@ -113,9 +103,6 @@ def test_filter_structure_keeps_single_copy_sequence(keep: list[str]) -> None:
         src = Path(td) / "src.cif"
         structure.make_mmcif_document().write_file(str(src))
         dst = Path(td) / "filtered.cif"
-        # filter_structure_by_chains resolves chains against a processed
-        # StructureV2; for this regression the gemmi-level contract is enough:
-        # the writer must not re-concatenate shared-entity subchains.
         try:
             filter_structure_by_chains(
                 input_path=src,

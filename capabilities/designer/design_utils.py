@@ -1,8 +1,4 @@
-"""蛋白质/糖肽设计的核心数据结构与工具函数。
-
-包含氨基酸、单糖和糖基化位点常量，BLOSUM62 替换分数，以及序列生成、
-突变和结构预测结果解析。所有函数均无状态。
-"""
+"""蛋白质/糖肽设计的核心数据结构与工具函数。"""
 
 import random
 import os
@@ -16,36 +12,32 @@ from typing import Dict, List, Tuple, Optional
 
 logger = logging.getLogger(__name__)
 
-# 核心常量
 
 AMINO_ACIDS = "ARNDCQEGHILKMFPSTWYV"
-AMINO_ACIDS_NO_CYS = "ARNDQEGHILKMFPSTWYV" # 用于禁用半胱氨酸的设计，避免生成额外的Cys
+AMINO_ACIDS_NO_CYS = "ARNDQEGHILKMFPSTWYV"
 
-# 双环肽连接子
 BICYCLIC_LINKERS = {
     'SEZ': {
         'ccd': 'SEZ',
         'name': '1,3,5-三甲基苯',
         'eng_name': '1,3,5-trimethylbenzene',
-        'attachment_atoms': ['CD', 'C1', 'C2']  # 连接到Cys的SG原子的配体原子
+        'attachment_atoms': ['CD', 'C1', 'C2']
     },
     '29N': {
         'ccd': '29N',
         'name': '1-[3,5-di(propanoyl)-1,3,5-triazinan-1-yl]propan-1-one',
         'eng_name': '1-[3,5-di(propanoyl)-1,3,5-triazinan-1-yl]propan-1-one',
-        'attachment_atoms': ['C16', 'C19', 'C25']  # 连接到Cys的SG原子的配体原子
+        'attachment_atoms': ['C16', 'C19', 'C25']
     },
     'BS3': {
         'ccd': 'BS3',
         'name': 'Bi(III)离子',
         'eng_name': 'bismuth(III) ion',
-        'attachment_atoms': ['BI', 'BI', 'BI']  # 三个Cys的SG配位到同一Bi
+        'attachment_atoms': ['BI', 'BI', 'BI']
     },
 }
 
-# 糖化学常量
 MONOSACCHARIDES = {
-    # 最常见的N-连接糖基化起始糖
     'NAG': {
         'atom': 'C1', 
         'type': ['N-linked', 'O-linked'], 
@@ -56,7 +48,6 @@ MONOSACCHARIDES = {
         'linkage_atoms': {'N-linked': 'ND2', 'O-linked': 'OG'}
     },
     
-    # 常见的高甘露糖型糖链组分
     'MAN': {
         'atom': 'C1', 
         'type': ['N-linked', 'O-linked'], 
@@ -67,7 +58,6 @@ MONOSACCHARIDES = {
         'linkage_atoms': {'N-linked': 'ND2', 'O-linked': 'OG'}
     },
     
-    # 复合型糖链的末端糖
     'GAL': {
         'atom': 'C1', 
         'type': ['N-linked', 'O-linked'], 
@@ -78,7 +68,6 @@ MONOSACCHARIDES = {
         'linkage_atoms': {'N-linked': 'ND2', 'O-linked': 'OG'}
     },
     
-    # 分支糖链，增加分子多样性
     'FUC': {
         'atom': 'C1', 
         'type': ['N-linked', 'O-linked'], 
@@ -89,7 +78,6 @@ MONOSACCHARIDES = {
         'linkage_atoms': {'N-linked': 'ND2', 'O-linked': 'OG'}
     },
     
-    # 带负电荷的末端糖（神经氨酸/唾液酸）
     'NAN': {
         'atom': 'C2', 
         'type': ['O-linked'], 
@@ -100,7 +88,6 @@ MONOSACCHARIDES = {
         'linkage_atoms': {'O-linked': 'OG'}
     },
     
-    # 额外的常用糖基
     'GLC': {
         'atom': 'C1', 
         'type': ['N-linked', 'O-linked'], 
@@ -151,7 +138,6 @@ MONOSACCHARIDES = {
         'linkage_atoms': {'O-linked': 'OG'}
     },
     
-    # 兼容旧代号，同 NAN
     'SIA': {
         'atom': 'C2', 
         'type': ['O-linked'], 
@@ -162,7 +148,6 @@ MONOSACCHARIDES = {
         'linkage_atoms': {'O-linked': 'OG'}
     },
     
-    # 扩展糖基库，用于复杂糖基化模式
     'RHAB': {
         'atom': 'C1',
         'type': ['O-linked'],
@@ -185,23 +170,19 @@ MONOSACCHARIDES = {
 }
 
 GLYCOSYLATION_SITES = {
-    # N-连接糖基化：糖基C1位羟基与天冬酰胺侧链胺基脱氨基化形成糖苷键，通常在Asn-X-Ser/Thr基序中
     'N-linked': {
-        'N': 'ND2'  # 天冬酰胺的侧链胺基氮原子
+        'N': 'ND2'
     },
-    # O-连接糖基化：糖基C1羟基氧原子脱水缩合后成为连接氨基酸侧链的桥梁氧原子
     'O-linked': {
-        'S': 'OG',    # 丝氨酸的羟基氧原子 (MAN-C1-O-Ser桥连)
-        'T': 'OG1',   # 苏氨酸的羟基氧原子 (MAN-C1-O-Thr桥连)
-        'Y': 'OH'     # 酪氨酸的酚羟基氧原子 (较少见但存在)
+        'S': 'OG',
+        'T': 'OG1',
+        'Y': 'OH'
     },
-    # C-连接糖基化：较少见，糖基直接与色氨酸吲哚环C原子连接
     'C-linked': {
-        'W': 'CD1'    # 色氨酸吲哚环的C2位
+        'W': 'CD1'
     }
 }
 
-# BLOSUM62 替换矩阵
 BLOSUM62 = {
     'A': {'A': 4, 'R': -1, 'N': -2, 'D': -2, 'C': 0, 'Q': -1, 'E': -1, 'G': 0, 'H': -2, 'I': -1, 'L': -1, 'K': -1, 'M': -1, 'F': -2, 'P': -1, 'S': 1, 'T': 0, 'W': -3, 'Y': -2, 'V': 0},
     'R': {'A': -1, 'R': 5, 'N': 0, 'D': -2, 'C': -3, 'Q': 1, 'E': 0, 'G': -2, 'H': 0, 'I': -3, 'L': -2, 'K': 2, 'M': -1, 'F': -3, 'P': -2, 'S': -1, 'T': -1, 'W': -3, 'Y': -2, 'V': -3},
@@ -250,7 +231,7 @@ def generate_random_bicyclic_sequence(length: int) -> str:
 
     seq[-1] = 'C'
 
-    available_indices = list(range(length - 1))  # 不包括末尾位置
+    available_indices = list(range(length - 1))
     if len(available_indices) < 2:
         raise ValueError("Sequence length too short for bicyclic peptide (need at least 3 positions)")
 
@@ -295,7 +276,6 @@ def generate_random_sequence(length: int, design_params: dict) -> str:
         if design_type == 'bicyclic':
             if length < 3:
                 raise ValueError("Bicyclic peptide length must be at least 3.")
-            # 双环肽需要Cys，即使用户禁用了半胱氨酸
             seq = list("".join(random.choice(AMINO_ACIDS_NO_CYS) for _ in range(length)))
 
             seq[-1] = 'C'
@@ -331,7 +311,6 @@ def generate_random_sequence(length: int, design_params: dict) -> str:
     return "".join(seq)
 
 
-
 def mutate_sequence(
     sequence: str,
     mutation_rate: float = 0.1,
@@ -340,22 +319,18 @@ def mutate_sequence(
     position_selection_temp: float = 1.0,
     temperature: float = 1.0
 ) -> str:
-    """
-    对序列进行点突变，突变过程受pLDDT和BLOSUM62矩阵指导。
-    根据 design_params 中的 design_type 适配不同的突变策略。
-    """
+    """对序列进行点突变，突变过程受pLDDT和BLOSUM62矩阵指导。"""
     new_sequence = list(sequence)
     num_mutations = max(1, int(len(sequence) * mutation_rate))
     design_type = design_params.get('design_type', 'linear') if design_params else 'linear'
     sequence_mask = design_params.get('sequence_mask') if design_params else None
 
-    # 步骤 1: 确定可突变的位置
     protected_indices = set()
 
     if sequence_mask:
         mask_clean = sequence_mask.replace('-', '').replace('_', '').replace(' ', '').upper()
         for i, char in enumerate(mask_clean):
-            if char != 'X':  # 非X位置是固定位置，不能突变
+            if char != 'X':
                 protected_indices.add(i)
 
     if design_type == 'glycopeptide':
@@ -363,7 +338,6 @@ def mutate_sequence(
         if mod_site is not None:
             protected_indices.add(mod_site)
     elif design_type == 'bicyclic':
-        # 双环肽中，半胱氨酸数量必须恰好为3个
         cys_indices = {i for i, aa in enumerate(sequence) if aa == 'C'}
 
         if len(cys_indices) != 3:
@@ -374,7 +348,7 @@ def mutate_sequence(
                     if corrected_seq[i] == 'C':
                         corrected_seq[i] = random.choice(AMINO_ACIDS_NO_CYS)
 
-                corrected_seq[-1] = 'C'  # 末端Cys
+                corrected_seq[-1] = 'C'
                 available_indices = list(range(len(corrected_seq) - 1))
                 if len(available_indices) >= 2:
                     pos1, pos2 = random.sample(available_indices, 2)
@@ -387,8 +361,7 @@ def mutate_sequence(
             except Exception as e:
                 logger.error(f"Failed to correct bicyclic sequence: {e}")
 
-        # 双环肽突变策略：以一定概率移动一个Cys的位置
-        CYS_MOVE_PROBABILITY = 0.15  # 降低概率避免过度变化
+        CYS_MOVE_PROBABILITY = 0.15
         if random.random() < CYS_MOVE_PROBABILITY and len(cys_indices) == 3:
             variable_cys_indices = sorted(list(cys_indices - {len(sequence) - 1}))
             if len(variable_cys_indices) == 2:
@@ -406,7 +379,6 @@ def mutate_sequence(
                     sequence = "".join(new_sequence)
                     cys_indices = {i for i, aa in enumerate(sequence) if aa == 'C'}
 
-        # 保护所有Cys位置不被常规突变
         protected_indices.update(cys_indices)
 
     available_indices = [i for i in range(len(sequence)) if i not in protected_indices]
@@ -414,7 +386,6 @@ def mutate_sequence(
         logger.warning("No available positions to mutate after excluding protected sites. Returning current sequence.")
         return "".join(new_sequence)
 
-    # 步骤 2: 选择突变位置 (pLDDT指导)
     k = min(num_mutations, len(available_indices))
     if plddt_scores and len(plddt_scores) == len(sequence):
         safe_temp = max(position_selection_temp, 1e-6)
@@ -423,7 +394,7 @@ def mutate_sequence(
         probabilities = np.exp(weights / safe_temp)
         probabilities /= np.sum(probabilities)
 
-        if np.isnan(probabilities).any(): # 概率计算出错则回退到随机选择
+        if np.isnan(probabilities).any():
              positions_to_mutate = random.sample(available_indices, k=k)
         else:
              positions_to_mutate = np.random.choice(available_indices, size=k, replace=False, p=probabilities)
@@ -432,7 +403,6 @@ def mutate_sequence(
             logger.warning("pLDDT scores length mismatch. Falling back to random position selection.")
         positions_to_mutate = random.sample(available_indices, k=k)
 
-    # 步骤 3: 选择替换的氨基酸 (BLOSUM62指导)
     include_cysteine = design_params.get('include_cysteine', True) if design_params else True
 
     for pos in positions_to_mutate:
@@ -440,7 +410,6 @@ def mutate_sequence(
         substitution_scores = BLOSUM62.get(original_aa, {})
 
         if design_type == 'bicyclic':
-            # 双环肽不能突变为Cys（Cys位置由设计类型控制）
             possible_aas = [aa for aa in AMINO_ACIDS_NO_CYS if aa != original_aa]
         elif include_cysteine:
             possible_aas = [aa for aa in AMINO_ACIDS if aa != original_aa]
@@ -452,7 +421,7 @@ def mutate_sequence(
 
         scores = [substitution_scores.get(aa, 0) for aa in possible_aas]
         scores_array = np.array(scores) / temperature
-        probabilities = np.exp(scores_array - np.max(scores_array)) # Softmax
+        probabilities = np.exp(scores_array - np.max(scores_array))
         probabilities /= np.sum(probabilities)
 
         new_aa = np.random.choice(possible_aas, p=probabilities)
@@ -562,7 +531,6 @@ def _normalize_probability_metric(value: Optional[float]) -> Optional[float]:
     if not math.isfinite(normalized) or normalized < 0.0:
         return None
     if normalized > 1.0:
-        # 0-100 量表按百分比折算；更大的值不是概率量纲，直接弃用
         if normalized <= 100.0:
             normalized = normalized / 100.0
         else:
@@ -787,7 +755,6 @@ def parse_confidence_metrics(
             model_candidates = list(output_root.glob("**/*model.cif"))
             model_cif_path = _prefer_aggregate_file(model_candidates)
 
-        # summary_confidences.json
         if summary_file and summary_file.exists():
             try:
                 with summary_file.open('r') as f:
@@ -837,7 +804,6 @@ def parse_confidence_metrics(
             except Exception as exc:
                 logger.warning(f"Failed to parse AF3 summary confidences from {summary_file}: {exc}")
 
-        # confidences.json
         if confidences_file and confidences_file.exists():
             try:
                 with confidences_file.open('r') as f:
@@ -860,7 +826,6 @@ def parse_confidence_metrics(
             except Exception as exc:
                 logger.warning(f"Failed to parse AF3 confidences from {confidences_file}: {exc}")
 
-        # CIF: binder pLDDT
         if model_cif_path and model_cif_path.exists():
             binder_plddts = _extract_plddts_from_cif(model_cif_path, binder_chain_id)
             if binder_plddts:
@@ -931,11 +896,6 @@ def parse_confidence_metrics(
                 if complex_plddt is not None:
                     metrics['complex_plddt'] = complex_plddt
 
-        # Unified interface metric: when neither summary_confidences nor any
-        # other engine json carried ipSAE (the plain L co-fold route historically
-        # shipped ligand_ipsae_max=None), compute ligand-ipSAE directly from the
-        # fold's full_data (token_pair_pae) + structure (token coords). This puts
-        # L/D co-folds and mirror-refined samples on ONE metric.
         if metrics.get('ligand_ipsae_max') is None and metrics.get('ipsae_dom') is None:
             try:
                 import sys as _sys
@@ -987,7 +947,6 @@ def parse_confidence_metrics(
 
         return metrics
 
-    # Boltz 结果解析
     try:
         json_path = next(
             (
@@ -1066,7 +1025,6 @@ class AdvancedMutationEngine:
         self.mutation_history = defaultdict(list)
         self.strategy_success_rates = defaultdict(float)
         
-        # 突变策略权重
         self.strategy_weights = {
             'conservative': 0.3,
             'aggressive': 0.2,
@@ -1075,7 +1033,6 @@ class AdvancedMutationEngine:
             'diversity_driven': 0.1
         }
         
-        # 预定义有益motif
         self.beneficial_motifs = {
             'RGD': 0.8, 'YIGSR': 0.7, 'PHSRN': 0.6, 'DGEA': 0.6,
             'KRG': 0.5, 'KRSR': 0.6, 'GP': 0.4, 'WW': 0.4, 'FF': 0.4
@@ -1094,7 +1051,7 @@ class AdvancedMutationEngine:
                 motif = sequence[i:i+length]
                 self.motif_patterns[motif] += score
         
-        energy = -(score)  # 转换为能量值
+        energy = -(score)
         self.energy_landscape[sequence] = energy
     
     def select_mutation_strategy(self) -> str:
@@ -1177,7 +1134,6 @@ class AdvancedMutationEngine:
                         break
                 new_sequence[pos] = chosen_aa
             else:
-                # 使用位置偏好（仅限允许的氨基酸）
                 if pos in self.position_preferences:
                     pos_prefs = self.position_preferences[pos]
                     if pos_prefs:
@@ -1236,12 +1192,10 @@ class AdvancedMutationEngine:
         if beneficial_motifs:
             motif = random.choice(beneficial_motifs)
             if len(motif) <= len(available_positions):
-                # 尝试在可用位置中插入motif
                 max_start = max(0, len(sequence) - len(motif))
                 attempts = 0
                 while attempts < 10:
                     start_pos = random.randint(0, max_start)
-                    # 检查motif位置是否都可变
                     motif_positions = list(range(start_pos, start_pos + len(motif)))
                     if all(pos in available_positions for pos in motif_positions):
                         for i, aa in enumerate(motif):
@@ -1249,7 +1203,6 @@ class AdvancedMutationEngine:
                         break
                     attempts += 1
         
-        # 额外保守突变（仅在可变位置）
         remaining_pos = [i for i in available_positions if new_sequence[i] == sequence[i]]
         if remaining_pos:
             num_additional = min(2, len(remaining_pos))
@@ -1279,7 +1232,6 @@ class AdvancedMutationEngine:
         if not available_positions:
             return sequence
         
-        # 获取低保守性位置（在可变位置中）
         variable_positions = []
         for i in available_positions:
             if i in self.position_preferences:
@@ -1300,7 +1252,6 @@ class AdvancedMutationEngine:
                 pos_prefs = self.position_preferences[pos]
                 candidates = [(aa, weight) for aa, weight in pos_prefs.items() if aa != current_aa]
                 if candidates:
-                    # 温度调整
                     adj_candidates = [(aa, weight ** (1.0 / temperature)) for aa, weight in candidates]
                     total_weight = sum(weight for _, weight in adj_candidates)
                     if total_weight > 0:
@@ -1341,7 +1292,6 @@ class AdvancedMutationEngine:
         
         avg_similarity = sum(similarities) / len(similarities) if similarities else 0.5
         
-        # 根据相似性调整突变强度
         if avg_similarity > 0.8:
             num_mutations = max(3, len(available_positions) // 3)
         else:
@@ -1349,7 +1299,6 @@ class AdvancedMutationEngine:
         
         num_mutations = min(num_mutations, len(available_positions))
         
-        # 选择差异小的位置进行突变（在可变位置中）
         position_differences = []
         for i in available_positions:
             diff_count = sum(1 for elite_seq in elite_sequences 
@@ -1361,7 +1310,6 @@ class AdvancedMutationEngine:
         
         for pos in positions_to_mutate:
             current_aa = sequence[pos]
-            # 选择在精英群体中该位置出现频率低的氨基酸
             elite_aas_at_pos = [elite_seq[pos] for elite_seq in elite_sequences 
                                if len(elite_seq) > pos]
             aa_counts = Counter(elite_aas_at_pos)
@@ -1444,10 +1392,8 @@ class ParetoOptimizer:
         if len(self.pareto_front) <= num_elites:
             return self.pareto_front
         
-        # 简单的多样性选择：基于目标值分布
         solutions = self.pareto_front.copy()
         
-        # 计算拥挤距离
         for solution in solutions:
             solution['crowding_distance'] = 0
         
@@ -1552,5 +1498,5 @@ def analyze_population_diversity(sequences: List[str]) -> Dict[str, float]:
         'avg_pairwise_similarity': avg_similarity,
         'position_entropy': avg_entropy,
         'num_unique_sequences': len(set(sequences)),
-        'diversity_index': 1.0 - avg_similarity  # 多样性指数
+        'diversity_index': 1.0 - avg_similarity
     }

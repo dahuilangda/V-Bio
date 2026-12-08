@@ -40,17 +40,7 @@ def center_complex_on_receptor(
     complex_path: Path, work_dir: Path,
     peptide_letters: list[str], linker_letters: list[str],
 ) -> Path:
-    """Translate the whole complex so the RECEPTOR centroid sits at origin.
-
-    The trunk/denoiser were trained on origin-centred complexes: an upload
-    in its crystal frame (RANKL trimer, centroid ~87 A off origin) is out
-    of distribution and the sampler never attaches the free chain --
-    an off-origin receptor can prevent peptide attachment entirely
-    195-265 A away (interface 208+ A) while origin-centred receptors bound
-    normally. The output is therefore delivered in the centred frame
-    (translation is biologically meaningless; superposition downstream is
-    frame-independent).
-    """
+    """Translate the whole complex so the RECEPTOR centroid sits at origin."""
     import gemmi
     st = gemmi.read_structure(str(complex_path))
     st.setup_entities()
@@ -68,7 +58,7 @@ def center_complex_on_receptor(
         return complex_path
     c = np.asarray(rec_pts, dtype=np.float64).mean(axis=0)
     if float(np.linalg.norm(c)) < 1.0:
-        return complex_path  # already centred
+        return complex_path
     st_full = gemmi.read_structure(str(complex_path))
     st_full.setup_entities()
     for model in st_full:
@@ -117,14 +107,7 @@ def complex_bonds(
     staged_bond_pairs: list[tuple[BondRef, BondRef]], peptide_letters: list[str],
     linker_letters: list[str], peptide_entity_no: int, linker_entity_no: int,
 ) -> tuple[list[dict[str, Any]], int]:
-    """Staged-complex bonds as input.json covalent_bonds, with the linker bond count.
-
-    Bicyclic SG<->linker-anchor pairs AND cyclic head-tail N-C pairs both ride
-    --bond_pairs; the former cross to a linker entity, the latter stay inside
-    the peptide (entity1 == entity2). Both land in input.json covalent_bonds
-    (model conditions on the topology) and in TFG contact pairs (hard
-    projection on x0) -- pose-independent chemistry either way.
-    """
+    """Staged-complex bonds as input.json covalent_bonds, with the linker bond count."""
     bonds: list[dict[str, Any]] = []
     n_linker_bonds = 0
     for ref1, ref2 in staged_bond_pairs:
@@ -162,9 +145,7 @@ def complex_bonds(
 
 def _headtail_flags(staged_bond_pairs: list[tuple[BondRef, BondRef]],
                     peptide_letters: list[str], pep_len: int) -> list[bool]:
-    """A head-tail bond is a TRUE amide bond when the pair connects the
-    peptide's own N-terminus to its C-terminus. Detection is topological (both
-    refs on the peptide chain, positions == {first,last}, atoms == {N,C})."""
+    """A head-tail bond is a TRUE amide bond when the pair connects the peptide's own N-terminus to its C-terminus."""
     return [
         r1[0] in peptide_letters and r2[0] in peptide_letters
         and ({r1[1], r2[1]} == {1, pep_len} if pep_len else False)
@@ -360,15 +341,7 @@ def write_engine_state(
 
 
 def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
-    """Peptide-mode engine orchestration: receptor-fixed inpainting.
-
-    The input complex (--input) carries the receptor + placed peptide (+
-    bicyclic linker). The peptide enters the input json as a proteinChain —
-    never as an SDF — with optional covalent_bonds to the linker. The
-    receptor is held to the input pose by the pin mask
-    (PROTENIX_PIN_MASK_PATH); TFG guidance carries the covalent bond pairs
-    (bicyclic chemistry).
-    """
+    """Peptide-mode engine orchestration: receptor-fixed inpainting."""
     peptide_letters = _letters(args.peptide_chain)
     linker_letters = _letters(args.linker_chain)
     complex_path = Path(args.input).expanduser().resolve()
@@ -462,13 +435,7 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
 
 
 def run_platform_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
-    """Peptide mode on a platform-prepared Protenix input json.
-
-    With --input the complex stages the receptor chains and the free chain
-    takes its coordinates from the CCD reference geometry because a blind
-    start discards them anyway. Without --input a stock Protenix prediction
-    of the whole complex is staged first (core/scaffold.py).
-    """
+    """Peptide mode on a platform-prepared Protenix input json."""
     entity_chain_names = _letters(args.entity_chains)
     if len(entity_chain_names) != len(set(entity_chain_names)) or args.peptide_chain not in entity_chain_names:
         raise SystemExit("--entity_chains must list distinct chains including --peptide_chain")

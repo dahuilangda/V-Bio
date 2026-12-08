@@ -14,10 +14,7 @@ from utils.docking import (
 
 
 def run_high_level_mode_pipeline(args: argparse.Namespace, output_dir: Path) -> None:
-    """Dispatch pose/refine/interface/dock to the flexible-optimization trial.
-
-    Dock prepares its ligand SDF first; the other modes take the posed SDF as-is.
-    """
+    """Dispatch pose/refine/interface/dock to the flexible-optimization trial."""
     if args.mode == DOCK_MODE:
         _prepare_dock_input(args, output_dir)
     else:
@@ -32,7 +29,6 @@ def run_high_level_mode_pipeline(args: argparse.Namespace, output_dir: Path) -> 
             )
 
     if args.anchor_contact_cutoff is None:
-        # dock resolves its own (pocket-radius) default inside _prepare_dock_input
         args.anchor_contact_cutoff = 5.0
     print(f"[Info] Running high-level pipeline mode: {args.mode}")
     print(f"[Info] Flexible optimization mode={args.mode} -> {output_dir}")
@@ -74,11 +70,9 @@ def _prepare_dock_input(args: argparse.Namespace, output_dir: Path) -> None:
 
     args.ligand_file = str(dock_sdf)
 
-    # Dock uses the pocket radius as the anchor cutoff to capture the full pocket.
     if args.anchor_contact_cutoff is None:
         args.anchor_contact_cutoff = pocket_radius
         print(f"[Dock] Using anchor_contact_cutoff={pocket_radius:.1f} Å")
-        # max_distance = cutoff + 1.0 Å
         min_max_distance = pocket_radius + 1.0
         if args.anchor_max_distance is None or args.anchor_max_distance < min_max_distance:
             args.anchor_max_distance = min_max_distance

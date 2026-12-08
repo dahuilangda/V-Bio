@@ -1,77 +1,50 @@
-"""Residue monomer metadata.
-
-Natural amino acids plus the V-Bio preset non-natural amino acids (NCAAs).
-CCD codes / SMILES / base-residue mapping / placement rules mirror the
-production tables in backend/runtime/run_single_prediction.py so any candidate
-we generate is directly consumable by the existing Boltz YAML pipeline
-(modifications + custom_ccd_molecules).
-
-Glyco-residue presets (MANS..XYLS) are intentionally excluded here: they need
-design mode, not part of the therapeutic-peptide NCAA pool.
-"""
+"""Residue monomer metadata."""
 
 from __future__ import annotations
 
 from functools import lru_cache
 
-# natural amino acids
 NATURAL_AA = "ACDEFGHIKLMNPQRSTVWY"
 
-# CCD three-letter names, positionally aligned with NATURAL_AA. This is the
-# single mapping used for structure staging (gemmi/PDB) across the project.
 AA3_OF = dict(zip(
     NATURAL_AA,
     ("ALA CYS ASP GLU PHE GLY HIS ILE LYS LEU MET ASN PRO GLN ARG SER THR "
      "VAL TRP TYR").split()))
 ONE_OF = {v: k for k, v in AA3_OF.items()}
 
-# Kyte-Doolittle hydropathy (positive = hydrophobic); NCAA values assigned by
-# side-chain analogy (documented per entry).
 HYDROPATHY = {
     "A": 1.8, "R": -4.5, "N": -3.5, "D": -3.5, "C": 2.5, "Q": -3.5,
     "E": -3.5, "G": -0.4, "H": -3.2, "I": 4.5, "L": 3.8, "K": -3.9,
     "M": 1.9, "F": 2.8, "P": -1.6, "S": -0.8, "T": -0.7, "W": -0.9,
     "Y": -1.3, "V": 4.2,
-    # NCAAs (side-chain analogues of their base residue)
-    "[AIB]": 1.8,    # dimethyl-Ala: like A, slightly more hydrophobic
-    "[NLE]": 3.8,    # norleucine ~ Leu
-    "[NVA]": 4.2,    # norvaline ~ Val
-    "[ORN]": -3.9,   # ornithine ~ Lys (one CH2 shorter)
-    "[CIT]": -3.5,   # citrulline ~ Gln (neutral ureido)
-    "[HSE]": -0.8,   # homoserine ~ Ser
-    "[HCY]": 2.5,    # homocysteine ~ Cys
-    "[MSE]": 1.9,    # selenomethionine ~ Met
-    "[SEC]": 1.5,    # selenocysteine ~ Cys
-    "[HYP]": -1.6,   # hydroxyproline ~ Pro
-    "[PCA]": -3.5,   # pyroglutamate ~ Glu (lactam, neutral)
-    "[SEP]": -0.8,   # phosphoserine: very polar
-    "[TPO]": -0.7,   # phosphothreonine
-    "[PTR]": -1.3,   # phosphotyrosine
-    "[CSO]": -0.8,   # S-hydroxycysteine
-    "[MLY]": -3.9,   # N6-methyllysine ~ Lys
-    "[DAL]": 1.8,    # D-alanine = Ala
-    "[BALA]": -0.4,  # beta-alanine ~ Gly
+    "[AIB]": 1.8,
+    "[NLE]": 3.8,
+    "[NVA]": 4.2,
+    "[ORN]": -3.9,
+    "[CIT]": -3.5,
+    "[HSE]": -0.8,
+    "[HCY]": 2.5,
+    "[MSE]": 1.9,
+    "[SEC]": 1.5,
+    "[HYP]": -1.6,
+    "[PCA]": -3.5,
+    "[SEP]": -0.8,
+    "[TPO]": -0.7,
+    "[PTR]": -1.3,
+    "[CSO]": -0.8,
+    "[MLY]": -3.9,
+    "[DAL]": 1.8,
+    "[BALA]": -0.4,
 }
 
-# side-chain / terminal pKa for net-charge computation at pH 7.4
 PKA = {
     "C": 8.3, "D": 3.9, "E": 4.1, "H": 6.0, "K": 10.5, "R": 12.5, "Y": 10.1,
     "[HCY]": 8.3, "[SEC]": 5.2, "[MLY]": 10.5, "[ORN]": 10.5,
-    "[CIT]": None,  # neutral ureido side chain
+    "[CIT]": None,
 }
 PKA_N_TERM = 9.6
 PKA_C_TERM = 2.3
 
-# NCAA presets (V-Bio production table, glyco entries excluded)
-# NOTE on CCD code collisions with the PDB Chemical Component Dictionary:
-#   CIT → real CCD CIT is citric acid; citrulline is CIR
-#   HCY → real CCD HCY is a steroid; homocysteine is HCS
-#   MLY → real CCD MLY is N,N-dimethyl-Lys; our SMILES is mono-methyl (MLZ)
-#   BALA → no CCD entry; beta-alanine is BAL
-# Production always sends custom CCD blocks (which override the cache), so
-# the collisions are masked in the closed loop; bare-CCD resolution paths
-# (uploads, third-party oracles) would get the wrong chemistry.
-# placement: any | n_term | c_term | terminal
 NCAA_PRESETS: dict[str, dict] = {
     "AIB":  {"smiles": "NC(C)(C)C(=O)O", "base": "A", "label": "alpha-aminoisobutyric acid"},
     "NLE":  {"smiles": "N[C@@H](CCCC)C(=O)O", "base": "L", "label": "norleucine"},
@@ -94,8 +67,6 @@ NCAA_PRESETS: dict[str, dict] = {
     "BALA": {"smiles": "NCCC(=O)O", "base": "A", "label": "beta-alanine"},
 }
 
-# all presets are catalog Fmoc building blocks; specialty flag raises the
-# synthesizability cost slightly (Se chemistry, beta-aa coupling)
 SPECIALTY_SPPS = {"MSE", "SEC", "BALA", "PTR", "SEP", "TPO"}
 D_RESIDUES = {"DAL"}
 BETA_RESIDUES = {"BALA"}
@@ -104,16 +75,11 @@ NCAA_TOKENS = [f"[{ccd}]" for ccd in NCAA_PRESETS]
 NCAA_TOKEN_TO_CCD = {f"[{ccd}]": ccd for ccd in NCAA_PRESETS}
 NCAA_CCD_TO_TOKEN = {ccd: f"[{ccd}]" for ccd in NCAA_PRESETS}
 
-# user-supplied residues (runtime registration)
-# Arbitrary non-natural residues beyond the presets: users register entries
-# {ccd, smiles, base, placement} and every component (vocab extension,
-# placement masks, oracle CCD cache, mutation channel) consults this table.
 USER_RESIDUES: dict[str, dict] = {}
 
 
 def register_user_residues(entries: list[dict]) -> list[str]:
-    """Register user residue definitions; returns newly added CCD codes.
-    Validation mirrors the production custom_ccd_molecules contract."""
+    """Register user residue definitions; returns newly added CCD codes."""
     added = []
     for e in entries or []:
         ccd = str(e.get("ccd") or "").strip().upper()
@@ -121,7 +87,7 @@ def register_user_residues(entries: list[dict]) -> list[str]:
         if not ccd or not smiles:
             continue
         if ccd in NCAA_PRESETS:
-            continue  # preset wins
+            continue
         USER_RESIDUES[ccd] = {
             "ccd": ccd, "smiles": smiles,
             "base": str(e.get("base") or "A").upper()[:1],
@@ -181,7 +147,6 @@ def residue_masses() -> dict[str, float]:
                 masses[f"[{ccd}]"] = Descriptors.MolWt(m) - water
     except Exception:
         pass
-    # natural residues: standard monoisotopic residue masses
     masses.update({
         "A": 71.03711, "R": 156.10111, "N": 114.04293, "D": 115.02694,
         "C": 103.00919, "E": 129.04259, "Q": 128.05858, "G": 57.02146,

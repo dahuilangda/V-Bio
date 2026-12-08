@@ -1,9 +1,4 @@
-"""SAFE-space edit operator.
-
-The prompt lists KEPT fragments (core first if kept, then environment
-fragments near->far); the model regenerates everything after <cont>.
-`keep_core` and `radius` select the edit type - see halo/generate/radius_tasks.
-"""
+"""SAFE-space edit operator."""
 
 from __future__ import annotations
 
@@ -39,9 +34,6 @@ def _safe_lib():
     return safe_lib
 
 
-
-
-
 def _digits_of(safe_span: str) -> list[str]:
     """Ring-closure labels only: bracket atoms may contain digits (isotopes)
     and are never ring closures."""
@@ -62,17 +54,7 @@ def dangling_digits(safe_span: str) -> set[str]:
 def unified_edit(model, vocab, smiles: str, safe_str: str, device, n: int,
                  rng: random.Random, window=None, radius: int | None = None,
                  keep_core: bool = True, n_samples: int = 16):
-    """Single edit operator for every capability.
-
-    The prompt lists KEPT fragments in the training ordering (core first if
-    kept, then environment fragments near->far by fragment-graph BFS), the
-    model regenerates everything else:
-      radius=99, keep_core=True  -> conservative decoration
-      radius=r,  keep_core=True  -> radius-r ball redesign
-      radius=r,  keep_core=False -> environment-conditioned scaffold hop at r
-    radius=None samples r per attempt (the operator explores the ladder).
-    Returns dicts with smiles/cond_prompt/cond_tail for process-level GRPO.
-    """
+    """Single edit operator for every capability."""
     import safe as safe_lib
     from rdkit import DataStructs
     from rdkit.Chem import rdFingerprintGenerator
@@ -106,8 +88,6 @@ def unified_edit(model, vocab, smiles: str, safe_str: str, device, n: int,
             kept = core_frags + env_kept
         else:
             kept = env_kept
-        # canonicalize the prompt: kept leads the final training sequence, so
-        # appearance-order digit numbering matches the training distribution
         prompt = canonicalize_digits(".".join(kept))
         kept = prompt.split(".")
         use_fsm = hasattr(vocab, "pattern_id") or type(vocab).__name__ == "DigitBPEVocab"
@@ -122,9 +102,6 @@ def unified_edit(model, vocab, smiles: str, safe_str: str, device, n: int,
             if not tail:
                 continue
             full = prompt + (tail if tail.startswith(".") else "." + tail)
-            # every offered attachment must be consumed exactly once by the
-            # generated part; digits internal to the generation (pairing two
-            # of its own fragments) are fine and left alone
             from collections import Counter as _C2
 
             tail_counts = _C2(_digits_of(tail[1:] if tail.startswith('.') else tail))
@@ -147,7 +124,6 @@ def unified_edit(model, vocab, smiles: str, safe_str: str, device, n: int,
                 continue
             sim = DataStructs.TanimotoSimilarity(ref_fp, gen_fp.GetFingerprint(m2))
             if not keep_core:
-                # hop semantics: core must differ, stay in the analog band
                 if scaf == ref_scaf or not (0.15 <= sim <= 0.85):
                     continue
             else:
@@ -162,16 +138,12 @@ def unified_edit(model, vocab, smiles: str, safe_str: str, device, n: int,
                         "sim": round(sim, 3), "radius": r, "attach_compat": round(compat, 3),
                         "cond_prompt": prompt + CONT,
                         "cond_tail": tail if tail.startswith(".") else "." + tail})
-    # attachment-faithful first: wrong-regiochemistry cores rank below
-    # parent-characteristic attachments even at similar similarity
     out.sort(key=lambda r: -(r.get("attach_compat", 1.0) * 2 + r.get("sim", 0)))
     return out[:n]
 
 
 def attachment_profiles(safe_span: str) -> dict[str, dict]:
-    """For every ring-closure label in a SAFE span, profile the host atom
-    that carries it (the unit right before the digit): symbol, aromaticity,
-    hetero flag. Returns {label: profile}."""
+    """For every ring-closure label in a SAFE span, profile the host atom that carries it (the unit right before the digit): symbol, aromaticity, hetero flag."""
     import re as _re
 
     toks = _re.findall(r"\[[^\]]*\]|%\d{2,3}|Cl|Br|.", safe_span)
@@ -189,11 +161,7 @@ def attachment_profiles(safe_span: str) -> dict[str, dict]:
 
 
 def attachment_compatibility(parent_smiles: str, env_span: str, gen_span: str) -> float:
-    """Score how faithfully the generated part attaches to the environment,
-    using the PARENT molecule's original attachment bonds as the reference:
-    aromaticity of the new host must match the original core-side host, and
-    preserved heteroatom attachment points (usually key polar contacts)
-    score higher. Score in [0,1]."""
+    """Score how faithfully the generated part attaches to the environment, using the PARENT molecule's original attachment bonds as the reference"""
     try:
         from halo.generate.safe_tasks import safe_encode_canonical
 
@@ -209,12 +177,11 @@ def attachment_compatibility(parent_smiles: str, env_span: str, gen_span: str) -
             if d not in all_prof:
                 continue
             env_side = occs[-1]
-            # reference = the occurrence on the OTHER side of the bond
             others = [p for p in all_prof[d] if p["host"] != env_side["host"]] or all_prof[d]
             ref = others[-1]
             got_list = gen_prof.get(d)
             if not got_list:
-                continue  # label consumed elsewhere (internal pair)
+                continue
             got = got_list[0]
             n += 1
             s = 0.4

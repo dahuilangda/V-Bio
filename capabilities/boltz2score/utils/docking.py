@@ -1,16 +1,4 @@
-"""Utilities for flexible docking (dock mode).
-
-Generates 3-D conformers from SMILES, places them at a user-specified
-binding-pocket centre, and writes a multi-molecule SDF ready for
-Boltz2Score's anchored-refinement pipeline.
-
-Three mutually exclusive ways to define the pocket centre:
-  1. ``--pocket_ligand <file>`` — centroid of a reference ligand
-     (analogous to gnina ``--autobox_ligand``).
-  2. ``--pocket_center "x,y,z"`` — explicit Cartesian coordinates.
-  3. ``--pocket_residues "A:100,A:101,…"`` — centroid of the Cα atoms
-     of the listed residues.
-"""
+"""Utilities for flexible docking (dock mode)."""
 
 from __future__ import annotations
 
@@ -29,18 +17,8 @@ from rdkit import Chem
 from rdkit.Chem import AllChem
 
 
-# ── Conformer generation ────────────────────────────────────────────
-
-
 def generate_conformer_from_smiles(smiles: str, seed: int = 42) -> Chem.Mol | None:
-    """Embed *smiles* with ETKDGv3 and minimize with MMFF94.
-
-    Embedding is attempted deterministic-seeded first, then retried with
-    random start coordinates (macrocycles and long flexible chains often
-    fail the deterministic pass).  Raises for SMILES RDKit cannot parse or
-    chemistry MMFF94 has no parameters for; returns None only when both
-    embedding attempts fail.
-    """
+    """Embed *smiles* with ETKDGv3 and minimize with MMFF94."""
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         raise ValueError(f"RDKit cannot parse SMILES: {smiles!r}")
@@ -56,16 +34,11 @@ def generate_conformer_from_smiles(smiles: str, seed: int = 42) -> Chem.Mol | No
             return None
 
     if mol.GetNumAtoms() == 1 and mol.GetNumBonds() == 0:
-        # Single-atom species (metal ions): no MMFF minimization is possible
-        # or needed — the atom has no internal degrees of freedom.
         return Chem.RemoveHs(mol)
     if not AllChem.MMFFHasAllMoleculeParams(mol):
         raise ValueError(f"MMFF94 has no parameters for SMILES: {smiles!r}")
     AllChem.MMFFOptimizeMolecule(mol, maxIters=200)
     return Chem.RemoveHs(mol)
-
-
-# ── Pocket-centre extraction ────────────────────────────────────────
 
 
 @dataclass(frozen=True)
@@ -100,10 +73,7 @@ def parse_pocket_center(xyz_string: str) -> PocketCenter:
 
 
 def extract_pocket_center_from_ligand(ligand_file: Path) -> PocketCenter:
-    """Compute the heavy-atom centroid of a reference ligand file.
-
-    Accepts SDF, MOL2, or PDB.
-    """
+    """Compute the heavy-atom centroid of a reference ligand file."""
     ligand_file = Path(ligand_file).expanduser().resolve()
     if not ligand_file.exists():
         raise FileNotFoundError(f"Pocket ligand file not found: {ligand_file}")
@@ -169,8 +139,6 @@ def extract_pocket_center_from_residues(
     found_coords: list[np.ndarray] = []
     found_keys: set[tuple[str, int]] = set()
 
-    # First model only: multi-model (NMR) files would otherwise contribute
-    # one Cα per model per residue.
     for chain in st[0]:
         chain_name = chain.name.strip().upper()
         for res in chain:
@@ -194,7 +162,6 @@ def extract_pocket_center_from_residues(
 
     missing = sorted(target - found_keys)
     if missing:
-        # Fail loudly: silently dropped residues would shift the pocket box.
         raise ValueError(
             f"Pocket residues not found in the structure: {missing}. "
             f"Specified {len(target)} residues, found {len(found_keys)}."
@@ -205,14 +172,7 @@ def extract_pocket_center_from_residues(
 
 
 def resolve_pocket_center(args: argparse.Namespace) -> PocketCenter:
-    """Determine the pocket centre from whichever CLI flag was supplied.
-
-    Supports four methods (validation ensures exactly one is set):
-      1. ``--center_x/--center_y/--center_z``
-      2. ``--pocket_center "x,y,z"`` (shorthand)
-      3. ``--pocket_ligand <file>``
-      4. ``--pocket_residues "A:100,..."``
-    """
+    """Determine the pocket centre from whichever CLI flag was supplied."""
     if args.center_x is not None:
         return PocketCenter(
             float(args.center_x), float(args.center_y), float(args.center_z)
@@ -232,22 +192,13 @@ def resolve_pocket_center(args: argparse.Namespace) -> PocketCenter:
 
 
 def resolve_pocket_radius(args: argparse.Namespace) -> float:
-    """Determine the effective pocket search radius.
-
-    If ``--size_x/y/z`` is provided, the radius is
-    computed as half the maximum box dimension (ensures all residues
-    inside the box are captured).  Otherwise falls back to
-    ``--pocket_radius`` (default 7.0 Å).
-    """
+    """Determine the effective pocket search radius."""
     sx = args.size_x
     sy = args.size_y
     sz = args.size_z
     if sx is not None and sy is not None and sz is not None:
         return float(max(sx, sy, sz)) / 2.0
     return float(args.pocket_radius)
-
-
-# ── Conformer placement ─────────────────────────────────────────────
 
 
 def place_conformer_at_center(mol: Chem.Mol, pocket_center: PocketCenter) -> Chem.Mol:
@@ -269,9 +220,6 @@ def place_conformer_at_center(mol: Chem.Mol, pocket_center: PocketCenter) -> Che
     return mol
 
 
-# ── SMILES parsing ──────────────────────────────────────────────────
-
-
 @dataclass(frozen=True)
 class SmilesEntry:
     """A single SMILES record from user input."""
@@ -284,11 +232,7 @@ def parse_smiles_input(
     smiles: str | None = None,
     smiles_file: str | None = None,
 ) -> list[SmilesEntry]:
-    """Parse SMILES from a direct string or a ``.smi``/``.csv`` file.
-
-    ``.smi`` format: whitespace- or tab-separated ``SMILES  name`` per line.
-    ``.csv`` format: must contain a ``SMILES`` column; ``Name``/``ID`` optional.
-    """
+    """Parse SMILES from a direct string or a ``.smi``/``.csv`` file."""
     entries: list[SmilesEntry] = []
 
     if smiles:
@@ -309,7 +253,6 @@ def parse_smiles_input(
                     f"CSV file {path.name} must contain a 'SMILES' column. "
                     f"Found columns: {reader.fieldnames}"
                 )
-            # Case-insensitive column lookup
             col_map = {f.upper(): f for f in reader.fieldnames}
             smiles_col = col_map["SMILES"]
             name_col = col_map.get("NAME") or col_map.get("ID") or col_map.get("TITLE")
@@ -322,7 +265,6 @@ def parse_smiles_input(
                     name = f"ligand_{i}"
                 entries.append(SmilesEntry(smiles=smi, name=name))
     else:
-        # Treat .smi, .txt, or any other extension as whitespace-separated
         with open(path) as fh:
             for i, line in enumerate(fh, start=1):
                 line = line.strip()
@@ -338,22 +280,12 @@ def parse_smiles_input(
     return entries
 
 
-# ── Full dock-ligand preparation ────────────────────────────────────
-
-
 def generate_pose_ensemble(
     base_conformer: Chem.Mol,
     n_poses: int,
     seed: int,
 ) -> list[Chem.Mol]:
-    """Generate *n_poses* diverse 3-D pose candidates from one conformer.
-
-    Diversity comes from two cheap sources: a fresh ETKDG conformer every
-    other pose (torsional diversity) and a random rigid-body rotation about
-    the molecule centroid (orientation diversity).  The diffusion
-    refinement then searches the pocket from each candidate instead of
-    polishing a single arbitrary orientation.
-    """
+    """Generate *n_poses* diverse 3-D pose candidates from one conformer."""
     smiles = Chem.MolToSmiles(base_conformer)
     rng = random.Random(int(seed) & 0x7FFFFFFF)
 
@@ -386,8 +318,6 @@ def generate_pose_ensemble(
             else None
         )
         if conformer is None:
-            # Reuse the previous conformer: orientation diversity alone is
-            # enough to explore the pocket.
             conformer = poses[-1] if poses else base_conformer
         poses.append(_rotated_about_centroid(conformer, _random_rotation()))
     return poses
@@ -400,10 +330,7 @@ def prepare_dock_ligands(
     work_dir: Path,
     n_poses: int = 1,
 ) -> Path:
-    """Generate ETKDG conformers, place them at the pocket, write a combined SDF.
-
-    Returns the path to the multi-molecule SDF.
-    """
+    """Generate ETKDG conformers, place them at the pocket, write a combined SDF."""
     work_dir.mkdir(parents=True, exist_ok=True)
     combined_sdf = work_dir / "dock_ligands.sdf"
 
@@ -413,7 +340,6 @@ def prepare_dock_ligands(
     pose_groups: dict[str, list[str]] = {}
 
     for idx, entry in enumerate(smiles_entries):
-        # Vary the seed per ligand for diverse conformers.
         ligand_seed = (int(seed) + idx * 7919) & 0x7FFFFFFF
         mol = generate_conformer_from_smiles(entry.smiles, seed=ligand_seed)
         if mol is None:
@@ -454,7 +380,6 @@ def prepare_dock_ligands(
         failed_path.write_text("\n".join(failed) + "\n")
         print(f"  [Dock] {len(failed)} SMILES failed; see {failed_path}")
 
-    # Machine-readable record of partial failures.
     prep_record = {
         "submitted": len(smiles_entries),
         "succeeded": success_count,
