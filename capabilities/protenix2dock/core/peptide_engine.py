@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from itertools import combinations
 from pathlib import Path
 from typing import Any
 
@@ -12,28 +13,26 @@ import numpy as np
 
 from core.alignment import align_complex_init_coords, complete_reference_atoms
 from core.constraints import (
-    compute_bond_contact_pairs,
-    compute_ccd_bond_bands,
+    add_declared_bonds,
     compute_free_chain_tfg_constraints,
     compute_stereo_peptide_bonds,
     compute_vdw_shell_constraints,
-    closure_pairs,
     resolve_entity_atom_rows,
-    restrict_to_closure,
+    restrict_to_projected,
 )
+from core.geometry_tables import ideal_bond_length
 from core.input_prep import build_peptide_complex_input, resolve_msa
 from core.runner import run_protenix
 from core.scaffold import predict_scaffold
 from core.structure import parse_protein_chains
+from core.topology import free_atom_bonds
 
 log = logging.getLogger("protenix2dock")
 
 BondRef = tuple[str, int, str]
 _ENGINE_CHANNELS = (
     "PROTENIX_INIT_COORDS_PATH", "PROTENIX_PIN_MASK_PATH", "PROTENIX_TFG_CONSTRAINTS_PATH",
-    "PROTENIX_TFG_CONTACTS_PATH", "PROTENIX_CCD_BOND_BANDS_PATH", "PROTENIX_CLASH_SHELL_PATH",
-    "PROTENIX_TFG_ENERGY_ONLY", "PROTENIX_TFG_STEREO", "PROTENIX_SCORE_ONLY",
-    "PROTENIX_CLASH_SHELL_PROJECT", "PROTENIX_DISABLE_TFG",
+    "PROTENIX_TFG_STEREO", "PROTENIX_SCORE_ONLY", "PROTENIX_DISABLE_TFG",
 )
 
 
@@ -174,6 +173,86 @@ def _headtail_flags(staged_bond_pairs: list[tuple[BondRef, BondRef]],
     ]
 
 
+def _concatenate(
+    base: dict[str, np.ndarray] | None, extra: dict[str, np.ndarray],
+) -> dict[str, np.ndarray]:
+    if base is None:
+        return dict(extra)
+    empty = {
+        "pairwise_distance_index": np.zeros((2, 0), dtype=np.int64),
+        **{key: np.zeros(0, dtype=np.float32) for key in extra if key != "pairwise_distance_index"},
+    }
+    base = {**empty, **base}
+    return {
+        **{key: value for key, value in base.items() if key not in extra},
+        **{key: np.concatenate([base[key], value], axis=1 if key == "pairwise_distance_index" else 0)
+           for key, value in extra.items()},
+    }
+
+
+def _interchain_bond_rows(
+    info: dict[str, Any], covalent_bonds: list[dict[str, Any]],
+) -> list[tuple[int, int]]:
+    """Atom row pairs of the covalent bonds that cross entities."""
+    rows: list[tuple[int, int]] = []
+    for bond in covalent_bonds:
+        if bond["entity1"] == bond["entity2"]:
+            continue
+        first = resolve_entity_atom_rows(
+            info, bond["entity1"] - 1, bond["position1"], [bond["atom1"].strip("[]")])
+        second = resolve_entity_atom_rows(
+            info, bond["entity2"] - 1, bond["position2"], [bond["atom2"].strip("[]")])
+        rows.extend((a, b) for a in first for b in second)
+    return rows
+
+
+def _declared_bonds(
+    info: dict[str, Any],
+    pairs: list[tuple[BondRef, BondRef]],
+    chain_names: list[str],
+) -> list[tuple[int, int, float]]:
+    """(row, row, rest length) of the declared bonds, the head-tail closure excepted."""
+    staged_to_auto = {name: chr(ord("A") + index) for index, name in enumerate(chain_names)}
+    asym_to_letter: dict[int, str] = {}
+    for value in np.asarray(info["asym"]):
+        asym_to_letter.setdefault(int(value), chr(ord("A") + len(asym_to_letter)))
+    names = np.asarray(info["atom_names"]).astype(str)
+    lookup = {
+        (asym_to_letter[int(asym)], int(res_id), str(name)): row
+        for row, (asym, res_id, name) in enumerate(zip(info["asym"], info["res_id"], names))}
+    elements = np.char.upper(np.asarray(info["elements"]).astype(str))
+    bonds: list[tuple[int, int, float]] = []
+    for (chain_a, res_a, atom_a), (chain_b, res_b, atom_b) in pairs:
+        first = lookup.get((staged_to_auto.get(chain_a, chain_a), res_a, atom_a))
+        second = lookup.get((staged_to_auto.get(chain_b, chain_b), res_b, atom_b))
+        if first is None or second is None:
+            raise SystemExit(
+                f"bond pair {chain_a}:{res_a}:{atom_a},{chain_b}:{res_b}:{atom_b} "
+                "names atoms outside the assembled table")
+        bonds.append((first, second, ideal_bond_length(elements[first], elements[second])))
+    return bonds
+
+
+def _bismuth_separations(
+    declared: list[tuple[int, int, float]], elements: np.ndarray,
+) -> dict[str, np.ndarray] | None:
+    """Lower bounds keeping the thiolate sulfurs of a bismuth anchor apart."""
+    anchors = [(first, second) for first, second, _ in declared
+               if "BI" in {elements[first], elements[second]}]
+    sulfurs = sorted({row for pair in anchors for row in pair if elements[row] == "S"})
+    if len(sulfurs) < 2:
+        return None
+    index = np.asarray(list(combinations(sulfurs, 2)), dtype=np.int64).T
+    count = index.shape[1]
+    return {
+        "pairwise_distance_index": index,
+        "pairwise_distance_upper_bound": np.full(count, 1e3, dtype=np.float32),
+        "pairwise_distance_lower_bound": np.full(count, 3.0, dtype=np.float32),
+        "pairwise_distance_is_bond": np.zeros(count, dtype=np.float32),
+        "pairwise_distance_is_angle": np.zeros(count, dtype=np.float32),
+    }
+
+
 def write_engine_state(
     *,
     input_json: Path,
@@ -185,15 +264,12 @@ def write_engine_state(
     staged_bond_pairs: list[tuple[BondRef, BondRef]],
     blind_peptide: bool,
     score_only: bool,
-    guidance: bool,
-    bond_upper: float,
     complete_from_reference: bool,
     work_dir: Path,
 ) -> dict[str, Any]:
     """Align the staged complex onto the assembled atoms and write every side channel."""
     coords, mask, info = align_complex_init_coords(
-        input_json, complex_path, entity_chain_names,
-        require_complete=score_only)
+        input_json, complex_path, entity_chain_names, require_complete=score_only)
     if complete_from_reference:
         for entity, rows in info["entity_rows"].items():
             completed = complete_reference_atoms(
@@ -201,99 +277,47 @@ def write_engine_state(
             if completed:
                 log.info("entity %d: %d atom(s) placed from the CCD reference geometry",
                          entity, completed)
+    elements = np.char.upper(np.asarray(info["elements"]).astype(str))
     peptide_rows = info["entity_rows"][peptide_entity]
     free_entities = {peptide_entity, *((linker_entity,) if linker_entity is not None else ())}
-    headtail_refs = _headtail_flags(
-        staged_bond_pairs, [entity_chain_names[peptide_entity]], int(info["res_id"][peptide_rows].max()))
-    is_cyclic = any(headtail_refs)
-    tfg_constraints = compute_free_chain_tfg_constraints(
-        info, coords, mask, free_entities=free_entities,
-        cyclic_chains=is_cyclic)
-    pep_entity_rows = list(peptide_rows)
-    # inter-chain covalent bonds (peptide<->linker) resolve to assembled
-    # rows so the shell can exclude them: clash-constraining a bonded pair
-    # makes the shell fight the bond every guided step
-    interchain_bond_rows: list[tuple[int, int]] = []
-    for bond in covalent_bonds:
-        if bond["entity1"] == bond["entity2"]:
-            continue
-        # input.json entity ids are 1-based; entity_rows is 0-based
-        for a1 in resolve_entity_atom_rows(
-                info, bond["entity1"] - 1, bond["position1"],
-                [bond["atom1"].strip("[]")]):
-            for a2 in resolve_entity_atom_rows(
-                    info, bond["entity2"] - 1, bond["position2"],
-                    [bond["atom2"].strip("[]")]):
-                interchain_bond_rows.append((a1, a2))
+    headtail = _headtail_flags(
+        staged_bond_pairs, [entity_chain_names[peptide_entity]],
+        int(info["res_id"][peptide_rows].max()))
+    pairwise = compute_free_chain_tfg_constraints(
+        info, coords, mask, free_entities=free_entities, cyclic_chains=any(headtail))
     vdw = compute_vdw_shell_constraints(
-        info, pep_entity_rows,
-        interchain_bond_pairs=interchain_bond_rows or None)
+        info, peptide_rows,
+        interchain_bond_pairs=_interchain_bond_rows(info, covalent_bonds) or None)
     if vdw is not None:
-        if tfg_constraints is None:
-            tfg_constraints = {k: v for k, v in vdw.items()}
-        else:
-            tfg_constraints = {
-                **{k: v for k, v in tfg_constraints.items() if k not in vdw},
-                **{
-                    k: np.concatenate([tfg_constraints[k], vdw[k]],
-                                      axis=1 if k == "pairwise_distance_index" else 0)
-                    for k in vdw
-                },
-            }
+        pairwise = _concatenate(pairwise, vdw)
         log.info("inter-chain VDW shell: %d lower-bound pairs (floor 3.1 A)",
-                 vdw["pairwise_distance_lower_bound"].shape[0])
+                 len(vdw["pairwise_distance_lower_bound"]))
     stereo = compute_stereo_peptide_bonds(info, mask, free_entities=free_entities)
     if stereo is not None:
-        # gate for the guidance term: validate_features crashes when a
-        # configured term lacks its feats (dock-mode npz carries none)
         os.environ["PROTENIX_TFG_STEREO"] = "1"
-        if tfg_constraints is None:
-            tfg_constraints = {}
-        tfg_constraints.update(stereo)
-        log.info("peptide-bond omega stereo constraints: %d trans quadruples "
-                 "(X-Pro left free)", stereo["stereo_bond_orientation"].shape[0])
-    seam_pairs = closure_pairs(tfg_constraints)
-    if blind_peptide and tfg_constraints is not None:
-        if restrict_to_closure(tfg_constraints):
-            log.info("blind peptide: ring closure kept as a projected bond")
-        else:
-            os.environ.setdefault("PROTENIX_TFG_ENERGY_ONLY", "1")
-    if tfg_constraints is not None:
-        tfg_npz = work_dir / "tfg_constraints.npz"
-        np.savez(tfg_npz, **tfg_constraints,
-                 elements=np.asarray(info["elements"]).astype(str),
-                 atom_names=np.asarray(info["atom_names"]).astype(str),
-                 res_id=np.asarray(info["res_id"]).astype(np.int64),
-                 asym=np.asarray(info["asym"]).astype(np.int64))
-        os.environ["PROTENIX_TFG_CONSTRAINTS_PATH"] = str(tfg_npz)
-        n_bond = int(tfg_constraints["pairwise_distance_is_bond"].sum())
-        n_angle = int(tfg_constraints["pairwise_distance_is_angle"].sum())
-        log.info("free-chain TFG constraints: %d bonds + %d angles",
-                 n_bond, n_angle)
-
-    init_mask = mask
+        log.info("peptide-bond omega stereo constraints: %d trans quadruples (X-Pro left free)",
+                 len(stereo["stereo_bond_orientation"]))
+    staged = _declared_bonds(info, staged_bond_pairs, entity_chain_names)
+    declared = [bond for bond, closure in zip(staged, headtail) if not closure]
+    pairwise = add_declared_bonds(pairwise, info, declared)
+    separations = _bismuth_separations(declared, elements)
+    if separations is not None:
+        pairwise = _concatenate(pairwise, separations)
+        log.info("Bi SG-SG separation floors: %d pairs", len(separations["pairwise_distance_lower_bound"]))
+    constraints = {**(pairwise or {}), **(stereo or {})}
     if blind_peptide:
-        init_mask = mask.copy()
-        init_mask[peptide_rows] = 0.0
-        log.info("blind peptide: %d peptide atoms start from pure noise "
-                 "(full schedule)", int((mask[peptide_rows] > 0).sum()))
+        log.info("blind peptide: the projected channel keeps %d declared covalent pairs",
+                 restrict_to_projected(constraints))
 
+    init_mask = mask.copy()
+    if blind_peptide:
+        init_mask[peptide_rows] = 0.0
+        log.info("blind peptide: %d peptide atoms start from pure noise (full schedule)",
+                 int((mask[peptide_rows] > 0).sum()))
     init_npz = work_dir / "init_coords.npz"
     np.savez(init_npz, coords=coords, mask=init_mask)
     os.environ["PROTENIX_INIT_COORDS_PATH"] = str(init_npz)
 
-    # Fixed target: the receptor is restrained to its input pose by an
-    # SE(3)-EQUIVARIANT reference potential, not by coordinate clamping. The
-    # sampler applies a random global rotation+translation at the start of
-    # every diffusion step (centre_random_augmentation, AF3 Alg. 19), so an
-    # absolute-coordinate clamp is only valid in the frame the step began in
-    # -- the free atoms ride the frame while the clamped ones do not, putting
-    # the state outside the training distribution. The
-    # restraint instead aligns the reference onto the current frame by Kabsch
-    # at every evaluation and penalises one-sided deviation with a bounded
-    # linear gradient -- Boltz-2's force-template formulation.
-    # Receptor atoms absent from the input carry no reference and stay free
-    # (a zero coordinate row would pull them to the origin).
     ref_mask = np.zeros(len(coords), dtype=np.float32)
     receptor_entities = [
         entity for entity in range(len(entity_chain_names)) if entity not in free_entities]
@@ -301,141 +325,29 @@ def write_engine_state(
         rows = info["entity_rows"][entity]
         ref_mask[rows] = mask[rows]
     n_unreferenced = int(
-        sum((mask[info["entity_rows"][e]] == 0).sum()
-            for e in receptor_entities))
+        sum((mask[info["entity_rows"][e]] == 0).sum() for e in receptor_entities))
     if n_unreferenced:
-        log.warning(
-            "%d receptor atom(s) absent from the input run free",
-            n_unreferenced)
-    # CCD rest-length bands for the free chains: chemistry, not guidance --
-    # projected onto the sampler state every step (angles then bonds last) so
-    # the free chain keeps its bond geometry while the sampler moves it.
-    # Free entities = the chains that denoise (peptide + linker). Their
-    # covalent bonds and aromatic rings get tight two-sided bands; the
-    # receptor contributes the clash-shell lower bounds (pinned atoms carry
-    # zero correction in the projector, so the shell pushes only the
-    # peptide).
-    ccd_bands = compute_ccd_bond_bands(
-        info, coords, mask, free_entities=free_entities, bonded_pairs=seam_pairs)
-    staged_to_auto = {
-        name: chr(ord("A") + i)
-        for i, name in enumerate(entity_chain_names)
-    }
-    if ccd_bands is not None:
-        (chemistry_pairs, chemistry_upper, chemistry_lower, clash_pairs, clash_lower,
-         rigid_rings, aromatic_dofs) = ccd_bands
-        band_path = work_dir / "ccd_bond_bands.npz"
-        band_payload: dict[str, Any] = {
-            "pair_index": chemistry_pairs, "upper": chemistry_upper, "lower": chemistry_lower}
-        linker_pairs = [p_ for p_, is_ht in zip(staged_bond_pairs, headtail_refs)
-                     if not is_ht and linker_entity is not None
-                     and any(ref[0] == entity_chain_names[linker_entity] for ref in p_)]
-        if linker_pairs:
-            bismuth_anchor = any(ref[2] == "BI" for pair in linker_pairs for ref in pair)
-            rest_length, half_width = (2.55, 0.35) if bismuth_anchor else (1.81, 0.35)
-            resolved = compute_bond_contact_pairs(
-                info, linker_pairs, rest_length + half_width, staged_to_auto=staged_to_auto)
-            if resolved is not None:
-                linker_pair_count = len(resolved[0])
-                band_payload["pair_index"] = np.concatenate(
-                    [chemistry_pairs, resolved[0]], axis=0)
-                band_payload["upper"] = np.concatenate(
-                    [chemistry_upper, np.full(linker_pair_count, rest_length + half_width, dtype=np.float32)])
-                band_payload["lower"] = np.concatenate(
-                    [chemistry_lower, np.full(linker_pair_count, max(rest_length - half_width, 0.5),
-                                       dtype=np.float32)])
-                log.info("SG-anchor covalent bands: %d two-sided pairs "
-                         "(rest=%.2f A)", linker_pair_count, rest_length)
-                if bismuth_anchor and linker_pair_count >= 2:
-                    # Mutual SG-SG separation: a single-ion anchor can draw
-                    # all three thiolates into one cramped fan (SG-Bi-SG
-                    # down to 13 degrees, SG-SG 1.2 A). Bi(III) thiolate is
-                    # trigonal-pyramidal: S-S ~3.6 A at ~90-100 degrees.
-                    elements = np.char.upper(np.asarray(info["elements"]).astype(str))
-                    sg_rows = sorted({int(r[0]) if elements[int(r[0])] == "S"
-                                       else int(r[1]) for r in resolved[0]})
-                    for i in range(len(sg_rows)):
-                        for j in range(i + 1, len(sg_rows)):
-                            band_payload["pair_index"] = np.concatenate([
-                                band_payload["pair_index"],
-                                np.array([[sg_rows[i], sg_rows[j]]],
-                                         dtype=np.int64)])
-                            band_payload["upper"] = np.concatenate(
-                                [band_payload["upper"], np.array([6.0],
-                                dtype=np.float32)])
-                            band_payload["lower"] = np.concatenate(
-                                [band_payload["lower"], np.array([3.0],
-                                dtype=np.float32)])
-                    log.info("Bi SG-SG separation bands: %d pairs",
-                             len(sg_rows) * (len(sg_rows) - 1) // 2)
-        if rigid_rings is not None:
-            band_payload["ring_rows"] = rigid_rings[0]
-            band_payload["ring_coords"] = rigid_rings[1]
-            band_payload["ring_bb_rows"] = rigid_rings[2]
-            band_payload["ring_bb_coords"] = rigid_rings[3]
-        if aromatic_dofs is not None:
-            band_payload["aro_dof"] = aromatic_dofs
-            # rebuild 模式：解析侧链重建把界面原子对齐到精确 CCD 几何，
-            # 无 clash 下限时这些修正会埋进钉死的受体；默认路由无重建。
-            if os.environ.get("PROTENIX_AROMATIC_REBUILD", "") in ("1", "true"):
-                os.environ.setdefault("PROTENIX_CLASH_SHELL_PROJECT", "1")
-        np.savez(band_path, **band_payload)
-        os.environ["PROTENIX_CCD_BOND_BANDS_PATH"] = str(band_path)
-        log.info("CCD chemistry bands: %d bonds, angles and rings + %d rigid aromatic "
-                 "templates", len(chemistry_upper),
-                 int(rigid_rings[0].shape[0]) if rigid_rings is not None else 0)
-        if clash_pairs is not None:
-            clash_path = work_dir / "clash_shell.npz"
-            np.savez(clash_path, pair_index=clash_pairs, lower=clash_lower)
-            os.environ["PROTENIX_CLASH_SHELL_PATH"] = str(clash_path)
-            # Default ON for the peptide route: the TFG projection cleans
-            # the denoiser's x0, but the EMITTED state (Euler extrapolation
-            # + noise + the chemistry projections below) is never itself
-            # guarded — weak-prior interfaces shipped 1-3 sub-2.2 A pairs.
-            # The generator's band projector runs after the chemistry each
-            # step, pin-aware (receptor rows take zero correction), at the
-            # 2.6 A guard floor written above. Explicit env wins.
-            os.environ.setdefault("PROTENIX_CLASH_SHELL_PROJECT", "1")
-            log.info("clash shell bands written: %d one-sided 2.6 A guard "
-                     "floors (per-step pin-aware projection ON)",
-                     len(clash_lower))
-
+        log.warning("%d receptor atom(s) absent from the input run free", n_unreferenced)
     pin_npz = work_dir / "pin_mask.npz"
     np.savez(pin_npz, pin=ref_mask)
     os.environ["PROTENIX_PIN_MASK_PATH"] = str(pin_npz)
     log.info("pinned %d/%d receptor atoms (fixed-target inpainting; only "
-             "the peptide is generated)",
-             int(ref_mask.sum()), len(ref_mask))
+             "the peptide is generated)", int(ref_mask.sum()), len(ref_mask))
 
-    if guidance:
-        # staged chain names -> input.json auto chain letters (the assembled
-        # atom table keys on the latter)
-        contact_arrays: list[np.ndarray] = []
-        contact_uppers: list[np.ndarray] = []
-        n_bond_pairs = 0
-        if staged_bond_pairs:
-            # head-tail cyclization pairs ride the TRUE bond constraint in
-            # compute_free_chain_tfg_constraints (is_bond=1, amide rest);
-            # sending them through the contact path as an is_angle band
-            # [2.0, 2.31] fights that constraint every guided step
-            contact_pairs = [p_ for p_, is_ht in zip(staged_bond_pairs, headtail_refs)
-                             if not is_ht]
-            bonds = compute_bond_contact_pairs(
-                info, contact_pairs, float(bond_upper),
-                staged_to_auto=staged_to_auto) if contact_pairs else None
-            if bonds is not None:
-                contact_arrays.append(bonds[0])
-                contact_uppers.append(bonds[1])
-                n_bond_pairs = len(bonds[1])
-        if contact_arrays:
-            contacts = work_dir / "tfg_contacts.npz"
-            np.savez(
-                contacts,
-                pair_index=np.concatenate(contact_arrays, axis=0),
-                upper=np.concatenate(contact_uppers, axis=0),
-            )
-            os.environ["PROTENIX_TFG_CONTACTS_PATH"] = str(contacts)
-            log.info("TFG contacts: %d bond pairs", n_bond_pairs)
+    if "pairwise_distance_index" in constraints:
+        topology = free_atom_bonds(
+            info, coords, mask, ref_mask,
+            [(first, second) for first, second, _ in staged])
+        tfg_npz = work_dir / "tfg_constraints.npz"
+        np.savez(tfg_npz, **constraints, **(topology or {}), elements=elements,
+                 atom_names=np.asarray(info["atom_names"]).astype(str),
+                 res_id=np.asarray(info["res_id"]).astype(np.int64),
+                 asym=np.asarray(info["asym"]).astype(np.int64))
+        os.environ["PROTENIX_TFG_CONSTRAINTS_PATH"] = str(tfg_npz)
+        log.info("TFG constraints: %d bonds + %d angles, %d covalent bonds around the free atoms",
+                 int(constraints["pairwise_distance_is_bond"].sum()),
+                 int(constraints["pairwise_distance_is_angle"].sum()),
+                 len(topology["bond_rotatable"]) if topology else 0)
 
     return {
         "coords": coords,
@@ -453,9 +365,9 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
     The input complex (--input) carries the receptor + placed peptide (+
     bicyclic linker). The peptide enters the input json as a proteinChain —
     never as an SDF — with optional covalent_bonds to the linker. The
-    receptor is held to the input pose by the pin mask and the reference
-    potential of the vendored engine (PROTENIX_PIN_MASK_PATH); TFG guidance
-    carries the covalent bond pairs (bicyclic chemistry).
+    receptor is held to the input pose by the pin mask
+    (PROTENIX_PIN_MASK_PATH); TFG guidance carries the covalent bond pairs
+    (bicyclic chemistry).
     """
     peptide_letters = _letters(args.peptide_chain)
     linker_letters = _letters(args.linker_chain)
@@ -543,8 +455,6 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
         staged_bond_pairs=staged_bond_pairs,
         blind_peptide=bool(getattr(args, "blind_peptide", False)),
         score_only=bool(getattr(args, "score_only", False)),
-        guidance=not args.no_guidance,
-        bond_upper=float(args.bond_upper),
         complete_from_reference=False,
         work_dir=work_dir,
     )
@@ -591,8 +501,6 @@ def run_platform_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
         staged_bond_pairs=staged_bond_pairs,
         blind_peptide=bool(args.blind_peptide),
         score_only=bool(args.score_only),
-        guidance=not args.no_guidance,
-        bond_upper=float(args.bond_upper),
         complete_from_reference=True,
         work_dir=work_dir,
     )

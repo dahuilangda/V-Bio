@@ -1,0 +1,226 @@
+from __future__ import annotations
+
+import importlib
+import sys
+from pathlib import Path
+
+import pytest
+
+_VENDOR = Path(__file__).resolve().parents[2] / "vendor" / "protenix-source"
+_EDGE = 1.5 / 3 ** 0.5
+
+
+def _engine(name: str):
+    pytest.importorskip("torch")
+    saved = sys.path[:]
+    sys.path.insert(0, str(_VENDOR))
+    try:
+        return importlib.import_module(name)
+    finally:
+        sys.path[:] = saved
+
+
+def _chain(torch, anchor: bool = False, turns: bool = False):
+    """Atoms 0-1-2-3-4 with a side chain 5-6-7 on the tetrahedral centre 2; the
+    pinned atom 8 bonds to atom 0 when ``anchor`` is set."""
+    points = torch.tensor([
+        [1.766, -0.334, 0.866], [_EDGE, _EDGE, _EDGE], [0.0, 0.0, 0.0],
+        [_EDGE, -_EDGE, -_EDGE], [0.866, 0.334, 0.034],
+        [-_EDGE, _EDGE, -_EDGE], [-1.766, -0.334, -0.866], [-1.766, -0.334, 0.634],
+        [40.0, 40.0, 40.0],
+    ])
+    bonds = [(0, 1), (1, 2), (2, 3), (3, 4), (2, 5), (5, 6), (6, 7)] + ([(0, 8)] if anchor else [])
+    rotatable = [False, False, False, False, True, True, False] + ([turns] if anchor else [])
+    free = torch.ones(9)
+    free[8] = 0.0
+    return points, free, torch.tensor(bonds).T, torch.tensor(rotatable)
+
+
+def _geometry(torch, points, bonds):
+    neighbours: dict[int, set[int]] = {}
+    for first, second in bonds.T.tolist():
+        neighbours.setdefault(first, set()).add(second)
+        neighbours.setdefault(second, set()).add(first)
+    lengths = torch.stack([torch.linalg.vector_norm(points[first] - points[second])
+                           for first, second in bonds.T.tolist()])
+    cosine = torch.stack([
+        torch.dot(points[first] - points[centre], points[second] - points[centre])
+        / (torch.linalg.vector_norm(points[first] - points[centre])
+           * torch.linalg.vector_norm(points[second] - points[centre]))
+        for centre, outer in neighbours.items() for first in outer for second in outer if first < second])
+    return lengths, cosine
+
+
+def _assert_isometry(torch, before, after, bonds):
+    first, second = _geometry(torch, before, bonds), _geometry(torch, after, bonds)
+    assert torch.allclose(first[0], second[0], atol=1e-4)
+    assert torch.allclose(first[1], second[1], atol=1e-4)
+
+
+def test_the_chain_moves_as_a_rigid_body_and_turns_the_distal_side_of_rotatable_bonds():
+    torch = pytest.importorskip("torch")
+    motion = _engine("protenix.tfg.motion")
+    points, free, bonds, rotatable = _chain(torch)
+    space = motion.MotionSpace(free, bonds, rotatable, None)
+
+    assert [group.tolist() for group in space.groups] == [list(range(8))]
+    assert [(int(pivot), int(end), moved.tolist()) for pivot, end, moved in space.torsions] == [
+        (2, 5, [6, 7]), (5, 6, [7])]
+    assert space.reflections == []
+
+    theta = torch.randn(8, generator=torch.Generator().manual_seed(7))
+    moved = space.displace(points, theta)
+    _assert_isometry(torch, points, moved, bonds)
+    assert torch.equal(moved[8], points[8])
+
+
+def test_a_free_atom_bonded_to_a_pinned_one_anchors_its_chain():
+    torch = pytest.importorskip("torch")
+    motion = _engine("protenix.tfg.motion")
+    points, free, bonds, rotatable = _chain(torch, anchor=True)
+    space = motion.MotionSpace(free, bonds, rotatable, None)
+
+    assert space.groups == []
+    assert space.anchored.tolist() == [True] + [False] * 7
+    assert [(int(pivot), int(end), moved.tolist()) for pivot, end, moved in space.torsions] == [
+        (2, 5, [6, 7]), (5, 6, [7])]
+
+    theta = torch.randn(2, generator=torch.Generator().manual_seed(11))
+    moved = space.displace(points, theta)
+    _assert_isometry(torch, points, moved, bonds)
+
+
+def test_the_anchor_bond_turns_the_whole_free_chain():
+    torch = pytest.importorskip("torch")
+    motion = _engine("protenix.tfg.motion")
+    points, free, bonds, rotatable = _chain(torch, anchor=True, turns=True)
+    space = motion.MotionSpace(free, bonds, rotatable, None)
+
+    assert space.groups == []
+    assert (int(space.torsions[-1][0]), int(space.torsions[-1][1]),
+            space.torsions[-1][2].tolist()) == (0, 8, [1, 2, 3, 4, 5, 6, 7])
+
+    theta = torch.randn(3, generator=torch.Generator().manual_seed(13))
+    moved = space.displace(points, theta)
+    _assert_isometry(torch, points, moved, bonds)
+    assert torch.equal(moved[8], points[8])
+
+
+def _buried(torch):
+    potentials = _engine("protenix.tfg.potentials")
+    points, free, bonds, rotatable = _chain(torch)
+    points[8] = points[7] + torch.tensor([2.0, 0.0, 0.0])
+    index = torch.tensor([[7], [8]])
+    value, grad = potentials._distance_value_and_grad(points, index, True)
+    space = _engine("protenix.tfg.motion").MotionSpace(free, bonds, rotatable, None)
+    delta = space.project(points, index, value - 2.6, grad, value < 2.6)
+    return potentials, points, bonds, index, delta
+
+
+def test_a_buried_pair_is_relieved_on_the_degrees_of_freedom():
+    torch = pytest.importorskip("torch")
+    potentials, points, bonds, index, delta = _buried(torch)
+    moved = points + delta
+
+    assert float(potentials._distance_value_and_grad(moved, index, False)[0]) == pytest.approx(2.6, abs=1e-2)
+    assert torch.equal(delta[8], torch.zeros(3))
+    _assert_isometry(torch, points, moved, bonds)
+
+
+def test_a_pair_no_degree_of_freedom_can_separate_is_left_alone():
+    torch = pytest.importorskip("torch")
+    potentials = _engine("protenix.tfg.potentials")
+    points, free, bonds, rotatable = _chain(torch)
+    index = torch.tensor([[0], [1]])
+    value, grad = potentials._distance_value_and_grad(points, index, True)
+    space = _engine("protenix.tfg.motion").MotionSpace(free, bonds, rotatable, None)
+
+    delta = space.project(points, index, value - 2.6, grad, value < 2.6)
+
+    assert torch.equal(delta, torch.zeros_like(points))
+
+
+def _chiral(torch, backbone=None):
+    points, free, bonds, rotatable = _chain(torch)
+    feats = {
+        "chiral_index": torch.tensor([[1], [3], [5], [2]]),
+        "chiral_orientation": torch.tensor([1.0]),
+        "asym_id": torch.tensor([1]),
+        "atom_to_token_idx": torch.zeros(9, dtype=torch.long),
+        "p2d_free": free,
+        "p2d_bonds": bonds,
+        "p2d_rotatable": rotatable,
+    }
+    if backbone is not None:
+        feats["p2d_backbone"] = backbone
+    return points, bonds, feats
+
+
+def test_an_inverted_centre_is_restored_by_mirroring_its_smallest_off_backbone_branch():
+    torch = pytest.importorskip("torch")
+    potentials = _engine("protenix.tfg.potentials")
+    points, bonds, feats = _chiral(torch)
+    space = _engine("protenix.tfg.motion").MotionSpace(
+        feats["p2d_free"], feats["p2d_bonds"], feats["p2d_rotatable"], feats["chiral_index"])
+    assert [(row, plane.tolist(), branch.tolist()) for row, plane, branch in space.reflections] == [
+        (0, [2, 3, 5], [0, 1])]
+
+    assert float(_signed(torch, potentials, points, feats["chiral_index"])) == pytest.approx(-35.264, abs=0.01)
+    delta = potentials.ChiralAtomPotential()._project(points, feats, {"buffer": 0.34906, "scale_x": True})
+
+    after = float(_signed(torch, potentials, points + delta, feats["chiral_index"]))
+    assert after == pytest.approx(35.264, abs=1e-3)
+    assert torch.equal(delta[2:], torch.zeros_like(delta[2:]))
+    _assert_isometry(torch, points, points + delta, bonds)
+
+
+def _signed(torch, potentials, coords, index):
+    phi = potentials._dihedral_value_and_grad(coords, index, False)[0]
+    return float(torch.rad2deg(phi)[0])
+
+
+def test_a_centre_on_the_backbone_keeps_the_linearized_projection():
+    torch = pytest.importorskip("torch")
+    potentials = _engine("protenix.tfg.potentials")
+    backbone = torch.tensor([True] * 8 + [False])
+    points, bonds, feats = _chiral(torch, backbone)
+    space = _engine("protenix.tfg.motion").MotionSpace(
+        feats["p2d_free"], feats["p2d_bonds"], feats["p2d_rotatable"], feats["chiral_index"], backbone)
+    assert space.reflections == []
+
+    moved = points
+    for _ in range(30):
+        moved = moved + potentials.ChiralAtomPotential()._project(
+            moved, feats, {"buffer": 0.34906, "scale_x": True})
+
+    assert float(_signed(torch, potentials, moved, feats["chiral_index"])) >= 20.0 - 1e-3
+
+
+def test_the_deep_burial_guard_moves_the_free_chain_and_keeps_its_geometry(monkeypatch):
+    torch = pytest.importorskip("torch")
+    monkeypatch.delenv("PROTENIX_CLASH_PROJECT_FLOOR", raising=False)
+    potentials = _engine("protenix.tfg.potentials")
+    points, free, bonds, rotatable = _chain(torch)
+    points[8] = points[7] + torch.tensor([2.0, 0.0, 0.0])
+    element = torch.zeros(9, 118)
+    element[:, 5] = 1.0
+    feats = {
+        "pairwise_distance_index": torch.tensor([[7], [8]]),
+        "pairwise_distance_upper_bound": torch.tensor([1e3]),
+        "pairwise_distance_lower_bound": torch.tensor([3.1]),
+        "pairwise_distance_is_bond": torch.tensor([0.0]),
+        "pairwise_distance_is_angle": torch.tensor([0.0]),
+        "ref_element": element,
+        "p2d_free": free,
+        "p2d_bonds": bonds,
+        "p2d_rotatable": rotatable,
+    }
+
+    delta = potentials.PairwiseDistancePotential()._project(points, feats, {
+        "bond_buffer": 0.0, "angle_buffer": 0.0, "clash_buffer": 0.0})
+    moved = points + delta
+
+    index = feats["pairwise_distance_index"]
+    assert float(potentials._distance_value_and_grad(moved, index, False)[0]) == pytest.approx(2.6, abs=1e-2)
+    assert torch.equal(delta[8], torch.zeros(3))
+    _assert_isometry(torch, points, moved, bonds)

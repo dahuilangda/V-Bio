@@ -74,7 +74,7 @@ def _args(tmp_path: Path, **overrides) -> Namespace:
     job.write_text(json.dumps([{"name": "job", "sequences": [
         {"proteinChain": {"sequence": "AAA", "count": 1}}, {"proteinChain": {"sequence": "LLLL", "count": 1}}]}]))
     values = dict(input=str(complex_path), input_json=str(job), entity_chains="A,B", peptide_chain="B",
-                  bond_pairs="", blind_peptide=True, score_only=False, no_guidance=False, bond_upper=1.5, seed=1)
+                  bond_pairs="", blind_peptide=True, score_only=False, seed=1)
     values.update(overrides)
     return Namespace(**values)
 
@@ -155,8 +155,7 @@ def _state(monkeypatch, tmp_path, *, cyclic, constraints=None):
     mask = np.ones(9, dtype=np.float32)
     monkeypatch.setattr(engine, "align_complex_init_coords", lambda *args, **kwargs: (coords, mask, info))
     monkeypatch.setattr(engine, "compute_free_chain_tfg_constraints", lambda *args, **kwargs: constraints)
-    for name in ("compute_vdw_shell_constraints", "compute_stereo_peptide_bonds",
-                 "compute_ccd_bond_bands", "compute_bond_contact_pairs"):
+    for name in ("compute_vdw_shell_constraints", "compute_stereo_peptide_bonds"):
         monkeypatch.setattr(engine, name, lambda *args, **kwargs: None)
     pairs = parse_bond_pairs("B:1:N,B:1:C" if cyclic else "", ["B"])
     work = tmp_path / "work"
@@ -165,7 +164,7 @@ def _state(monkeypatch, tmp_path, *, cyclic, constraints=None):
     state = engine.write_engine_state(
         input_json=tmp_path / "input.json", complex_path=tmp_path / "complex.pdb", entity_chain_names=["A", "B"],
         peptide_entity=1, linker_entity=None, covalent_bonds=[], staged_bond_pairs=pairs,
-        blind_peptide=True, score_only=False, guidance=True, bond_upper=1.5,
+        blind_peptide=True, score_only=False,
         complete_from_reference=False, work_dir=work)
     return state, np.load(work / "init_coords.npz"), np.load(work / "pin_mask.npz")
 
@@ -188,7 +187,23 @@ def test_engine_state_keeps_a_ring_seam_as_a_projected_bond(monkeypatch, tmp_pat
     seam = {"pairwise_distance_index": np.array([[5], [7]]),
             "pairwise_distance_upper_bound": np.array([1.4]), "pairwise_distance_lower_bound": np.array([1.2]),
             "pairwise_distance_is_bond": np.array([1]), "pairwise_distance_is_angle": np.array([0]),
-            "closure_rows": np.array([0])}
+            "projected_rows": np.array([0])}
     _state(monkeypatch, tmp_path, cyclic=True, constraints=seam)
-    assert "PROTENIX_TFG_ENERGY_ONLY" not in os.environ
     assert os.environ["PROTENIX_TFG_CONSTRAINTS_PATH"] == str(tmp_path / "work" / "tfg_constraints.npz")
+    graph = np.load(os.environ["PROTENIX_TFG_CONSTRAINTS_PATH"])
+    assert set(map(frozenset, graph["bond_index"].T.tolist())) == {
+        frozenset({5, 6}), frozenset({6, 7}), frozenset({7, 8}), frozenset({5, 7})}
+    assert graph["bond_rotatable"].tolist() == [False] * 4
+    assert graph["backbone"].tolist() == [True] * 4 + [False] + [True] * 4
+
+
+def test_declared_bonds_resolve_staged_chains_and_take_element_rest_lengths():
+    import core.peptide_engine as engine
+
+    info = {"asym": np.array([1, 2, 2, 3]), "res_id": np.array([1, 1, 1, 1]),
+            "atom_names": np.array(["N", "CA", "SG", "C1"]), "elements": np.array(["N", "C", "S", "C"])}
+    pairs = [(("rec", 1, "N"), ("pep", 1, "CA")), (("pep", 1, "SG"), ("lnk", 1, "C1"))]
+
+    assert engine._declared_bonds(info, pairs, ["rec", "pep", "lnk"]) == [(0, 1, 1.47), (2, 3, 1.81)]
+    with pytest.raises(SystemExit, match="outside the assembled table"):
+        engine._declared_bonds(info, [(("pep", 9, "SG"), ("lnk", 1, "C1"))], ["rec", "pep", "lnk"])

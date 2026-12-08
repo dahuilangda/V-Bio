@@ -49,95 +49,108 @@ def _load_p2d_side_channels():
     """Load protenix2dock side-channel files (env-driven, same pattern as PROTENIX_LOW_VRAM).
 
     Returns a dict with optional entries:
-      coords [N_atom, 3] float32, mask [N_atom] float32, noise_scale float,
-      score_only bool, contacts {index [M,2] int64, upper [M] float32}.
-    Results are cached per (path, mtime) so the multi-seed loop loads them once.
+      coords [N_atom, 3] float32, mask [N_atom] float32, pin [N_atom] float32,
+      score_only bool, tfg_constraints {pairwise_distance_* arrays, bond graph}.
+    Results are cached per path set so the multi-seed loop loads them once.
     """
-    cache = getattr(_load_p2d_side_channels, "_cache", None)
-    key = (
-        os.environ.get("PROTENIX_INIT_COORDS_PATH", ""),
-        os.environ.get("PROTENIX_TFG_CONTACTS_PATH", ""),
-        os.environ.get("PROTENIX_SCORE_ONLY", ""),
-        os.environ.get("PROTENIX_TFG_CONSTRAINTS_PATH", ""),
-        os.environ.get("PROTENIX_PIN_MASK_PATH", ""),
-        os.environ.get("PROTENIX_CCD_BOND_BANDS_PATH", ""),
-        os.environ.get("PROTENIX_CLASH_SHELL_PATH", ""),
+    names = (
+        "PROTENIX_INIT_COORDS_PATH",
+        "PROTENIX_PIN_MASK_PATH",
+        "PROTENIX_SCORE_ONLY",
+        "PROTENIX_TFG_CONSTRAINTS_PATH",
     )
+    cache = getattr(_load_p2d_side_channels, "_cache", None)
+    key = tuple(os.environ.get(name, "") for name in names)
     if cache is not None and cache[0] == key:
         return cache[1]
+
+    def _load(name: str):
+        path = os.environ.get(name, "").strip()
+        return np.load(path, allow_pickle=False) if path and os.path.exists(path) else None
+
     out: dict[str, Any] = {}
-    coords_path = os.environ.get("PROTENIX_INIT_COORDS_PATH", "").strip()
-    if coords_path and os.path.exists(coords_path):
-        blob = np.load(coords_path, allow_pickle=False)
-        out["coords"] = np.asarray(blob["coords"], dtype=np.float32)
+    coords = _load("PROTENIX_INIT_COORDS_PATH")
+    if coords is not None:
+        out["coords"] = np.asarray(coords["coords"], dtype=np.float32)
         out["mask"] = (
-            np.asarray(blob["mask"], dtype=np.float32)
-            if "mask" in blob.files
+            np.asarray(coords["mask"], dtype=np.float32)
+            if "mask" in coords.files
             else np.ones(out["coords"].shape[0], dtype=np.float32)
         )
-        pin_path = os.environ.get("PROTENIX_PIN_MASK_PATH", "").strip()
-        if pin_path and os.path.exists(pin_path):
-            pin_blob = np.load(pin_path, allow_pickle=False)
-            if "pin" in pin_blob.files and pin_blob["pin"].shape[0] == out["coords"].shape[0]:
-                out["pin"] = np.asarray(pin_blob["pin"], dtype=np.float32)
+        pin = _load("PROTENIX_PIN_MASK_PATH")
+        if pin is not None and "pin" in pin.files and pin["pin"].shape[0] == out["coords"].shape[0]:
+            out["pin"] = np.asarray(pin["pin"], dtype=np.float32)
     out["score_only"] = os.environ.get("PROTENIX_SCORE_ONLY", "").strip().lower() in {
         "1", "true", "yes", "on",
     } and "coords" in out
-    contacts_path = os.environ.get("PROTENIX_TFG_CONTACTS_PATH", "").strip()
-    if contacts_path and os.path.exists(contacts_path):
-        blob = np.load(contacts_path, allow_pickle=False)
-        out["contacts"] = {
-            "index": np.asarray(blob["pair_index"], dtype=np.int64),
-            "upper": np.asarray(blob["upper"], dtype=np.float32),
-        }
-    tfg_const_path = os.environ.get("PROTENIX_TFG_CONSTRAINTS_PATH", "").strip()
-    if tfg_const_path and os.path.exists(tfg_const_path):
-        blob = np.load(tfg_const_path, allow_pickle=False)
-        out["tfg_constraints"] = {k: blob[k] for k in blob.files}
-    bands_path = os.environ.get("PROTENIX_CCD_BOND_BANDS_PATH", "").strip()
-    if os.environ.get("PROTENIX_DISABLE_CHEMISTRY", "").strip() in ("1", "true"):
-        # vanilla-protenix control: no CCD chemistry projections at all
-        bands_path = ""
-    if bands_path and os.path.exists(bands_path):
-        blob = np.load(bands_path, allow_pickle=False)
-        out["ccd_bond_bands"] = {
-            "index": np.asarray(blob["pair_index"], dtype=np.int64),
-            "upper": np.asarray(blob["upper"], dtype=np.float32),
-            "lower": np.asarray(blob["lower"], dtype=np.float32),
-        }
-        # rigid aromatic templates: ring_rows [R, K] (-1 pad) +
-        # ring_coords [R, K, 3]; distance bands alone cannot keep rings
-        # planar (a buckled ring satisfies every pair band)
-        if "aro_dof" in blob:
-            out["ccd_bond_bands"]["aro_dof"] = np.asarray(
-                blob["aro_dof"], dtype=np.int64)
-        if "ring_rows" in blob:
-            out["ccd_bond_bands"]["ring_rows"] = np.asarray(
-                blob["ring_rows"], dtype=np.int64)
-            out["ccd_bond_bands"]["ring_coords"] = np.asarray(
-                blob["ring_coords"], dtype=np.float32)
-            out["ccd_bond_bands"]["ring_bb_rows"] = np.asarray(
-                blob["ring_bb_rows"], dtype=np.int64)
-            out["ccd_bond_bands"]["ring_bb_coords"] = np.asarray(
-                blob["ring_bb_coords"], dtype=np.float32)
-    clash_path = os.environ.get("PROTENIX_CLASH_SHELL_PATH", "").strip()
-    if clash_path and os.path.exists(clash_path):
-        blob = np.load(clash_path, allow_pickle=False)
-        out["clash_shell"] = {
-            "index": np.asarray(blob["pair_index"], dtype=np.int64),
-            "lower": np.asarray(blob["lower"], dtype=np.float32),
-        }
+    constraints = _load("PROTENIX_TFG_CONSTRAINTS_PATH")
+    if constraints is not None:
+        out["tfg_constraints"] = {k: constraints[k] for k in constraints.files}
     _load_p2d_side_channels._cache = (key, out)
     return out
 
 
-def _p2d_tensor(p2d: dict[str, Any], key: str) -> Any:
-    """Optional numpy entry of the p2d side channels as a torch tensor."""
-    if p2d.get(key) is None:
-        return None
-    import torch
-
-    return torch.from_numpy(np.asarray(p2d[key]))
+def _apply_p2d_features(
+    p2d: dict[str, Any], input_feature_dict: dict[str, Any], device: torch.device
+) -> None:
+    """Add the protenix2dock constraints to the TFG features of one job."""
+    channels = p2d.get("tfg_constraints") or {}
+    if "stereo_bond_index" in channels:
+        index = torch.from_numpy(
+            np.asarray(channels["stereo_bond_index"])).to(device).long()
+        orientation = torch.from_numpy(
+            np.asarray(channels["stereo_bond_orientation"])).to(device).float()
+        have = input_feature_dict.get("stereo_bond_index")
+        if have is not None and have.numel() > 0:
+            have = have.to(device, index.dtype)
+            index = torch.cat([have.T if have.shape[0] != 4 else have, index], dim=0)
+            orientation = torch.cat(
+                [
+                    input_feature_dict["stereo_bond_orientation"].to(
+                        device, orientation.dtype
+                    ),
+                    orientation,
+                ],
+                dim=0,
+            )
+        input_feature_dict["stereo_bond_index"] = index
+        input_feature_dict["stereo_bond_orientation"] = orientation
+        logger.info(
+            "protenix2dock: injected %d peptide-bond omega stereo quadruples into TFG.",
+            int(index.shape[-1]),
+        )
+    if "pairwise_distance_index" in channels and "pairwise_distance_index" in input_feature_dict:
+        for feat in (
+            "pairwise_distance_index",
+            "pairwise_distance_upper_bound",
+            "pairwise_distance_lower_bound",
+            "pairwise_distance_is_bond",
+            "pairwise_distance_is_angle",
+        ):
+            incoming = torch.from_numpy(np.asarray(channels[feat])).to(device)
+            if feat == "pairwise_distance_index" and incoming.shape[0] != 2:
+                incoming = incoming.T
+            if feat != "pairwise_distance_index" and incoming.ndim > 1:
+                incoming = incoming.flatten()
+            input_feature_dict[feat] = torch.cat(
+                [input_feature_dict[feat], incoming], dim=-1
+            )
+        logger.info(
+            "protenix2dock: injected %d bond + %d angle constraints into TFG.",
+            int(np.asarray(channels["pairwise_distance_is_bond"]).sum()),
+            int(np.asarray(channels["pairwise_distance_is_angle"]).sum()),
+        )
+    if "pin" in p2d:
+        input_feature_dict["p2d_free"] = 1.0 - torch.from_numpy(p2d["pin"]).to(device)
+        input_feature_dict["p2d_pin"] = torch.from_numpy(p2d["pin"]).to(device).bool()
+        input_feature_dict["p2d_ref"] = torch.from_numpy(p2d["coords"]).to(device)
+    if "bond_index" in channels:
+        input_feature_dict["p2d_bonds"] = torch.from_numpy(
+            np.asarray(channels["bond_index"])).to(device).long()
+        input_feature_dict["p2d_rotatable"] = torch.from_numpy(
+            np.asarray(channels["bond_rotatable"]).astype(bool)).to(device)
+        input_feature_dict["p2d_backbone"] = torch.from_numpy(
+            np.asarray(channels["backbone"]).astype(bool)).to(device)
 
 
 from protenix.model.modules.primitives import LinearNoBias
@@ -787,50 +800,6 @@ class Protenix(nn.Module):
                     f"assembled N_atom={input_feature_dict['atom_to_token_idx'].size(-1)}; "
                     "falling back to noise initialisation."
                 )
-        if "contacts" in p2d and "pairwise_distance_index" in input_feature_dict:
-            contacts = p2d["contacts"]
-            idx = torch.from_numpy(contacts["index"]).to(s_inputs.device)
-            upper = torch.from_numpy(contacts["upper"]).to(s_inputs.device)
-            lower = torch.zeros_like(upper)
-            existing = input_feature_dict["pairwise_distance_index"]
-            input_feature_dict["pairwise_distance_index"] = torch.cat(
-                [existing, idx.T], dim=-1
-            )
-            input_feature_dict["pairwise_distance_upper_bound"] = torch.cat(
-                [
-                    input_feature_dict["pairwise_distance_upper_bound"],
-                    upper,
-                ],
-                dim=-1,
-            )
-            input_feature_dict["pairwise_distance_lower_bound"] = torch.cat(
-                [
-                    input_feature_dict["pairwise_distance_lower_bound"],
-                    lower,
-                ],
-                dim=-1,
-            )
-            input_feature_dict["pairwise_distance_is_bond"] = torch.cat(
-                [
-                    input_feature_dict["pairwise_distance_is_bond"],
-                    torch.zeros_like(upper),
-                ],
-                dim=-1,
-            )
-            # Mark contact pairs as the angle category: clash pairs lose their
-            # upper bound (upper=inf) inside PairwiseDistancePotential, while
-            # angle-category pairs keep a finite upper bound -- exactly the
-            # the semantics protenix2dock needs.
-            input_feature_dict["pairwise_distance_is_angle"] = torch.cat(
-                [
-                    input_feature_dict["pairwise_distance_is_angle"],
-                    torch.ones_like(upper),
-                ],
-                dim=-1,
-            )
-            logger.info(
-                f"protenix2dock: injected {idx.shape[0]} contact pairs into TFG."
-            )
         pocket_seed_rows = None
         if not self.constraint_embedder.pocket_embedder_config.get("enable", False):
             pocket_guidance = pocket_guidance_features(
@@ -850,76 +819,8 @@ class Protenix(nn.Module):
                     pocket_guidance["pocket_pair_index"].shape[1],
                     int(pocket_guidance["pocket_pair_group"].max().item()) + 1,
                 )
-        # Free-chain covalent bonds also enter the official TFG soft channel
-        # (is_bond=1): PairwiseDistancePotential applies its bond buffer,
-        # VDW clamps and angles-then-bonds projection ordering to the x0
-        # prediction of every guided step, keeping the denoiser's
-        # clean-structure estimate chemically valid.
-        _stereo_src = p2d.get("tfg_constraints") or {}
-        if "stereo_bond_index" in _stereo_src:
-            # peptide-bond omega (amide planarity): a true dihedral
-            # constraint -- distance-band proxies stay in tolerance while
-            # omega twists to 120-160 deg. The featurizer already emits an
-            # (empty for proteins) stereo track, so CONCATENATE onto it
-            # instead of checking for absence.
-            _sb_idx = torch.from_numpy(
-                np.asarray(_stereo_src["stereo_bond_index"])
-            ).to(s_inputs.device).long()
-            _sb_ori = torch.from_numpy(
-                np.asarray(_stereo_src["stereo_bond_orientation"])
-            ).to(s_inputs.device).float()
-            _have_idx = input_feature_dict.get("stereo_bond_index")
-            if _have_idx is not None and _have_idx.numel() > 0:
-                _have_idx = _have_idx.to(_sb_idx.device, _sb_idx.dtype)
-                if _have_idx.shape[0] != 4:
-                    _have_idx = _have_idx.T
-                _sb_idx = torch.cat([_have_idx, _sb_idx], dim=0)
-                _sb_ori = torch.cat([
-                    input_feature_dict["stereo_bond_orientation"]
-                    .to(_sb_ori.device, _sb_ori.dtype),
-                    _sb_ori], dim=0)
-            input_feature_dict["stereo_bond_index"] = _sb_idx
-            input_feature_dict["stereo_bond_orientation"] = _sb_ori
-            print(f"[protenix2dock] injected {_sb_idx.shape[-1]} "
-                  "peptide-bond omega stereo quadruples into TFG",
-                  flush=True)
-        constraints = p2d.get("tfg_constraints")
-        if os.environ.get("PROTENIX_TFG_ENERGY_ONLY", "").strip() in ("1", "true"):
-            # energy-only mode: the projected channel must stay EMPTY --
-            # these pairs' minimum-norm solve on x0 is the aromatic-ring
-            # boat mechanism
-            constraints = None
-        if constraints and "pairwise_distance_index" in input_feature_dict:
-            n = constraints["pairwise_distance_index"].shape[1] \
-                if constraints["pairwise_distance_index"].ndim == 2 \
-                else constraints["pairwise_distance_index"].shape[0]
-            for feat, key in (
-                ("pairwise_distance_index", "pairwise_distance_index"),
-                ("pairwise_distance_upper_bound", "pairwise_distance_upper_bound"),
-                ("pairwise_distance_lower_bound", "pairwise_distance_lower_bound"),
-                ("pairwise_distance_is_bond", "pairwise_distance_is_bond"),
-                ("pairwise_distance_is_angle", "pairwise_distance_is_angle"),
-            ):
-                incoming = torch.from_numpy(
-                    np.asarray(constraints[key])
-                ).to(s_inputs.device)
-                if feat == "pairwise_distance_index" and incoming.shape[0] != 2:
-                    incoming = incoming.T
-                if feat != "pairwise_distance_index" and incoming.ndim > 1:
-                    incoming = incoming.flatten()
-                input_feature_dict[feat] = torch.cat(
-                    [input_feature_dict[feat], incoming], dim=-1)
-            n_bond = int(np.asarray(constraints["pairwise_distance_is_bond"]).sum())
-            n_angle = int(np.asarray(constraints["pairwise_distance_is_angle"]).sum())
-            logger.info(
-                f"protenix2dock: injected {n_bond} bond + {n_angle} angle "
-                "constraints into TFG."
-            )
-        if p2d.get("ccd_bond_bands", {}).get("aro_dof") is not None:
-            input_feature_dict["aro_dof"] = torch.from_numpy(
-                p2d["ccd_bond_bands"]["aro_dof"]
-            ).to(s_inputs.device).long()
- 
+        _apply_p2d_features(p2d, input_feature_dict, s_inputs.device)
+
         if p2d.get("score_only") and p2d_coords is not None:
             # Score mode: skip diffusion entirely and evaluate the confidence
             # heads directly on the input coordinates. Ensembles carry no
@@ -949,55 +850,6 @@ class Protenix(nn.Module):
                 noise_schedule=noise_schedule,
                 inplace_safe=inplace_safe,
                 enable_efficient_fusion=self.enable_efficient_fusion,
-                bond_index=(
-                    torch.from_numpy(p2d["ccd_bond_bands"]["index"])
-                    .to(s_inputs.device)
-                    if "ccd_bond_bands" in p2d else None
-                ),
-                ring_rows=(
-                    torch.from_numpy(p2d["ccd_bond_bands"]["ring_rows"])
-                    .to(s_inputs.device)
-                    if "ccd_bond_bands" in p2d
-                    and "ring_rows" in p2d["ccd_bond_bands"] else None
-                ),
-                ring_coords=(
-                    torch.from_numpy(p2d["ccd_bond_bands"]["ring_coords"])
-                    .to(s_inputs.device)
-                    if "ccd_bond_bands" in p2d
-                    and "ring_coords" in p2d["ccd_bond_bands"] else None
-                ),
-                ring_bb_rows=(
-                    torch.from_numpy(p2d["ccd_bond_bands"]["ring_bb_rows"])
-                    .to(s_inputs.device)
-                    if "ccd_bond_bands" in p2d
-                    and "ring_bb_rows" in p2d["ccd_bond_bands"] else None
-                ),
-                ring_bb_coords=(
-                    torch.from_numpy(p2d["ccd_bond_bands"]["ring_bb_coords"])
-                    .to(s_inputs.device)
-                    if "ccd_bond_bands" in p2d
-                    and "ring_bb_coords" in p2d["ccd_bond_bands"] else None
-                ),
-                clash_index=(
-                    torch.from_numpy(p2d["clash_shell"]["index"])
-                    .to(s_inputs.device)
-                    if "clash_shell" in p2d else None
-                ),
-                clash_lower=(
-                    torch.from_numpy(p2d["clash_shell"]["lower"])
-                    .to(s_inputs.device)
-                    if "clash_shell" in p2d else None
-                ),
-                bond_upper=(
-                    torch.from_numpy(p2d["ccd_bond_bands"]["upper"])
-                    .to(s_inputs.device)
-                    if "ccd_bond_bands" in p2d else None
-                ),
-                bond_lower=(
-                    torch.from_numpy(p2d["ccd_bond_bands"]["lower"])
-                    .to(s_inputs.device)
-                    if "ccd_bond_bands" in p2d else None
-                ),
                 init_coords=p2d_coords,
                 pin_mask=(
                     torch.from_numpy(p2d["pin"]).to(s_inputs.device)
@@ -1010,13 +862,6 @@ class Protenix(nn.Module):
                 ),
                 init_noise_scale=float(p2d.get("noise_scale", 0.0)),
                 seed_rows=pocket_seed_rows,
-                # Free-chain covalent bonds as their OWN projection family:
-                # the generator projects them AFTER the clash bands
-                # each step (official angle->bond ordering in
-                # tfg.potentials.PairwiseDistancePotential._project) so bond
-                # geometry wins the negotiation. Independent of the anchor
-                # npz — blind/no-guidance runs keep them (chemistry, not
-                # guidance).
             )
             pred_dict["coordinate"] = self.sample_diffusion(**sample_kwargs)
 

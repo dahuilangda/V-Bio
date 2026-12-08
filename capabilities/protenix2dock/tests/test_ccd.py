@@ -35,6 +35,16 @@ def test_a_component_is_parsed_once_and_exposes_its_three_views():
     assert ccd.template("ALA") is not None
 
 
+def test_rotatable_bonds_are_the_single_bonds_outside_every_ring():
+    ala, trp, pro = ccd.component("ALA"), ccd.component("TRP"), ccd.component("PRO")
+    heavy = {name for name in trp.coords if not name.startswith("H")}
+    assert {bond for bond in ala.rotatable_bonds} >= {("CA", "CB")}
+    assert {("CA", "CB"), ("CB", "CG")} <= trp.rotatable_bonds
+    assert not {("CG", "CD1"), ("CD1", "NE1"), ("NE1", "CE2"), ("C", "O")} & trp.rotatable_bonds
+    assert not {("CA", "CB"), ("CB", "CG"), ("CG", "CD"), ("CD", "N")} & pro.rotatable_bonds
+    assert {first for first, _ in trp.rotatable_bonds} <= heavy
+
+
 def test_a_component_without_an_entry_is_empty_but_not_an_error():
     assert ccd.component("VBIO_NOT_A_RESIDUE") is None
     assert ccd.ideal_coordinates("VBIO_NOT_A_RESIDUE") == {}

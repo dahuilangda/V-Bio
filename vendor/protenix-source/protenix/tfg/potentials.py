@@ -37,6 +37,7 @@ from typing import Any, Optional
 import torch
 
 from protenix.data.constants import rdkit_vdws
+from protenix.tfg.motion import motion_space
 
 CLASS_REGISTRY: dict[str, type] = {}
 
@@ -448,8 +449,12 @@ def _solve_constraint_projection(
     grad_value: torch.Tensor,
     mask: torch.Tensor,
     eps: float = 1e-8,
+    free: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Solve a masked linearized constraint projection and return `delta_x`.
+
+    ``free`` is a per-atom weight; an atom weighted 0 keeps its position and
+    the constraint is met by the atoms it is paired with.
 
     For active constraints we use the minimum-norm solution:
         dx = -J^T (J J^T)^{-1} v
@@ -509,6 +514,8 @@ def _solve_constraint_projection(
         row = atom_arange_cache[n_active]
         for ki in range(k):
             grad_atom[row, idx[ki]] += g[ki]
+        if free is not None:
+            grad_atom = grad_atom * free.to(device=device, dtype=dtype).view(1, n_atom, 1)
         grad_flat = grad_atom.reshape(n_active, n_atom * 3)
 
         # Solve (J J^T + eps I) lambda = v in fp32 for numerical stability if needed.
@@ -793,7 +800,7 @@ class PairwiseDistancePotential(Potential):
         grad_atom = _aggregate_atom_gradients(coords, idx, grad_value, dE)
         return _sum_energy(e), grad_atom
 
-    def _project_masked(self, coords, idx, lower, upper, idx_mask):
+    def _project_masked(self, coords, idx, lower, upper, idx_mask, free=None):
         idx = idx[..., idx_mask]
         if idx.numel() == 0:
             return torch.zeros_like(coords)
@@ -806,24 +813,23 @@ class PairwiseDistancePotential(Potential):
         if mask.sum() == 0:
             return torch.zeros_like(coords)
         v = value - torch.where(mask_lb, lower, upper)
-        return _solve_constraint_projection(coords, idx, v, grad_value, mask)
+        return _solve_constraint_projection(coords, idx, v, grad_value, mask, free=free)
 
     def _project(self, coords, feats, params):
-        """Project angle pairs, DEEP-BURIAL clash pairs, then bond pairs.
+        """Project angle pairs, deep-burial clash pairs, then bond pairs.
 
-        The clash family projects only below PROTENIX_CLASH_PROJECT_FLOOR
-        (default 2.6 A) -- a guard against catastrophic interpenetration
-        when the energy channel alone fights the denoiser prior. The
-        2.6-3.4 A packing band is left entirely to the denoiser's
-        interface prior: projecting the full 3.1 A shell every step is a
-        purely radial force that flattened binders into one-atom-thick
-        pancakes (100% contact fraction, 0.9 A thickness) whenever the
+        A clash pair is projected only below PROTENIX_CLASH_PROJECT_FLOOR
+        (default 2.6 A), a guard against interpenetration; the packing band
+        above it belongs to the denoiser. The guard moves the free atoms on
+        their rigid-body and torsion degrees of freedom, which keeps their
+        covalent geometry intact (see protenix.tfg.motion).
         """
         idx = feats["pairwise_distance_index"]
         idx, lower, upper = self._get_distance_bounds(feats, params)
         bond_mask = feats["pairwise_distance_is_bond"].bool()
         angle_mask = feats["pairwise_distance_is_angle"].bool()
         clash_mask = ~(bond_mask | angle_mask)
+        free = feats.get("p2d_free")
 
         delta_x_angle = self._project_masked(
             coords,
@@ -831,23 +837,31 @@ class PairwiseDistancePotential(Potential):
             lower,
             upper,
             angle_mask,
+            free=free,
         )
 
         floor = self._clash_project_floor
         delta_x_clash = torch.zeros_like(coords)
+        motion = motion_space(feats)
         if floor > 0.0 and bool(clash_mask.any()):
-            # relax the clash lower bound down to the guard floor: never
-            # tighter than the energy shell, only a deep-burial stop
-            lower_guard = torch.where(
-                clash_mask, torch.minimum(lower, torch.full_like(lower, floor)),
-                lower)
-            delta_x_clash = self._project_masked(
-                coords + delta_x_angle, idx, lower_guard, upper, clash_mask
-            )
+            # never tighter than the energy shell, only a deep-burial stop
+            lower_guard = torch.minimum(lower, torch.full_like(lower, floor))
+            work = coords + delta_x_angle
+            if motion is not None:
+                clash = idx[:, clash_mask]
+                value, grad_value = _distance_value_and_grad(work, clash, True)
+                guard = lower_guard[clash_mask]
+                delta_x_clash = motion.project(
+                    work, clash, value - guard, grad_value, value < guard
+                )
+            else:
+                delta_x_clash = self._project_masked(
+                    work, idx, lower_guard, upper, clash_mask, free=free
+                )
 
         delta_x_bond = self._project_masked(
             coords + delta_x_angle + delta_x_clash, idx, lower, upper,
-            bond_mask
+            bond_mask, free=free
         )
         return delta_x_bond + delta_x_clash + delta_x_angle
 
@@ -1058,7 +1072,12 @@ class ChiralAtomPotential(Potential):
         return e_sum, grad_atom
 
     def _project(self, coords, feats, params):
-        """Project violated chirality constraints using a linearized solver.
+        """Restore the violated chiral centres.
+
+        A centre on the wrong side is inverted by mirroring one of its
+        substituent branches, which leaves the rest of the structure as it
+        is (see protenix.tfg.motion); a centre that is only too flat, or has
+        no branch to mirror, gets a linearized projection.
 
         Returns:
             `delta_x` with the same shape as `coords`.
@@ -1068,15 +1087,34 @@ class ChiralAtomPotential(Potential):
             return torch.zeros_like(coords)
         orient = feats["chiral_orientation"]
         buffer = float(params["buffer"])
-        value, grad_value = _dihedral_value_and_grad(coords, idx, True)
+        motion = motion_space(feats)
+        delta_x = torch.zeros_like(coords)
+        if motion is not None and motion.reflections:
+            flat = coords.reshape(-1, coords.shape[-2], 3)
+            restored = flat.clone()
+            for sample in range(flat.shape[0]):
+                for row, plane, branch in motion.reflections:
+                    sign = _dihedral_value_and_grad(
+                        restored[sample], idx[:, row], False
+                    )[0]
+                    if float(sign * orient[row]) < 0.0:
+                        restored[sample] = motion.mirror(
+                            restored[sample], plane, branch
+                        )
+            delta_x = (restored - flat).reshape(coords.shape)
+
+        base = coords + delta_x
+        value, grad_value = _dihedral_value_and_grad(base, idx, True)
         value = value * orient - buffer
         grad_value = grad_value * orient.reshape(
             *([1] * len(coords.shape[:-2])), 1, -1, 1
         )
         mask = value < 0
         if mask.sum() == 0:
-            return torch.zeros_like(coords)
-        delta_x = _solve_constraint_projection(coords, idx, value, grad_value, mask)
+            return delta_x
+        linear = _solve_constraint_projection(
+            base, idx, value, grad_value, mask, free=feats.get("p2d_free")
+        )
 
         if bool(params.get("scale_x", True)):
             # Apply a chain-wise rescaling so that the radius of gyration of
@@ -1090,8 +1128,8 @@ class ChiralAtomPotential(Potential):
             atom_chain_id_full = feats["asym_id"][..., feats["atom_to_token_idx"]]
             atom_chain_id = atom_chain_id_full[mask_atom]
             n_chain = int(atom_chain_id.max()) + 1
-            masked_delta_x = delta_x[..., mask_atom, :]
-            masked_coords = coords[..., mask_atom, :]
+            masked_delta_x = linear[..., mask_atom, :]
+            masked_coords = base[..., mask_atom, :]
             atom_chain_id_reshaped = atom_chain_id.reshape(
                 *([1] * len(batch_shape)), -1, 1
             )
@@ -1138,9 +1176,9 @@ class ChiralAtomPotential(Potential):
             new_rg = new_rg[..., atom_chain_id, :].clamp_min(1e-12)
             new_x = (new_x - new_center) * ((rg / new_rg) ** 0.5) + center
             masked_delta_x = new_x - masked_coords
-            delta_x[..., mask_atom, :] = masked_delta_x
+            linear[..., mask_atom, :] = masked_delta_x
 
-        return delta_x
+        return delta_x + linear
 
 
 @register

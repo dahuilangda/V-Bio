@@ -17,6 +17,7 @@ class CcdComponent:
     name: str
     coords: dict[str, np.ndarray] = field(default_factory=dict)
     bonds: list[tuple[str, str]] = field(default_factory=list)
+    rotatable_bonds: frozenset[tuple[str, str]] = field(default_factory=frozenset)
 
 
 def _root() -> Path:
@@ -67,7 +68,39 @@ def _component(name: str) -> CcdComponent | None:
                 continue
     bonds = [(str(row[0]).strip(), str(row[1]).strip())
              for row in block.find("_chem_comp_bond.", ["atom_id_1", "atom_id_2"])]
-    return CcdComponent(name=name, coords=coords, bonds=bonds)
+    orders = [str(value).strip().upper()
+              for value in block.find_values("_chem_comp_bond.value_order")] or [""] * len(bonds)
+    aromatic = [str(value).strip().upper() == "Y"
+                for value in block.find_values("_chem_comp_bond.pdbx_aromatic_flag")] or [True] * len(bonds)
+    return CcdComponent(
+        name=name, coords=coords, bonds=bonds,
+        rotatable_bonds=_rotatable_bonds(bonds, orders, aromatic))
+
+
+def _rotatable_bonds(
+    bonds: list[tuple[str, str]], orders: list[str], aromatic: list[bool],
+) -> frozenset[tuple[str, str]]:
+    """Single bonds outside every ring."""
+    neighbours: dict[str, set[str]] = {}
+    for first, second in bonds:
+        neighbours.setdefault(first, set()).add(second)
+        neighbours.setdefault(second, set()).add(first)
+    rotatable = set()
+    for position, (first, second) in enumerate(bonds):
+        if orders[position] != "SING" or aromatic[position]:
+            continue
+        seen, pending = {first}, [first]
+        while pending and second not in seen:
+            atom = pending.pop()
+            for other in neighbours[atom]:
+                if (atom, other) in ((first, second), (second, first)):
+                    continue
+                if other not in seen:
+                    seen.add(other)
+                    pending.append(other)
+        if second not in seen:
+            rotatable.add((first, second))
+    return frozenset(rotatable)
 
 
 def component(res_name: str) -> CcdComponent | None:
