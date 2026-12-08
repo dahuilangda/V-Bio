@@ -792,11 +792,11 @@ def write_template_payloads(payloads: List[dict], work_dir) -> Path | None:
     return manifest_path
 
 
-def payload_path_for_chains(manifest: List[dict], chain_ids) -> str:
-    matches = [group["path"] for group in manifest if set(map(str, chain_ids)) & set(group["target_chain_ids"])]
-    if len(matches) != 1:
-        raise ValueError(f"templates match {len(matches)} groups for chains {sorted(map(str, chain_ids))}")
-    return matches[0]
+def payload_path_for_chains(manifest: List[dict], chain_ids) -> Optional[str]:
+    paths = {group["path"] for group in manifest if set(map(str, chain_ids)) & set(group["target_chain_ids"])}
+    if len(paths) > 1:
+        raise ValueError(f"templates match {len(paths)} groups for chains {sorted(map(str, chain_ids))}")
+    return next(iter(paths), None)
 
 
 def with_document_templates(yaml_content: str, document: List[dict]) -> str:

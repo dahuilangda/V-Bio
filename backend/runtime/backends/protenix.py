@@ -36,9 +36,11 @@ def _attach_templates(
     for entity_index, chain_ids in prep.entity_chain_ids.items():
         position = prep.entity_seq_positions.get(entity_index)
         protein = sequences[position].get("proteinChain") if position is not None else None
-        if prep.entity_kinds.get(entity_index) == "protein" and isinstance(protein, dict):
-            protein["templatesPath"] = str(
-                container_dir / payload_path_for_chains(manifest, chain_ids))
+        if prep.entity_kinds.get(entity_index) != "protein" or not isinstance(protein, dict):
+            continue
+        path = payload_path_for_chains(manifest, chain_ids)
+        if path is not None:
+            protein["templatesPath"] = str(container_dir / path)
 
 
 def stage_msa(

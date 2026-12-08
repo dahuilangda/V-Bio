@@ -160,7 +160,19 @@ def test_payloads_are_written_once_per_target_group_with_paths_next_to_the_manif
     entries = json.loads((manifest_path.parent / "entity_00.json").read_text())
     assert [entry["queryIndices"] for entry in entries] == [[0, 1], [0, 1]]
     assert payload_path_for_chains(manifest, ["T"]) == "entity_00.json"
+    assert payload_path_for_chains(manifest, ["U"]) is None
     assert write_template_payloads([], tmp_path / "work") is None
+
+
+def test_an_entity_covered_by_two_template_groups_is_refused(tmp_path):
+    from backend.runtime.templates import payload_path_for_chains
+
+    manifest = [{"target_chain_ids": ["T"], "path": "entity_00.json"},
+                {"target_chain_ids": ["T", "U"], "path": "entity_01.json"}]
+
+    assert payload_path_for_chains(manifest, ["U"]) == "entity_01.json"
+    with pytest.raises(ValueError, match=r"templates match 2 groups for chains \['T'\]"):
+        payload_path_for_chains(manifest, ["T"])
 
 
 def test_mol1_gives_single_sequence_chains_their_own_alignment_when_others_use_msa(tmp_path):
@@ -202,12 +214,14 @@ def test_protenix_template_paths_are_relative_to_the_mounted_input_dir(tmp_path)
 
     host_input = tmp_path / "input"
     manifest_path = write_template_payloads(
-        [{"target_chain_ids": ["A"], "mmcif": "x", "queryIndices": [0], "templateIndices": [0]}], str(host_input))
-    document = "version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: NG\n"
+        [{"target_chain_ids": ["T"], "mmcif": "x", "queryIndices": [0], "templateIndices": [0]}], str(host_input))
+    document = ("version: 1\nsequences:\n  - protein:\n      id: T\n      sequence: NG\n"
+                "  - protein:\n      id: U\n      sequence: ACDE\n")
     prep = parse_yaml_for_protenix(document)
 
     _attach_templates(prep, manifest_path, str(host_input))
 
-    protein = prep.payload[0]["sequences"][0]["proteinChain"]
-    assert protein["templatesPath"] == "/workspace/protenix_input/templates/entity_00.json"
+    templated, free = (entry["proteinChain"] for entry in prep.payload[0]["sequences"])
+    assert templated["templatesPath"] == "/workspace/protenix_input/templates/entity_00.json"
+    assert "templatesPath" not in free
     assert (manifest_path.parent / "entity_00.json").is_file()
