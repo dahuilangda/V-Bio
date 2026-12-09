@@ -2416,7 +2416,6 @@ def _staged_bicyclic_bond_pairs(staged_path: Path) -> Optional[str]:
 def _dpeptide_dispatch_refine(
     staged_path: Path, seed: int, queue: str, blind: bool = False,
     cyclic_headtail: bool = False,
-    pocket_res: Optional[str] = None,
     peptide_chain_letter: str = "B",
     receptor_chain_letters: str = "A",
 ) -> Any:
@@ -2469,7 +2468,6 @@ def _dpeptide_dispatch_refine(
             "bond_pairs": bond_pairs or "",
             "linker_chain": linker_letter,
             "linker_ccd": linker_ccd,
-            "pocket_res": pocket_res or "",
             "seed": int(seed),
             **(
                 {"sampling_steps": int(os.environ["PROTENIX2DOCK_REFINE_SAMPLING_STEPS"])}
@@ -2477,7 +2475,6 @@ def _dpeptide_dispatch_refine(
                 else {}
             ),
             "blind_peptide": bool(blind),
-            "pocket_upper": float(POCKET_CONTACT_MAX_A) + 1.0,
             "dpeptide_contract": True,
         }},
         queue=queue,
@@ -4832,11 +4829,8 @@ def run_peptide_design_backend(
                         route = "plain"
                     _staged_for_dispatch = Path(staged_path)
                     _seed_for_dispatch = _seed_v
-                    _pocket_res_for_dispatch = (
-                        ",".join(f"{c}:{n}" for c, n in pocket_sequence_contacts)
-                        if pocket_sequence_contacts else None)
 
-                    def dispatch(_staged: Path = _staged_for_dispatch, _seed: int = _seed_for_dispatch, _pk: Optional[str] = _pocket_res_for_dispatch):  # noqa: E731
+                    def dispatch(_staged: Path = _staged_for_dispatch, _seed: int = _seed_for_dispatch):  # noqa: E731
                         _st = gemmi.read_structure(str(_staged))
                         _st.setup_entities()
                         _poly = [ch.name for ch in _st[0]
@@ -4847,7 +4841,6 @@ def run_peptide_design_backend(
                             _staged, _seed, build_capability_queue("protenix", "default"),
                             blind=blind_linear_route,
                             cyclic_headtail=(design_mode == "cyclic"),
-                            pocket_res=_pk,
                             peptide_chain_letter=_pep_letter,
                             receptor_chain_letters=_rec_letters)
                 except (RuntimeError, ValueError) as d_exc:
@@ -4893,10 +4886,8 @@ def run_peptide_design_backend(
                     refined_cif = str(Path(candidate_dir) / "pocket_refined.cif")
                     _staged_for_dispatch = Path(staged_path)
                     _seed_for_dispatch = _seed_v
-                    _pocket_res_for_dispatch = ",".join(
-                        f"{c}:{n}" for c, n in pocket_sequence_contacts)
 
-                    def dispatch(_staged: Path = _staged_for_dispatch, _seed: int = _seed_for_dispatch, _pk: Optional[str] = _pocket_res_for_dispatch):  # noqa: E731
+                    def dispatch(_staged: Path = _staged_for_dispatch, _seed: int = _seed_for_dispatch):  # noqa: E731
                         _st = gemmi.read_structure(str(_staged))
                         _st.setup_entities()
                         _poly = [ch.name for ch in _st[0]
@@ -4907,7 +4898,6 @@ def run_peptide_design_backend(
                             _staged, _seed, build_capability_queue("protenix", "default"),
                             blind=False,
                             cyclic_headtail=(design_mode == "cyclic"),
-                            pocket_res=_pk,
                             peptide_chain_letter=_pep_letter,
                             receptor_chain_letters=_rec_letters)
                 except (RuntimeError, ValueError) as pocket_exc:

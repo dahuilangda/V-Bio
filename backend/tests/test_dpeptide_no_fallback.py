@@ -347,6 +347,24 @@ def test_dispatch_carries_blind_flag():
     assert "blind: bool = False" in src
 
 
+@pytest.mark.parametrize("blind", [True, False])
+def test_dispatch_payload_is_accepted_by_the_worker(monkeypatch, tmp_dir, blind):
+    from backend.core import celery_app as celery_module
+    from backend.worker.protenix2dock_task import _validated_request
+
+    staged = _write_single_chain(MIRROR, "A", tmp_dir / "dispatch_staged.pdb")
+    sent = []
+    monkeypatch.setattr(celery_module.celery_app, "send_task", lambda name, kwargs, **_: sent.append((name, kwargs["score_args"])))
+
+    rsp._dpeptide_dispatch_refine(
+        staged, 7, "protenix", blind=blind,
+        peptide_chain_letter="B", receptor_chain_letters="A")
+
+    assert [name for name, _ in sent] == ["backend.worker.tasks.protenix2dock_task"]
+    assert _validated_request(sent[0][1]) == ("peptide", 7)
+    assert sent[0][1]["blind_peptide"] is blind
+
+
 def test_worker_passes_blind_flag():
     import backend.worker.protenix2dock_task as w
     import inspect
