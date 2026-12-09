@@ -15,6 +15,7 @@ from core.alignment import align_complex_init_coords, assemble_atom_table, compl
 from core.constraints import (
     add_declared_bonds,
     compute_free_chain_tfg_constraints,
+    compute_steric_constraints,
     compute_planar_dihedrals,
     compute_stereo_peptide_bonds,
     compute_vdw_shell_constraints,
@@ -286,6 +287,10 @@ def write_engine_state(
     if separations is not None:
         pairwise = _concatenate(pairwise, separations)
         log.info("Bi SG-SG separation floors: %d pairs", len(separations["pairwise_distance_lower_bound"]))
+    steric = compute_steric_constraints(
+        pairwise, info, np.concatenate([info["entity_rows"][entity] for entity in sorted(free_entities)]))
+    if steric is not None:
+        pairwise = _concatenate(pairwise, steric)
     planar = compute_planar_dihedrals(info, free_entities=free_entities)
     constraints = {**(pairwise or {}), **(stereo or {}), **(planar or {})}
     if blind_peptide:
@@ -410,6 +415,9 @@ def write_chain_state(input_json: Path, work_dir: Path, chains: list[str]) -> bo
     if stereo is not None:
         os.environ["PROTENIX_TFG_STEREO"] = "1"
     pairwise = add_declared_bonds(pairwise, info, declared)
+    steric = compute_steric_constraints(pairwise, info, binder_rows)
+    if steric is not None:
+        pairwise = _concatenate(pairwise, steric)
     planar = compute_planar_dihedrals(info, free_entities=free_entities)
     constraints = {**(pairwise or {}), **(stereo or {}), **(planar or {})}
     if "pairwise_distance_index" not in constraints:

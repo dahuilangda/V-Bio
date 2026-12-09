@@ -341,5 +341,6 @@ from core.alignment import (  # noqa: F401
 )
 from core.constraints import (  # noqa: F401
     compute_free_chain_tfg_constraints,
+    compute_steric_constraints,
     compute_vdw_shell_constraints,
 )

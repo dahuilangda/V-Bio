@@ -168,10 +168,12 @@ class TFGEngine:
             self.cfg.terms,
             key=lambda x: (
                 0
-                if x.name == "ChiralAtomPotential"
-                else 2
-                if x.name == "PairwiseDistancePotential"
+                if x.name == "ClashPotential"
                 else 1
+                if x.name == "ChiralAtomPotential"
+                else 3
+                if x.name == "PairwiseDistancePotential"
+                else 2
             ),
         )
         self._replayable = all(_constant_params(term) for term in self.cfg.terms)

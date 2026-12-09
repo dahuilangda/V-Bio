@@ -206,23 +206,6 @@ def compute_free_chain_tfg_constraints(
                 if not constrained_by_features(i, j):
                     projected_rows.append(len(index) - 1)
 
-    for asym_v, rids in order.items():
-        chain_atoms = [i for i in range(len(asym))
-                       if int(asym[i]) == asym_v and elements[i] != 'H']
-        res_of = {i: int(res_id[i]) for i in range(len(asym)) if int(asym[i]) == asym_v}
-        covered = {(min(pair[0], pair[1]), max(pair[0], pair[1])) for pair in index}
-        for x, i in enumerate(chain_atoms):
-            for j in chain_atoms[x + 1:]:
-                if res_of[i] == res_of[j]:
-                    continue
-                if (min(i, j), max(i, j)) in covered:
-                    continue
-                index.append([i, j])
-                upper.append(1e3)
-                lower.append(3.0)
-                is_bond.append(0)
-                is_angle.append(0)
-
     if not index:
         return None
     return {
@@ -237,6 +220,45 @@ def compute_free_chain_tfg_constraints(
 
 _PAIRWISE_KEYS = ("pairwise_distance_upper_bound", "pairwise_distance_lower_bound",
                   "pairwise_distance_is_bond", "pairwise_distance_is_angle")
+_ONE_FOUR_FLOOR = 2.4
+_STERIC_FLOOR = 3.0
+
+
+def compute_steric_constraints(
+    constraints: dict[str, np.ndarray] | None,
+    info: dict[str, Any],
+    atoms: list[int] | np.ndarray,
+) -> dict[str, np.ndarray] | None:
+    """Lower-bound distances of the heavy atoms in ``atoms`` that neither a bond nor an angle relates."""
+    bonds = [] if constraints is None else np.asarray(constraints["pairwise_distance_index"]).T[
+        np.asarray(constraints["pairwise_distance_is_bond"]) > 0]
+    neighbours: dict[int, set[int]] = {}
+    for first, second in bonds:
+        neighbours.setdefault(int(first), set()).add(int(second))
+        neighbours.setdefault(int(second), set()).add(int(first))
+    elements = np.char.upper(np.asarray(info["elements"]).astype(str))
+    selected = [int(row) for row in atoms if elements[row] != "H"]
+    related: dict[int, set[int]] = {}
+    one_four: dict[int, set[int]] = {}
+    for atom in selected:
+        seen, frontier = {atom}, {atom}
+        for _ in range(2):
+            frontier = set().union(*(neighbours.get(other, set()) for other in frontier)) - seen
+            seen |= frontier
+        related[atom] = seen
+        one_four[atom] = set().union(*(neighbours.get(other, set()) for other in frontier)) - seen
+    pairs = [[first, second] for position, first in enumerate(selected)
+             for second in selected[position + 1:] if second not in related[first]]
+    if not pairs:
+        return None
+    lower = [_ONE_FOUR_FLOOR if second in one_four[first] else _STERIC_FLOOR for first, second in pairs]
+    return {
+        "pairwise_distance_index": np.asarray(pairs, dtype=np.int64).T,
+        "pairwise_distance_upper_bound": np.full(len(pairs), 1e3, dtype=np.float32),
+        "pairwise_distance_lower_bound": np.asarray(lower, dtype=np.float32),
+        "pairwise_distance_is_bond": np.zeros(len(pairs), dtype=np.float32),
+        "pairwise_distance_is_angle": np.zeros(len(pairs), dtype=np.float32),
+    }
 
 
 def projected_pairs(constraints: dict[str, np.ndarray] | None) -> list[list[int]]:

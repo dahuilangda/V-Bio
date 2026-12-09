@@ -444,6 +444,9 @@ def _aggregate_atom_gradients(
 
 _RIDGE = 1e-3
 _LAMBDA_LIMIT = 1e6
+_RELIEF_PAIRS = 256
+_RELIEF_STEP = 0.5
+_RELIEF_DAMPING = 1e-3
 
 
 class _Layout(NamedTuple):
@@ -547,6 +550,62 @@ def _solve_constraint_projection(
     delta = torch.zeros(b, n_atom, 3, device=device, dtype=dtype)
     delta.index_copy_(1, layout.atoms, delta_atoms.to(dtype).reshape(b, -1, 3))
     return delta.reshape(*coords.shape)
+
+
+_FREE: dict[tuple, tuple] = {}
+
+
+def _free_atoms(free: torch.Tensor | None, n_atom: int, device) -> tuple[torch.Tensor, torch.Tensor]:
+    """Rows of the atoms free to move and their column among them, -1 for a held atom."""
+    if free is None:
+        rows = torch.arange(n_atom, device=device)
+        return rows, rows
+    key = (free.data_ptr(), n_atom, device)
+    if key not in _FREE:
+        rows = torch.nonzero(free.reshape(-1) > 0.5)[..., 0].to(device)
+        where = torch.full((n_atom,), -1, dtype=torch.long, device=device)
+        where[rows] = torch.arange(rows.numel(), device=device)
+        _FREE[key] = (free, rows, where)
+    return _FREE[key][1], _FREE[key][2]
+
+
+def _relieve(
+    coords: torch.Tensor,
+    pairs: torch.Tensor,
+    floor: torch.Tensor,
+    value: torch.Tensor,
+    grad_value: torch.Tensor,
+    free: torch.Tensor,
+    where: torch.Tensor,
+) -> torch.Tensor:
+    """Step of the free atoms towards the steric floors still violated, bounded per sample."""
+    shape = coords.shape
+    flat = coords.reshape(-1, shape[-2], 3)
+    batch = flat.shape[0]
+    count = free.numel()
+    violation = (value - floor).reshape(batch, pairs.shape[1])
+    chosen = torch.topk(violation.amin(dim=0), min(_RELIEF_PAIRS, pairs.shape[1]), largest=False).indices
+    live = (violation[:, chosen] < 0).to(coords.dtype)
+    atoms = where[pairs[:, chosen]]
+    member = torch.nn.functional.one_hot(atoms.clamp(min=0), count) * (atoms >= 0).to(coords.dtype)[..., None]
+    grads = grad_value.reshape(batch, 2, -1, 3)[:, :, chosen] * live[:, None, :, None]
+    jac = torch.einsum("bsmc,sma->bmac", grads, member).reshape(batch, chosen.numel(), 3 * count)
+    normal = jac @ jac.transpose(1, 2)
+    damping = normal.diagonal(dim1=1, dim2=2).mean(dim=-1) * _RELIEF_DAMPING + 1e-12
+    normal = normal + damping[:, None, None] * torch.eye(chosen.numel(), device=coords.device, dtype=coords.dtype)
+    factor, info = torch.linalg.cholesky_ex(normal, check_errors=False)
+    rhs = -(violation[:, chosen] * live)[..., None]
+    lam = torch.linalg.solve_triangular(
+        factor.mT, torch.linalg.solve_triangular(factor, rhs, upper=False), upper=True)[..., 0]
+    lam = torch.where((info != 0)[:, None], torch.zeros_like(lam), lam)
+    step = torch.einsum("bka,bk->ba", jac, lam).reshape(batch, count, 3)
+    step = torch.nan_to_num(step).clamp(-3.0, 3.0)
+    longest = step.norm(dim=-1).amax(dim=-1)
+    scale = torch.where(longest > _RELIEF_STEP, _RELIEF_STEP / longest.clamp(min=1e-12),
+                        torch.ones_like(longest))
+    delta = torch.zeros_like(flat)
+    delta[:, free] = step * scale[:, None, None]
+    return delta.reshape(shape)
 
 
 _CHAINS: dict[tuple, tuple] = {}
@@ -860,7 +919,7 @@ class PairwiseDistancePotential(Potential):
         return _solve_constraint_projection(coords, pairs, v, grad_value, mask_lb | mask_ub, free=free)
 
     def _project(self, coords, feats, params):
-        """Project angle pairs, deep-burial clash pairs, then bond pairs."""
+        """Project angle pairs, then bond pairs."""
         idx, lower, upper = self._get_distance_bounds(feats, params)
         families = self._families(feats)
         free = feats.get("p2d_free")
@@ -869,26 +928,34 @@ class PairwiseDistancePotential(Potential):
             coords, families["angle_pairs"], lower, upper, families["angle_rows"], free=free
         )
 
-        floor = self._clash_project_floor
-        delta_x_clash = torch.zeros_like(coords)
-        motion = motion_space(feats)
-        clashes, clash_rows = families["clash_pairs"], families["clash_rows"]
-        if floor > 0.0 and clashes.numel() > 0:
-            guard = torch.minimum(lower[clash_rows], torch.full_like(lower[clash_rows], floor))
-            work = coords + delta_x_angle
-            if motion is not None:
-                value, grad_value = _distance_value_and_grad(work, clashes, True)
-                delta_x_clash = motion.project(
-                    work, clashes, value - guard, grad_value, value < guard
-                )
-            else:
-                delta_x_clash = self._project_masked(work, clashes, guard, upper[clash_rows], clash_rows, free=free)
-
         delta_x_bond = self._project_masked(
-            coords + delta_x_angle + delta_x_clash, families["bond_pairs"], lower, upper,
+            coords + delta_x_angle, families["bond_pairs"], lower, upper,
             families["bond_rows"], free=free
         )
-        return delta_x_bond + delta_x_clash + delta_x_angle
+        return delta_x_bond + delta_x_angle
+
+
+@register
+class ClashPotential(PairwiseDistancePotential):
+    """Steric floors of the free atoms: their rigid and torsional motion first, a local step for what is left."""
+
+    def _project(self, coords, feats, params):
+        families = self._families(feats)
+        clashes, rows = families["clash_pairs"], families["clash_rows"]
+        floor = self._clash_project_floor
+        if floor <= 0.0 or clashes.numel() == 0:
+            return torch.zeros_like(coords)
+        _, lower, _ = self._get_distance_bounds(feats, params)
+        guard = torch.minimum(lower[rows], torch.full_like(lower[rows], floor))
+        delta = torch.zeros_like(coords)
+        motion = motion_space(feats)
+        if motion is not None:
+            value, grad_value = _distance_value_and_grad(coords, clashes, True)
+            delta = motion.project(coords, clashes, value - guard, grad_value, value < guard)
+        work = coords + delta
+        value, grad_value = _distance_value_and_grad(work, clashes, True)
+        free, where = _free_atoms(feats.get("p2d_free"), coords.shape[-2], coords.device)
+        return delta + _relieve(work, clashes, guard, value, grad_value, free, where)
 
 
 @register

@@ -147,8 +147,7 @@ def test_geometry_bonds_follow_the_chemical_graph():
     }
     assert expected_bonds <= bonds, f"missing bonds: {expected_bonds - bonds}"
     assert angles, "no angle constraints derived"
-    assert pairs - bonds - angles == {
-        frozenset((ser, tyr)) for ser in range(8, 13) for tyr in range(13, 18)} - bonds - angles
+    assert pairs == bonds | angles
     assert frozenset((16, 17)) in bonds, "aromatic side chains carry their own bonds"
     chemistry = {k for k in range(idx.shape[1])
                  if out["pairwise_distance_is_bond"][k] or out["pairwise_distance_is_angle"][k]}
@@ -209,7 +208,7 @@ def test_geometry_bands_cover_disulfide_crosslink():
     _assert_disulfide_geometry(out, sg1, sg3, cb1, cb3)
 
 
-def test_the_angles_around_a_declared_disulfide_replace_the_generic_rows():
+def test_a_declared_disulfide_brings_its_bond_and_both_flanking_angles():
     import sys
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -220,8 +219,7 @@ def test_the_angles_around_a_declared_disulfide_replace_the_generic_rows():
     cb1, sg1 = keys.index(("B", 1, "CB")), keys.index(("B", 1, "SG"))
     cb3, sg3 = keys.index(("B", 3, "CB")), keys.index(("B", 3, "SG"))
     base = compute_free_chain_tfg_constraints(info, coords, mask, free_entities={1}, detect_disulfides=False)
-    generic = _pair_rows(base)[(cb1, sg3)]
-    assert base["pairwise_distance_is_angle"][generic] == 0
+    assert {(cb1, sg3), (sg1, cb3)}.isdisjoint(_pair_rows(base))
 
     merged = add_declared_bonds(base, info, [(sg1, sg3, 2.05)])
 
@@ -307,17 +305,75 @@ def test_restrict_to_projected_keeps_the_chain_chemistry_and_the_steric_floors()
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     import numpy as np
-    from core.constraints import restrict_to_projected
+    from core.constraints import compute_steric_constraints, restrict_to_projected
     from core.input_prep import compute_free_chain_tfg_constraints
 
     info, coords, mask = _cyclic_table()
     cyclic = compute_free_chain_tfg_constraints(info, coords, mask, free_entities={1}, cyclic_chains=True)
-    kept = dict(cyclic)
+    steric = compute_steric_constraints(cyclic, info, range(9, 21))
+    combined = {
+        **cyclic,
+        "pairwise_distance_index": np.concatenate([cyclic["pairwise_distance_index"], steric["pairwise_distance_index"]], axis=1),
+        **{key: np.concatenate([cyclic[key], steric[key]]) for key in (
+            "pairwise_distance_upper_bound", "pairwise_distance_lower_bound",
+            "pairwise_distance_is_bond", "pairwise_distance_is_angle")},
+    }
+    kept = dict(combined)
 
     assert restrict_to_projected(kept) == len(cyclic["projected_rows"])
-    assert kept["pairwise_distance_index"].shape == cyclic["pairwise_distance_index"].shape
+    assert kept["pairwise_distance_index"].shape == combined["pairwise_distance_index"].shape
     assert "projected_rows" not in kept
     assert restrict_to_projected(None) == 0
+
+
+def test_steric_floors_follow_the_bond_graph():
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from core.constraints import compute_steric_constraints
+    from core.input_prep import compute_free_chain_tfg_constraints
+
+    info, coords, mask = _mini_table()
+    chemistry = compute_free_chain_tfg_constraints(info, coords, mask, free_entities={1})
+    steric = compute_steric_constraints(chemistry, info, range(8, 18))
+    related = {frozenset(map(int, pair)) for pair in chemistry["pairwise_distance_index"].T}
+    lower = {frozenset(map(int, pair)): float(bound) for pair, bound in zip(
+        steric["pairwise_distance_index"].T, steric["pairwise_distance_lower_bound"])}
+
+    assert not lower.keys() & related
+    assert len(lower) == 45 - len(related)
+    assert {pair for pair, bound in lower.items() if bound == pytest.approx(2.4)} == {
+        frozenset(pair) for pair in ((8, 13), (8, 12), (9, 14), (10, 12), (10, 15), (11, 13))}
+    assert {round(bound, 1) for bound in lower.values()} == {2.4, 3.0}
+
+
+def test_steric_floors_span_a_declared_bond_and_a_ring_closure():
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from core.constraints import add_declared_bonds, compute_steric_constraints
+    from core.input_prep import compute_free_chain_tfg_constraints
+
+    info, coords, mask = _linker_table()
+    base = compute_free_chain_tfg_constraints(info, coords, mask, free_entities={1})
+    merged = add_declared_bonds(base, info, [(8, 9, 1.81)])
+    steric = compute_steric_constraints(merged, info, range(3, 12))
+    floors = {frozenset(map(int, pair)): float(bound) for pair, bound in zip(
+        steric["pairwise_distance_index"].T, steric["pairwise_distance_lower_bound"])}
+    assert {frozenset((7, 9)), frozenset((8, 10))}.isdisjoint(floors)
+    assert floors[frozenset((7, 10))] == pytest.approx(2.4) and floors[frozenset((4, 9))] == pytest.approx(2.4)
+    assert floors[frozenset((5, 9))] == pytest.approx(3.0) and floors[frozenset((6, 10))] == pytest.approx(3.0)
+    assert not any(0 in pair or 1 in pair or 2 in pair for pair in floors)
+
+    info, coords, mask = _cyclic_table()
+    cyclic = add_declared_bonds(
+        compute_free_chain_tfg_constraints(info, coords, mask, free_entities={1}, cyclic_chains=True),
+        info, [(19, 9, 1.33)])
+    steric = compute_steric_constraints(cyclic, info, range(9, 21))
+    floors = {frozenset(map(int, pair)): float(bound) for pair, bound in zip(
+        steric["pairwise_distance_index"].T, steric["pairwise_distance_lower_bound"])}
+    assert floors[frozenset((20, 10))] == pytest.approx(2.4) and floors[frozenset((18, 10))] == pytest.approx(2.4)
+    assert floors[frozenset((17, 10))] == pytest.approx(3.0)
 
 
 def test_the_restriction_leaves_a_non_standard_residue_to_the_featurizer():
@@ -386,14 +442,12 @@ def test_a_declared_bond_is_a_projected_bond_with_the_angles_it_encloses():
     pairs = _pair_rows(merged)
     projected = set(map(int, merged["projected_rows"]))
 
-    floor = _pair_rows(base)[(8, 9)]
-    assert base["pairwise_distance_is_bond"][floor] == 0
     bond = pairs[(8, 9)]
     assert merged["pairwise_distance_is_bond"][bond] == 1
     assert merged["pairwise_distance_lower_bound"][bond] == pytest.approx(1.77)
     assert merged["pairwise_distance_upper_bound"][bond] == pytest.approx(1.85)
     for pair in ((7, 9), (8, 10)):
-        assert base["pairwise_distance_is_angle"][_pair_rows(base)[pair]] == 0
+        assert pair not in _pair_rows(base)
         assert merged["pairwise_distance_is_angle"][pairs[pair]] == 1
     assert merged["pairwise_distance_lower_bound"][pairs[(7, 9)]] == pytest.approx(2.773 - 0.08, abs=2e-3)
     for pair in ((8, 9), (7, 9), (8, 10), (7, 8), (9, 10), (9, 11)):

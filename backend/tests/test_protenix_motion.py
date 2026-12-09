@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import math
 import sys
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import pytest
 
 _VENDOR = Path(__file__).resolve().parents[2] / "vendor" / "protenix-source"
 _EDGE = 1.5 / 3 ** 0.5
+_BUFFERS = {"bond_buffer": 0.0, "angle_buffer": 0.0, "clash_buffer": 0.0}
 
 
 def _engine(name: str):
@@ -385,11 +387,99 @@ def test_the_deep_burial_guard_moves_the_free_chain_and_keeps_its_geometry(monke
         "p2d_rotatable": rotatable,
     }
 
-    delta = potentials.PairwiseDistancePotential()._project(points, feats, {
-        "bond_buffer": 0.0, "angle_buffer": 0.0, "clash_buffer": 0.0})
+    delta = potentials.ClashPotential()._project(points, feats, _BUFFERS)
     moved = points + delta
 
     index = feats["pairwise_distance_index"]
     assert float(potentials._distance_value_and_grad(moved, index, False)[0]) == pytest.approx(2.6, abs=1e-2)
     assert torch.equal(delta[8], torch.zeros(3))
     _assert_isometry(torch, points, moved, bonds)
+
+
+def _open_ring(step, copies=1):
+    """Six atoms on an arc at 1.5 A steps with every bond and angle satisfied; ``step`` sets the end gap."""
+    torch = pytest.importorskip("torch")
+    potentials = _engine("protenix.tfg.potentials")
+    radius = 0.75 / math.sin(math.radians(step) / 2)
+    angles = torch.arange(6, dtype=torch.float32) * math.radians(step)
+    points = torch.stack([radius * torch.cos(angles), radius * torch.sin(angles), torch.zeros(6)], dim=-1)
+    span = float(2 * radius * math.sin(math.radians(step)))
+    bonds = torch.tensor([[0, 1, 2, 3, 4], [1, 2, 3, 4, 5]])
+    element = torch.zeros(6, 118)
+    element[:, 6] = 1.0
+    feats = {
+        "pairwise_distance_index": torch.cat([bonds, torch.tensor([[0, 1, 2, 3], [2, 3, 4, 5]]),
+                                             torch.tensor([[0], [5]]).repeat(1, copies)], dim=1),
+        "pairwise_distance_upper_bound": torch.tensor([1.54] * 5 + [span + 0.04] * 4 + [1e3] * copies),
+        "pairwise_distance_lower_bound": torch.tensor([1.46] * 5 + [span - 0.04] * 4 + [3.0] * copies),
+        "pairwise_distance_is_bond": torch.tensor([1.0] * 5 + [0.0] * (4 + copies)),
+        "pairwise_distance_is_angle": torch.tensor([0.0] * 5 + [1.0] * 4 + [0.0] * copies),
+        "ref_element": element,
+        "p2d_free": torch.ones(6),
+        "p2d_bonds": bonds,
+        "p2d_rotatable": torch.zeros(5, dtype=torch.bool),
+    }
+    return potentials, points, feats
+
+
+def test_an_overlap_inside_a_rigid_chain_is_opened_while_its_bonds_hold(monkeypatch):
+    torch = pytest.importorskip("torch")
+    monkeypatch.delenv("PROTENIX_CLASH_PROJECT_FLOOR", raising=False)
+    potentials, points, feats = _open_ring(60.0)
+    clash, pairwise = potentials.ClashPotential(), potentials.PairwiseDistancePotential()
+    assert float(potentials._distance_value_and_grad(points, torch.tensor([[0], [5]]), False)[0]) == pytest.approx(1.5)
+
+    coords = points
+    for _ in range(40):
+        coords = coords + clash.project(coords, feats, _BUFFERS)
+        coords = coords + pairwise.project(coords, feats, _BUFFERS)
+
+    gap = float(potentials._distance_value_and_grad(coords, torch.tensor([[0], [5]]), False)[0])
+    lengths = potentials._distance_value_and_grad(coords, feats["p2d_bonds"], False)[0]
+    assert gap == pytest.approx(2.6, abs=0.05)
+    assert torch.all(lengths > 1.455) and torch.all(lengths < 1.545)
+
+
+def test_the_local_relief_moves_only_the_overlapping_atoms_and_never_farther_than_its_step(monkeypatch):
+    torch = pytest.importorskip("torch")
+    monkeypatch.delenv("PROTENIX_CLASH_PROJECT_FLOOR", raising=False)
+    potentials, points, feats = _open_ring(60.0)
+
+    delta = potentials.ClashPotential().project(points, feats, _BUFFERS)
+
+    assert torch.equal(delta[2:4], torch.zeros(2, 3))
+    assert float(delta.norm(dim=-1).max()) == pytest.approx(potentials._RELIEF_STEP, abs=1e-5)
+
+
+def test_satisfied_steric_floors_leave_the_structure_alone(monkeypatch):
+    torch = pytest.importorskip("torch")
+    monkeypatch.delenv("PROTENIX_CLASH_PROJECT_FLOOR", raising=False)
+    potentials, points, feats = _open_ring(50.0)
+
+    assert torch.equal(potentials.ClashPotential().project(points, feats, _BUFFERS), torch.zeros_like(points))
+
+
+@pytest.mark.parametrize("copies", [1, 300])
+def test_the_recorded_projection_replays_a_clash_step_bitwise(monkeypatch, copies):
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("needs a GPU")
+    monkeypatch.delenv("PROTENIX_CLASH_PROJECT_FLOOR", raising=False)
+    config = _engine("protenix.tfg.config")
+    engine = _engine("protenix.tfg.engine")
+    potentials, points, feats = _open_ring(60.0, copies)
+    device = torch.device("cuda")
+    feats = {name: value.to(device) for name, value in feats.items()}
+    coords = points.to(device)
+    terms = tuple(
+        config.Term(name=name, interval=1, weight=config.Constant(0.0), param_templates=dict(_BUFFERS),
+                    _potential=cls(), enable_projection=True)
+        for name, cls in (("ClashPotential", potentials.ClashPotential),
+                         ("PairwiseDistancePotential", potentials.PairwiseDistancePotential)))
+    guidance = engine.TFGConfig(enable=True, rho=0.0, mu=0.0, eps_std=0.0, eps_batch=1, outer_steps=1,
+                                inner_steps=0, projection_outer_steps=1, projection_inner_steps=3, terms=terms)
+    instance = engine.TFGEngine(guidance, device=device, dtype=torch.float32)
+    with torch.no_grad():
+        expected = engine._projection_rounds(coords, feats, 0.5, list(instance._projection_terms_sorted), 3)
+        assert torch.equal(instance._project(coords, feats, t=0.5, step_i=0), expected)
+        assert torch.equal(instance._project(coords, feats, t=0.5, step_i=0), expected)

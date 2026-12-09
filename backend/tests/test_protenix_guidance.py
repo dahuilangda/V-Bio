@@ -92,11 +92,11 @@ def test_pocket_features_group_every_binder_atom_by_pocket_residue():
     ({}, ["VinaStericPotential"], 0.1, (2, 10)),
     ({"PROTENIX_POCKET_GUIDANCE": "1"}, ["PocketPotential", "VinaStericPotential"], 0.3, (2, 10)),
     ({"PROTENIX_TFG_CONSTRAINTS_PATH": "/etc/hostname"},
-     ["PlanarDihedralPotential", "VinaStericPotential"], 0.0, (2, 10)),
+     ["ClashPotential", "PlanarDihedralPotential", "VinaStericPotential"], 0.0, (2, 10)),
     ({"PROTENIX_TFG_CONSTRAINTS_PATH": "/etc/hostname", "PROTENIX_TFG_STEREO": "1"},
-     ["PlanarDihedralPotential", "StereoBondPotential", "VinaStericPotential"], 0.0, (2, 10)),
+     ["ClashPotential", "PlanarDihedralPotential", "StereoBondPotential", "VinaStericPotential"], 0.0, (2, 10)),
     ({"PROTENIX_POCKET_GUIDANCE": "1", "PROTENIX_TFG_CONSTRAINTS_PATH": "/etc/hostname"},
-     ["PlanarDihedralPotential", "PocketPotential", "VinaStericPotential"], 0.0, (2, 10)),
+     ["ClashPotential", "PlanarDihedralPotential", "PocketPotential", "VinaStericPotential"], 0.0, (2, 10)),
 ])
 def test_each_side_channel_shapes_the_guidance(monkeypatch, env, terms, mu, projection):
     guidance = _guidance(monkeypatch, **env)
@@ -179,7 +179,7 @@ def test_the_distance_projection_runs_after_the_dihedral_projections(monkeypatch
         config.parse_tfg_config({"enable": True, "terms": base}),
         device=torch.device("cpu"), dtype=torch.float32)._projection_terms_sorted]
 
-    assert names[0] == "ChiralAtomPotential" and names[-1] == "PairwiseDistancePotential"
+    assert names[:2] == ["ClashPotential", "ChiralAtomPotential"] and names[-1] == "PairwiseDistancePotential"
     assert names.index("StereoBondPotential") < names.index("PlanarDihedralPotential")
 
 
