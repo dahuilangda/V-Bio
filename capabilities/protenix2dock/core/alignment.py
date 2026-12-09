@@ -78,7 +78,8 @@ def align_init_coords(
             "complete side chains in the input, or rescore a full-atom model."
         )
     if n_missing:
-        completed = _complete_missing_atoms(coords, mask, feat)
+        completed = _complete_missing_atoms(
+            coords, mask, _atom_tokens(feat), feat["ref_pos"].detach().cpu().float().numpy())
         if completed:
             print(f"[Info] Rebuilt {completed}/{n_missing} atom(s) absent "
                   f"from the source from the CCD reference geometry.")
@@ -131,17 +132,23 @@ def _structure_atom_lookup(
     return lookup
 
 
+def _atom_tokens(feat: dict) -> np.ndarray:
+    """Atom-to-token index of a feature dict as a flat integer array."""
+    tokens = feat["atom_to_token_idx"]
+    if tokens.dim() >= 2:
+        tokens = tokens[0] if tokens.shape[0] == 1 else tokens.argmax(dim=-1)
+    return tokens.detach().cpu().long().numpy().flatten()
+
+
 def _complete_missing_atoms(
     coords: np.ndarray,
     mask: np.ndarray,
-    feat: dict,
+    token_of: np.ndarray,
+    ref_pos: np.ndarray,
 ) -> int:
     """Rebuild atoms absent from the source from the CCD reference geometry."""
-    a2t = feat["atom_to_token_idx"]
-    if a2t.dim() >= 2:
-        a2t = a2t[0] if a2t.shape[0] == 1 else a2t.argmax(dim=-1)
-    token_of = np.asarray(a2t.detach().cpu().long().numpy()).flatten()
-    ref = np.asarray(feat["ref_pos"].detach().cpu().float().numpy())
+    ref = np.asarray(ref_pos)
+    token_of = np.asarray(token_of).astype(np.int64).flatten()
 
     by_token: dict[int, list[int]] = {}
     for i in np.where(mask == 0)[0]:
@@ -190,6 +197,7 @@ def assemble_atom_table(job: dict[str, Any]) -> dict[str, Any]:
         "res_id": np.asarray(atom_array.res_id),
         "atom_names": np.asarray([str(a) for a in np.asarray(atom_array.atom_name)]),
         "asym_to_entity": asym_to_entity,
+        "atom_to_token_idx": _atom_tokens(feat),
         "ref_pos": np.asarray(feat["ref_pos"].detach().cpu().float().numpy()),
     }
 
@@ -247,7 +255,8 @@ def align_complex_init_coords(
             f"[Warning] {len(unmatched)} assembled atom(s) absent from the "
             f"source complex (first: {', '.join(unmatched[:10])})"
         )
-        completed = _complete_missing_atoms(coords, mask, feat)
+        completed = _complete_missing_atoms(
+            coords, mask, info["atom_to_token_idx"], info["ref_pos"])
         if completed:
             print(f"[Info] Rebuilt {completed} atom(s) from the CCD reference "
                   f"geometry.")

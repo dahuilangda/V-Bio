@@ -223,3 +223,34 @@ def test_stock_job_bonds_resolve_to_auto_chain_letters():
 
     assert engine._job_bond_refs(job) == [(("B", 1, "N"), ("D", 6, "C")), (("C", 1, "CZ2"), ("D", 3, "SG"))]
     assert engine._job_bond_refs({"sequences": [{"proteinChain": {"sequence": "A"}}]}) == []
+
+
+def test_complex_alignment_rebuilds_atoms_absent_from_the_source(tmp_path, monkeypatch):
+    from core import alignment
+
+    names = list(_ALANINE)
+    info = {
+        "entity_rows": {0: np.arange(len(names))},
+        "elements": np.array(["N", "C", "C", "C", "O"]),
+        "comp_ids": np.array(["ALA"] * len(names)),
+        "asym": np.array([1] * len(names)),
+        "res_id": np.array([1] * len(names)),
+        "atom_names": np.array(names),
+        "asym_to_entity": {1: 0},
+        "atom_to_token_idx": np.zeros(len(names), dtype=np.int64),
+        "ref_pos": np.array([_ALANINE[name] for name in names], dtype=np.float32),
+    }
+    monkeypatch.setattr(alignment, "assemble_atom_table", lambda job: info)
+    job = tmp_path / "input.json"
+    job.write_text(json.dumps([{"sequences": []}]))
+    source = tmp_path / "receptor.pdb"
+    source.write_text("".join(
+        f"ATOM  {index + 1:5d} {name:<3}  ALA A   1    {_ALANINE[name][0]:8.3f}"
+        f"{_ALANINE[name][1]:8.3f}{_ALANINE[name][2]:8.3f}  1.00  0.00           {name[0]}\n"
+        for index, name in enumerate(("N", "CA", "C"))) + "END\n")
+
+    coords, mask, table = alignment.align_complex_init_coords(job, source, ["A"])
+
+    assert mask.tolist() == [1.0] * len(names)
+    assert np.allclose(coords, info["ref_pos"], atol=1e-4)
+    assert table["entity_chain_names"] == ["A"]
