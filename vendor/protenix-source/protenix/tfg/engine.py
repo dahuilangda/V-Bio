@@ -93,7 +93,7 @@ def _projection_rounds(
     terms: Sequence[Term],
     rounds: int,
 ) -> torch.Tensor:
-    """The projections of ``terms`` alternating for ``rounds`` passes, accumulated into one delta."""
+    """Projections of ``terms`` alternating for ``rounds`` passes, accumulated into one update."""
     delta = torch.zeros_like(coords)
     for _ in range(rounds):
         for term in terms:
@@ -103,17 +103,8 @@ def _projection_rounds(
     return delta
 
 
-def _storage_key(feats: Mapping[str, Any]) -> tuple:
-    """Where the tensors of ``feats`` live, to tell a feature set from a rebuilt one."""
-    return tuple(
-        (name, value.data_ptr(), tuple(value.shape), value.stride())
-        for name, value in feats.items()
-        if torch.is_tensor(value)
-    )
-
-
-def _time_independent(term: Term) -> bool:
-    """Whether every potential parameter of ``term`` is constant over time."""
+def _constant_params(term: Term) -> bool:
+    """Whether the parameters of ``term`` take the same value at every time."""
     return all(
         isinstance(value, Constant)
         for value in term.param_templates.values()
@@ -121,28 +112,40 @@ def _time_independent(term: Term) -> bool:
     )
 
 
-class _Recorded:
-    """Projection rounds of one feature set, recorded as a CUDA graph and replayed on fresh coordinates."""
+def _storage_key(feats: Mapping[str, Any]) -> tuple:
+    """Storage of the tensors in ``feats``, which the recorded graph reads in place."""
+    return tuple(
+        (value.data_ptr(), value.shape, value.stride())
+        for value in feats.values()
+        if torch.is_tensor(value)
+    )
 
-    def __init__(self, feats: Mapping[str, Any], coords: torch.Tensor,
-                 run: Callable[[torch.Tensor], torch.Tensor]) -> None:
-        self.feats = tuple(value for value in feats.values() if torch.is_tensor(value))
-        self.device = coords.device
+
+class _Recorded:
+    """Projection rounds of one feature set, recorded as a CUDA graph."""
+
+    def __init__(
+        self,
+        coords: torch.Tensor,
+        feats: Mapping[str, Any],
+        t: float,
+        terms: Sequence[Term],
+        rounds: int,
+    ) -> None:
+        self.feats = feats
         self.coords = coords.clone()
-        with torch.cuda.device(self.device):
-            stream = torch.cuda.Stream()
-            stream.wait_stream(torch.cuda.current_stream())
-            with torch.cuda.stream(stream):
-                run(self.coords)
-            torch.cuda.current_stream().wait_stream(stream)
-            self.graph = torch.cuda.CUDAGraph()
-            with torch.cuda.graph(self.graph, capture_error_mode="thread_local"):
-                self.delta = run(self.coords)
+        stream = torch.cuda.Stream()
+        stream.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(stream):
+            _projection_rounds(self.coords, feats, t, terms, rounds)
+        torch.cuda.current_stream().wait_stream(stream)
+        self.graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(self.graph, capture_error_mode="thread_local"):
+            self.delta = _projection_rounds(self.coords, feats, t, terms, rounds)
 
     def __call__(self, coords: torch.Tensor) -> torch.Tensor:
-        with torch.cuda.device(self.device):
-            self.coords.copy_(coords)
-            self.graph.replay()
+        self.coords.copy_(coords)
+        self.graph.replay()
         return self.delta.clone()
 
 
@@ -171,7 +174,7 @@ class TFGEngine:
                 else 1
             ),
         )
-        self._replayable = all(_time_independent(term) for term in self.cfg.terms)
+        self._replayable = all(_constant_params(term) for term in self.cfg.terms)
         self._recorded: dict[tuple, _Recorded] = {}
 
     def _energy_and_grad(
@@ -402,17 +405,13 @@ class TFGEngine:
                 return _projection_rounds(coords, feats, t, sorted_terms, rounds)
             key = (
                 _storage_key(feats),
-                tuple(coords.shape),
-                coords.stride(),
+                coords.shape,
                 coords.dtype,
-                coords.device,
                 tuple(term.name for term in sorted_terms),
             )
             if key not in self._recorded:
                 logger.info("TFG projection recorded as a CUDA graph")
-                self._recorded[key] = _Recorded(
-                    feats, coords, lambda static: _projection_rounds(static, feats, t, sorted_terms, rounds)
-                )
+                self._recorded[key] = _Recorded(coords, feats, t, sorted_terms, rounds)
             return self._recorded[key](coords)
 
     def project(

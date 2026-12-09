@@ -18,7 +18,7 @@ class ReflectionLevel(NamedTuple):
     orientation: torch.Tensor
     plane: torch.Tensor
     branch: torch.Tensor
-    atoms: torch.Tensor
+    rows: torch.Tensor
     turn: torch.Tensor
     slot: torch.Tensor
 
@@ -203,38 +203,49 @@ class MotionSpace:
         self.turn_rows = self.turn_atoms[self.turn_mask]
         owners = 6 * len(self.groups) + torch.arange(len(turns), device=device)[:, None].expand(-1, width)
         self.turn_owners = owners[self.turn_mask]
+        self._pack_reflections(chiral, chiral_orientation)
+        self.levels = []
+        for members in self._levels():
+            selected = self.turn_mask[members].nonzero(as_tuple=True)
+            self.levels.append((members, self.turn_atoms[members][selected], self.turn_pivot[members][selected], selected))
+
+    def _pack_reflections(
+        self, chiral: torch.Tensor | None, chiral_orientation: torch.Tensor | None
+    ) -> None:
+        """Chiral centres grouped into levels whose mirrors leave each other alone."""
+        if not self.reflections:
+            self.reflection_levels = []
+            return
+        device = self.index.device
         depth = []
-        for position, (_, plane, branch) in enumerate(self.reflections):
+        for _, plane, branch in self.reflections:
             plane = torch.tensor(plane, device=device)
-            depth.append(1 + max(
-                (depth[earlier] for earlier in range(position)
-                 if bool(torch.isin(branch, self.reflections[earlier][2]).any())
-                 or bool(torch.isin(plane, self.reflections[earlier][2]).any())),
-                default=0))
-        orientation = None if chiral is None else (
+            depends = [
+                depth[earlier]
+                for earlier, (_, _, outer) in enumerate(self.reflections[:len(depth)])
+                if bool(torch.isin(branch, outer).any()) or bool(torch.isin(plane, outer).any())
+            ]
+            depth.append(1 + max(depends, default=0))
+        orientation = (
             torch.ones(chiral.shape[1], device=device) if chiral_orientation is None
-            else chiral_orientation.to(device))
+            else chiral_orientation.to(device)
+        )
         self.reflection_levels = []
         for layer in sorted(set(depth)):
             members = [position for position, value in enumerate(depth) if value == layer]
-            branches = [self.reflections[position][2] for position in members]
-            width = max(branch.numel() for branch in branches)
-            branch = torch.zeros(len(members), width, dtype=torch.long, device=device)
-            held = torch.zeros(len(members), width, dtype=torch.bool, device=device)
-            for row, atoms in enumerate(branches):
-                branch[row, :atoms.numel()] = atoms
-                held[row, :atoms.numel()] = True
-            turn, slot = held.nonzero(as_tuple=True)
             rows = [self.reflections[position][0] for position in members]
+            branch = torch.nn.utils.rnn.pad_sequence(
+                [self.reflections[position][2] for position in members], batch_first=True
+            )
+            held = torch.arange(branch.shape[1], device=device) < torch.tensor(
+                [self.reflections[position][2].numel() for position in members], device=device
+            )[:, None]
+            turn, slot = held.nonzero(as_tuple=True)
             self.reflection_levels.append(ReflectionLevel(
                 chiral[:, rows], orientation[rows],
                 torch.tensor([self.reflections[position][1] for position in members],
                              dtype=torch.long, device=device),
                 branch, branch[held], turn, slot))
-        self.levels = []
-        for members in self._levels():
-            selected = self.turn_mask[members].nonzero(as_tuple=True)
-            self.levels.append((members, self.turn_atoms[members][selected], self.turn_pivot[members][selected], selected))
 
     def _levels(self) -> list[torch.Tensor]:
         """Torsion indices grouped so that the members of a group turn independently of each other."""
@@ -366,7 +377,7 @@ class MotionSpace:
         moved = coords[:, level.branch]
         mirrored = moved - 2.0 * ((moved - centre[..., None, :]) @ normal[..., None]) * normal[..., None, :]
         out = coords.clone()
-        out[:, level.atoms] = torch.where(inverted[:, :, None, None], mirrored, moved)[:, level.turn, level.slot]
+        out[:, level.rows] = torch.where(inverted[:, :, None, None], mirrored, moved)[:, level.turn, level.slot]
         return out
 
 

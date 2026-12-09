@@ -32,7 +32,7 @@ Internally we compute values and Jacobians for basic geometric primitives
 
 import math
 import os
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 import torch
 
@@ -444,23 +444,36 @@ def _aggregate_atom_gradients(
 
 _RIDGE = 1e-3
 _LAMBDA_LIMIT = 1e6
-_LAYOUTS: dict[tuple, tuple] = {}
 
 
-def _dense_layout(index: torch.Tensor, batch: int, free: torch.Tensor | None) -> tuple:
-    """The cached gather indices of the dense Jacobian of ``index`` for ``batch`` samples."""
+class _Layout(NamedTuple):
+    """Dense Jacobian layout of a constraint family."""
+
+    index: torch.Tensor
+    free: torch.Tensor | None
+    atoms: torch.Tensor
+    columns: torch.Tensor
+    rows: torch.Tensor
+    weights: torch.Tensor | None
+
+
+_LAYOUTS: dict[tuple, _Layout] = {}
+
+
+def _dense_layout(index: torch.Tensor, batch: int, free: torch.Tensor | None) -> _Layout:
+    """The layout of ``index`` for ``batch`` samples, built once per family."""
     key = (index.data_ptr(), tuple(index.shape), index.device, batch,
            None if free is None else free.data_ptr())
-    layout = _LAYOUTS.get(key)
-    if layout is None:
+    if key not in _LAYOUTS:
         atoms = torch.unique(index)
-        columns = torch.searchsorted(atoms, index.T.contiguous()).reshape(-1)
-        rows = (torch.arange(batch, device=index.device)[:, None] * index.shape[1]
-                + torch.arange(index.shape[1], device=index.device)[None, :])
-        rows = rows[:, :, None].expand(batch, index.shape[1], index.shape[0]).reshape(-1)
-        weights = None if free is None else free.reshape(-1).to(index.device)[index].reshape(1, *index.shape, 1)
-        layout = _LAYOUTS[key] = (index, free, atoms, columns.repeat(batch), rows, weights)
-    return layout[2:]
+        row = torch.arange(batch, device=index.device)[:, None] * index.shape[1] + torch.arange(
+            index.shape[1], device=index.device)
+        _LAYOUTS[key] = _Layout(
+            index, free, atoms,
+            torch.searchsorted(atoms, index.T.contiguous()).reshape(-1).repeat(batch),
+            row[:, :, None].expand(batch, index.shape[1], index.shape[0]).reshape(-1),
+            None if free is None else free.reshape(-1).to(index.device)[index].reshape(1, *index.shape, 1))
+    return _LAYOUTS[key]
 
 
 def _solve_constraint_projection(
@@ -507,12 +520,14 @@ def _solve_constraint_projection(
     b = math.prod(batch_shape) if len(batch_shape) > 0 else 1
     active = mask.reshape(b, m_total)
     grads = grad_value.reshape(b, k, m_total, 3) * active[:, None, :, None]
-    atoms, columns, rows, weights = _dense_layout(index, b, free)
-    if weights is not None:
-        grads = grads * weights.to(dtype=dtype)
+    layout = _dense_layout(index, b, free)
+    if layout.weights is not None:
+        grads = grads * layout.weights.to(dtype=dtype)
 
-    dense = torch.zeros(b * m_total, atoms.numel(), 3, device=device, dtype=dtype)
-    dense.index_put_((rows, columns), grads.permute(0, 2, 1, 3).reshape(-1, 3), accumulate=True)
+    dense = torch.zeros(b * m_total, layout.atoms.numel(), 3, device=device, dtype=dtype)
+    dense.index_put_(
+        (layout.rows, layout.columns), grads.permute(0, 2, 1, 3).reshape(-1, 3), accumulate=True
+    )
 
     jacobian = dense.view(b, m_total, -1).float()
     normal = jacobian @ jacobian.transpose(-1, -2)
@@ -530,7 +545,7 @@ def _solve_constraint_projection(
         delta_atoms = delta_atoms.clamp(-3.0, 3.0)
     delta_atoms = torch.nan_to_num(delta_atoms, nan=0.0, posinf=0.0, neginf=0.0)
     delta = torch.zeros(b, n_atom, 3, device=device, dtype=dtype)
-    delta.index_copy_(1, atoms, delta_atoms.to(dtype).reshape(b, -1, 3))
+    delta.index_copy_(1, layout.atoms, delta_atoms.to(dtype).reshape(b, -1, 3))
     return delta.reshape(*coords.shape)
 
 
