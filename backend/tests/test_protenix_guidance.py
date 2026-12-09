@@ -105,10 +105,10 @@ def test_each_side_channel_shapes_the_guidance(monkeypatch, env, terms, mu, proj
     assert (guidance.projection_outer_steps, guidance.projection_inner_steps) == projection
 
 
-def test_the_peptide_bond_stereo_keeps_trans_amides_within_twenty_degrees(monkeypatch):
+def test_the_peptide_bond_stereo_keeps_trans_amides_within_one_degree(monkeypatch):
     guidance = _guidance(monkeypatch, PROTENIX_TFG_CONSTRAINTS_PATH="/etc/hostname", PROTENIX_TFG_STEREO="1")
     stereo = next(term for term in guidance.terms if term.name == "StereoBondPotential")
-    assert stereo.param_templates["buffer"] == pytest.approx(0.34906)
+    assert stereo.param_templates["buffer"] == pytest.approx(0.01745)
 
 
 def test_the_constraints_channel_keeps_conjugated_atoms_coplanar(monkeypatch):

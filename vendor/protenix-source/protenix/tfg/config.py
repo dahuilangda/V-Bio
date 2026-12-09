@@ -598,7 +598,7 @@ def protenix2dock_guidance(guidance_cfg):
     augmented["mu"] = 0.0 if has_constraints else max(float(augmented.get("mu") or 0.0), 0.3)
     terms = dict(augmented.get("terms") or {})
     if _env_on("PROTENIX_TFG_STEREO"):
-        terms["StereoBondPotential"] = {"interval": 1, "weight": 1.0, "buffer": 0.34906}
+        terms["StereoBondPotential"] = {"interval": 1, "weight": 1.0, "buffer": 0.01745}
     if has_pocket:
         terms["PocketPotential"] = _pocket_term()
     if has_constraints:

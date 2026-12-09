@@ -379,8 +379,9 @@ def compute_stereo_peptide_bonds(
     info: dict[str, Any],
     mask: np.ndarray,
     free_entities: set[int] | None = None,
+    cyclic: bool = False,
 ) -> dict[str, np.ndarray] | None:
-    """Peptide-bond omega stereo constraints for the free chain(s)."""
+    """Trans amide planes of the free chains, the head-to-tail bond included when ``cyclic``."""
     asym = np.asarray(info["asym"])
     res_id = np.asarray(info["res_id"])
     atom_names = [str(a) for a in np.asarray(info["atom_names"]).astype(str)]
@@ -395,28 +396,33 @@ def compute_stereo_peptide_bonds(
             continue
         rows.setdefault((int(asym[i]), int(res_id[i]), atom_names[i]), i)
 
+    def trans_amide(donor: dict[str, int], acceptor: dict[str, int]) -> list[int] | None:
+        """CA-C-N-CA rows of the bond from ``donor`` to ``acceptor``, None before a proline."""
+        if not {"CA", "C"} <= donor.keys() or not {"N", "CA"} <= acceptor.keys():
+            return None
+        if comp_ids[acceptor["N"]].upper() == "PRO":
+            return None
+        return [donor["CA"], donor["C"], acceptor["N"], acceptor["CA"]]
+
     quads: list[list[int]] = []
-    orients: list[float] = []
     by_chain: dict[int, dict[int, dict[str, int]]] = {}
     for (a, r, name), row in rows.items():
         by_chain.setdefault(a, {}).setdefault(r, {})[name] = row
     for ch_res in by_chain.values():
-        for r in sorted(ch_res):
-            atoms = ch_res[r]
-            nxt = ch_res.get(r + 1)
-            if nxt is None:
-                continue
-            if not {"CA", "C"} <= atoms.keys() or not {"N", "CA"} <= nxt.keys():
-                continue
-            if comp_ids[nxt["N"]].upper() == "PRO":
-                continue
-            quads.append([atoms["CA"], atoms["C"], nxt["N"], nxt["CA"]])
-            orients.append(1.0)
+        ordered = sorted(ch_res)
+        for r in ordered:
+            quad = trans_amide(ch_res[r], ch_res.get(r + 1, {}))
+            if quad is not None:
+                quads.append(quad)
+        if cyclic and len(ordered) >= 3:
+            quad = trans_amide(ch_res[ordered[-1]], ch_res[ordered[0]])
+            if quad is not None:
+                quads.append(quad)
     if not quads:
         return None
     return {
         "stereo_bond_index": np.asarray(quads, dtype=np.int64).T,
-        "stereo_bond_orientation": np.asarray(orients, dtype=np.float32),
+        "stereo_bond_orientation": np.ones(len(quads), dtype=np.float32),
     }
 
 

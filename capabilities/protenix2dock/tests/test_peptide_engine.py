@@ -209,6 +209,21 @@ def test_declared_bonds_resolve_staged_chains_and_take_element_rest_lengths():
         engine._declared_bonds(info, [(("pep", 9, "SG"), ("lnk", 1, "C1"))], ["rec", "pep", "lnk"])
 
 
+def test_a_cyclic_chain_keeps_its_head_to_tail_amide_plane():
+    from core.constraints import compute_stereo_peptide_bonds
+
+    info = {"asym": np.array([1] * 9), "res_id": np.repeat([1, 2, 3], 3),
+            "atom_names": np.array(["N", "CA", "C"] * 3),
+            "comp_ids": np.repeat(["ALA", "PRO", "GLY"], 3), "asym_to_entity": {1: 0}}
+
+    linear = compute_stereo_peptide_bonds(info, np.ones(9))
+    ring = compute_stereo_peptide_bonds(info, np.ones(9), cyclic=True)
+
+    assert linear["stereo_bond_index"].tolist() == [[4], [5], [6], [7]]
+    assert ring["stereo_bond_index"].tolist() == [[4, 7], [5, 8], [6, 0], [7, 1]]
+    assert ring["stereo_bond_orientation"].tolist() == [1.0, 1.0]
+
+
 def test_stock_job_bonds_resolve_to_auto_chain_letters():
     import core.peptide_engine as engine
 

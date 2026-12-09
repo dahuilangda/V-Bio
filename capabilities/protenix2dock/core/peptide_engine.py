@@ -274,7 +274,7 @@ def write_engine_state(
         pairwise = _concatenate(pairwise, vdw)
         log.info("inter-chain VDW shell: %d lower-bound pairs (floor 3.1 A)",
                  len(vdw["pairwise_distance_lower_bound"]))
-    stereo = compute_stereo_peptide_bonds(info, mask, free_entities=free_entities)
+    stereo = compute_stereo_peptide_bonds(info, mask, free_entities=free_entities, cyclic=any(headtail))
     if stereo is not None:
         os.environ["PROTENIX_TFG_STEREO"] = "1"
         log.info("peptide-bond omega stereo constraints: %d trans quadruples (X-Pro left free)",
@@ -406,7 +406,7 @@ def write_chain_state(input_json: Path, work_dir: Path, chains: list[str]) -> bo
         pairwise = _concatenate(pairwise, vdw)
         log.info("inter-chain VDW shell: %d lower-bound pairs (floor 3.1 A)",
                  len(vdw["pairwise_distance_lower_bound"]))
-    stereo = compute_stereo_peptide_bonds(info, mask, free_entities=free_entities)
+    stereo = compute_stereo_peptide_bonds(info, mask, free_entities=free_entities, cyclic=any(closure))
     if stereo is not None:
         os.environ["PROTENIX_TFG_STEREO"] = "1"
     pairwise = add_declared_bonds(pairwise, info, declared)
