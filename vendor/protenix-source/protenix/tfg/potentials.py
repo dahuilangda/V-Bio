@@ -442,17 +442,25 @@ def _aggregate_atom_gradients(
     return out
 
 
-_TOUCHED: dict[tuple, tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = {}
+_RIDGE = 1e-3
+_LAMBDA_LIMIT = 1e6
+_LAYOUTS: dict[tuple, tuple] = {}
 
 
-def _touched_atoms(index: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """The atoms a constraint family touches, and each entry's column among them."""
-    key = (index.data_ptr(), tuple(index.shape), index.device)
-    touched = _TOUCHED.get(key)
-    if touched is None:
+def _dense_layout(index: torch.Tensor, batch: int, free: torch.Tensor | None) -> tuple:
+    """The cached gather indices of the dense Jacobian of ``index`` for ``batch`` samples."""
+    key = (index.data_ptr(), tuple(index.shape), index.device, batch,
+           None if free is None else free.data_ptr())
+    layout = _LAYOUTS.get(key)
+    if layout is None:
         atoms = torch.unique(index)
-        touched = _TOUCHED[key] = (index, atoms, torch.searchsorted(atoms, index.T.contiguous()).reshape(-1))
-    return touched[1:]
+        columns = torch.searchsorted(atoms, index.T.contiguous()).reshape(-1)
+        rows = (torch.arange(batch, device=index.device)[:, None] * index.shape[1]
+                + torch.arange(index.shape[1], device=index.device)[None, :])
+        rows = rows[:, :, None].expand(batch, index.shape[1], index.shape[0]).reshape(-1)
+        weights = None if free is None else free.reshape(-1).to(index.device)[index].reshape(1, *index.shape, 1)
+        layout = _LAYOUTS[key] = (index, free, atoms, columns.repeat(batch), rows, weights)
+    return layout[2:]
 
 
 def _solve_constraint_projection(
@@ -499,32 +507,30 @@ def _solve_constraint_projection(
     b = math.prod(batch_shape) if len(batch_shape) > 0 else 1
     active = mask.reshape(b, m_total)
     grads = grad_value.reshape(b, k, m_total, 3) * active[:, None, :, None]
-    if free is not None:
-        grads = grads * free.to(device=device, dtype=dtype).reshape(-1)[index].reshape(1, k, m_total, 1)
+    atoms, columns, rows, weights = _dense_layout(index, b, free)
+    if weights is not None:
+        grads = grads * weights.to(dtype=dtype)
 
-    atoms, columns = _touched_atoms(index)
-    rows = (torch.arange(b, device=device)[:, None] * m_total + torch.arange(m_total, device=device)[None, :])
-    rows = rows[:, :, None].expand(b, m_total, k).reshape(-1)
     dense = torch.zeros(b * m_total, atoms.numel(), 3, device=device, dtype=dtype)
-    dense.index_put_((rows, columns.repeat(b)), grads.permute(0, 2, 1, 3).reshape(-1, 3), accumulate=True)
+    dense.index_put_((rows, columns), grads.permute(0, 2, 1, 3).reshape(-1, 3), accumulate=True)
 
     jacobian = dense.view(b, m_total, -1).float()
     normal = jacobian @ jacobian.transpose(-1, -2)
-    normal = normal + float(eps) * torch.diag_embed(normal.diagonal(dim1=-2, dim2=-1).clamp(min=1.0))
+    diagonal = normal.diagonal(dim1=-2, dim2=-1).clamp(min=1.0)
+    normal.diagonal(dim1=-2, dim2=-1).add_(diagonal, alpha=float(eps))
     rhs = (value.reshape(b, m_total) * active).float()
-    factor, info = torch.linalg.cholesky_ex(normal, check_errors=False)
-    lam = torch.cholesky_solve(rhs[..., None], factor)[..., 0]
-    suspect = (info != 0) | ~torch.isfinite(lam).all(dim=-1) | (lam.abs().amax(dim=-1) > 1e6)
-    if bool(suspect.any()):
-        for sample in torch.nonzero(suspect).flatten().tolist():
-            live = active[sample]
-            lam[sample, live] = torch.linalg.lstsq(normal[sample][live][:, live], rhs[sample][live]).solution
+    ridge = normal + _RIDGE * torch.diag_embed(diagonal)
+    solved = torch.linalg.solve_ex(
+        torch.cat((normal, ridge)), torch.cat((rhs, rhs))[..., None], check_errors=False)
+    plain, regular = solved.result[:b, :, 0], solved.result[b:, :, 0]
+    suspect = (solved.info[:b] != 0) | ~(plain.abs().amax(dim=-1) <= _LAMBDA_LIMIT)
+    lam = torch.where(suspect[:, None], regular, plain)
     delta_atoms = -(jacobian.transpose(-1, -2) @ lam[..., None])[..., 0]
     if os.environ.get("PROTENIX_DISABLE_TFG_CLAMP", "").strip() not in {"1", "true", "yes"}:
         delta_atoms = delta_atoms.clamp(-3.0, 3.0)
     delta_atoms = torch.nan_to_num(delta_atoms, nan=0.0, posinf=0.0, neginf=0.0)
     delta = torch.zeros(b, n_atom, 3, device=device, dtype=dtype)
-    delta[:, atoms] = delta_atoms.to(dtype).reshape(b, -1, 3)
+    delta.index_copy_(1, atoms, delta_atoms.to(dtype).reshape(b, -1, 3))
     return delta.reshape(*coords.shape)
 
 
@@ -538,20 +544,20 @@ def _keep_gyration_radius(
     key = (index.data_ptr(), tuple(index.shape), index.device)
     static = _CHAINS.get(key)
     if static is None:
-        atoms = torch.zeros(coords.shape[-2], dtype=torch.bool, device=index.device)
-        atoms[index] = True
-        chains = feats["asym_id"][..., feats["atom_to_token_idx"]][atoms].long()
+        held = torch.zeros(coords.shape[-2], dtype=torch.bool, device=index.device)
+        held[index] = True
+        chains = feats["asym_id"][..., feats["atom_to_token_idx"]][held].long()
         count = torch.bincount(chains, minlength=int(chains.max()) + 1).to(coords.dtype)
-        static = _CHAINS[key] = (index, atoms, chains, count)
-    _, atoms, chains, count = static
+        member = torch.nn.functional.one_hot(chains, count.numel()).to(coords.dtype)
+        static = _CHAINS[key] = (index, held.nonzero().reshape(-1), chains, count, member)
+    _, atoms, chains, count, member = static
     shape = coords.shape
     coords = coords.reshape(-1, shape[-2], 3)
     linear = linear.reshape(-1, shape[-2], 3)
 
     def per_chain(values: torch.Tensor) -> torch.Tensor:
         """Sum of ``values`` over the chiral atoms of each chain."""
-        out = torch.zeros(values.shape[0], count.numel(), values.shape[-1], device=coords.device, dtype=coords.dtype)
-        return out.index_add_(-2, chains, values)
+        return (values.transpose(1, 2) @ member).transpose(1, 2)
 
     def moments(points: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Chain centre and gyration radius seen by every chiral atom."""
@@ -564,8 +570,9 @@ def _keep_gyration_radius(
     centre, radius = moments(masked)
     moved = masked + linear[:, atoms]
     moved_centre, moved_radius = moments(moved)
-    linear[:, atoms] = (moved - moved_centre) * (radius / moved_radius.clamp_min(1e-12)) ** 0.5 + centre - masked
-    return linear.reshape(shape)
+    delta = linear.clone()
+    delta[:, atoms] = (moved - moved_centre) * (radius / moved_radius.clamp_min(1e-12)) ** 0.5 + centre - masked
+    return delta.reshape(shape)
 
 
 def _zeros_energy(coords: torch.Tensor) -> torch.Tensor:
@@ -892,6 +899,7 @@ class PocketPotential(Potential):
         if default_params is not None:
             defaults.update(default_params)
         super().__init__(defaults)
+        self._rows_memo, self._rows_value = None, None
 
     def _eval(self, coords, feats, params, need_grad: bool):
         idx = feats["pocket_pair_index"]
@@ -931,7 +939,10 @@ class PocketPotential(Potential):
         idx = feats["pocket_pair_index"]
         if idx.numel() == 0:
             return torch.zeros_like(coords)
-        binder_rows, pocket_rows = torch.unique(idx[0]), torch.unique(idx[1])
+        memo = (idx.data_ptr(), tuple(idx.shape))
+        if memo != self._rows_memo:
+            self._rows_memo, self._rows_value = memo, (idx, torch.unique(idx[0]), torch.unique(idx[1]))
+        _, binder_rows, pocket_rows = self._rows_value
         binder = coords.index_select(-2, binder_rows)
         pocket = coords.index_select(-2, pocket_rows).mean(dim=-2)
         rest = coords.sum(dim=-2) - binder.sum(dim=-2)
@@ -1081,11 +1092,10 @@ class ChiralAtomPotential(Potential):
         delta_x = torch.zeros_like(coords)
         if motion is not None and motion.reflections:
             flat = coords.reshape(-1, coords.shape[-2], 3)
-            restored = flat.clone()
-            for row, plane, branch in motion.reflections:
-                sign = _dihedral_value_and_grad(restored, idx[:, row:row + 1], False)[0][:, 0]
-                inverted = (sign * orient[row] < 0.0)[:, None, None]
-                restored = torch.where(inverted, motion.mirror(restored, plane, branch), restored)
+            restored = flat
+            for level in motion.reflection_levels:
+                inverted = _dihedral_value_and_grad(restored, level.index, False)[0] * level.orientation < 0.0
+                restored = motion.mirror(restored, level, inverted)
             delta_x = (restored - flat).reshape(coords.shape)
 
         base = coords + delta_x

@@ -32,11 +32,11 @@ High-level idea
 import math
 import os
 from contextlib import contextmanager
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 import torch
 
-from protenix.tfg.config import TFGConfig, validate_features
+from protenix.tfg.config import Constant, Schedule, Term, TFGConfig, validate_features
 
 from protenix.tfg.potentials import Potential
 from protenix.utils.logger import get_logger
@@ -86,6 +86,66 @@ def _full_precision():
         torch.backends.cuda.matmul.allow_tf32 = previous
 
 
+def _projection_rounds(
+    coords: torch.Tensor,
+    feats: Mapping[str, Any],
+    t: float,
+    terms: Sequence[Term],
+    rounds: int,
+) -> torch.Tensor:
+    """The projections of ``terms`` alternating for ``rounds`` passes, accumulated into one delta."""
+    delta = torch.zeros_like(coords)
+    for _ in range(rounds):
+        for term in terms:
+            d = term.project(coords + delta, feats, t)
+            if d is not None:
+                delta = delta + d
+    return delta
+
+
+def _storage_key(feats: Mapping[str, Any]) -> tuple:
+    """Where the tensors of ``feats`` live, to tell a feature set from a rebuilt one."""
+    return tuple(
+        (name, value.data_ptr(), tuple(value.shape), value.stride())
+        for name, value in feats.items()
+        if torch.is_tensor(value)
+    )
+
+
+def _time_independent(term: Term) -> bool:
+    """Whether every potential parameter of ``term`` is constant over time."""
+    return all(
+        isinstance(value, Constant)
+        for value in term.param_templates.values()
+        if isinstance(value, Schedule)
+    )
+
+
+class _Recorded:
+    """Projection rounds of one feature set, recorded as a CUDA graph and replayed on fresh coordinates."""
+
+    def __init__(self, feats: Mapping[str, Any], coords: torch.Tensor,
+                 run: Callable[[torch.Tensor], torch.Tensor]) -> None:
+        self.feats = tuple(value for value in feats.values() if torch.is_tensor(value))
+        self.device = coords.device
+        self.coords = coords.clone()
+        with torch.cuda.device(self.device):
+            stream = torch.cuda.Stream()
+            stream.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(stream):
+                run(self.coords)
+            torch.cuda.current_stream().wait_stream(stream)
+            self.graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(self.graph, capture_error_mode="thread_local"):
+                self.delta = run(self.coords)
+
+    def __call__(self, coords: torch.Tensor) -> torch.Tensor:
+        with torch.cuda.device(self.device):
+            self.coords.copy_(coords)
+            self.graph.replay()
+        return self.delta.clone()
+
+
 class TFGEngine:
     """
     TFG guidance engine.
@@ -111,6 +171,8 @@ class TFGEngine:
                 else 1
             ),
         )
+        self._replayable = all(_time_independent(term) for term in self.cfg.terms)
+        self._recorded: dict[tuple, _Recorded] = {}
 
     def _energy_and_grad(
         self,
@@ -321,8 +383,6 @@ class TFGEngine:
         ):
             return torch.zeros_like(coords)
 
-        delta = torch.zeros_like(coords)
-
         # Only keep terms that actually implement a non-trivial projection.
         # Most potentials don't override `Potential._project` (no-op), and calling
         # them inside the nested projection loops is wasted compute.
@@ -330,17 +390,30 @@ class TFGEngine:
             term
             for term in self._projection_terms_sorted
             if (type(term._potential)._project is not Potential._project)
+            and term.enable_projection
+            and term.active(step_i)
         ]
+        if not sorted_terms:
+            return torch.zeros_like(coords)
 
+        rounds = self.cfg.projection_outer_steps * self.cfg.projection_inner_steps
         with _full_precision():
-            for _ in range(self.cfg.projection_outer_steps * self.cfg.projection_inner_steps):
-                for term in sorted_terms:
-                    if (not term.active(step_i)) or (not term.enable_projection):
-                        continue
-                    d = term.project(coords + delta, feats, t)
-                    if d is not None:
-                        delta = delta + d
-        return delta
+            if not (self._replayable and coords.is_cuda and not torch.is_grad_enabled()):
+                return _projection_rounds(coords, feats, t, sorted_terms, rounds)
+            key = (
+                _storage_key(feats),
+                tuple(coords.shape),
+                coords.stride(),
+                coords.dtype,
+                coords.device,
+                tuple(term.name for term in sorted_terms),
+            )
+            if key not in self._recorded:
+                logger.info("TFG projection recorded as a CUDA graph")
+                self._recorded[key] = _Recorded(
+                    feats, coords, lambda static: _projection_rounds(static, feats, t, sorted_terms, rounds)
+                )
+            return self._recorded[key](coords)
 
     def project(
         self,

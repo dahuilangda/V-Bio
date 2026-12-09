@@ -1,13 +1,26 @@
 """Rigid-body and torsion motion of the unpinned atoms."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, NamedTuple
 
 import torch
 
 _ACTIVE_PAIRS = 8192
 _MAX_ATOM_STEP = 1.0
+_BLOCK = 256
 _DAMPING = 1e-3
+
+
+class ReflectionLevel(NamedTuple):
+    """Chiral centres whose mirrors leave each other alone."""
+
+    index: torch.Tensor
+    orientation: torch.Tensor
+    plane: torch.Tensor
+    branch: torch.Tensor
+    atoms: torch.Tensor
+    turn: torch.Tensor
+    slot: torch.Tensor
 
 
 def _rotate(vectors: torch.Tensor, omega: torch.Tensor) -> torch.Tensor:
@@ -18,6 +31,14 @@ def _rotate(vectors: torch.Tensor, omega: torch.Tensor) -> torch.Tensor:
     return (vectors * cos
             + torch.linalg.cross(axis[..., None, :].expand_as(vectors), vectors, dim=-1) * sin
             + (vectors @ axis[..., None]).mul(1.0 - cos) * axis[..., None, :])
+
+
+def _gram(matrix: torch.Tensor) -> torch.Tensor:
+    """``matrix @ matrix.T`` of every sample, summed over blocks of its rows."""
+    blocks = -(-matrix.shape[1] // _BLOCK)
+    padded = torch.nn.functional.pad(matrix, (0, 0, 0, blocks * _BLOCK - matrix.shape[1]))
+    parts = padded.reshape(matrix.shape[0], blocks, _BLOCK, matrix.shape[2])
+    return (parts.transpose(-1, -2) @ parts).sum(dim=1)
 
 
 def _reachable(
@@ -48,6 +69,7 @@ class MotionSpace:
         rotatable: torch.Tensor,
         chiral: torch.Tensor | None,
         backbone: torch.Tensor | None = None,
+        chiral_orientation: torch.Tensor | None = None,
     ) -> None:
         device = free.device
         self.backbone = None if backbone is None else backbone.reshape(-1)
@@ -67,7 +89,7 @@ class MotionSpace:
         self.anchored[ends[ends >= 0]] = True
         self.groups: list[torch.Tensor] = []
         self.torsions: list[tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = []
-        self.reflections: list[tuple[int, torch.Tensor, torch.Tensor]] = []
+        self.reflections: list[tuple[int, tuple[int, int, int], torch.Tensor]] = []
 
         taken = torch.zeros(size, dtype=torch.bool, device=device)
         for atom in range(size):
@@ -85,7 +107,7 @@ class MotionSpace:
         if chiral is not None and chiral.numel() > 0:
             for row in range(chiral.shape[1]):
                 self._add_reflection(row, chiral[:, row], where)
-        self._pack()
+        self._pack(chiral, chiral_orientation)
 
     def _connected(self, seed: int, blocked: int = -1) -> torch.Tensor:
         return _reachable(
@@ -148,14 +170,13 @@ class MotionSpace:
                         and bool(self.backbone[moving].any()))):
                 continue
             if best is None or moving.numel() < best[1].numel():
-                plane = [centre, *(other for other in neighbours if other != root)]
-                best = (torch.tensor(plane, device=where.device), moving)
+                best = ((centre, *(other for other in neighbours if other != root)), moving)
         if best is not None:
             self.reflections.append((row, *best))
             self.reflections.sort(key=lambda item: -int(item[2].numel()))
 
-    def _pack(self) -> None:
-        """Flat index tensors of the rigid groups and of the torsion levels."""
+    def _pack(self, chiral: torch.Tensor | None, chiral_orientation: torch.Tensor | None) -> None:
+        """Flat index tensors of the rigid groups, the torsion levels and the reflection levels."""
         device = self.index.device
         width = max((atoms.numel() for atoms in self.groups), default=0)
         self.group_atoms = torch.zeros(len(self.groups), width, dtype=torch.long, device=device)
@@ -182,6 +203,34 @@ class MotionSpace:
         self.turn_rows = self.turn_atoms[self.turn_mask]
         owners = 6 * len(self.groups) + torch.arange(len(turns), device=device)[:, None].expand(-1, width)
         self.turn_owners = owners[self.turn_mask]
+        depth = []
+        for position, (_, plane, branch) in enumerate(self.reflections):
+            plane = torch.tensor(plane, device=device)
+            depth.append(1 + max(
+                (depth[earlier] for earlier in range(position)
+                 if bool(torch.isin(branch, self.reflections[earlier][2]).any())
+                 or bool(torch.isin(plane, self.reflections[earlier][2]).any())),
+                default=0))
+        orientation = None if chiral is None else (
+            torch.ones(chiral.shape[1], device=device) if chiral_orientation is None
+            else chiral_orientation.to(device))
+        self.reflection_levels = []
+        for layer in sorted(set(depth)):
+            members = [position for position, value in enumerate(depth) if value == layer]
+            branches = [self.reflections[position][2] for position in members]
+            width = max(branch.numel() for branch in branches)
+            branch = torch.zeros(len(members), width, dtype=torch.long, device=device)
+            held = torch.zeros(len(members), width, dtype=torch.bool, device=device)
+            for row, atoms in enumerate(branches):
+                branch[row, :atoms.numel()] = atoms
+                held[row, :atoms.numel()] = True
+            turn, slot = held.nonzero(as_tuple=True)
+            rows = [self.reflections[position][0] for position in members]
+            self.reflection_levels.append(ReflectionLevel(
+                chiral[:, rows], orientation[rows],
+                torch.tensor([self.reflections[position][1] for position in members],
+                             dtype=torch.long, device=device),
+                branch, branch[held], turn, slot))
         self.levels = []
         for members in self._levels():
             selected = self.turn_mask[members].nonzero(as_tuple=True)
@@ -289,35 +338,35 @@ class MotionSpace:
         rows = torch.topk(worst, min(_ACTIVE_PAIRS, index.shape[1]), largest=False).indices
         live = live[:, rows]
         grads = grad_value.reshape(batch, 2, -1, 3)[:, :, rows] * live[:, None, :, None]
-        jac = torch.einsum("bkmc,bkmcd->bmd", grads, self.basis(flat)[:, index[:, rows]])
+        basis = self.basis(flat)
+        jac = torch.einsum("bkmc,bkmcd->bmd", grads, basis[:, index[:, rows]])
         live = live & (jac.norm(dim=-1) > 1e-6)
         jac = jac * live[..., None]
-        normal = jac.transpose(1, 2) @ jac
+        normal = _gram(jac)
         damping = normal.diagonal(dim1=1, dim2=2).mean(dim=-1) * _DAMPING + 1e-12
         eye = torch.eye(degrees, device=coords.device, dtype=coords.dtype)
         normal = normal + damping[:, None, None] * eye
-        theta = -torch.linalg.solve(
-            normal, (jac.transpose(1, 2) @ (violation[:, rows] * live)[..., None])
-        )[..., 0]
-        theta = torch.nan_to_num(theta)
-        moved = self.displace(flat, theta)
-        longest = (moved - flat).norm(dim=-1).amax(dim=-1)
+        rhs = (jac.transpose(1, 2) @ (violation[:, rows] * live)[..., None])
+        theta = torch.nan_to_num(-torch.linalg.solve_ex(normal, rhs, check_errors=False).result[..., 0])
+        longest = (basis @ theta[:, None, :, None])[..., 0].norm(dim=-1).amax(dim=-1)
         scale = torch.where(longest > _MAX_ATOM_STEP, _MAX_ATOM_STEP / longest.clamp(min=1e-12),
                             torch.ones_like(longest))
         delta = (self.displace(flat, theta * scale[:, None]) - flat) * live.any(dim=-1)[:, None, None]
         return delta.reshape(coords.shape)
 
     def mirror(
-        self, coords: torch.Tensor, plane: torch.Tensor, branch: torch.Tensor
+        self, coords: torch.Tensor, level: ReflectionLevel, inverted: torch.Tensor
     ) -> torch.Tensor:
-        """``branch`` mirrored across the plane through ``plane[0]`` spanned by the other two."""
-        centre = coords[..., plane[0], :]
-        normal = torch.linalg.cross(coords[..., plane[1], :] - centre, coords[..., plane[2], :] - centre)
+        """The branches of the centres of ``level`` flagged in ``inverted`` mirrored across their planes."""
+        points = coords[:, level.plane]
+        centre = points[:, :, 0]
+        normal = torch.linalg.cross(points[:, :, 1] - centre, points[:, :, 2] - centre)
         length = normal.norm(dim=-1, keepdim=True)
         normal = torch.where(length < 1e-6, torch.zeros_like(normal), normal / length.clamp(min=1e-6))
-        shift = coords[..., branch, :] - centre[..., None, :]
+        moved = coords[:, level.branch]
+        mirrored = moved - 2.0 * ((moved - centre[..., None, :]) @ normal[..., None]) * normal[..., None, :]
         out = coords.clone()
-        out[..., branch, :] = coords[..., branch, :] - 2.0 * (shift @ normal[..., None]) * normal[..., None, :]
+        out[:, level.atoms] = torch.where(inverted[:, :, None, None], mirrored, moved)[:, level.turn, level.slot]
         return out
 
 
@@ -333,6 +382,7 @@ def motion_space(feats: dict[str, Any]) -> MotionSpace | None:
         feats.get("p2d_rotatable"),
         feats.get("chiral_index"),
         feats.get("p2d_backbone"),
+        feats.get("chiral_orientation"),
     )
     if any(tensors[k] is None for k in (0, 1, 2)) or tensors[0].numel() == 0:
         return None

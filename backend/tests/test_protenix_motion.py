@@ -245,7 +245,7 @@ def test_an_inverted_centre_is_restored_by_mirroring_its_smallest_off_backbone_b
     points, bonds, feats = _chiral(torch)
     space = _engine("protenix.tfg.motion").MotionSpace(
         feats["p2d_free"], feats["p2d_bonds"], feats["p2d_rotatable"], feats["chiral_index"])
-    assert [(row, plane.tolist(), branch.tolist()) for row, plane, branch in space.reflections] == [
+    assert [(row, list(plane), branch.tolist()) for row, plane, branch in space.reflections] == [
         (0, [2, 3, 5], [0, 1])]
 
     assert float(_signed(torch, potentials, points, feats["chiral_index"])) == pytest.approx(-35.264, abs=0.01)
@@ -260,6 +260,92 @@ def test_an_inverted_centre_is_restored_by_mirroring_its_smallest_off_backbone_b
 def _signed(torch, potentials, coords, index):
     phi = potentials._dihedral_value_and_grad(coords, index, False)[0]
     return float(torch.rad2deg(phi)[0])
+
+
+def _mirror(torch, coords, plane, branch):
+    centre = coords[plane[0]]
+    normal = torch.linalg.cross(coords[plane[1]] - centre, coords[plane[2]] - centre)
+    shift = coords[branch] - centre
+    coords[branch] = shift - 2.0 * (shift @ normal / (normal @ normal))[:, None] * normal + centre
+
+
+def test_nested_centres_are_restored_like_one_row_at_a_time():
+    torch = pytest.importorskip("torch")
+    potentials = _engine("protenix.tfg.potentials")
+    edge = 0.8
+    points = torch.tensor([
+        [2 * edge, edge, 2 * edge], [edge, edge, edge], [0.0, 0.0, 0.0], [edge, -edge, -edge],
+        [2 * edge, -2 * edge, -edge], [-edge, edge, -edge], [-2 * edge, 2 * edge, -2 * edge],
+        [-edge, 3 * edge, -3 * edge], [-3 * edge, edge, -3 * edge], [-3 * edge, 3 * edge, -edge],
+    ])
+    bonds = torch.tensor([(0, 1), (1, 2), (2, 3), (3, 4), (2, 5), (5, 6), (6, 7), (6, 8), (6, 9)]).T
+    rotatable = torch.zeros(bonds.shape[1], dtype=torch.bool)
+    index = torch.tensor([[1, 5], [3, 7], [5, 8], [2, 6]])
+    orientation = torch.where(
+        potentials._dihedral_value_and_grad(points, index, False)[0] < 0, -1.0, 1.0)
+    backbone = torch.tensor([True] * 5 + [False] * 5)
+    feats = {
+        "chiral_index": index,
+        "chiral_orientation": orientation,
+        "asym_id": torch.tensor([1]),
+        "atom_to_token_idx": torch.zeros(10, dtype=torch.long),
+        "p2d_free": torch.ones(10),
+        "p2d_bonds": bonds,
+        "p2d_rotatable": rotatable,
+        "p2d_backbone": backbone,
+    }
+    space = _engine("protenix.tfg.motion").MotionSpace(
+        feats["p2d_free"], bonds, rotatable, index, backbone, orientation)
+    assert [(row, list(plane), branch.tolist()) for row, plane, branch in space.reflections] == [
+        (0, [2, 1, 3], [5, 6, 7, 8, 9]), (1, [6, 5, 8], [7])]
+    assert [int(level.index.shape[1]) for level in space.reflection_levels] == [1, 1]
+
+    def inverted(state):
+        return [float(_signed(torch, potentials, state, index[:, row:row + 1])) * float(orientation[row]) < 0.0
+                for row in range(index.shape[1])]
+
+    inner, outer = points.clone(), points.clone()
+    _mirror(torch, inner, (6, 5, 8), [7])
+    _mirror(torch, outer, (2, 1, 3), [5, 6, 7, 8, 9])
+    both = outer.clone()
+    _mirror(torch, both, (6, 5, 8), [7])
+    states = torch.stack([points, inner, outer, both])
+    assert [inverted(state) for state in states] == [[False, False], [False, True], [True, True], [True, False]]
+
+    expected = states.clone()
+    for row, plane, branch in space.reflections:
+        for state in expected:
+            if float(_signed(torch, potentials, state, index[:, row:row + 1])) * float(orientation[row]) < 0.0:
+                _mirror(torch, state, plane, branch.tolist())
+
+    delta = potentials.ChiralAtomPotential()._project(states, feats, {"buffer": 0.34906, "scale_x": True})
+
+    assert torch.allclose(states + delta, expected, atol=1e-5)
+    assert torch.equal(delta[0], torch.zeros_like(delta[0]))
+    assert [inverted(state) for state in states + delta] == [[False, False]] * 4
+
+
+def test_an_unreachable_system_takes_the_damped_step():
+    torch = pytest.importorskip("torch")
+    potentials = _engine("protenix.tfg.potentials")
+    coords = torch.zeros(3, 3, 3)
+    coords[:, :, 0] = torch.tensor([0.0, 1.0, 2.0])
+    coords[0, 2, 1] = 1.0
+    index = torch.tensor([[0, 1, 0], [1, 2, 2]])
+    value, grad = potentials._distance_value_and_grad(coords, index, True)
+    target = torch.tensor([[1.1, 1.5, 2.1], [1.5, 1.5, 1.0], [1.5, 1.5, 1.0]])
+    live = torch.ones(3, 3, dtype=torch.bool)
+
+    delta = potentials._solve_constraint_projection(coords, index, value - target, grad, live)
+
+    after = potentials._distance_value_and_grad(coords + delta, index, False)[0]
+    residual = (value - target).pow(2).sum(dim=-1)
+    assert ((after - target).pow(2).sum(dim=-1) < residual).all()
+    assert float(delta[1:].abs().max()) < 0.5
+    for sample in range(3):
+        alone = potentials._solve_constraint_projection(
+            coords[sample], index, (value - target)[sample], grad[sample], live[sample])
+        assert torch.allclose(delta[sample], alone, atol=1e-6)
 
 
 def test_a_centre_on_the_backbone_keeps_the_linearized_projection():

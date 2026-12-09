@@ -220,6 +220,45 @@ def test_the_guidance_runs_its_matrix_products_at_full_single_precision(monkeypa
     assert torch.backends.cuda.matmul.allow_tf32 is True
 
 
+def test_the_recorded_projection_replays_the_rounds_bitwise():
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("needs a GPU")
+    config = _engine("protenix.tfg.config")
+    engine = _engine("protenix.tfg.engine")
+
+    class Potential:
+        def _project(self, coords, feats, params):
+            return (feats["pull"] - coords).clamp(-params["step"], params["step"])
+
+        project = _project
+
+    def guidance(step):
+        term = config.Term(name="PairwiseDistancePotential", interval=1, weight=config.Constant(1.0),
+                          param_templates=step, _potential=Potential(), enable_projection=True)
+        return engine.TFGConfig(enable=True, rho=0.0, mu=0.0, eps_std=0.0, eps_batch=1, outer_steps=1,
+                                inner_steps=0, projection_outer_steps=1, projection_inner_steps=4, terms=(term,))
+
+    device = torch.device("cuda")
+    coords = torch.randn(2, 6, 3, device=device)
+    feats = {"pull": torch.randn(2, 6, 3, device=device)}
+    recorded = engine.TFGEngine(guidance({"step": 0.2}), device=device, dtype=torch.float32)
+    scheduled = engine.TFGEngine(
+        guidance({"step": config.ExponentialInterpolation(0.4, 0.1)}), device=device, dtype=torch.float32)
+    assert recorded._replayable and not scheduled._replayable
+
+    with torch.no_grad():
+        for instance in (recorded, scheduled):
+            terms = list(instance._projection_terms_sorted)
+            assert torch.equal(instance._project(coords, feats, t=0.5, step_i=0),
+                               engine._projection_rounds(coords, feats, 0.5, terms, 4))
+            assert torch.equal(instance._project(coords, feats, t=0.5, step_i=0),
+                               engine._projection_rounds(coords, feats, 0.5, terms, 4))
+        recorded._project(coords, {"pull": feats["pull"].clone()}, t=0.5, step_i=0)
+
+    assert len(recorded._recorded) == 2 and len(scheduled._recorded) == 0
+
+
 def test_disabling_guidance_under_a_pocket_is_refused(monkeypatch):
     with pytest.raises(RuntimeError, match="without an enforcement path"):
         _guidance(monkeypatch, PROTENIX_POCKET_GUIDANCE="1", PROTENIX_DISABLE_TFG="1")
