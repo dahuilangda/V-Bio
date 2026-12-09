@@ -1201,6 +1201,58 @@ class PlanarImproperPotential(Potential):
 
 
 @register
+class PlanarDihedralPotential(Potential):
+    """Coplanarity of conjugated groups: each quadruple keeps |dihedral| at 0 or pi.
+
+    Expected `feats`:
+        - `planar_dihedral_index`: `[4, M]` quadruples that share one plane.
+
+    Param:
+        - `buffer`: tolerance in radians.
+    """
+
+    def __init__(self, default_params: Optional[dict[str, Any]] = None):
+        defaults = {"buffer": 0.01745}
+        if default_params is not None:
+            defaults.update(default_params)
+        super().__init__(defaults)
+
+    def _eval(self, coords, feats, params, need_grad: bool):
+        """Compute the out-of-plane penalty energy (and optionally gradients)."""
+        idx = feats["planar_dihedral_index"]
+        if idx.numel() == 0:
+            return (
+                _zeros_energy_and_grad(coords) if need_grad else _zeros_energy(coords)
+            )
+
+        value, grad_value = _abs_dihedral_value_and_grad(coords, idx, need_grad)
+        buffer = _to_tensor(params["buffer"], value.device, value.dtype)
+        k = torch.ones_like(value)
+        e, dE = _flat_bottom_linear(value, k, None, buffer)
+        e_far, dE_far = _flat_bottom_linear(value, k, math.pi - buffer, None)
+        e_sum = _sum_energy(e + e_far)
+        if not need_grad:
+            return e_sum
+        grad_atom = _aggregate_atom_gradients(coords, idx, grad_value, dE + dE_far)
+        return e_sum, grad_atom
+
+    def _project(self, coords, feats, params):
+        """Linearized projection of every quadruple onto its plane."""
+        idx = feats["planar_dihedral_index"]
+        if idx.numel() == 0:
+            return torch.zeros_like(coords)
+        buffer = float(params["buffer"])
+        value, grad_value = _abs_dihedral_value_and_grad(coords, idx, True)
+        flipped = value > math.pi / 2
+        deficit = value - torch.where(flipped, math.pi - buffer, buffer)
+        mask = torch.where(flipped, deficit < 0, deficit > 0)
+        if mask.sum() == 0:
+            return torch.zeros_like(coords)
+        return _solve_constraint_projection(
+            coords, idx, deficit, grad_value, mask, free=feats.get("p2d_free"))
+
+
+@register
 class LinearBondPotential(Potential):
     """Linearity constraint (typically for triple bonds) using angles.
 

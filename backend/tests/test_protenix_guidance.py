@@ -91,11 +91,12 @@ def test_pocket_features_group_every_binder_atom_by_pocket_residue():
 @pytest.mark.parametrize("env, terms, mu, projection", [
     ({}, ["VinaStericPotential"], 0.1, (2, 10)),
     ({"PROTENIX_POCKET_GUIDANCE": "1"}, ["PocketPotential", "VinaStericPotential"], 0.3, (2, 10)),
-    ({"PROTENIX_TFG_CONSTRAINTS_PATH": "/etc/hostname"}, ["VinaStericPotential"], 0.0, (2, 10)),
+    ({"PROTENIX_TFG_CONSTRAINTS_PATH": "/etc/hostname"},
+     ["PlanarDihedralPotential", "VinaStericPotential"], 0.0, (2, 10)),
     ({"PROTENIX_TFG_CONSTRAINTS_PATH": "/etc/hostname", "PROTENIX_TFG_STEREO": "1"},
-     ["StereoBondPotential", "VinaStericPotential"], 0.0, (2, 10)),
+     ["PlanarDihedralPotential", "StereoBondPotential", "VinaStericPotential"], 0.0, (2, 10)),
     ({"PROTENIX_POCKET_GUIDANCE": "1", "PROTENIX_TFG_CONSTRAINTS_PATH": "/etc/hostname"},
-     ["PocketPotential", "VinaStericPotential"], 0.0, (2, 10)),
+     ["PlanarDihedralPotential", "PocketPotential", "VinaStericPotential"], 0.0, (2, 10)),
 ])
 def test_each_side_channel_shapes_the_guidance(monkeypatch, env, terms, mu, projection):
     guidance = _guidance(monkeypatch, **env)
@@ -108,6 +109,62 @@ def test_the_peptide_bond_stereo_keeps_trans_amides_within_twenty_degrees(monkey
     guidance = _guidance(monkeypatch, PROTENIX_TFG_CONSTRAINTS_PATH="/etc/hostname", PROTENIX_TFG_STEREO="1")
     stereo = next(term for term in guidance.terms if term.name == "StereoBondPotential")
     assert stereo.param_templates["buffer"] == pytest.approx(0.34906)
+
+
+def test_the_constraints_channel_keeps_conjugated_atoms_coplanar(monkeypatch):
+    guidance = _guidance(monkeypatch, PROTENIX_TFG_CONSTRAINTS_PATH="/etc/hostname")
+    planar = next(term for term in guidance.terms if term.name == "PlanarDihedralPotential")
+    assert planar.param_templates["buffer"] == pytest.approx(0.01745)
+    assert planar.weight(0.0) == 0.0
+
+
+def _branched(degrees):
+    import math
+
+    torch = pytest.importorskip("torch")
+    angle = math.radians(degrees)
+    return torch.tensor([[-0.75, 1.30, 0.0], [1.5, 0.0, 0.0], [0.0, 0.0, 0.0],
+                         [-0.75, 1.30 * math.cos(angle), 1.30 * math.sin(angle)]])
+
+
+def test_coplanar_projection_flattens_both_planar_states_and_leaves_pinned_atoms():
+    import math
+
+    torch = pytest.importorskip("torch")
+    potentials = _engine("protenix.tfg.potentials")
+    potential = potentials.PlanarDihedralPotential()
+    ring = torch.tensor([[math.cos(k * math.pi / 3), math.sin(k * math.pi / 3), 0.0] for k in range(6)])
+    turns = torch.tensor([[k, (k + 1) % 6, (k + 2) % 6, (k + 3) % 6] for k in range(6)]).T
+    assert torch.equal(potential.project(ring[None], {"planar_dihedral_index": turns}), torch.zeros(1, 6, 3))
+
+    puckered = ring.clone()
+    puckered[2, 2] = 0.3
+    coords = puckered[None]
+    for _ in range(4):
+        coords = coords + potential.project(coords, {"planar_dihedral_index": turns})
+    centre = coords[0].mean(dim=0)
+    normal = torch.linalg.svd(coords[0] - centre).Vh[-1]
+    assert ((coords[0] - centre) @ normal).abs().max() < 0.01
+    assert (coords[0] - coords[0].roll(1, dims=0)).norm(dim=-1).sub(1.0).abs().max() < 0.1
+
+    improper = torch.tensor([[0], [1], [2], [3]])
+
+    def torsion(coords):
+        return 57.3 * float(potentials._abs_dihedral_value_and_grad(coords, improper, False)[0][0])
+
+    coords = _branched(170.0)[None]
+    for _ in range(4):
+        coords = coords + potential.project(coords, {"planar_dihedral_index": improper})
+    assert torsion(_branched(170.0)[None]) == pytest.approx(170.0, abs=0.1)
+    assert 179.0 < torsion(coords)
+
+    coords = _branched(8.0)[None]
+    pinned = {"planar_dihedral_index": improper, "p2d_free": torch.tensor([[1.0, 1.0, 1.0, 0.0]])}
+    delta = potential.project(coords, pinned)
+    assert torch.equal(delta[0, 3], torch.zeros(3)) and delta[0, :3].norm(dim=-1).min() > 0.0
+    for _ in range(4):
+        coords = coords + potential.project(coords, pinned)
+    assert torsion(coords) == pytest.approx(1.0, abs=0.1)
 
 
 def test_disabling_guidance_under_a_pocket_is_refused(monkeypatch):

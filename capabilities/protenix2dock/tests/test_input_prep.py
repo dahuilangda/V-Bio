@@ -149,7 +149,7 @@ def test_geometry_bonds_follow_the_chemical_graph():
     assert angles, "no angle constraints derived"
     assert pairs - bonds - angles == {
         frozenset((ser, tyr)) for ser in range(8, 13) for tyr in range(13, 18)} - bonds - angles
-    assert not any({16, 17} & pair for pair in bonds | angles), "aromatic side chains stay with the denoiser"
+    assert frozenset((16, 17)) in bonds, "aromatic side chains carry their own bonds"
     chemistry = {k for k in range(idx.shape[1])
                  if out["pairwise_distance_is_bond"][k] or out["pairwise_distance_is_angle"][k]}
     assert set(map(int, out["projected_rows"])) == chemistry
@@ -439,3 +439,65 @@ def test_the_bismuth_thiolate_bond_has_its_own_rest_length():
 
     assert ideal_bond_length("BI", "S") == 2.55
     assert ideal_bond_length("S", "C") == 1.81
+
+
+def _template(smiles, names):
+    from rdkit import Chem
+
+    mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
+    mol.atom_map = {name: index for index, name in enumerate(names + ["H"] * (mol.GetNumAtoms() - len(names)))}
+    return mol
+
+
+_PHE = ["N", "CA", "CB", "CG", "CD1", "CD2", "CE1", "CE2", "CZ"]
+_TYR = ["N", "CA", "CB", "CG", "CD1", "CD2", "CE1", "CE2", "CZ", "OH"]
+_ASN = ["N", "CA", "CB", "CG", "OD1", "ND2"]
+_THR = ["N", "CA", "CB", "OG1", "CG2"]
+
+
+def _coplanar_labels(monkeypatch, residues, free_entities=None):
+    import sys
+
+    import numpy as np
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from core import ccd
+    from core.constraints import compute_planar_dihedrals
+
+    monkeypatch.setattr(ccd, "ccd_templates", lambda: {
+        "PHE": _template("NCCc1ccccc1", _PHE), "TYR": _template("NCCc1ccccc1O", _TYR),
+        "ASN": _template("NCCC(=O)N", _ASN), "THR": _template("NCC(O)C", _THR)})
+    info = {
+        "asym": np.array([index + 1 for index, names in enumerate(residues.values()) for _ in names]),
+        "res_id": np.ones(sum(map(len, residues.values())), dtype=int),
+        "comp_ids": np.array([comp for comp, names in residues.items() for _ in names]),
+        "atom_names": np.array([name for names in residues.values() for name in names]),
+        "asym_to_entity": {index + 1: index for index in range(len(residues))},
+    }
+    rows = compute_planar_dihedrals(info, free_entities=free_entities)
+    if rows is None:
+        return None
+    return [[str(info["atom_names"][row]) for row in quad] for quad in rows["planar_dihedral_index"].T.tolist()]
+
+
+def _ring_turns(names):
+    ring = names[3:9]
+    return sorted(sorted(ring[(k + step) % 6] for step in range(4)) for k in range(6))
+
+
+def test_coplanar_rows_cover_conjugated_rings_and_sp2_centres(monkeypatch):
+    labels = _coplanar_labels(monkeypatch, {"PHE": _PHE, "TYR": _TYR, "ASN": _ASN, "THR": _THR})
+
+    assert sorted(sorted(quad) for quad in labels[:6]) == _ring_turns(_PHE)
+    assert sorted(labels[6]) == ["CB", "CD1", "CG", "CZ"]
+    assert sorted(sorted(quad) for quad in labels[7:13]) == _ring_turns(_TYR)
+    assert [sorted(quad) for quad in labels[13:]] == [
+        ["CB", "CD1", "CG", "CZ"], ["CE2", "CG", "CZ", "OH"], ["CB", "CG", "ND2", "OD1"]]
+
+
+def test_coplanar_rows_need_every_atom_and_follow_the_free_entities(monkeypatch):
+    labels = _coplanar_labels(monkeypatch, {"TYR": _TYR[:-1]})
+    assert sorted(sorted(quad) for quad in labels[:6]) == _ring_turns(_TYR)
+    assert [sorted(quad) for quad in labels[6:]] == [["CB", "CD1", "CG", "CZ"]]
+    assert len(_coplanar_labels(monkeypatch, {"PHE": _PHE, "THR": _THR}, free_entities={0})) == 7
+    assert _coplanar_labels(monkeypatch, {"PHE": _PHE, "THR": _THR}, free_entities={1}) is None

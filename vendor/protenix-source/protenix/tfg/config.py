@@ -221,6 +221,7 @@ _REQUIRED_FEATURES: dict[str, set[str]] = {
         "planar_improper_index",
         "planar_improper_is_carbonyl",
     },
+    "PlanarDihedralPotential": {"planar_dihedral_index"},
     "LinearBondPotential": {"linear_triple_bond_index"},
     "ExperimentalTorsionPotential": {
         "experimental_torsion_index",
@@ -600,5 +601,7 @@ def protenix2dock_guidance(guidance_cfg):
         terms["StereoBondPotential"] = {"interval": 1, "weight": 1.0, "buffer": 0.34906}
     if has_pocket:
         terms["PocketPotential"] = _pocket_term()
+    if has_constraints:
+        terms["PlanarDihedralPotential"] = {"interval": 1, "weight": 0.0, "buffer": 0.01745}
     augmented["terms"] = terms
     return augmented

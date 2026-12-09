@@ -84,34 +84,45 @@ def _load_p2d_side_channels():
     return out
 
 
+def _stack_index(
+    input_feature_dict: dict[str, Any], name: str, rows: np.ndarray, device: torch.device
+) -> None:
+    """Append index rows of a constraint family behind the featurizer's rows."""
+    def aligned(tensor: torch.Tensor) -> torch.Tensor:
+        tensor = tensor.to(device)
+        return tensor if tensor.shape[0] == 4 else tensor.T
+
+    incoming = aligned(torch.from_numpy(np.asarray(rows)).long())
+    have = input_feature_dict.get(name)
+    if have is None or have.numel() == 0:
+        input_feature_dict[name] = incoming
+    else:
+        input_feature_dict[name] = torch.cat([aligned(have.long()), incoming], dim=0)
+
+
 def _apply_p2d_features(
     p2d: dict[str, Any], input_feature_dict: dict[str, Any], device: torch.device
 ) -> None:
     """Add the protenix2dock constraints to the TFG features of one job."""
     channels = p2d.get("tfg_constraints") or {}
+    for name in ("stereo_bond_index", "planar_dihedral_index"):
+        if name in channels:
+            _stack_index(input_feature_dict, name, channels[name], device)
     if "stereo_bond_index" in channels:
-        index = torch.from_numpy(
-            np.asarray(channels["stereo_bond_index"])).to(device).long()
         orientation = torch.from_numpy(
             np.asarray(channels["stereo_bond_orientation"])).to(device).float()
-        have = input_feature_dict.get("stereo_bond_index")
+        have = input_feature_dict.get("stereo_bond_orientation")
         if have is not None and have.numel() > 0:
-            have = have.to(device, index.dtype)
-            index = torch.cat([have.T if have.shape[0] != 4 else have, index], dim=0)
-            orientation = torch.cat(
-                [
-                    input_feature_dict["stereo_bond_orientation"].to(
-                        device, orientation.dtype
-                    ),
-                    orientation,
-                ],
-                dim=0,
-            )
-        input_feature_dict["stereo_bond_index"] = index
+            orientation = torch.cat([have.to(device, orientation.dtype), orientation], dim=0)
         input_feature_dict["stereo_bond_orientation"] = orientation
         logger.info(
             "protenix2dock: injected %d peptide-bond omega stereo quadruples into TFG.",
-            int(index.shape[-1]),
+            int(input_feature_dict["stereo_bond_index"].shape[-1]),
+        )
+    if "planar_dihedral_index" in channels:
+        logger.info(
+            "protenix2dock: injected %d coplanar quadruples into TFG.",
+            int(input_feature_dict["planar_dihedral_index"].shape[-1]),
         )
     if "pairwise_distance_index" in channels and "pairwise_distance_index" in input_feature_dict:
         for feat in (

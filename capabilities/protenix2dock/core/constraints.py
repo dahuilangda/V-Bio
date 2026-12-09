@@ -69,18 +69,10 @@ def compute_free_chain_tfg_constraints(
     elements = np.char.upper(np.asarray(info["elements"]).astype(str))
     asym_to_entity = info["asym_to_entity"]
 
-    aromatic_residues = {"PHE", "TYR", "TRP", "HIS"}
-
-    def _is_aro_side(i: int) -> bool:
-        if str(comp_of[i]).upper() not in aromatic_residues:
-            return False
-        return atom_names[i].lstrip("0123456789") not in (
-            "N", "CA", "C", "O", "OXT")
-
     groups: dict[tuple[int, int], list[int]] = {}
     order: dict[int, list[int]] = {}
     for i in range(len(asym)):
-        if mask[i] <= 0 or _is_aro_side(i):
+        if mask[i] <= 0:
             continue
         asym_v, rid = int(asym[i]), int(res_id[i])
         if free_entities is not None and asym_to_entity[asym_v] not in free_entities:
@@ -426,3 +418,60 @@ def compute_stereo_peptide_bonds(
         "stereo_bond_index": np.asarray(quads, dtype=np.int64).T,
         "stereo_bond_orientation": np.asarray(orients, dtype=np.float32),
     }
+
+
+def _coplanar(mol) -> list[list[str]]:
+    """Atom name quadruples of a reference molecule that stay in one plane."""
+    if mol is None:
+        return []
+    from rdkit import Chem
+
+    Chem.GetSymmSSSR(mol)
+    names = {index: name for name, index in mol.atom_map.items()}
+    heavy = [atom for atom in mol.GetAtoms() if atom.GetSymbol() != "H"]
+    sp2 = {atom.GetIdx() for atom in heavy if atom.GetHybridization() == Chem.HybridizationType.SP2}
+    quads: list[list[str]] = []
+    for ring in mol.GetRingInfo().AtomRings():
+        if 3 < len(ring) < 7 and set(ring) <= sp2:
+            size = len(ring)
+            quads += [[names[ring[(start + k) % size]] for k in range(4)] for start in range(size)]
+    for atom in heavy:
+        if atom.GetIdx() in sp2:
+            neighbours = sorted(other.GetIdx() for other in atom.GetNeighbors() if other.GetSymbol() != "H")
+            if len(neighbours) == 3:
+                quads.append([names[neighbours[0]], names[neighbours[1]], names[atom.GetIdx()], names[neighbours[2]]])
+    return quads
+
+
+def compute_planar_dihedrals(
+    info: dict[str, Any],
+    free_entities: set[int] | None = None,
+) -> dict[str, np.ndarray] | None:
+    """Coplanar quadruples of the free residues: conjugated rings and sp2 centres."""
+    from core import ccd
+
+    asym = np.asarray(info["asym"])
+    res_id = np.asarray(info["res_id"])
+    comp_ids = np.asarray(info["comp_ids"])
+    atom_names = np.asarray(info["atom_names"]).astype(str)
+    asym_to_entity = info["asym_to_entity"]
+
+    residues: dict[tuple[int, int], dict[str, int]] = {}
+    for row in range(len(asym)):
+        if free_entities is not None and asym_to_entity[int(asym[row])] not in free_entities:
+            continue
+        residues.setdefault((int(asym[row]), int(res_id[row])), {})[atom_names[row]] = row
+
+    templates = ccd.ccd_templates()
+    quadruples: dict[str, list[list[str]]] = {}
+    rows: list[list[int]] = []
+    for atoms in residues.values():
+        comp = str(comp_ids[next(iter(atoms.values()))]).upper()
+        if comp not in quadruples:
+            quadruples[comp] = _coplanar(templates.get(comp))
+        for names in quadruples[comp]:
+            if all(name in atoms for name in names):
+                rows.append([atoms[name] for name in names])
+    if not rows:
+        return None
+    return {"planar_dihedral_index": np.asarray(rows, dtype=np.int64).T}

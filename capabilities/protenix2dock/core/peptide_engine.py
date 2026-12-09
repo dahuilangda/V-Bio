@@ -15,6 +15,7 @@ from core.alignment import align_complex_init_coords, assemble_atom_table, compl
 from core.constraints import (
     add_declared_bonds,
     compute_free_chain_tfg_constraints,
+    compute_planar_dihedrals,
     compute_stereo_peptide_bonds,
     compute_vdw_shell_constraints,
     resolve_entity_atom_rows,
@@ -285,7 +286,8 @@ def write_engine_state(
     if separations is not None:
         pairwise = _concatenate(pairwise, separations)
         log.info("Bi SG-SG separation floors: %d pairs", len(separations["pairwise_distance_lower_bound"]))
-    constraints = {**(pairwise or {}), **(stereo or {})}
+    planar = compute_planar_dihedrals(info, free_entities=free_entities)
+    constraints = {**(pairwise or {}), **(stereo or {}), **(planar or {})}
     if blind_peptide:
         log.info("blind peptide: the projected channel keeps %d declared covalent pairs",
                  restrict_to_projected(constraints))
@@ -347,10 +349,12 @@ def save_engine_channel(
              res_id=np.asarray(info["res_id"]).astype(np.int64),
              asym=np.asarray(info["asym"]).astype(np.int64))
     os.environ["PROTENIX_TFG_CONSTRAINTS_PATH"] = str(tfg_npz)
-    log.info("TFG constraints: %d bonds + %d angles, %d covalent bonds around the free atoms",
+    log.info("TFG constraints: %d bonds + %d angles, %d covalent bonds around the free atoms, "
+             "%d coplanar quadruples",
              int(constraints["pairwise_distance_is_bond"].sum()),
              int(constraints["pairwise_distance_is_angle"].sum()),
-             len(topology["bond_rotatable"]) if topology else 0)
+             len(topology["bond_rotatable"]) if topology else 0,
+             constraints["planar_dihedral_index"].shape[1] if "planar_dihedral_index" in constraints else 0)
 
 
 def _job_bond_refs(job: dict[str, Any]) -> list[tuple[BondRef, BondRef]]:
@@ -406,7 +410,8 @@ def write_chain_state(input_json: Path, work_dir: Path, chains: list[str]) -> bo
     if stereo is not None:
         os.environ["PROTENIX_TFG_STEREO"] = "1"
     pairwise = add_declared_bonds(pairwise, info, declared)
-    constraints = {**(pairwise or {}), **(stereo or {})}
+    planar = compute_planar_dihedrals(info, free_entities=free_entities)
+    constraints = {**(pairwise or {}), **(stereo or {}), **(planar or {})}
     if "pairwise_distance_index" not in constraints:
         return False
     log.info("chain constraints: the projected channel keeps %d declared covalent pairs",
