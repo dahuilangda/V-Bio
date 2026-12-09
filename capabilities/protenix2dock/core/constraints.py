@@ -12,16 +12,33 @@ import logging
 log = logging.getLogger("protenix2dock.core.constraints")
 
 from core.geometry_tables import (
+    HYBRID_ANGLES,
     STD_AA_BONDS,
+    element_bond_angle,
+    ideal_bond_band,
     ideal_bond_length_residue,
-    ideal_bond_angle,
+    named_bond_angle,
 )
 
 
 _STD_AA_BONDS = STD_AA_BONDS
 _ideal_bond_length_residue = ideal_bond_length_residue
-_ideal_bond_angle = ideal_bond_angle
 _BOND_BAND = 0.04
+_CLOSURE_BAND = 0.08
+
+def _hybrid_angle(comp: str, name: str) -> float | None:
+    """Angle at a template atom from its hybridization, None in a strained ring or without a template."""
+    from core import ccd
+
+    mol = ccd.ccd_templates().get(comp.upper())
+    index = (getattr(mol, "atom_map", None) or {}).get(name)
+    if index is None:
+        return None
+    atom = mol.GetAtomWithIdx(index)
+    if atom.IsInRingSize(3) or atom.IsInRingSize(4):
+        return None
+    return HYBRID_ANGLES.get(atom.GetHybridization().name)
+
 
 def _enclosed_distance(info: dict[str, Any], first: int, centre: int, second: int) -> tuple[float, float]:
     """Rest length and band of the distance enclosed by two bonds sharing ``centre``."""
@@ -44,12 +61,19 @@ def _enclosed_distance(info: dict[str, Any], first: int, centre: int, second: in
         first_residue, first_element, centre_element, first_name, centre_name)
     second_length = _ideal_bond_length_residue(
         second_residue, centre_element, second_element, centre_name, second_name)
-    theta = _ideal_bond_angle(first_name, centre_name, second_name, str(comp_ids[centre]))
+    theta = named_bond_angle(first_name, centre_name, second_name, str(comp_ids[centre]))
+    band = 0.12 if {first_name, centre_name, second_name} & {'N', 'CA', 'C', 'O'} else 0.20
+    spans = any(int(asym[atom]) != int(asym[centre]) or int(res_id[atom]) != int(res_id[centre])
+                for atom in (first, second))
+    if theta is None and spans:
+        closure = element_bond_angle((first_element, centre_element, second_element)) or _hybrid_angle(
+            str(comp_ids[centre]), centre_name)
+        if closure is not None:
+            theta, band = closure, _CLOSURE_BAND
     rest = math.sqrt(max(
         first_length * first_length + second_length * second_length
-        - 2 * first_length * second_length * math.cos(math.radians(theta)), 0.25))
-    backbone = {first_name, centre_name, second_name} & {'N', 'CA', 'C', 'O'}
-    return rest, 0.12 if backbone else 0.20
+        - 2 * first_length * second_length * math.cos(math.radians(theta or 111.0)), 0.25))
+    return rest, band
 
 
 def compute_free_chain_tfg_constraints(
@@ -57,7 +81,6 @@ def compute_free_chain_tfg_constraints(
     coords: np.ndarray,
     mask: np.ndarray,
     free_entities: set[int] | None = None,
-    bond_band: float = 0.15,
     cyclic_chains: bool = False,
     detect_disulfides: bool = True,
 ) -> dict[str, np.ndarray] | None:
@@ -102,7 +125,7 @@ def compute_free_chain_tfg_constraints(
             return (asym[i] == asym[j] and res_id[i] == res_id[j]
                     and _STD_AA_BONDS.get(str(comp_of[i]).upper()) is None)
 
-        def bond(i: int, j: int, rest: float | None = None, band: float = bond_band) -> None:
+        def bond(i: int, j: int, rest: float | None = None, band: float | None = None) -> None:
             key = (min(i, j), max(i, j))
             if key in chain_bonds:
                 return
@@ -112,6 +135,8 @@ def compute_free_chain_tfg_constraints(
                 rest = _ideal_bond_length_residue(
                     res_comp, elements[i], elements[j],
                     atom_names[i], atom_names[j])
+            if band is None:
+                band = ideal_bond_band(elements[i], elements[j])
             index.append([i, j])
             upper.append(rest + band)
             lower.append(max(rest - band, 0.5))
@@ -240,7 +265,6 @@ def add_declared_bonds(
     constraints: dict[str, np.ndarray] | None,
     info: dict[str, Any],
     bonds: list[tuple[int, int, float]],
-    bond_band: float = 0.15,
 ) -> dict[str, np.ndarray] | None:
     """Add declared covalent bonds to a TFG constraint set."""
     if not bonds:
@@ -259,16 +283,19 @@ def add_declared_bonds(
     def add(first: int, second: int, rest: float, band: float, bond: bool) -> None:
         key = (min(first, second), max(first, second))
         row = rows.get(key)
-        if row is None or (bond and not columns["pairwise_distance_is_bond"][row]):
-            values = (rest + band, max(rest - band, 0.5), int(bond), int(not bond))
-            if row is None:
-                row = rows[key] = len(index)
-                index.append(key)
-                for column, value in zip(_PAIRWISE_KEYS, values):
-                    columns[column].append(value)
-            else:
-                for column, value in zip(_PAIRWISE_KEYS, values):
-                    columns[column][row] = value
+        rank = 1 + int(bond)
+        if row is None:
+            row = rows[key] = len(index)
+            index.append(key)
+            for column in _PAIRWISE_KEYS:
+                columns[column].append(0)
+        elif rank <= 2 * int(columns["pairwise_distance_is_bond"][row]) + int(
+                columns["pairwise_distance_is_angle"][row]):
+            projected.add(row)
+            return
+        values = (rest + band, max(rest - band, 0.5), int(bond), int(not bond))
+        for column, value in zip(_PAIRWISE_KEYS, values):
+            columns[column][row] = value
         projected.add(row)
 
     neighbours: dict[int, set[int]] = {}
@@ -276,9 +303,10 @@ def add_declared_bonds(
         if columns["pairwise_distance_is_bond"][position]:
             neighbours.setdefault(a, set()).add(b)
             neighbours.setdefault(b, set()).add(a)
+    elements = np.char.upper(np.asarray(info["elements"]).astype(str))
     touched: set[int] = set()
     for first, second, rest in bonds:
-        add(first, second, rest, bond_band, True)
+        add(first, second, rest, ideal_bond_band(elements[first], elements[second]), True)
         neighbours.setdefault(first, set()).add(second)
         neighbours.setdefault(second, set()).add(first)
         touched.update((first, second))

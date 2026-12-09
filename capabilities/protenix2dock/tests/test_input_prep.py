@@ -155,13 +155,9 @@ def test_geometry_bonds_follow_the_chemical_graph():
     assert set(map(int, out["projected_rows"])) == chemistry
 
 
-def test_geometry_bands_cover_disulfide_crosslink():
-    """S-S (2.05 A) between non-consecutive residues must be a bond."""
-    import sys
-
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+def _disulfide_table():
+    """CYS-GLY-CYS with the two thiols 2.05 A apart."""
     import numpy as np
-    from core.input_prep import compute_free_chain_tfg_constraints
 
     xyz = {
         ("B", 1, "N"): (0.0, 0.0, 0.0), ("B", 1, "CA"): (1.5, 0.0, 0.0),
@@ -182,15 +178,54 @@ def test_geometry_bands_cover_disulfide_crosslink():
                                     "N", "C", "C", "O", "C", "S"]),
             "comp_ids": np.asarray(["CYS"] * 6 + ["GLY"] * 4 + ["CYS"] * 6),
             "asym_to_entity": {2: 1}, "entity_chain_names": ["A", "B"]}
-    coords = np.asarray([xyz[k] for k in keys], dtype=np.float32)
-    mask = np.ones(len(keys), dtype=np.float32)
+    return info, np.asarray([xyz[k] for k in keys], dtype=np.float32), np.ones(len(keys), dtype=np.float32), keys
+
+
+def _assert_disulfide_geometry(constraints, sg1, sg3, cb1, cb3):
+    """Bond 2.05 A and both flanking angles at 104.5 degrees."""
+    rows = _pair_rows(constraints)
+    bond = rows[(sg1, sg3)]
+    assert constraints["pairwise_distance_is_bond"][bond] == 1
+    assert constraints["pairwise_distance_lower_bound"][bond] == pytest.approx(2.01)
+    assert constraints["pairwise_distance_upper_bound"][bond] == pytest.approx(2.09)
+    for pair in ((cb1, sg3), (sg1, cb3)):
+        row = rows[pair]
+        assert constraints["pairwise_distance_is_angle"][row] == 1
+        assert constraints["pairwise_distance_lower_bound"][row] == pytest.approx(3.056 - 0.08, abs=2e-3)
+        assert constraints["pairwise_distance_upper_bound"][row] == pytest.approx(3.056 + 0.08, abs=2e-3)
+
+
+def test_geometry_bands_cover_disulfide_crosslink():
+    """S-S (2.05 A) between non-consecutive residues must be a bond."""
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from core.input_prep import compute_free_chain_tfg_constraints
+
+    info, coords, mask, keys = _disulfide_table()
     out = compute_free_chain_tfg_constraints(info, coords, mask, free_entities={1})
-    idx = out["pairwise_distance_index"]
-    sg1 = keys.index(("B", 1, "SG"))
-    sg3 = keys.index(("B", 3, "SG"))
-    found = next(k for k in range(idx.shape[1])
-                 if {int(idx[0, k]), int(idx[1, k])} == {sg1, sg3})
-    assert out["pairwise_distance_is_bond"][found] == 1
+    cb1, sg1 = keys.index(("B", 1, "CB")), keys.index(("B", 1, "SG"))
+    cb3, sg3 = keys.index(("B", 3, "CB")), keys.index(("B", 3, "SG"))
+    _assert_disulfide_geometry(out, sg1, sg3, cb1, cb3)
+
+
+def test_the_angles_around_a_declared_disulfide_replace_the_generic_rows():
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from core.constraints import add_declared_bonds
+    from core.input_prep import compute_free_chain_tfg_constraints
+
+    info, coords, mask, keys = _disulfide_table()
+    cb1, sg1 = keys.index(("B", 1, "CB")), keys.index(("B", 1, "SG"))
+    cb3, sg3 = keys.index(("B", 3, "CB")), keys.index(("B", 3, "SG"))
+    base = compute_free_chain_tfg_constraints(info, coords, mask, free_entities={1}, detect_disulfides=False)
+    generic = _pair_rows(base)[(cb1, sg3)]
+    assert base["pairwise_distance_is_angle"][generic] == 0
+
+    merged = add_declared_bonds(base, info, [(sg1, sg3, 2.05)])
+
+    _assert_disulfide_geometry(merged, sg1, sg3, cb1, cb3)
 
 
 def test_geometry_bands_reject_chemically_impossible_pairs():
@@ -355,10 +390,35 @@ def test_a_declared_bond_is_a_projected_bond_with_the_angles_it_encloses():
     assert base["pairwise_distance_is_bond"][floor] == 0
     bond = pairs[(8, 9)]
     assert merged["pairwise_distance_is_bond"][bond] == 1
-    assert merged["pairwise_distance_lower_bound"][bond] == pytest.approx(1.66)
-    assert merged["pairwise_distance_upper_bound"][bond] == pytest.approx(1.96)
+    assert merged["pairwise_distance_lower_bound"][bond] == pytest.approx(1.77)
+    assert merged["pairwise_distance_upper_bound"][bond] == pytest.approx(1.85)
+    for pair in ((7, 9), (8, 10)):
+        assert base["pairwise_distance_is_angle"][_pair_rows(base)[pair]] == 0
+        assert merged["pairwise_distance_is_angle"][pairs[pair]] == 1
+    assert merged["pairwise_distance_lower_bound"][pairs[(7, 9)]] == pytest.approx(2.773 - 0.08, abs=2e-3)
     for pair in ((8, 9), (7, 9), (8, 10), (7, 8), (9, 10), (9, 11)):
         assert pairs[pair] in projected
+
+
+def test_a_closure_angle_at_a_carbon_follows_the_hybridization_of_its_template(monkeypatch):
+    import numpy as np
+    from rdkit import Chem
+    from core import ccd
+    from core.constraints import add_declared_bonds
+    from core.input_prep import compute_free_chain_tfg_constraints
+
+    arm = Chem.MolFromSmiles("CC(C)C")
+    arm.atom_map = {"C1": 0, "CD": 1, "C2": 2}
+    monkeypatch.setattr(ccd, "ccd_templates", lambda: {"L01": arm})
+    info, coords, mask = _linker_table()
+    base = compute_free_chain_tfg_constraints(info, coords, mask, free_entities={1})
+
+    merged = add_declared_bonds(base, info, [(8, 9, 1.81)])
+
+    row = _pair_rows(merged)[(8, 10)]
+    assert merged["pairwise_distance_is_angle"][row] == 1
+    assert merged["pairwise_distance_lower_bound"][row] == pytest.approx(2.725 - 0.08, abs=2e-3)
+    assert merged["pairwise_distance_upper_bound"][row] == pytest.approx(2.725 + 0.08, abs=2e-3)
 
 
 def test_declared_bonds_form_a_channel_on_their_own_and_survive_the_restriction():

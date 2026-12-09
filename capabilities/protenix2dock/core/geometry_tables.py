@@ -45,6 +45,16 @@ IDEAL_BOND = {
     ('N', 'P'): 1.70, ('S', 'P'): 2.05,
 }
 
+DECLARED_BAND = {
+    ('C', 'S'): 0.04, ('S', 'S'): 0.04,
+}
+
+ELEMENT_ANGLES = {
+    ('C', 'S', 'C'): 100.0, ('C', 'S', 'S'): 104.5,
+}
+
+HYBRID_ANGLES = {'SP3': 109.5, 'SP2': 120.0, 'SP': 180.0}
+
 RESIDUE_BOND: dict[tuple[str, frozenset], float] = {}
 
 def _register(res: str, pairs: list[tuple[str, str, float]]) -> None:
@@ -168,6 +178,11 @@ def ideal_bond_length(elem_a: str, elem_b: str) -> float:
     return IDEAL_BOND.get(key, 1.50)
 
 
+def ideal_bond_band(elem_a: str, elem_b: str) -> float:
+    """Half-width of the length band of a bond known from its elements alone."""
+    return DECLARED_BAND.get(tuple(sorted((elem_a.upper(), elem_b.upper()))), 0.15)
+
+
 def ideal_bond_length_residue(
     res_name: str, elem_a: str, elem_b: str, atom_a: str, atom_b: str,
 ) -> float:
@@ -183,10 +198,14 @@ def ideal_bond_length_residue(
     return ideal_bond_length(elem_a, elem_b)
 
 
-def ideal_bond_angle(
-    a: str, centre: str, b: str, residue: str | None = None,
-) -> float:
-    """Bond angle at `centre` in degrees."""
+def element_bond_angle(elements: tuple[str, str, str]) -> float | None:
+    """Angle of a motif known from its outer atoms and centre, None outside the table."""
+    first, centre, second = (element.upper() for element in elements)
+    return ELEMENT_ANGLES.get((first, centre, second), ELEMENT_ANGLES.get((second, centre, first)))
+
+
+def named_bond_angle(a: str, centre: str, b: str, residue: str | None = None) -> float | None:
+    """Bond angle at `centre` from the residue tables, None when they do not name it."""
     a = a.upper(); centre = centre.upper(); b = b.upper()
     triplet = (a, centre, b)
     angle = BACKBONE_ANGLES.get(triplet)
@@ -199,8 +218,13 @@ def ideal_bond_angle(
     if angle is not None:
         return angle
     if residue is not None:
-        key = (residue.upper(), centre, frozenset((a, b)))
-        ring = RING_ANGLES.get(key)
-        if ring is not None:
-            return ring
-    return 111.0
+        return RING_ANGLES.get((residue.upper(), centre, frozenset((a, b))))
+    return None
+
+
+def ideal_bond_angle(
+    a: str, centre: str, b: str, residue: str | None = None,
+) -> float:
+    """Bond angle at `centre` in degrees."""
+    angle = named_bond_angle(a, centre, b, residue)
+    return 111.0 if angle is None else angle
