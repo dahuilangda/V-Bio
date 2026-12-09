@@ -764,6 +764,12 @@ ENGAGE_MIN_CONTACTS = 8
 POCKET_CONTACT_MAX_A = 5.0
 
 
+def _cif_blocks(text: str) -> List[Tuple[str, str]]:
+    """Component code and text of every data block in a cif document."""
+    blocks = [part for part in re.split(r"(?m)^(?=data_)", text) if part.strip()]
+    return [(block[5:].split()[0].strip("'\""), block) for block in blocks]
+
+
 def merge_custom_ccd_with_existing_cache(
     source_common_dir: Path,
     overlay_root: Path,
@@ -787,9 +793,18 @@ def merge_custom_ccd_with_existing_cache(
     overlay_root.mkdir(parents=True, exist_ok=True)
 
     custom_cif_text, custom_mols = build_custom_ccd_bundle(custom_molecules) if custom_molecules else ("", {})
-    additions = [text for text in (custom_cif_text.strip(), extra_cif_text.strip()) if text]
+    source_text = source_components.read_text(encoding="utf-8", errors="replace").rstrip()
+
+    def defined(code: str) -> bool:
+        """Whether the source dictionary already carries the component ``code``."""
+        return source_text.startswith(f"data_{code}\n") or f"\ndata_{code}\n" in source_text
+
+    extra_mols = {code: mol for code, mol in extra_mols.items() if not defined(code)}
+    extra_text = "\n".join(
+        block for code, block in _cif_blocks(extra_cif_text) if not defined(code))
+    additions = [text for text in (custom_cif_text.strip(), extra_text.strip()) if text]
     validate_ccd_additions(*additions)
-    merged_cif_text = source_components.read_text(encoding="utf-8", errors="replace").rstrip()
+    merged_cif_text = source_text
     if additions:
         merged_cif_text = merged_cif_text + "\n" + "\n".join(additions) + "\n"
     (overlay_root / _PROTENIX_CCD_CIF).write_text(merged_cif_text, encoding="utf-8")

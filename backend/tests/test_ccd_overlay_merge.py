@@ -49,6 +49,22 @@ def test_merge_writes_the_two_merged_files_and_leaves_the_shared_cache_alone(tmp
     assert (src / "hf_hub" / "hub" / "models--m" / "blobs" / "deadbeef").stat().st_nlink == 1
 
 
+def test_extra_components_the_source_already_defines_are_not_appended_again(tmp_path: Path) -> None:
+    src = _make_source_common_cache(tmp_path)
+    (src / "components.cif").write_text("data_SRC\n#\n" + LINKER_SEZ_CIF.read_text(), encoding="utf-8")
+    with (src / "components.cif.rdkit_mol.pkl").open("wb") as handle:
+        pickle.dump({"SRC": "placeholder-mol", "SEZ": "source-mol"}, handle)
+
+    merge_custom_ccd_with_existing_cache(
+        src, tmp_path / "task_overlay", custom_molecules=[],
+        extra_cif_text=LINKER_SEZ_CIF.read_text(), extra_mols={"SEZ": "overlay-mol"})
+
+    merged_cif = (tmp_path / "task_overlay" / "components.cif").read_text(encoding="utf-8")
+    assert merged_cif.count("data_SEZ") == 1
+    with (tmp_path / "task_overlay" / "components.cif.rdkit_mol.pkl").open("rb") as handle:
+        assert pickle.load(handle)["SEZ"] == "source-mol"
+
+
 def test_nothing_to_merge_leaves_no_overlay(tmp_path: Path) -> None:
     src = _make_source_common_cache(tmp_path)
 
