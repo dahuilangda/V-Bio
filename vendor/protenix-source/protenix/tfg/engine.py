@@ -94,9 +94,9 @@ class TFGEngine:
             key=lambda x: (
                 0
                 if x.name == "ChiralAtomPotential"
-                else 1
-                if x.name == "PairwiseDistancePotential"
                 else 2
+                if x.name == "PairwiseDistancePotential"
+                else 1
             ),
         )
 
@@ -318,14 +318,13 @@ class TFGEngine:
             if (type(term._potential)._project is not Potential._project)
         ]
 
-        for _ in range(self.cfg.projection_outer_steps):
+        for _ in range(self.cfg.projection_outer_steps * self.cfg.projection_inner_steps):
             for term in sorted_terms:
                 if (not term.active(step_i)) or (not term.enable_projection):
                     continue
-                for _ in range(self.cfg.projection_inner_steps):
-                    d = term.project(coords + delta, feats, t)
-                    if d is not None:
-                        delta = delta + d
+                d = term.project(coords + delta, feats, t)
+                if d is not None:
+                    delta = delta + d
         return delta
 
     def project(

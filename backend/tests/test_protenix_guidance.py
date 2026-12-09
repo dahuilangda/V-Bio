@@ -167,6 +167,22 @@ def test_coplanar_projection_flattens_both_planar_states_and_leaves_pinned_atoms
     assert torsion(coords) == pytest.approx(1.0, abs=0.1)
 
 
+def test_the_distance_projection_runs_after_the_dihedral_projections(monkeypatch):
+    torch = pytest.importorskip("torch")
+    config = _engine("protenix.tfg.config")
+    guidance = _guidance(monkeypatch, PROTENIX_TFG_CONSTRAINTS_PATH="/etc/hostname", PROTENIX_TFG_STEREO="1")
+    base = {"VinaStericPotential": {}, "ExperimentalTorsionPotential": {}, "InterchainBondPotential": {},
+            "PairwiseDistancePotential": {}, "ChiralAtomPotential": {}, "StereoBondPotential": {},
+            "PlanarImproperPotential": {}, "LinearBondPotential": {}, **{term.name: {} for term in guidance.terms}}
+
+    names = [term.name for term in _engine("protenix.tfg.engine").TFGEngine(
+        config.parse_tfg_config({"enable": True, "terms": base}),
+        device=torch.device("cpu"), dtype=torch.float32)._projection_terms_sorted]
+
+    assert names[0] == "ChiralAtomPotential" and names[-1] == "PairwiseDistancePotential"
+    assert names.index("StereoBondPotential") < names.index("PlanarDihedralPotential")
+
+
 def test_disabling_guidance_under_a_pocket_is_refused(monkeypatch):
     with pytest.raises(RuntimeError, match="without an enforcement path"):
         _guidance(monkeypatch, PROTENIX_POCKET_GUIDANCE="1", PROTENIX_DISABLE_TFG="1")

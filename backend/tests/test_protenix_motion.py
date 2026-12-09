@@ -106,6 +106,54 @@ def test_the_anchor_bond_turns_the_whole_free_chain():
     assert torch.equal(moved[8], points[8])
 
 
+def test_a_batch_of_samples_moves_like_its_members_alone():
+    torch = pytest.importorskip("torch")
+    potentials = _engine("protenix.tfg.potentials")
+    motion = _engine("protenix.tfg.motion")
+    points, free, bonds, rotatable = _chain(torch)
+    points[8] = points[7] + torch.tensor([2.0, 0.0, 0.0])
+    space = motion.MotionSpace(free, bonds, rotatable, None)
+    batch = points.repeat(4, 1, 1) + 0.3 * torch.randn(4, 9, 3, generator=torch.Generator().manual_seed(5))
+    index = torch.tensor([[7], [8]])
+    value, grad = potentials._distance_value_and_grad(batch, index, True)
+    mask = torch.tensor([[True], [False], [True], [True]])
+
+    delta = space.project(batch, index, value - 2.6, grad, mask)
+
+    assert torch.equal(delta[1], torch.zeros(9, 3))
+    for sample in (0, 2, 3):
+        alone = space.project(batch[sample], index, (value - 2.6)[sample], grad[sample], mask[sample])
+        assert torch.allclose(delta[sample], alone, atol=1e-4)
+        _assert_isometry(torch, batch[sample], batch[sample] + delta[sample], bonds)
+
+    theta = torch.randn(4, 8, generator=torch.Generator().manual_seed(17))
+    for sample in range(4):
+        _assert_isometry(torch, batch[sample], space.displace(batch[sample], theta[sample]), bonds)
+
+
+def test_the_solver_projects_every_sample_on_its_own_active_rows():
+    torch = pytest.importorskip("torch")
+    potentials = _engine("protenix.tfg.potentials")
+    coords = torch.randn(4, 9, 3, generator=torch.Generator().manual_seed(5))
+    index = torch.tensor([[0, 2, 4, 6], [1, 3, 5, 8]])
+    value, grad = potentials._distance_value_and_grad(coords, index, True)
+    mask = torch.tensor([[True, False, True, False], [False] * 4, [True] * 4, [False, True, False, True]])
+
+    delta = potentials._solve_constraint_projection(coords, index, value - 1.5, grad, mask)
+
+    assert torch.equal(delta[1], torch.zeros(9, 3))
+    for sample in (0, 2, 3):
+        alone = potentials._solve_constraint_projection(
+            coords[sample], index, (value - 1.5)[sample], grad[sample], mask[sample])
+        assert torch.allclose(delta[sample], alone, atol=1e-5)
+    pinned = potentials._solve_constraint_projection(
+        coords, index, value - 1.5, grad, mask, free=torch.tensor([1.0] * 8 + [0.0]))
+
+    assert torch.equal(pinned[:, 8], torch.zeros(4, 3))
+    assert torch.allclose(pinned[0], delta[0], atol=1e-5)
+    assert torch.allclose(pinned[3, 6], 2 * delta[3, 6], atol=1e-5)
+
+
 def _buried(torch):
     potentials = _engine("protenix.tfg.potentials")
     points, free, bonds, rotatable = _chain(torch)
@@ -124,6 +172,24 @@ def test_a_buried_pair_is_relieved_on_the_degrees_of_freedom():
 
     assert float(potentials._distance_value_and_grad(moved, index, False)[0]) == pytest.approx(2.6, abs=1e-2)
     assert torch.equal(delta[8], torch.zeros(3))
+    _assert_isometry(torch, points, moved, bonds)
+
+
+def test_the_most_violated_pairs_are_relieved_however_many_pairs_are_offered():
+    torch = pytest.importorskip("torch")
+    potentials = _engine("protenix.tfg.potentials")
+    motion = _engine("protenix.tfg.motion")
+    points, free, bonds, rotatable = _chain(torch)
+    points[8] = points[7] + torch.tensor([2.0, 0.0, 0.0])
+    space = motion.MotionSpace(free, bonds, rotatable, None)
+    index = torch.tensor([[7] + [0] * 600, [8] + [1] * 600])
+    value, grad = potentials._distance_value_and_grad(points, index, True)
+    mask = torch.tensor([True] + [False] * 600)
+
+    delta = space.project(points, index, torch.where(mask, value - 2.6, value), grad, mask)
+
+    moved = points + delta
+    assert float(potentials._distance_value_and_grad(moved, index[:, :1], False)[0]) == pytest.approx(2.6, abs=1e-2)
     _assert_isometry(torch, points, moved, bonds)
 
 
