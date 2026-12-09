@@ -6,7 +6,7 @@ from typing import Any
 import torch
 
 _MAX_ATOM_STEP = 1.0
-_DAMPING = 1e-6
+_DAMPING = 1e-3
 
 
 def _rotate(vectors: torch.Tensor, omega: torch.Tensor) -> torch.Tensor:

@@ -193,6 +193,23 @@ def test_the_most_violated_pairs_are_relieved_however_many_pairs_are_offered():
     _assert_isometry(torch, points, moved, bonds)
 
 
+def test_the_guard_step_does_not_depend_on_rounding():
+    torch = pytest.importorskip("torch")
+    potentials = _engine("protenix.tfg.potentials")
+    motion = _engine("protenix.tfg.motion")
+    points, free, bonds, rotatable = _chain(torch)
+    points[8] = points[7] + torch.tensor([2.0, 0.0, 0.0])
+    index = torch.tensor([[7], [8]])
+    steps = []
+    for dtype in (torch.float32, torch.float64):
+        coords = points.to(dtype)
+        space = motion.MotionSpace(free.to(dtype), bonds, rotatable, None)
+        value, grad = potentials._distance_value_and_grad(coords, index, True)
+        steps.append(space.project(coords, index, value - 2.6, grad, value < 2.6))
+
+    assert torch.allclose(steps[0], steps[1].float(), atol=1e-4)
+
+
 def test_a_pair_no_degree_of_freedom_can_separate_is_left_alone():
     torch = pytest.importorskip("torch")
     potentials = _engine("protenix.tfg.potentials")

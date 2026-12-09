@@ -31,6 +31,7 @@ High-level idea
 
 import math
 import os
+from contextlib import contextmanager
 from typing import Any, Callable, Mapping
 
 import torch
@@ -72,6 +73,17 @@ def _logmeanexp(x: torch.Tensor, dim: int) -> torch.Tensor:
 
 
 _GRAD_LIMIT = 2.0
+
+
+@contextmanager
+def _full_precision():
+    """Matrix products of the guidance at full single precision, whatever the model's TF32 setting."""
+    previous = torch.backends.cuda.matmul.allow_tf32
+    torch.backends.cuda.matmul.allow_tf32 = False
+    try:
+        yield
+    finally:
+        torch.backends.cuda.matmul.allow_tf32 = previous
 
 
 class TFGEngine:
@@ -128,13 +140,14 @@ class TFGEngine:
             coords.shape[:-2], device=coords.device, dtype=coords.dtype
         )
         grad = torch.zeros_like(coords)
-        for term in self.cfg.terms:
-            if not term.active(step_i):
-                continue
-            # Each term returns the energy contribution and its dE/dx.
-            e, g = term.energy_and_grad(coords, feats, t)
-            energy = energy + e
-            grad = grad + g
+        with _full_precision():
+            for term in self.cfg.terms:
+                if not term.active(step_i):
+                    continue
+                # Each term returns the energy contribution and its dE/dx.
+                e, g = term.energy_and_grad(coords, feats, t)
+                energy = energy + e
+                grad = grad + g
         return energy, grad
 
     def _energy_unweighted(
@@ -181,10 +194,11 @@ class TFGEngine:
         energy = torch.zeros(
             coords.shape[:-2], device=coords.device, dtype=coords.dtype
         )
-        for term in self.cfg.terms:
-            if not term.active(step_i):
-                continue
-            energy = energy + term.energy(coords, feats, t)
+        with _full_precision():
+            for term in self.cfg.terms:
+                if not term.active(step_i):
+                    continue
+                energy = energy + term.energy(coords, feats, t)
         return energy
 
     def _logp_x0(
@@ -318,13 +332,14 @@ class TFGEngine:
             if (type(term._potential)._project is not Potential._project)
         ]
 
-        for _ in range(self.cfg.projection_outer_steps * self.cfg.projection_inner_steps):
-            for term in sorted_terms:
-                if (not term.active(step_i)) or (not term.enable_projection):
-                    continue
-                d = term.project(coords + delta, feats, t)
-                if d is not None:
-                    delta = delta + d
+        with _full_precision():
+            for _ in range(self.cfg.projection_outer_steps * self.cfg.projection_inner_steps):
+                for term in sorted_terms:
+                    if (not term.active(step_i)) or (not term.enable_projection):
+                        continue
+                    d = term.project(coords + delta, feats, t)
+                    if d is not None:
+                        delta = delta + d
         return delta
 
     def project(

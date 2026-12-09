@@ -183,6 +183,43 @@ def test_the_distance_projection_runs_after_the_dihedral_projections(monkeypatch
     assert names.index("StereoBondPotential") < names.index("PlanarDihedralPotential")
 
 
+def test_the_guidance_runs_its_matrix_products_at_full_single_precision(monkeypatch):
+    torch = pytest.importorskip("torch")
+    config = _engine("protenix.tfg.config")
+    engine = _engine("protenix.tfg.engine")
+    precisions = []
+
+    class Potential:
+        def _project(self, coords, feats, params):
+            precisions.append(torch.backends.cuda.matmul.allow_tf32)
+            return coords
+
+        project = _project
+
+        def energy(self, coords, feats, params=None):
+            self._project(coords, feats, params)
+            return coords[..., 0]
+
+        def energy_and_grad(self, coords, feats, params=None):
+            self._project(coords, feats, params)
+            return coords[..., 0], coords
+
+    term = config.Term(name="PairwiseDistancePotential", interval=1, weight=config.Constant(1.0),
+                      param_templates={}, _potential=Potential(), enable_projection=True)
+    guidance = engine.TFGConfig(enable=True, rho=0.0, mu=0.0, eps_std=0.0, eps_batch=1, outer_steps=1,
+                                inner_steps=0, projection_outer_steps=1, projection_inner_steps=1, terms=(term,))
+    engine = engine.TFGEngine(guidance, device=torch.device("cpu"), dtype=torch.float32)
+    monkeypatch.setattr(torch.backends.cuda.matmul, "allow_tf32", True)
+    coords = torch.zeros(1, 4, 3)
+
+    engine._project(coords, {}, t=0.5, step_i=0)
+    engine._energy(coords, {}, t=0.5, step_i=0)
+    engine._energy_and_grad(coords, {}, t=0.5, step_i=0)
+
+    assert precisions == [False, False, False]
+    assert torch.backends.cuda.matmul.allow_tf32 is True
+
+
 def test_disabling_guidance_under_a_pocket_is_refused(monkeypatch):
     with pytest.raises(RuntimeError, match="without an enforcement path"):
         _guidance(monkeypatch, PROTENIX_POCKET_GUIDANCE="1", PROTENIX_DISABLE_TFG="1")
