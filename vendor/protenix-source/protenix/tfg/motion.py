@@ -5,19 +5,19 @@ from typing import Any
 
 import torch
 
+_ACTIVE_PAIRS = 8192
 _MAX_ATOM_STEP = 1.0
 _DAMPING = 1e-3
 
 
 def _rotate(vectors: torch.Tensor, omega: torch.Tensor) -> torch.Tensor:
-    """``vectors`` turned by the rotation vector ``omega``."""
-    angle = omega.norm()
-    if float(angle) < 1e-12:
-        return vectors
-    axis = omega / angle
-    return (vectors * torch.cos(angle)
-            + torch.linalg.cross(axis.expand_as(vectors), vectors, dim=-1) * torch.sin(angle)
-            + (vectors @ axis)[:, None] * axis * (1.0 - torch.cos(angle)))
+    """``vectors`` turned by the rotation vector ``omega`` of their leading dimension."""
+    angle = omega.norm(dim=-1)
+    axis = omega / torch.where(angle < 1e-12, torch.ones_like(angle), angle).unsqueeze(-1)
+    cos, sin = angle.cos()[..., None, None], angle.sin()[..., None, None]
+    return (vectors * cos
+            + torch.linalg.cross(axis[..., None, :].expand_as(vectors), vectors, dim=-1) * sin
+            + (vectors @ axis[..., None]).mul(1.0 - cos) * axis[..., None, :])
 
 
 def _reachable(
@@ -85,6 +85,7 @@ class MotionSpace:
         if chiral is not None and chiral.numel() > 0:
             for row in range(chiral.shape[1]):
                 self._add_reflection(row, chiral[:, row], where)
+        self._pack()
 
     def _connected(self, seed: int, blocked: int = -1) -> torch.Tensor:
         return _reachable(
@@ -153,62 +154,119 @@ class MotionSpace:
             self.reflections.append((row, *best))
             self.reflections.sort(key=lambda item: -int(item[2].numel()))
 
-    def _rigid_frame(self, coords: torch.Tensor, atoms: torch.Tensor):
-        centre = coords[atoms].mean(dim=0)
-        radius = (coords[atoms] - centre).pow(2).sum(dim=-1).mean().sqrt().clamp(min=1.0)
-        return centre, radius
+    def _pack(self) -> None:
+        """Flat index tensors of the rigid groups and of the torsion levels."""
+        device = self.index.device
+        width = max((atoms.numel() for atoms in self.groups), default=0)
+        self.group_atoms = torch.zeros(len(self.groups), width, dtype=torch.long, device=device)
+        self.group_mask = torch.zeros(len(self.groups), width, dtype=torch.bool, device=device)
+        for group, atoms in enumerate(self.groups):
+            self.group_atoms[group, :atoms.numel()] = atoms
+            self.group_mask[group, :atoms.numel()] = True
+        self.group_slots = self.group_mask.nonzero(as_tuple=True)
+        self.group_rows = self.group_atoms[self.group_mask]
+        columns = 6 * torch.arange(len(self.groups), device=device)[:, None] + torch.arange(6, device=device)
+        self.group_columns = columns[:, None, :].expand(-1, width, -1)[self.group_mask]
 
-    def _axis(self, coords: torch.Tensor, pivot: torch.Tensor, end: torch.Tensor):
-        return (coords[end] - coords[pivot]) / (coords[end] - coords[pivot]).norm().clamp(min=1e-6)
+        turns = self.torsions
+        width = max((moved.numel() for _, _, moved in turns), default=0)
+        self.pivot = torch.tensor([int(pivot) for pivot, _, _ in turns], dtype=torch.long, device=device)
+        self.end = torch.tensor([int(end) for _, end, _ in turns], dtype=torch.long, device=device)
+        self.turn_atoms = torch.zeros(len(turns), width, dtype=torch.long, device=device)
+        self.turn_pivot = self.pivot[:, None].expand(-1, width).contiguous()
+        self.turn_mask = torch.zeros(len(turns), width, dtype=torch.bool, device=device)
+        for turn, (_, _, moved) in enumerate(turns):
+            self.turn_atoms[turn, :moved.numel()] = moved
+            self.turn_mask[turn, :moved.numel()] = True
+        self.turn_slots = self.turn_mask.nonzero(as_tuple=True)
+        self.turn_rows = self.turn_atoms[self.turn_mask]
+        owners = 6 * len(self.groups) + torch.arange(len(turns), device=device)[:, None].expand(-1, width)
+        self.turn_owners = owners[self.turn_mask]
+        self.levels = []
+        for members in self._levels():
+            selected = self.turn_mask[members].nonzero(as_tuple=True)
+            self.levels.append((members, self.turn_atoms[members][selected], self.turn_pivot[members][selected], selected))
+
+    def _levels(self) -> list[torch.Tensor]:
+        """Torsion indices grouped so that the members of a group turn independently of each other."""
+        if not self.torsions:
+            return []
+        device = self.index.device
+        size = self.index.numel()
+        moving = torch.zeros(len(self.torsions), size + 1, dtype=torch.bool, device=device)
+        for turn, (_, _, moved) in enumerate(self.torsions):
+            moving[turn, torch.searchsorted(self.index, moved.contiguous())] = True
+        ends = torch.cat([self.pivot, self.end])
+        column = torch.searchsorted(self.index, ends)
+        axis = torch.where(self.index[column.clamp(max=size - 1)] == ends, column, size).reshape(2, -1)
+        level = []
+        for turn in range(len(self.torsions)):
+            earlier = moving[:turn].float()
+            depends = (earlier @ moving[turn].float() > 0.5) | earlier[:, axis[:, turn]].any(dim=-1)
+            level.append(max((int(value) + 1 for value, depends in zip(level, depends) if bool(depends)), default=0))
+        return [torch.tensor([turn for turn in range(len(self.torsions)) if level[turn] == depth],
+                             dtype=torch.long, device=device) for depth in range(max(level) + 1)]
+
+    def _rigid_frames(self, coords: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Centre and radius of every rigid group; ``coords`` is ``[batch, atoms, 3]``."""
+        count = self.group_mask.sum(dim=-1, keepdim=True).to(coords.dtype)
+        points = coords[:, self.group_atoms]
+        centre = (points * self.group_mask[..., None]).sum(dim=2) / count[:, 0]
+        centred = (points - centre[:, :, None]) * self.group_mask[..., None]
+        radius = centred.pow(2).sum(dim=(2, 3)) / count[:, 0]
+        return centre, radius.sqrt().clamp(min=1.0)
+
+    def _axes(self, coords: torch.Tensor) -> torch.Tensor:
+        """Unit vector of every rotatable bond; ``coords`` is ``[batch, atoms, 3]``."""
+        span = coords[:, self.end] - coords[:, self.pivot]
+        return span / span.norm(dim=-1, keepdim=True).clamp(min=1e-6)
 
     def basis(self, coords: torch.Tensor) -> torch.Tensor:
         """Per-atom motion directions: a step ``theta`` displaces by ``basis @ theta``."""
-        unit = torch.eye(3, dtype=coords.dtype, device=coords.device)
-        rows: list[torch.Tensor] = []
-        blocks: list[torch.Tensor] = []
-        for atoms in self.groups:
-            centre, radius = self._rigid_frame(coords, atoms)
+        shape = coords.shape
+        flat = coords.reshape(-1, shape[-2], 3)
+        batch = flat.shape[0]
+        out = flat.new_zeros(batch, shape[-2], 3, 6 * len(self.groups) + len(self.torsions))
+        coordinates = torch.arange(3, device=coords.device)
+        samples = torch.arange(batch, device=coords.device)
+        if self.groups:
+            unit = torch.eye(3, dtype=coords.dtype, device=coords.device)
+            centre, radius = self._rigid_frames(flat)
             turn = torch.linalg.cross(
-                unit[:, None, :], (coords[atoms] - centre)[None, :, :], dim=-1
-            ) / radius
-            rows.append(atoms)
-            blocks.append(
-                torch.cat([unit.expand(atoms.numel(), 3, 3), turn.permute(1, 2, 0)], dim=-1)
-            )
-        for pivot, end, moving in self.torsions:
-            axis = self._axis(coords, pivot, end)
-            rows.append(moving)
-            blocks.append(
-                torch.linalg.cross(
-                    axis.expand(moving.numel(), 3), coords[moving] - coords[pivot], dim=-1
-                ).unsqueeze(-1)
-            )
-        if not blocks:
-            return coords.new_zeros(coords.shape[0], 3, 0)
-        out = coords.new_zeros(
-            coords.shape[0], 3, sum(block.shape[-1] for block in blocks)
-        )
-        column = 0
-        for atoms, block in zip(rows, blocks):
-            out[atoms, :, column:column + block.shape[-1]] = block
-            column += block.shape[-1]
-        return out
+                unit[:, None, None, None, :], (flat[:, self.group_atoms] - centre[:, :, None])[None], dim=-1
+            ) / radius[None, :, :, None, None]
+            block = torch.cat(
+                [unit[None, None, None].expand(batch, len(self.groups), self.group_atoms.shape[1], -1, -1),
+                 turn.permute(1, 2, 3, 4, 0)], dim=-1
+            )[:, self.group_slots[0], self.group_slots[1]]
+            out.index_put_((samples[:, None, None, None], self.group_rows[None, :, None, None].expand(batch, -1, 3, 6),
+                            coordinates[None, None, :, None],
+                            self.group_columns[None, :, None, :].expand(batch, -1, 3, -1)), block)
+        if self.torsions:
+            arms = flat[:, self.turn_atoms] - flat[:, self.pivot][:, :, None]
+            turn = torch.linalg.cross(self._axes(flat)[:, :, None, :], arms, dim=-1)[:, self.turn_slots[0], self.turn_slots[1]]
+            out.index_put_((samples[:, None, None], self.turn_rows[None, :, None].expand(batch, -1, 3),
+                            coordinates[None, None, :], self.turn_owners[None, :, None].expand(batch, -1, 3)), turn)
+        return out.reshape(*shape, out.shape[-1])
 
     def displace(self, coords: torch.Tensor, theta: torch.Tensor) -> torch.Tensor:
-        """``coords`` after every degree of freedom takes the step ``theta``, as exact rotations."""
-        out = coords.clone()
+        """``coords`` after every degree of freedom takes its step in ``theta``, as exact rotations."""
+        shape = coords.shape
+        flat = coords.reshape(-1, shape[-2], 3).clone()
+        steps = theta.reshape(flat.shape[0], -1)
         column = 0
-        for atoms in self.groups:
-            step = theta[column:column + 6]
-            column += 6
-            centre, radius = self._rigid_frame(out, atoms)
-            out[atoms] = centre + _rotate(out[atoms] - centre, step[3:] / radius) + step[:3]
-        for pivot, end, moving in self.torsions:
-            out[moving] = out[pivot] + _rotate(
-                out[moving] - out[pivot], self._axis(out, pivot, end) * theta[column]
-            )
-            column += 1
-        return out
+        if self.groups:
+            step = steps[:, :6 * len(self.groups)].reshape(flat.shape[0], len(self.groups), 6)
+            centre, radius = self._rigid_frames(flat)
+            turned = _rotate(flat[:, self.group_atoms] - centre[:, :, None], step[:, :, 3:] / radius[:, :, None])
+            moved = centre[:, :, None] + turned + step[:, :, None, :3]
+            flat[:, self.group_rows] = moved[:, self.group_slots[0], self.group_slots[1]]
+            column = 6 * len(self.groups)
+        for member, atoms, pivots, (turn, slot) in self.levels:
+            turned = _rotate(flat[:, self.turn_atoms[member]] - flat[:, self.turn_pivot[member]],
+                             self._axes(flat)[:, member] * steps[:, column + member][:, :, None])
+            flat[:, atoms] = flat[:, pivots] + turned[:, turn, slot]
+        return flat.reshape(shape)
 
     def project(
         self,
@@ -220,50 +278,46 @@ class MotionSpace:
     ) -> torch.Tensor:
         """Step towards the violated distance bounds, applied as a rigid rotation."""
         n_atom = coords.shape[-2]
-        pairs = index.shape[1]
         flat = coords.reshape(-1, n_atom, 3)
-        violations = violation.reshape(-1, pairs)
-        grads = grad_value.reshape(-1, 2, pairs, 3)
-        masks = mask.reshape(-1, pairs)
-        delta = torch.zeros_like(flat)
-        for sample in range(flat.shape[0]):
-            active = masks[sample]
-            if not bool(active.any()):
-                continue
-            basis = self.basis(flat[sample])
-            jac = torch.einsum(
-                "kmc,kmcd->md", grads[sample][:, active], basis[index[:, active]]
-            )
-            live = jac.norm(dim=-1) > 1e-6
-            if not bool(live.any()):
-                continue
-            jac = jac[live]
-            normal = jac.transpose(0, 1) @ jac
-            damping = normal.diagonal().mean() * _DAMPING + 1e-12
-            eye = torch.eye(normal.shape[0], device=coords.device, dtype=coords.dtype)
-            theta = torch.linalg.solve(
-                normal + damping * eye, -(jac.transpose(0, 1) @ violations[sample][active][live])
-            )
-            moved = self.displace(flat[sample], theta)
-            longest = (moved - flat[sample]).norm(dim=-1).max()
-            if float(longest) > _MAX_ATOM_STEP:
-                moved = self.displace(flat[sample], theta * (_MAX_ATOM_STEP / longest))
-            delta[sample] = moved - flat[sample]
+        batch = flat.shape[0]
+        degrees = 6 * len(self.groups) + len(self.torsions)
+        if degrees == 0:
+            return torch.zeros_like(flat).reshape(coords.shape)
+        live = mask.reshape(batch, index.shape[1])
+        violation = violation.reshape(batch, index.shape[1])
+        worst = (violation + ~live * 1e6).amin(dim=0)
+        rows = torch.topk(worst, min(_ACTIVE_PAIRS, index.shape[1]), largest=False).indices
+        live = live[:, rows]
+        grads = grad_value.reshape(batch, 2, -1, 3)[:, :, rows] * live[:, None, :, None]
+        jac = torch.einsum("bkmc,bkmcd->bmd", grads, self.basis(flat)[:, index[:, rows]])
+        live = live & (jac.norm(dim=-1) > 1e-6)
+        jac = jac * live[..., None]
+        normal = jac.transpose(1, 2) @ jac
+        damping = normal.diagonal(dim1=1, dim2=2).mean(dim=-1) * _DAMPING + 1e-12
+        eye = torch.eye(degrees, device=coords.device, dtype=coords.dtype)
+        normal = normal + damping[:, None, None] * eye
+        theta = -torch.linalg.solve(
+            normal, (jac.transpose(1, 2) @ (violation[:, rows] * live)[..., None])
+        )[..., 0]
+        theta = torch.nan_to_num(theta)
+        moved = self.displace(flat, theta)
+        longest = (moved - flat).norm(dim=-1).amax(dim=-1)
+        scale = torch.where(longest > _MAX_ATOM_STEP, _MAX_ATOM_STEP / longest.clamp(min=1e-12),
+                            torch.ones_like(longest))
+        delta = (self.displace(flat, theta * scale[:, None]) - flat) * live.any(dim=-1)[:, None, None]
         return delta.reshape(coords.shape)
 
     def mirror(
         self, coords: torch.Tensor, plane: torch.Tensor, branch: torch.Tensor
     ) -> torch.Tensor:
         """``branch`` mirrored across the plane through ``plane[0]`` spanned by the other two."""
-        centre = coords[plane[0]]
-        normal = torch.linalg.cross(coords[plane[1]] - centre, coords[plane[2]] - centre)
-        length = normal.norm()
-        if float(length) < 1e-6:
-            return coords
-        normal = normal / length
-        shift = coords[branch] - centre
+        centre = coords[..., plane[0], :]
+        normal = torch.linalg.cross(coords[..., plane[1], :] - centre, coords[..., plane[2], :] - centre)
+        length = normal.norm(dim=-1, keepdim=True)
+        normal = torch.where(length < 1e-6, torch.zeros_like(normal), normal / length.clamp(min=1e-6))
+        shift = coords[..., branch, :] - centre[..., None, :]
         out = coords.clone()
-        out[branch] = coords[branch] - 2.0 * (shift @ normal).unsqueeze(-1) * normal
+        out[..., branch, :] = coords[..., branch, :] - 2.0 * (shift @ normal[..., None]) * normal[..., None, :]
         return out
 
 

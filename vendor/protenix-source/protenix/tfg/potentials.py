@@ -442,6 +442,19 @@ def _aggregate_atom_gradients(
     return out
 
 
+_TOUCHED: dict[tuple, tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = {}
+
+
+def _touched_atoms(index: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    """The atoms a constraint family touches, and each entry's column among them."""
+    key = (index.data_ptr(), tuple(index.shape), index.device)
+    touched = _TOUCHED.get(key)
+    if touched is None:
+        atoms = torch.unique(index)
+        touched = _TOUCHED[key] = (index, atoms, torch.searchsorted(atoms, index.T.contiguous()).reshape(-1))
+    return touched[1:]
+
+
 def _solve_constraint_projection(
     coords: torch.Tensor,
     index: torch.Tensor,
@@ -483,79 +496,76 @@ def _solve_constraint_projection(
             f"!= (K,M,3)=({k},{m_total},3)"
         )
 
-    # Flatten batch dims -> loop per batch (each batch has a different active mask).
     b = math.prod(batch_shape) if len(batch_shape) > 0 else 1
-    coords_b = coords.reshape(b, n_atom, 3)
-    value_b = value.reshape(b, m_total)
-    mask_b = mask.reshape(b, m_total)
-    grad_b = grad_value.reshape(b, k, m_total, 3)
+    active = mask.reshape(b, m_total)
+    grads = grad_value.reshape(b, k, m_total, 3) * active[:, None, :, None]
+    if free is not None:
+        grads = grads * free.to(device=device, dtype=dtype).reshape(-1)[index].reshape(1, k, m_total, 1)
 
-    delta = torch.zeros_like(coords_b)
-    atom_arange_cache: dict[int, torch.Tensor] = {}
+    atoms, columns = _touched_atoms(index)
+    rows = (torch.arange(b, device=device)[:, None] * m_total + torch.arange(m_total, device=device)[None, :])
+    rows = rows[:, :, None].expand(b, m_total, k).reshape(-1)
+    dense = torch.zeros(b * m_total, atoms.numel(), 3, device=device, dtype=dtype)
+    dense.index_put_((rows, columns.repeat(b)), grads.permute(0, 2, 1, 3).reshape(-1, 3), accumulate=True)
 
-    # Linearized projection: dx = -J^T (J J^T)^{-1} v.
-    for bi in range(b):
-        active = mask_b[bi]
-        n_active = int(active.sum().item())
-        if n_active == 0:
-            continue
-
-        v = value_b[bi, active]  # [m]
-        g = grad_b[bi, :, active, :]  # [K, m, 3]
-        idx = index[:, active]  # [K, m]
-
-        # Build Jacobian rows in atom space: [m, N, 3] -> [m, N*3].
-        grad_atom = torch.zeros((n_active, n_atom, 3), device=device, dtype=dtype)
-        if n_active not in atom_arange_cache:
-            atom_arange_cache[n_active] = torch.arange(n_active, device=device)
-        row = atom_arange_cache[n_active]
-        for ki in range(k):
-            grad_atom[row, idx[ki]] += g[ki]
-        if free is not None:
-            grad_atom = grad_atom * free.to(device=device, dtype=dtype).view(1, n_atom, 1)
-        grad_flat = grad_atom.reshape(n_active, n_atom * 3)
-
-        # Solve (J J^T + eps I) lambda = v in fp32 for numerical stability if needed.
-        work_dtype = (
-            torch.float32 if dtype in (torch.float16, torch.bfloat16) else dtype
-        )
-        gf = grad_flat.to(work_dtype)
-        vv = v.to(work_dtype)
-        denom = gf @ gf.transpose(-1, -2)
-        # Scale-aware Tikhonov regularization: constraints that share free
-        # atoms (bond pairs + contacts on one linker) make J J^T
-        # near-singular, and a flat eps*I is not enough — the solve then
-        # returns huge lambda and the projection delta goes non-finite,
-        # poisoning the linker atoms for the rest of sampling. Regularize relative to the
-        # row scale and fall back to least squares if the solve still
-        # degenerates.
-        row_scale = denom.diagonal(dim1=-2, dim2=-1).clamp(min=1.0)
-        denom = (denom + float(eps) * torch.diag_embed(row_scale)).float()
-        vv_f = vv.float()
-        try:
-            lam = torch.linalg.solve(denom, vv_f)  # [m]
-        except torch.linalg.LinAlgError:
-            # exactly-singular systems RAISE instead of returning garbage;
-            # the finite/oversized checks below never see them
-            lam = None
-        if (lam is None
-                or (not bool(torch.isfinite(lam).all()))
-                or bool(lam.abs().max() > 1e6)):
-            lam = torch.linalg.lstsq(denom, vv_f).solution
-        dx_flat = -(gf.transpose(-1, -2) @ lam)  # [N*3]
-        # Bound the displacement: a near-singular (yet finite) solve can emit
-        # a bounded-looking lambda whose dx is tens of A. A linearized
-        # projection is only valid for step-sized violations anyway; clamp
-        # per-atom movement so larger violations converge over successive
-        # steps instead of teleporting atoms.
-        # env override to disable (regression testing).
-        if os.environ.get("PROTENIX_DISABLE_TFG_CLAMP", "").strip() not in {"1", "true", "yes"}:
-            dx_flat = dx_flat.clamp(-3.0, 3.0)
-        if not bool(torch.isfinite(dx_flat).all()):
-            dx_flat = torch.nan_to_num(dx_flat, nan=0.0, posinf=0.0, neginf=0.0)
-        delta[bi] = dx_flat.to(dtype).reshape(n_atom, 3)
-
+    jacobian = dense.view(b, m_total, -1).float()
+    normal = jacobian @ jacobian.transpose(-1, -2)
+    normal = normal + float(eps) * torch.diag_embed(normal.diagonal(dim1=-2, dim2=-1).clamp(min=1.0))
+    rhs = (value.reshape(b, m_total) * active).float()
+    factor, info = torch.linalg.cholesky_ex(normal, check_errors=False)
+    lam = torch.cholesky_solve(rhs[..., None], factor)[..., 0]
+    suspect = (info != 0) | ~torch.isfinite(lam).all(dim=-1) | (lam.abs().amax(dim=-1) > 1e6)
+    if bool(suspect.any()):
+        for sample in torch.nonzero(suspect).flatten().tolist():
+            live = active[sample]
+            lam[sample, live] = torch.linalg.lstsq(normal[sample][live][:, live], rhs[sample][live]).solution
+    delta_atoms = -(jacobian.transpose(-1, -2) @ lam[..., None])[..., 0]
+    if os.environ.get("PROTENIX_DISABLE_TFG_CLAMP", "").strip() not in {"1", "true", "yes"}:
+        delta_atoms = delta_atoms.clamp(-3.0, 3.0)
+    delta_atoms = torch.nan_to_num(delta_atoms, nan=0.0, posinf=0.0, neginf=0.0)
+    delta = torch.zeros(b, n_atom, 3, device=device, dtype=dtype)
+    delta[:, atoms] = delta_atoms.to(dtype).reshape(b, -1, 3)
     return delta.reshape(*coords.shape)
+
+
+_CHAINS: dict[tuple, tuple] = {}
+
+
+def _keep_gyration_radius(
+    linear: torch.Tensor, coords: torch.Tensor, feats: dict[str, Any], index: torch.Tensor
+) -> torch.Tensor:
+    """Rescale the step of every chain so the gyration radius of its chiral atoms stays unchanged."""
+    key = (index.data_ptr(), tuple(index.shape), index.device)
+    static = _CHAINS.get(key)
+    if static is None:
+        atoms = torch.zeros(coords.shape[-2], dtype=torch.bool, device=index.device)
+        atoms[index] = True
+        chains = feats["asym_id"][..., feats["atom_to_token_idx"]][atoms].long()
+        count = torch.bincount(chains, minlength=int(chains.max()) + 1).to(coords.dtype)
+        static = _CHAINS[key] = (index, atoms, chains, count)
+    _, atoms, chains, count = static
+    shape = coords.shape
+    coords = coords.reshape(-1, shape[-2], 3)
+    linear = linear.reshape(-1, shape[-2], 3)
+
+    def per_chain(values: torch.Tensor) -> torch.Tensor:
+        """Sum of ``values`` over the chiral atoms of each chain."""
+        out = torch.zeros(values.shape[0], count.numel(), values.shape[-1], device=coords.device, dtype=coords.dtype)
+        return out.index_add_(-2, chains, values)
+
+    def moments(points: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Chain centre and gyration radius seen by every chiral atom."""
+        centre = (per_chain(points) / count.clamp_min(1)[None, :, None])[:, chains]
+        radius = (per_chain((points - centre).pow(2).sum(dim=-1, keepdim=True))
+                  / count.clamp_min(1)[None, :, None])[:, chains]
+        return centre, radius
+
+    masked = coords[:, atoms]
+    centre, radius = moments(masked)
+    moved = masked + linear[:, atoms]
+    moved_centre, moved_radius = moments(moved)
+    linear[:, atoms] = (moved - moved_centre) * (radius / moved_radius.clamp_min(1e-12)) ** 0.5 + centre - masked
+    return linear.reshape(shape)
 
 
 def _zeros_energy(coords: torch.Tensor) -> torch.Tensor:
@@ -656,6 +666,8 @@ class PairwiseDistancePotential(Potential):
         self._cache_key = None
         self._cached_state_code = None  # int64 [M]
         self._cached_vdw_limit_f32 = None  # float32 [M]
+        self._bounds_memo, self._bounds_value = None, None
+        self._families_memo, self._families_value = None, None
 
         # Cache small scale tables keyed by (device, dtype, buffers).
         self._scale_table_cache: dict[tuple, tuple[torch.Tensor, torch.Tensor]] = {}
@@ -749,13 +761,15 @@ class PairwiseDistancePotential(Potential):
 
             self._cache_key = cache_key
 
-        state_code = self._cached_state_code
-        vdw_limit = self._cached_vdw_limit_f32.to(dtype=lb_base.dtype)
-
         b_buf = float(params["bond_buffer"])
         a_buf = float(params["angle_buffer"])
         c_buf = float(params["clash_buffer"])
+        memo = (cache_key, b_buf, a_buf, c_buf)
+        if memo == self._bounds_memo:
+            return self._bounds_value
 
+        state_code = self._cached_state_code
+        vdw_limit = self._cached_vdw_limit_f32.to(dtype=lb_base.dtype)
         l_table, u_table = self._get_scale_tables(
             device=idx.device,
             lb_dtype=lb_base.dtype,
@@ -778,7 +792,22 @@ class PairwiseDistancePotential(Potential):
         lower = torch.where(~bond_mask, torch.maximum(lower, vdw_limit), lower)
         upper = torch.where(bond_mask, torch.minimum(upper, vdw_limit), upper)
 
-        return idx, lower, upper
+        self._bounds_memo, self._bounds_value = memo, (idx, lower, upper)
+        return self._bounds_value
+
+    def _families(self, feats) -> dict[str, torch.Tensor]:
+        """Row indices and atom pairs of the angle, clash and bond families of a feature dict."""
+        memo = self._cache_key_from_feats(feats)
+        if memo != self._families_memo:
+            bond = feats["pairwise_distance_is_bond"].bool()
+            angle = feats["pairwise_distance_is_angle"].bool()
+            pairs = feats["pairwise_distance_index"]
+            rows = {"angle": angle.nonzero().flatten(), "clash": (~(bond | angle)).nonzero().flatten(),
+                    "bond": bond.nonzero().flatten()}
+            self._families_memo, self._families_value = memo, {
+                **{f"{name}_rows": value for name, value in rows.items()},
+                **{f"{name}_pairs": pairs[:, value] for name, value in rows.items()}}
+        return self._families_value
 
     def _eval(self, coords, feats, params, need_grad: bool):
         """Compute energies (and optionally gradients) for all constrained pairs."""
@@ -797,60 +826,45 @@ class PairwiseDistancePotential(Potential):
         grad_atom = _aggregate_atom_gradients(coords, idx, grad_value, dE)
         return _sum_energy(e), grad_atom
 
-    def _project_masked(self, coords, idx, lower, upper, idx_mask, free=None):
-        idx = idx[..., idx_mask]
-        if idx.numel() == 0:
+    def _project_masked(self, coords, pairs, lower, upper, rows, free=None):
+        if pairs.numel() == 0:
             return torch.zeros_like(coords)
-        lower = lower[idx_mask]
-        upper = upper[idx_mask]
-        value, grad_value = _distance_value_and_grad(coords, idx, True)
+        lower = lower[rows]
+        upper = upper[rows]
+        value, grad_value = _distance_value_and_grad(coords, pairs, True)
         mask_lb = value < lower
         mask_ub = value > upper
-        mask = mask_lb | mask_ub
-        if mask.sum() == 0:
-            return torch.zeros_like(coords)
         v = value - torch.where(mask_lb, lower, upper)
-        return _solve_constraint_projection(coords, idx, v, grad_value, mask, free=free)
+        return _solve_constraint_projection(coords, pairs, v, grad_value, mask_lb | mask_ub, free=free)
 
     def _project(self, coords, feats, params):
         """Project angle pairs, deep-burial clash pairs, then bond pairs."""
-        idx = feats["pairwise_distance_index"]
         idx, lower, upper = self._get_distance_bounds(feats, params)
-        bond_mask = feats["pairwise_distance_is_bond"].bool()
-        angle_mask = feats["pairwise_distance_is_angle"].bool()
-        clash_mask = ~(bond_mask | angle_mask)
+        families = self._families(feats)
         free = feats.get("p2d_free")
 
         delta_x_angle = self._project_masked(
-            coords,
-            idx,
-            lower,
-            upper,
-            angle_mask,
-            free=free,
+            coords, families["angle_pairs"], lower, upper, families["angle_rows"], free=free
         )
 
         floor = self._clash_project_floor
         delta_x_clash = torch.zeros_like(coords)
         motion = motion_space(feats)
-        if floor > 0.0 and bool(clash_mask.any()):
-            lower_guard = torch.minimum(lower, torch.full_like(lower, floor))
+        clashes, clash_rows = families["clash_pairs"], families["clash_rows"]
+        if floor > 0.0 and clashes.numel() > 0:
+            guard = torch.minimum(lower[clash_rows], torch.full_like(lower[clash_rows], floor))
             work = coords + delta_x_angle
             if motion is not None:
-                clash = idx[:, clash_mask]
-                value, grad_value = _distance_value_and_grad(work, clash, True)
-                guard = lower_guard[clash_mask]
+                value, grad_value = _distance_value_and_grad(work, clashes, True)
                 delta_x_clash = motion.project(
-                    work, clash, value - guard, grad_value, value < guard
+                    work, clashes, value - guard, grad_value, value < guard
                 )
             else:
-                delta_x_clash = self._project_masked(
-                    work, idx, lower_guard, upper, clash_mask, free=free
-                )
+                delta_x_clash = self._project_masked(work, clashes, guard, upper[clash_rows], clash_rows, free=free)
 
         delta_x_bond = self._project_masked(
-            coords + delta_x_angle + delta_x_clash, idx, lower, upper,
-            bond_mask, free=free
+            coords + delta_x_angle + delta_x_clash, families["bond_pairs"], lower, upper,
+            families["bond_rows"], free=free
         )
         return delta_x_bond + delta_x_clash + delta_x_angle
 
@@ -1004,11 +1018,7 @@ class StereoBondPotential(Potential):
             value - (float(torch.pi) - buffer),
             value - buffer,
         )
-        mask = deficit < 0
-        if mask.sum() == 0:
-            return torch.zeros_like(coords)
-        return _solve_constraint_projection(
-            coords, idx, deficit, grad_value, mask)
+        return _solve_constraint_projection(coords, idx, deficit, grad_value, deficit < 0)
 
 
 @register
@@ -1072,15 +1082,10 @@ class ChiralAtomPotential(Potential):
         if motion is not None and motion.reflections:
             flat = coords.reshape(-1, coords.shape[-2], 3)
             restored = flat.clone()
-            for sample in range(flat.shape[0]):
-                for row, plane, branch in motion.reflections:
-                    sign = _dihedral_value_and_grad(
-                        restored[sample], idx[:, row], False
-                    )[0]
-                    if float(sign * orient[row]) < 0.0:
-                        restored[sample] = motion.mirror(
-                            restored[sample], plane, branch
-                        )
+            for row, plane, branch in motion.reflections:
+                sign = _dihedral_value_and_grad(restored, idx[:, row:row + 1], False)[0][:, 0]
+                inverted = (sign * orient[row] < 0.0)[:, None, None]
+                restored = torch.where(inverted, motion.mirror(restored, plane, branch), restored)
             delta_x = (restored - flat).reshape(coords.shape)
 
         base = coords + delta_x
@@ -1089,76 +1094,14 @@ class ChiralAtomPotential(Potential):
         grad_value = grad_value * orient.reshape(
             *([1] * len(coords.shape[:-2])), 1, -1, 1
         )
-        mask = value < 0
-        if mask.sum() == 0:
-            return delta_x
+        violated = value < 0
         linear = _solve_constraint_projection(
-            base, idx, value, grad_value, mask, free=feats.get("p2d_free")
+            base, idx, value, grad_value, violated, free=feats.get("p2d_free")
         )
-
-        if bool(params.get("scale_x", True)):
-            # Apply a chain-wise rescaling so that the radius of gyration of
-            # affected atoms remain unchanged
-            device = coords.device
-            dtype = coords.dtype
-            batch_shape = coords.shape[:-2]
-            n_atom = coords.shape[-2]
-            mask_atom = torch.zeros(n_atom, dtype=bool, device=device)
-            mask_atom[idx] = True
-            atom_chain_id_full = feats["asym_id"][..., feats["atom_to_token_idx"]]
-            atom_chain_id = atom_chain_id_full[mask_atom]
-            n_chain = int(atom_chain_id.max()) + 1
-            masked_delta_x = linear[..., mask_atom, :]
-            masked_coords = base[..., mask_atom, :]
-            atom_chain_id_reshaped = atom_chain_id.reshape(
-                *([1] * len(batch_shape)), -1, 1
-            )
-            atom_count = torch.zeros(
-                *batch_shape, n_chain, 1, device=device, dtype=dtype
-            ).scatter_add_(
-                -2,
-                atom_chain_id_reshaped.expand(*batch_shape, -1, 1),
-                torch.ones_like(masked_coords[..., :1]),
-            )
-            coords_sum = torch.zeros(
-                *batch_shape, n_chain, 3, device=device, dtype=dtype
-            ).scatter_add_(
-                -2, atom_chain_id_reshaped.expand(*batch_shape, -1, 3), masked_coords
-            )
-            center = coords_sum / atom_count.clamp_min(1)
-            center = center[..., atom_chain_id, :]
-            rg_sum = torch.zeros(
-                *batch_shape, n_chain, 1, device=device, dtype=dtype
-            ).scatter_add_(
-                -2,
-                atom_chain_id_reshaped.expand(*batch_shape, -1, 1),
-                ((masked_coords - center) ** 2).sum(dim=-1, keepdim=True),
-            )
-            rg = rg_sum / atom_count.clamp_min(1)
-            rg = rg[..., atom_chain_id, :]
-
-            new_x = masked_coords + masked_delta_x
-            new_sum = torch.zeros(
-                *batch_shape, n_chain, 3, device=device, dtype=dtype
-            ).scatter_add_(
-                -2, atom_chain_id_reshaped.expand(*batch_shape, -1, 3), new_x
-            )
-            new_center = new_sum / atom_count.clamp_min(1)
-            new_center = new_center[..., atom_chain_id, :]
-            new_rg_sum = torch.zeros(
-                *batch_shape, n_chain, 1, device=device, dtype=dtype
-            ).scatter_add_(
-                -2,
-                atom_chain_id_reshaped.expand(*batch_shape, -1, 1),
-                ((new_x - new_center) ** 2).sum(dim=-1, keepdim=True),
-            )
-            new_rg = new_rg_sum / atom_count.clamp_min(1)
-            new_rg = new_rg[..., atom_chain_id, :].clamp_min(1e-12)
-            new_x = (new_x - new_center) * ((rg / new_rg) ** 0.5) + center
-            masked_delta_x = new_x - masked_coords
-            linear[..., mask_atom, :] = masked_delta_x
-
-        return delta_x + linear
+        if params.get("scale_x", True):
+            linear = _keep_gyration_radius(linear, base, feats, idx)
+        active = violated.reshape(-1, violated.shape[-1]).any(dim=-1)[:, None, None]
+        return delta_x + (linear.reshape(-1, *linear.shape[-2:]) * active).reshape(linear.shape)
 
 
 @register
@@ -1245,11 +1188,9 @@ class PlanarDihedralPotential(Potential):
         value, grad_value = _abs_dihedral_value_and_grad(coords, idx, True)
         flipped = value > math.pi / 2
         deficit = value - torch.where(flipped, math.pi - buffer, buffer)
-        mask = torch.where(flipped, deficit < 0, deficit > 0)
-        if mask.sum() == 0:
-            return torch.zeros_like(coords)
         return _solve_constraint_projection(
-            coords, idx, deficit, grad_value, mask, free=feats.get("p2d_free"))
+            coords, idx, deficit, grad_value, torch.where(flipped, deficit < 0, deficit > 0),
+            free=feats.get("p2d_free"))
 
 
 @register
