@@ -12,8 +12,10 @@ import logging
 log = logging.getLogger("protenix2dock.core.constraints")
 
 from core.geometry_tables import (
+    CLASH_OVERLAP,
     HYBRID_ANGLES,
     STD_AA_BONDS,
+    vdw_radii,
     element_bond_angle,
     ideal_bond_band,
     ideal_bond_length_residue,
@@ -221,7 +223,6 @@ def compute_free_chain_tfg_constraints(
 _PAIRWISE_KEYS = ("pairwise_distance_upper_bound", "pairwise_distance_lower_bound",
                   "pairwise_distance_is_bond", "pairwise_distance_is_angle")
 _ONE_FOUR_FLOOR = 2.4
-_STERIC_FLOOR = 3.0
 
 
 def compute_steric_constraints(
@@ -251,7 +252,9 @@ def compute_steric_constraints(
              for second in selected[position + 1:] if second not in related[first]]
     if not pairs:
         return None
-    lower = [_ONE_FOUR_FLOOR if second in one_four[first] else _STERIC_FLOOR for first, second in pairs]
+    radii = vdw_radii(elements)
+    lower = [radii[first] + radii[second] - CLASH_OVERLAP if second not in one_four[first] else _ONE_FOUR_FLOOR
+             for first, second in pairs]
     return {
         "pairwise_distance_index": np.asarray(pairs, dtype=np.int64).T,
         "pairwise_distance_upper_bound": np.full(len(pairs), 1e3, dtype=np.float32),
@@ -376,10 +379,9 @@ def resolve_entity_atom_rows(
 def compute_vdw_shell_constraints(
     info: dict[str, Any],
     binder_rows: list[int] | np.ndarray,
-    floor: float = 3.1,
     interchain_bond_pairs: list[tuple[int, int]] | None = None,
 ) -> dict[str, np.ndarray] | None:
-    """Inter-chain VDW shell: every binder heavy atom keeps a lower-bound distance to every receptor heavy atom near the binding site."""
+    """Inter-chain VDW shell: every binder heavy atom keeps a clash-free distance to every receptor heavy atom."""
     asym = np.asarray(info["asym"])
     elements = np.char.upper(np.asarray(info["elements"]).astype(str))
     atom_names = np.asarray(info["atom_names"]).astype(str)
@@ -416,10 +418,11 @@ def compute_vdw_shell_constraints(
         ])
         pair_index = pair_index[:, keep]
     n = pair_index.shape[1]
+    radii = vdw_radii(elements)
     return {
         "pairwise_distance_index": pair_index,
         "pairwise_distance_upper_bound": np.full(n, 1e3, dtype=np.float32),
-        "pairwise_distance_lower_bound": np.full(n, float(floor), dtype=np.float32),
+        "pairwise_distance_lower_bound": (radii[pair_index[0]] + radii[pair_index[1]] - CLASH_OVERLAP).astype(np.float32),
         "pairwise_distance_is_bond": np.zeros(n, dtype=np.int64),
         "pairwise_distance_is_angle": np.zeros(n, dtype=np.int64),
     }

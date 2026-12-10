@@ -367,12 +367,11 @@ def test_a_centre_on_the_backbone_keeps_the_linearized_projection():
     assert float(_signed(torch, potentials, moved, feats["chiral_index"])) >= 20.0 - 1e-3
 
 
-def test_the_deep_burial_guard_moves_the_free_chain_and_keeps_its_geometry(monkeypatch):
+def test_the_deep_burial_guard_moves_the_free_chain_and_keeps_its_geometry():
     torch = pytest.importorskip("torch")
-    monkeypatch.delenv("PROTENIX_CLASH_PROJECT_FLOOR", raising=False)
     potentials = _engine("protenix.tfg.potentials")
     points, free, bonds, rotatable = _chain(torch)
-    points[8] = points[7] + torch.tensor([2.0, 0.0, 0.0])
+    points[8] = points[7] + torch.tensor([2.2, 0.0, 0.0])
     element = torch.zeros(9, 118)
     element[:, 5] = 1.0
     feats = {
@@ -387,11 +386,11 @@ def test_the_deep_burial_guard_moves_the_free_chain_and_keeps_its_geometry(monke
         "p2d_rotatable": rotatable,
     }
 
-    delta = potentials.ClashPotential()._project(points, feats, _BUFFERS)
+    delta = potentials.ClashPotential().project(points, feats)
     moved = points + delta
 
     index = feats["pairwise_distance_index"]
-    assert float(potentials._distance_value_and_grad(moved, index, False)[0]) == pytest.approx(2.6, abs=1e-2)
+    assert float(potentials._distance_value_and_grad(moved, index, False)[0]) == pytest.approx(3.1, abs=1e-2)
     assert torch.equal(delta[8], torch.zeros(3))
     _assert_isometry(torch, points, moved, bonds)
 
@@ -422,9 +421,8 @@ def _open_ring(step, copies=1):
     return potentials, points, feats
 
 
-def test_an_overlap_inside_a_rigid_chain_is_opened_while_its_bonds_hold(monkeypatch):
+def test_an_overlap_inside_a_rigid_chain_is_opened_while_its_bonds_hold():
     torch = pytest.importorskip("torch")
-    monkeypatch.delenv("PROTENIX_CLASH_PROJECT_FLOOR", raising=False)
     potentials, points, feats = _open_ring(60.0)
     clash, pairwise = potentials.ClashPotential(), potentials.PairwiseDistancePotential()
     assert float(potentials._distance_value_and_grad(points, torch.tensor([[0], [5]]), False)[0]) == pytest.approx(1.5)
@@ -436,35 +434,32 @@ def test_an_overlap_inside_a_rigid_chain_is_opened_while_its_bonds_hold(monkeypa
 
     gap = float(potentials._distance_value_and_grad(coords, torch.tensor([[0], [5]]), False)[0])
     lengths = potentials._distance_value_and_grad(coords, feats["p2d_bonds"], False)[0]
-    assert gap == pytest.approx(2.6, abs=0.05)
+    assert gap == pytest.approx(3.0, abs=0.05)
     assert torch.all(lengths > 1.455) and torch.all(lengths < 1.545)
 
 
-def test_the_local_relief_moves_only_the_overlapping_atoms_and_never_farther_than_its_step(monkeypatch):
+def test_the_local_relief_moves_only_the_overlapping_atoms_and_never_farther_than_its_step():
     torch = pytest.importorskip("torch")
-    monkeypatch.delenv("PROTENIX_CLASH_PROJECT_FLOOR", raising=False)
     potentials, points, feats = _open_ring(60.0)
 
-    delta = potentials.ClashPotential().project(points, feats, _BUFFERS)
+    delta = potentials.ClashPotential().project(points, feats)
 
     assert torch.equal(delta[2:4], torch.zeros(2, 3))
     assert float(delta.norm(dim=-1).max()) == pytest.approx(potentials._RELIEF_STEP, abs=1e-5)
 
 
-def test_satisfied_steric_floors_leave_the_structure_alone(monkeypatch):
+def test_satisfied_steric_floors_leave_the_structure_alone():
     torch = pytest.importorskip("torch")
-    monkeypatch.delenv("PROTENIX_CLASH_PROJECT_FLOOR", raising=False)
-    potentials, points, feats = _open_ring(50.0)
+    potentials, points, feats = _open_ring(44.0)
 
-    assert torch.equal(potentials.ClashPotential().project(points, feats, _BUFFERS), torch.zeros_like(points))
+    assert torch.equal(potentials.ClashPotential().project(points, feats), torch.zeros_like(points))
 
 
-@pytest.mark.parametrize("copies", [1, 300])
-def test_the_recorded_projection_replays_a_clash_step_bitwise(monkeypatch, copies):
+@pytest.mark.parametrize("copies", [1, 3000])
+def test_the_recorded_projection_replays_a_clash_step_bitwise(copies):
     torch = pytest.importorskip("torch")
     if not torch.cuda.is_available():
         pytest.skip("needs a GPU")
-    monkeypatch.delenv("PROTENIX_CLASH_PROJECT_FLOOR", raising=False)
     config = _engine("protenix.tfg.config")
     engine = _engine("protenix.tfg.engine")
     potentials, points, feats = _open_ring(60.0, copies)

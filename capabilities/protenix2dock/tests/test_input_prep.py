@@ -344,7 +344,29 @@ def test_steric_floors_follow_the_bond_graph():
     assert len(lower) == 45 - len(related)
     assert {pair for pair, bound in lower.items() if bound == pytest.approx(2.4)} == {
         frozenset(pair) for pair in ((8, 13), (8, 12), (9, 14), (10, 12), (10, 15), (11, 13))}
-    assert {round(bound, 1) for bound in lower.values()} == {2.4, 3.0}
+    assert lower[frozenset((11, 14))] == pytest.approx(3.0)
+    assert lower[frozenset((8, 15))] == pytest.approx(2.85)
+    assert lower[frozenset((12, 15))] == pytest.approx(2.82)
+    assert lower[frozenset((8, 17))] == pytest.approx(2.67)
+    assert lower[frozenset((12, 17))] == pytest.approx(2.64)
+
+
+def test_the_interchain_shell_keeps_each_element_pair_clear_of_its_clash_overlap():
+    import sys
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from core.constraints import compute_vdw_shell_constraints
+    from core.geometry_tables import vdw_radii
+
+    info, _, _ = _mini_table()
+    shell = compute_vdw_shell_constraints(info, range(8, 18))
+    lower = {frozenset(map(int, pair)): float(bound) for pair, bound in zip(
+        shell["pairwise_distance_index"].T, shell["pairwise_distance_lower_bound"])}
+
+    assert len(lower) == 10 * 8
+    assert lower[frozenset((8, 0))] == pytest.approx(2.70) and lower[frozenset((8, 1))] == pytest.approx(2.85)
+    assert lower[frozenset((12, 0))] == pytest.approx(2.67) and lower[frozenset((11, 2))] == pytest.approx(3.0)
+    assert vdw_radii(["C", "s", "BR", "X"]).tolist() == [1.70, 1.80, 1.85, 1.80]
 
 
 def test_steric_floors_span_a_declared_bond_and_a_ring_closure():
@@ -362,7 +384,8 @@ def test_steric_floors_span_a_declared_bond_and_a_ring_closure():
         steric["pairwise_distance_index"].T, steric["pairwise_distance_lower_bound"])}
     assert {frozenset((7, 9)), frozenset((8, 10))}.isdisjoint(floors)
     assert floors[frozenset((7, 10))] == pytest.approx(2.4) and floors[frozenset((4, 9))] == pytest.approx(2.4)
-    assert floors[frozenset((5, 9))] == pytest.approx(3.0) and floors[frozenset((6, 10))] == pytest.approx(3.0)
+    assert floors[frozenset((5, 9))] == pytest.approx(3.0) and floors[frozenset((6, 10))] == pytest.approx(2.82)
+    assert floors[frozenset((3, 10))] == pytest.approx(2.85)
     assert not any(0 in pair or 1 in pair or 2 in pair for pair in floors)
 
     info, coords, mask = _cyclic_table()
@@ -373,7 +396,7 @@ def test_steric_floors_span_a_declared_bond_and_a_ring_closure():
     floors = {frozenset(map(int, pair)): float(bound) for pair, bound in zip(
         steric["pairwise_distance_index"].T, steric["pairwise_distance_lower_bound"])}
     assert floors[frozenset((20, 10))] == pytest.approx(2.4) and floors[frozenset((18, 10))] == pytest.approx(2.4)
-    assert floors[frozenset((17, 10))] == pytest.approx(3.0)
+    assert floors[frozenset((17, 10))] == pytest.approx(2.85)
 
 
 def test_the_restriction_leaves_a_non_standard_residue_to_the_featurizer():

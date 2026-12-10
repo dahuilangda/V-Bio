@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 STD_AA_BONDS = {
     'ALA': [('CA', 'CB')],
     'ARG': [('CA', 'CB'), ('CB', 'CG'), ('CG', 'CD'), ('CD', 'NE'),
@@ -54,6 +56,16 @@ ELEMENT_ANGLES = {
 }
 
 HYBRID_ANGLES = {'SP3': 109.5, 'SP2': 120.0, 'SP': 180.0}
+
+VDW_RADII = {'C': 1.70, 'N': 1.55, 'O': 1.52, 'S': 1.80, 'SE': 1.90, 'P': 1.80,
+             'F': 1.47, 'CL': 1.75, 'BR': 1.85, 'I': 1.98}
+_DEFAULT_RADIUS = 1.80
+CLASH_OVERLAP = 0.4
+
+
+def vdw_radii(elements) -> np.ndarray:
+    """Van der Waals radii of element symbols, the default radius for an unlisted one."""
+    return np.array([VDW_RADII.get(str(element).upper(), _DEFAULT_RADIUS) for element in elements])
 
 RESIDUE_BOND: dict[tuple[str, frozenset], float] = {}
 

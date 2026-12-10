@@ -444,6 +444,8 @@ def _aggregate_atom_gradients(
 
 _RIDGE = 1e-3
 _LAMBDA_LIMIT = 1e6
+_MOTION_PASSES = 2
+_ZERO_BUFFERS = {"bond_buffer": 0.0, "angle_buffer": 0.0, "clash_buffer": 0.0}
 _RELIEF_PAIRS = 256
 _RELIEF_STEP = 0.5
 _RELIEF_DAMPING = 1e-3
@@ -738,11 +740,6 @@ class PairwiseDistancePotential(Potential):
             defaults.update(default_params)
         super().__init__(defaults)
 
-        # deep-burial projection floor for the clash family (0 disables);
-        # see _project for why this is 2.6 and not the full shell
-        self._clash_project_floor = float(
-            os.environ.get("PROTENIX_CLASH_PROJECT_FLOOR", "2.6") or 0)
-
         # Cache static per-sample tensors (depends only on feats).
         self._cache_key = None
         self._cached_state_code = None  # int64 [M]
@@ -942,20 +939,19 @@ class ClashPotential(PairwiseDistancePotential):
     def _project(self, coords, feats, params):
         families = self._families(feats)
         clashes, rows = families["clash_pairs"], families["clash_rows"]
-        floor = self._clash_project_floor
-        if floor <= 0.0 or clashes.numel() == 0:
+        if clashes.numel() == 0:
             return torch.zeros_like(coords)
-        _, lower, _ = self._get_distance_bounds(feats, params)
-        guard = torch.minimum(lower[rows], torch.full_like(lower[rows], floor))
+        guard = self._get_distance_bounds(feats, _ZERO_BUFFERS)[1][rows]
         delta = torch.zeros_like(coords)
         motion = motion_space(feats)
+        work = coords
         if motion is not None:
-            value, grad_value = _distance_value_and_grad(coords, clashes, True)
-            delta = motion.project(coords, clashes, value - guard, grad_value, value < guard)
-        work = coords + delta
+            for _ in range(_MOTION_PASSES):
+                value, grad_value = _distance_value_and_grad(work, clashes, True)
+                work = work + motion.project(work, clashes, value - guard, grad_value, value < guard)
         value, grad_value = _distance_value_and_grad(work, clashes, True)
         free, where = _free_atoms(feats.get("p2d_free"), coords.shape[-2], coords.device)
-        return delta + _relieve(work, clashes, guard, value, grad_value, free, where)
+        return work - coords + _relieve(work, clashes, guard, value, grad_value, free, where)
 
 
 @register
