@@ -584,23 +584,23 @@ def _relieve(
     shape = coords.shape
     flat = coords.reshape(-1, shape[-2], 3)
     batch = flat.shape[0]
-    count = free.numel()
     violation = (value - floor).reshape(batch, pairs.shape[1])
-    chosen = torch.topk(violation.amin(dim=0), min(_RELIEF_PAIRS, pairs.shape[1]), largest=False).indices
-    live = (violation[:, chosen] < 0).to(coords.dtype)
+    chosen = torch.topk(violation, min(_RELIEF_PAIRS, pairs.shape[1]), dim=1, largest=False).indices
+    shortfall = -torch.gather(violation, 1, chosen)
+    live = (shortfall > 0).to(coords.dtype)
     atoms = where[pairs[:, chosen]]
-    member = torch.nn.functional.one_hot(atoms.clamp(min=0), count) * (atoms >= 0).to(coords.dtype)[..., None]
-    grads = grad_value.reshape(batch, 2, -1, 3)[:, :, chosen] * live[:, None, :, None]
-    jac = torch.einsum("bsmc,sma->bmac", grads, member).reshape(batch, chosen.numel(), 3 * count)
+    member = torch.nn.functional.one_hot(atoms.clamp(min=0), free.numel()) * (atoms >= 0).to(coords.dtype)[..., None]
+    grads = torch.gather(grad_value.reshape(batch, 2, -1, 3), 2, chosen[:, None, :, None].expand(-1, 2, -1, 3))
+    jac = torch.einsum("bsmc,sbma->bmac", grads * live[:, None, :, None], member)
+    jac = jac.reshape(batch, chosen.shape[1], 3 * free.numel())
     normal = jac @ jac.transpose(1, 2)
-    damping = normal.diagonal(dim1=1, dim2=2).mean(dim=-1) * _RELIEF_DAMPING + 1e-12
-    normal = normal + damping[:, None, None] * torch.eye(chosen.numel(), device=coords.device, dtype=coords.dtype)
+    damping = normal.diagonal(dim1=1, dim2=2).amax(dim=-1) * _RELIEF_DAMPING + 1e-12
+    normal = normal + damping[:, None, None] * torch.eye(chosen.shape[1], device=coords.device, dtype=coords.dtype)
     factor, info = torch.linalg.cholesky_ex(normal, check_errors=False)
-    rhs = -(violation[:, chosen] * live)[..., None]
     lam = torch.linalg.solve_triangular(
-        factor.mT, torch.linalg.solve_triangular(factor, rhs, upper=False), upper=True)[..., 0]
+        factor.mT, torch.linalg.solve_triangular(factor, (shortfall * live)[..., None], upper=False), upper=True)[..., 0]
     lam = torch.where((info != 0)[:, None], torch.zeros_like(lam), lam)
-    step = torch.einsum("bka,bk->ba", jac, lam).reshape(batch, count, 3)
+    step = torch.einsum("bka,bk->ba", jac, lam).reshape(batch, free.numel(), 3)
     step = torch.nan_to_num(step).clamp(-3.0, 3.0)
     longest = step.norm(dim=-1).amax(dim=-1)
     scale = torch.where(longest > _RELIEF_STEP, _RELIEF_STEP / longest.clamp(min=1e-12),
