@@ -259,6 +259,87 @@ def test_the_recorded_projection_replays_the_rounds_bitwise():
     assert len(recorded._recorded) == 2 and len(scheduled._recorded) == 0
 
 
+def _engine_with(update, name="PairwiseDistancePotential"):
+    torch = pytest.importorskip("torch")
+    config = _engine("protenix.tfg.config")
+    engine = _engine("protenix.tfg.engine")
+
+    class Potential:
+        def _project(self, coords, feats, params):
+            return update(coords, feats, params)
+
+        project = _project
+
+        def energy(self, coords, feats, params=None):
+            return coords[..., 0]
+
+        def energy_and_grad(self, coords, feats, params=None):
+            return coords[..., 0], coords
+
+    term = config.Term(name=name, interval=1, weight=config.Constant(1.0),
+                      param_templates={}, _potential=Potential(), enable_projection=True)
+    guidance = engine.TFGConfig(enable=True, rho=0.0, mu=0.0, eps_std=0.0, eps_batch=1, outer_steps=1,
+                                inner_steps=0, projection_outer_steps=1, projection_inner_steps=4, terms=(term,))
+    return engine.TFGEngine(guidance, device=torch.device("cpu"), dtype=torch.float32)
+
+
+def test_the_final_diffusion_step_projects_until_the_atoms_stop_moving():
+    torch = pytest.importorskip("torch")
+    calls = []
+
+    def halve(coords, feats, params):
+        calls.append(1)
+        return -0.5 * coords
+
+    instance = _engine_with(halve)
+    coords = torch.ones(1, 4, 3)
+
+    delta = instance.project(coords, {}, step_i=9, num_diffusion_steps=10)
+
+    assert len(calls) == 12
+    assert torch.allclose(delta, coords * (0.5 ** 12 - 1), atol=1e-6)
+
+    instance.project(coords, {}, step_i=8, num_diffusion_steps=10)
+    assert len(calls) == 16
+
+
+def test_a_projection_that_never_settles_stops_after_a_bounded_number_of_passes():
+    torch = pytest.importorskip("torch")
+    calls = []
+
+    def drift(coords, feats, params):
+        calls.append(1)
+        return coords
+
+    engine = _engine("protenix.tfg.engine")
+    _engine_with(drift).project(torch.ones(1, 4, 3), {}, step_i=9, num_diffusion_steps=10)
+
+    assert len(calls) == 4 * engine._FINAL_PASSES
+
+
+def test_the_last_diffusion_step_ends_on_the_projected_structure():
+    torch = pytest.importorskip("torch")
+    goal = torch.full((1, 4, 3), 0.4)
+    clean = torch.zeros(1, 4, 3)
+    noisy = clean + 0.01
+
+    def settle(coords, feats, params):
+        return goal - coords
+
+    def diffuse(steps, step_i):
+        return _engine_with(settle, name="ShiftPotential").step(
+            lambda **kwargs: clean, x=noisy, t_hat=torch.tensor([0.02]), c_tau=torch.tensor([0.0]),
+            step_scale_eta=1.5, step_i=step_i, num_diffusion_steps=steps, input_feature_dict={},
+            s_inputs=None, s_trunk=None, z_trunk=None, pair_z=None, p_lm=None, c_l=None,
+            chunk_size=None, inplace_safe=False, enable_efficient_fusion=False)
+
+    with torch.no_grad():
+        final, earlier = diffuse(1, 0), diffuse(2, 0)
+
+    assert torch.equal(final, goal)
+    assert torch.allclose(earlier, noisy - 1.5 * (noisy - goal))
+
+
 def test_disabling_guidance_under_a_pocket_is_refused(monkeypatch):
     with pytest.raises(RuntimeError, match="without an enforcement path"):
         _guidance(monkeypatch, PROTENIX_POCKET_GUIDANCE="1", PROTENIX_DISABLE_TFG="1")

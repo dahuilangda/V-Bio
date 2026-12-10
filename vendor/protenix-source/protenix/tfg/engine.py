@@ -73,6 +73,8 @@ def _logmeanexp(x: torch.Tensor, dim: int) -> torch.Tensor:
 
 
 _GRAD_LIMIT = 2.0
+_FINAL_PASSES = 25
+_SETTLED_STEP = 0.01
 
 
 @contextmanager
@@ -364,19 +366,22 @@ class TFGEngine:
         return avg_logp, grad
 
     def _project(
-        self, coords: torch.Tensor, feats: Mapping[str, Any], *, t: float, step_i: int
+        self, coords: torch.Tensor, feats: Mapping[str, Any], *, t: float, step_i: int,
+        final: bool = False,
     ) -> torch.Tensor:
         """Run iterative projection steps for projection-enabled terms.
 
         Projection is treated as an additive coordinate update `delta`.
         Each projection-enabled term may propose a small correction, and we
         accumulate these corrections for `projection_steps` iterations.
+        On the final diffusion step the passes repeat until they stop moving the atoms.
 
         Args:
             coords: Coordinates to project, shape `[*batch, N_atom, 3]`.
             feats: Feature dict consumed by projection terms.
             t: Diffusion "time" in [0, 1].
             step_i: 0-based diffusion step index.
+            final: Whether this is the last diffusion step.
 
         Returns:
             A delta tensor with the same shape as `coords`.
@@ -403,18 +408,38 @@ class TFGEngine:
 
         rounds = self.cfg.projection_outer_steps * self.cfg.projection_inner_steps
         with _full_precision():
-            if not (self._replayable and coords.is_cuda and not torch.is_grad_enabled()):
-                return _projection_rounds(coords, feats, t, sorted_terms, rounds)
-            key = (
-                _storage_key(feats),
-                coords.shape,
-                coords.dtype,
-                tuple(term.name for term in sorted_terms),
-            )
-            if key not in self._recorded:
-                logger.info("TFG projection recorded as a CUDA graph")
-                self._recorded[key] = _Recorded(coords, feats, t, sorted_terms, rounds)
-            return self._recorded[key](coords)
+            if not final:
+                return self._pass(coords, feats, t, sorted_terms, rounds)
+            delta = torch.zeros_like(coords)
+            for _ in range(_FINAL_PASSES):
+                step = self._pass(coords + delta, feats, t, sorted_terms, rounds)
+                delta = delta + step
+                if float(step.abs().max()) < _SETTLED_STEP:
+                    break
+            return delta
+
+    def _pass(
+        self,
+        coords: torch.Tensor,
+        feats: Mapping[str, Any],
+        t: float,
+        terms: Sequence[Term],
+        rounds: int,
+    ) -> torch.Tensor:
+        """One pass of ``rounds`` projection rounds, replayed from a recording when the setup allows."""
+        if not (self._replayable and coords.is_cuda and not torch.is_grad_enabled()):
+            return _projection_rounds(coords, feats, t, terms, rounds)
+        key = (
+            _storage_key(feats),
+            coords.shape,
+            coords.dtype,
+            tuple(term.name for term in terms),
+            rounds,
+        )
+        if key not in self._recorded:
+            logger.info("TFG projection recorded as a CUDA graph")
+            self._recorded[key] = _Recorded(coords, feats, t, terms, rounds)
+        return self._recorded[key](coords)
 
     def project(
         self,
@@ -440,7 +465,7 @@ class TFGEngine:
         """
         # Map the discrete step index to a continuous time in [0, 1].
         t = 1.0 - float(step_i) / float(max(1, num_diffusion_steps))
-        return self._project(coords, feats, t=t, step_i=step_i)
+        return self._project(coords, feats, t=t, step_i=step_i, final=step_i == num_diffusion_steps - 1)
 
     def step(
         self,
@@ -599,13 +624,12 @@ class TFGEngine:
             _nan_report("x0_denoise", x0)
 
             # 3) projection
+            final = step_i == num_diffusion_steps - 1
             x0_ref = x0.detach()
             if "p2d_pin" in input_feature_dict:
                 fixed = input_feature_dict["p2d_pin"].unsqueeze(-1)
                 x0_ref = torch.where(fixed, input_feature_dict["p2d_ref"].to(x0_ref.dtype), x0_ref)
-            x0_ref = x0_ref + self._project(
-                x0_ref, input_feature_dict, t=t, step_i=step_i
-            )
+            x0_ref = x0_ref + self._project(x0_ref, input_feature_dict, t=t, step_i=step_i, final=final)
             _nan_report("x0_projected", x0_ref)
 
             # 4) refinement directly on x0
@@ -677,6 +701,8 @@ class TFGEngine:
                 + xt_shift
                 + float(step_scale_eta) * dt[..., None, None] * direction
             )
+            if final:
+                x_next = x0_ref
 
             # stochasticity
             # Inject noise so the marginal at the next noise level matches the
