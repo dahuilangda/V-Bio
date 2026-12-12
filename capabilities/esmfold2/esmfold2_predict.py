@@ -26,7 +26,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--num-sampling-steps", type=int,
                     default=int(os.environ.get("ESMFOLD2_NUM_SAMPLING_STEPS", "200")))
     ap.add_argument("--weights", default=os.environ.get(
-        "ESMFOLD2_WEIGHTS", "biohub/ESMFold2"))
+        "ESMFOLD2_WEIGHTS", "biohub/ESMFold2.1"))
     return ap.parse_args()
 
 
@@ -232,7 +232,7 @@ def main() -> None:
     )
     if not isinstance(results, list):
         results = [results]
-    print(f"folded {len(results)} sample(s) in {time.time() - started:.0f}s",
+    print(f"folded {len(results)} sample(s) from {args.weights} in {time.time() - started:.0f}s",
           file=sys.stderr)
 
     summaries = []
