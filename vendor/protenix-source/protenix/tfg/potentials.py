@@ -584,15 +584,16 @@ def _relieve(
     shape = coords.shape
     flat = coords.reshape(-1, shape[-2], 3)
     batch = flat.shape[0]
+    count = free.numel()
     violation = (value - floor).reshape(batch, pairs.shape[1])
     chosen = torch.topk(violation, min(_RELIEF_PAIRS, pairs.shape[1]), dim=1, largest=False).indices
     shortfall = -torch.gather(violation, 1, chosen)
     live = (shortfall > 0).to(coords.dtype)
     atoms = where[pairs[:, chosen]]
-    member = torch.nn.functional.one_hot(atoms.clamp(min=0), free.numel()) * (atoms >= 0).to(coords.dtype)[..., None]
+    member = torch.nn.functional.one_hot(atoms.clamp(min=0), count) * (atoms >= 0).to(coords.dtype)[..., None]
     grads = torch.gather(grad_value.reshape(batch, 2, -1, 3), 2, chosen[:, None, :, None].expand(-1, 2, -1, 3))
     jac = torch.einsum("bsmc,sbma->bmac", grads * live[:, None, :, None], member)
-    jac = jac.reshape(batch, chosen.shape[1], 3 * free.numel())
+    jac = jac.reshape(batch, chosen.shape[1], 3 * count)
     normal = jac @ jac.transpose(1, 2)
     damping = normal.diagonal(dim1=1, dim2=2).amax(dim=-1) * _RELIEF_DAMPING + 1e-12
     normal = normal + damping[:, None, None] * torch.eye(chosen.shape[1], device=coords.device, dtype=coords.dtype)
@@ -600,7 +601,7 @@ def _relieve(
     lam = torch.linalg.solve_triangular(
         factor.mT, torch.linalg.solve_triangular(factor, (shortfall * live)[..., None], upper=False), upper=True)[..., 0]
     lam = torch.where((info != 0)[:, None], torch.zeros_like(lam), lam)
-    step = torch.einsum("bka,bk->ba", jac, lam).reshape(batch, free.numel(), 3)
+    step = torch.einsum("bka,bk->ba", jac, lam).reshape(batch, count, 3)
     step = torch.nan_to_num(step).clamp(-3.0, 3.0)
     longest = step.norm(dim=-1).amax(dim=-1)
     scale = torch.where(longest > _RELIEF_STEP, _RELIEF_STEP / longest.clamp(min=1e-12),
@@ -942,7 +943,6 @@ class ClashPotential(PairwiseDistancePotential):
         if clashes.numel() == 0:
             return torch.zeros_like(coords)
         guard = self._get_distance_bounds(feats, _ZERO_BUFFERS)[1][rows]
-        delta = torch.zeros_like(coords)
         motion = motion_space(feats)
         work = coords
         if motion is not None:

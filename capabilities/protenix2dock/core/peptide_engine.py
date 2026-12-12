@@ -273,7 +273,7 @@ def write_engine_state(
         interchain_bond_pairs=_interchain_bond_rows(info, covalent_bonds) or None)
     if vdw is not None:
         pairwise = _concatenate(pairwise, vdw)
-        log.info("inter-chain VDW shell: %d lower-bound pairs (van der Waals clash floors)",
+        log.info("inter-chain VDW shell: %d lower-bound pairs",
                  len(vdw["pairwise_distance_lower_bound"]))
     stereo = compute_stereo_peptide_bonds(info, mask, free_entities=free_entities, cyclic=any(headtail))
     if stereo is not None:
@@ -409,7 +409,7 @@ def write_chain_state(input_json: Path, work_dir: Path, chains: list[str]) -> bo
         interchain_bond_pairs=_interchain_bond_rows(info, job.get("covalent_bonds") or []) or None)
     if vdw is not None:
         pairwise = _concatenate(pairwise, vdw)
-        log.info("inter-chain VDW shell: %d lower-bound pairs (van der Waals clash floors)",
+        log.info("inter-chain VDW shell: %d lower-bound pairs",
                  len(vdw["pairwise_distance_lower_bound"]))
     stereo = compute_stereo_peptide_bonds(info, mask, free_entities=free_entities, cyclic=any(closure))
     if stereo is not None:
