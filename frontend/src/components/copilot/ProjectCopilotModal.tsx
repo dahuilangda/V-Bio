@@ -25,7 +25,8 @@ import {
 import './ProjectCopilotModal.css';
 import { createCopilotDraftStore } from './copilotDraftStore';
 import { buildCopilotConversationContext, type CopilotActiveGoal } from './copilotConversationContext';
-import { copilotOpenStateDbKey, TOP_CHROME_PX } from './copilotSessionState';
+import { copilotOpenStateDbKey } from './copilotSessionState';
+import { panelArea, placePanel, resolvePanel, samePanel, type PanelGeometry, type PanelPosition, type StoredPanelGeometry } from './copilotPanelGeometry';
 import { CopilotComposer } from './CopilotComposer';
 import { CopilotPanelShell } from './CopilotPanelShell';
 
@@ -123,13 +124,7 @@ function filterResolvedPlanActions(messages: ProjectCopilotMessage[], sessionId:
   return actions.filter((action) => !resolutions.has(planActionKey(action)));
 }
 
-interface CopilotPanelState {
-  x?: number;
-  y?: number;
-  width?: number;
-  height?: number;
-  historyOpen?: boolean;
-}
+type CopilotPanelState = StoredPanelGeometry & { historyOpen?: unknown };
 
 function copilotPanelStateStorageKey(userId: string): string {
   return `vbio:copilot-panel:v1:${String(userId || 'anonymous').trim().toLowerCase() || 'anonymous'}`;
@@ -327,34 +322,6 @@ function writeStoredCopilotPanelState(userId: string, patch: CopilotPanelState):
 }
 
 
-function clampPanelPosition(
-  pos: { x: number; y: number },
-  size?: { width: number; height: number } | null
-): { x: number; y: number } {
-  if (typeof window === 'undefined') return pos;
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const width = Math.min(Math.max(280, size?.width || 560), vw - 16);
-  const height = Math.min(Math.max(240, size?.height || 680), vh - 16);
-  const xUpper = Math.max(8, vw - width - 8);
-  const yUpper = Math.max(TOP_CHROME_PX + 8, vh - height - 8);
-  return {
-    x: Math.min(Math.max(8, pos.x), xUpper),
-    y: Math.min(Math.max(TOP_CHROME_PX + 8, pos.y), yUpper)
-  };
-}
-
-function getInitialPanelPosition(stored: CopilotPanelState): { x: number; y: number } | null {
-  const x = Number(stored.x);
-  const y = Number(stored.y);
-  if (Number.isFinite(x) && Number.isFinite(y)) return clampPanelPosition({ x, y });
-  if (typeof window === 'undefined') return null;
-  return {
-    x: Math.max(12, window.innerWidth - 560 - 24),
-    y: Math.max(12, window.innerHeight - 680 - 24)
-  };
-}
-
 function globalCopilotMessageScope(userId: string | null | undefined) {
   return {
     contextType: 'project_list' as const,
@@ -482,20 +449,11 @@ export function ProjectCopilotModal({
     pointerId: number;
     startX: number;
     startY: number;
-    originX: number;
-    originY: number;
-    panelSize: { width: number; height: number };
+    origin: PanelPosition;
+    geometry: PanelGeometry | null;
   } | null>(null);
-  const [position, setPosition] = useState<{ x: number; y: number } | null>(() => {
-    return getInitialPanelPosition(storedPanelState);
-  });
-  const latestPositionRef = useRef<{ x: number; y: number } | null>(position);
-  const sizeReadyRef = useRef(false);
-  const [panelSize, setPanelSize] = useState<{ width: number; height: number } | null>(() => {
-    const width = Number(storedPanelState.width);
-    const height = Number(storedPanelState.height);
-    return Number.isFinite(width) && Number.isFinite(height) ? { width, height } : null;
-  });
+  const panelEditedRef = useRef(false);
+  const [panel, setPanel] = useState<PanelGeometry>(() => resolvePanel(storedPanelState, panelArea()));
   const [uploadedAttachments, setUploadedAttachments] = useState<CopilotUploadedAttachment[]>([]);
   const inputHistoryRef = useRef<string[]>([]);
   const historyNavRef = useRef<InputHistoryNav | null>(null);
@@ -689,29 +647,19 @@ export function ProjectCopilotModal({
   useEffect(() => {
     if (!currentUserId) return;
     let cancelled = false;
+    const restore = (state: CopilotPanelState | null | undefined) => {
+      if (cancelled || !state || panelEditedRef.current) return;
+      setPanel((prev) => {
+        const next = resolvePanel(state, panelArea());
+        return samePanel(prev, next) ? prev : next;
+      });
+      if (typeof state.historyOpen === 'boolean') {
+        setHistoryOpen(state.historyOpen);
+      }
+    };
+    restore(readStoredCopilotPanelState(currentUserId));
     void getProjectCopilotState(currentUserId, copilotPanelStateDbKey())
-      .then((state) => {
-        if (cancelled || !state) return;
-        const nextX = Number(state.x);
-        const nextY = Number(state.y);
-        const nextWidth = Number(state.width);
-        const nextHeight = Number(state.height);
-        const restoredSize =
-          Number.isFinite(nextWidth) && Number.isFinite(nextHeight) && nextWidth >= 300 && nextHeight >= 300
-            ? { width: nextWidth, height: nextHeight }
-            : null;
-        if (Number.isFinite(nextX) && Number.isFinite(nextY)) {
-          const clamped = clampPanelPosition({ x: nextX, y: nextY }, restoredSize);
-          latestPositionRef.current = clamped;
-          setPosition(clamped);
-        }
-        if (restoredSize) {
-          setPanelSize(restoredSize);
-        }
-        if (typeof state.historyOpen === 'boolean') {
-          setHistoryOpen(state.historyOpen);
-        }
-      })
+      .then(restore)
       .catch(() => {
       });
     return () => {
@@ -854,18 +802,6 @@ export function ProjectCopilotModal({
   }, [contextPayload]);
 
   useEffect(() => {
-    if (!isOpen || position) return;
-    if (typeof window === 'undefined') return;
-    const nextPosition = {
-      x: Math.max(12, window.innerWidth - 560 - 24),
-      y: Math.max(12, window.innerHeight - 680 - 24)
-    };
-    latestPositionRef.current = nextPosition;
-    setPosition(nextPosition);
-    writeStoredCopilotPanelState(currentUserId, nextPosition);
-  }, [currentUserId, isOpen, position]);
-
-  useEffect(() => {
     if (!isOpen) return;
     writeStoredCopilotPanelState(currentUserId, { historyOpen });
   }, [currentUserId, historyOpen, isOpen]);
@@ -877,31 +813,22 @@ export function ProjectCopilotModal({
   }, [onOpen]);
 
   useEffect(() => {
-    if (!isOpen || !panelRef.current || typeof ResizeObserver === 'undefined') return;
-    const initialWidth = Math.round(panelRef.current.getBoundingClientRect().width);
-    const initialHeight = Math.round(panelRef.current.getBoundingClientRect().height);
-    sizeReadyRef.current = false;
+    if (!isOpen || isMobileViewport || suppressedByOverlay || !panelRef.current || typeof ResizeObserver === 'undefined') return;
     let frame = 0;
-    const observer = new ResizeObserver(([entry]) => {
-      if (!entry) return;
+    const observer = new ResizeObserver(() => {
       if (frame) window.cancelAnimationFrame(frame);
       frame = window.requestAnimationFrame(() => {
-        const panel = panelRef.current;
-        if (!panel) return;
-        const rect = panel.getBoundingClientRect();
-        const width = Math.round(rect.width);
-        const height = Math.round(rect.height);
-        if (width < 300 || height < 300) return;
-        if (!sizeReadyRef.current) {
-          if (Math.abs(width - initialWidth) < 4 && Math.abs(height - initialHeight) < 4) {
-            return;
-          }
-          sizeReadyRef.current = true;
-        }
-        setPanelSize((prev) => {
-          if (prev && Math.abs(prev.width - width) < 2 && Math.abs(prev.height - height) < 2) return prev;
-          writeStoredCopilotPanelState(currentUserId, { width, height });
-          return { width, height };
+        const rect = panelRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        setPanel((prev) => {
+          const next = resolvePanel(
+            { x: prev.position.x, y: prev.position.y, width: Math.round(rect.width), height: Math.round(rect.height) },
+            panelArea()
+          );
+          if (samePanel(prev, next)) return prev;
+          panelEditedRef.current = true;
+          writeStoredCopilotPanelState(currentUserId, { ...next.position, ...next.size });
+          return next;
         });
       });
     });
@@ -909,24 +836,20 @@ export function ProjectCopilotModal({
     return () => {
       if (frame) window.cancelAnimationFrame(frame);
       observer.disconnect();
-      sizeReadyRef.current = false;
     };
-  }, [currentUserId, isOpen]);
+  }, [currentUserId, isOpen, isMobileViewport, suppressedByOverlay]);
 
   const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (isMobileViewport) return;
     const target = event.target as HTMLElement;
     if (target.closest('button, textarea, input, select, a')) return;
     if (event.button !== 0 && event.pointerType === 'mouse') return;
-    const current = position || { x: Math.max(12, window.innerWidth - 560 - 24), y: Math.max(12, window.innerHeight - 680 - 24) };
-    const rect = panelRef.current?.getBoundingClientRect();
     dragRef.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
       startY: event.clientY,
-      originX: current.x,
-      originY: current.y,
-      panelSize: { width: Math.round(rect?.width || 560), height: Math.round(rect?.height || 680) }
+      origin: panel.position,
+      geometry: null
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
@@ -934,20 +857,27 @@ export function ProjectCopilotModal({
   const moveDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    const clamped = clampPanelPosition(
-      { x: drag.originX + event.clientX - drag.startX, y: drag.originY + event.clientY - drag.startY },
-      drag.panelSize
-    );
-    latestPositionRef.current = clamped;
-    setPosition(clamped);
+    setPanel((prev) => {
+      const next = {
+        position: placePanel(
+          { x: drag.origin.x + event.clientX - drag.startX, y: drag.origin.y + event.clientY - drag.startY },
+          prev.size,
+          panelArea()
+        ),
+        size: prev.size
+      };
+      drag.geometry = next;
+      return next;
+    });
   };
 
   const endDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     dragRef.current = null;
-    if (latestPositionRef.current) {
-      writeStoredCopilotPanelState(currentUserId, latestPositionRef.current);
+    if (drag.geometry) {
+      panelEditedRef.current = true;
+      writeStoredCopilotPanelState(currentUserId, drag.geometry.position);
     }
     event.currentTarget.releasePointerCapture(event.pointerId);
   };
@@ -1225,25 +1155,14 @@ export function ProjectCopilotModal({
   useEffect(() => {
     if (!isOpen || isMobileViewport) return;
     const onResize = () => {
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      setPanelSize((prev) => {
-        if (!prev) return prev;
-        const next = {
-          width: Math.min(prev.width, vw - 24),
-          height: Math.min(prev.height, vh - 24)
-        };
-        return next.width === prev.width && next.height === prev.height ? prev : next;
-      });
-      setPosition((prev) => {
-        if (!prev) return prev;
-        const clamped = clampPanelPosition(prev, panelSize);
-        return clamped.x === prev.x && clamped.y === prev.y ? prev : clamped;
+      setPanel((prev) => {
+        const next = resolvePanel({ ...prev.position, ...prev.size }, panelArea());
+        return samePanel(prev, next) ? prev : next;
       });
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, [isOpen, isMobileViewport, panelSize]);
+  }, [isOpen, isMobileViewport]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -1629,8 +1548,7 @@ export function ProjectCopilotModal({
         isMobileViewport,
         visualViewportHeight,
         visualViewportTop,
-        position,
-        panelSize,
+        geometry: panel,
         onDragStart: startDrag,
         onDragMove: moveDrag,
         onDragEnd: endDrag

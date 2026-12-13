@@ -11,6 +11,7 @@ import { CopilotPlanActionCard } from './CopilotPlanActionCard';
 import { planActionKey } from './copilotPlanHelpers';
 import { TOP_CHROME_PX } from './copilotSessionState';
 import type { SettingsFormValues } from './copilotSettingsHelpers';
+import type { PanelGeometry } from './copilotPanelGeometry';
 import './CopilotPanelShell.css';
 
 export interface CopilotPanelShellPanelProps {
@@ -19,8 +20,7 @@ export interface CopilotPanelShellPanelProps {
   isMobileViewport: boolean;
   visualViewportHeight: number | null;
   visualViewportTop: number;
-  position: { x: number; y: number } | null;
-  panelSize: { width: number; height: number } | null;
+  geometry: PanelGeometry;
   onDragStart: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onDragMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onDragEnd: (event: ReactPointerEvent<HTMLDivElement>) => void;
@@ -148,8 +148,7 @@ export function CopilotPanelShell({
     isMobileViewport,
     visualViewportHeight,
     visualViewportTop,
-    position,
-    panelSize,
+    geometry,
     onDragStart,
     onDragMove,
     onDragEnd
@@ -229,8 +228,10 @@ export function CopilotPanelShell({
                   }
                 : undefined
             : {
-                ...(position ? { left: position.x, top: position.y } : {}),
-                ...(panelSize ? { width: panelSize.width, height: panelSize.height } : {})
+                left: geometry.position.x,
+                top: geometry.position.y,
+                width: geometry.size.width,
+                height: geometry.size.height
               }
       }
       role="dialog"
