@@ -474,7 +474,7 @@ export const ProjectResultsSection = memo(function ProjectResultsSection({
           <section className="structure-panel structure-panel--prediction">
             <Suspense fallback={<LoadingLine>Loading 3D viewer…</LoadingLine>}>
               <MolstarViewer
-              key={`prediction-results-viewer:${projectTaskId || '-'}:${selectedResultLigandChainId || '-'}`}
+              key={`prediction-results-viewer:${projectTaskId || '-'}`}
               structureText={predictionViewerStructureText}
               format={displayStructureFormat}
               colorMode={predictionViewerColorMode}

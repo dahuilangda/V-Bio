@@ -1516,8 +1516,8 @@ async function attachPaeMatrixFromFullData(
     const asym = Array.isArray(fdRaw.token_asym_id)
       ? (fdRaw.token_asym_id as number[])
       : null;
-    if (pae.length === 0 || !asym || asym.length !== pae.length) return;
     const n0 = Math.round(Math.sqrt(pae.length));
+    if (pae.length === 0 || !asym || n0 * n0 !== pae.length || asym.length !== n0) return;
     const down = Math.max(1, Math.ceil(n0 / 256));
     const n = Math.floor(n0 / down) * down;
     const matrix: number[][] = [];
@@ -1820,7 +1820,7 @@ export function residueMeansFromAtomPlddts(atomPlddts: number[], sizes: number[]
 async function readMoleculeResidues(zip: JSZip): Promise<Record<string, number[]>> {
   const member = zip.file('af3/cyclic_residues.json');
   if (!member) return {};
-  return normalizeLigandAtomPlddtsByChain(JSON.parse(await member.async('text')));
+  return normalizeLigandAtomPlddtsByChain(parseJsonObject(await member.async('text')) ?? {});
 }
 
 export async function parseResultBundle(blob: Blob, options?: ParseResultBundleOptions): Promise<ParsedResultBundle | null> {

@@ -211,6 +211,11 @@ export function mergePeptideSummaryIntoParsedConfidence(
   });
 }
 
+function withoutPaeMatrix(confidence: Record<string, unknown>): Record<string, unknown> {
+  const { pae_matrix, pae_chain_bounds, ...rest } = confidence;
+  return rest;
+}
+
 export function derivePersistedResultConfidences(params: {
   parsedConfidenceValue: unknown;
   baseProjectConfidenceValue?: unknown;
@@ -222,9 +227,9 @@ export function derivePersistedResultConfidences(params: {
   hasPeptidePayload: boolean;
 } {
   const parsedConfidence = asRecord(params.parsedConfidenceValue);
-  const persistedConfidenceCompact = compactResultConfidenceForStorage(parsedConfidence, {
+  const persistedConfidenceCompact = withoutPaeMatrix(compactResultConfidenceForStorage(parsedConfidence, {
     preservePeptideCandidateStructureText: false
-  });
+  }));
   const hasPeptidePayload = hasPeptideSummaryFields(persistedConfidenceCompact);
   const baseTaskInputOptions = asRecord(params.baseTaskInputOptions);
   const inputOptionsConfidence = Object.keys(baseTaskInputOptions).length > 0

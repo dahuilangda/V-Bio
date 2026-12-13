@@ -150,13 +150,14 @@ export const MolstarViewer = memo(function MolstarViewer({
     viewerRef
   ]);
 
-  if (error) {
-    return <div className="alert error" role="alert">{error}</div>;
-  }
-
   return (
     <>
-      <div ref={hostRef} className={`molstar-host ${lockView ? 'molstar-host-locked' : ''}`} />
+      <div
+        ref={hostRef}
+        className={`molstar-host ${lockView ? 'molstar-host-locked' : ''}`}
+        style={error ? { display: 'none' } : undefined}
+      />
+      {error && <div className="alert error" role="alert">{error}</div>}
       {!structureText.trim() && (
         <div className="muted small top-margin">{emptyMessage}</div>
       )}

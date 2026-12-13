@@ -1,7 +1,7 @@
 import '../../styles/lead-optimization.css';
 import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ensureStructureConfidenceColoringData, stripStructureConfidenceColoringData } from '../../api/backendApi';
+import { ensureStructureConfidenceColoringData } from '../../api/backendApi';
 import { MolstarViewer } from './MolstarViewer';
 import { asString } from '../../pages/projectTasks/recordReaders';
 import {
@@ -217,10 +217,6 @@ export function PeptideDesignResultsWorkspace({
     : '';
   const viewerStructureFormat = cardMode && selectedCandidateStructureText ? selectedCandidate?.structureFormat || 'cif' : displayStructureFormat;
   const hasViewerRawStructureText = viewerRawStructureText.trim().length > 0;
-  const viewerStandardStructureText = useMemo(
-    () => (cardMode && hasViewerRawStructureText ? stripStructureConfidenceColoringData(viewerRawStructureText, viewerStructureFormat) : ''),
-    [cardMode, hasViewerRawStructureText, viewerRawStructureText, viewerStructureFormat]
-  );
   const viewerConfidenceStructureText = useMemo(
     () =>
       cardMode && hasViewerRawStructureText
@@ -228,17 +224,16 @@ export function PeptideDesignResultsWorkspace({
         : '',
     [cardMode, hasViewerRawStructureText, viewerRawStructureText, viewerStructureFormat, confidenceBackend, projectBackend]
   );
-  const viewerStructureText = cardMode ? viewerConfidenceStructureText || viewerStandardStructureText : '';
+  const viewerStructureText = cardMode ? viewerConfidenceStructureText : '';
   const canRequestStructure = runtimeContext.state === 'SUCCESS' && Boolean(onRequestStructure);
   const canRequestSelectedStructure = canRequestStructure && Boolean(selectedStructureName);
   const viewerLigandFocusChainId = useMemo(() => {
     if (!cardMode) return selectedResultLigandChainId || '';
     const preferredChain = selectedResultLigandChainId || undefined;
     const candidateSequence = asString(selectedCandidate?.sequence || '').trim().toUpperCase();
-    const structureTextForFocus = asString(viewerStructureText).trim();
-    if (!structureTextForFocus) return selectedResultLigandChainId || '';
+    if (!viewerStructureText) return selectedResultLigandChainId || '';
     const focusChain = resolvePeptideFocusChainId(
-      structureTextForFocus,
+      viewerStructureText,
       viewerStructureFormat,
       candidateSequence,
       preferredChain
