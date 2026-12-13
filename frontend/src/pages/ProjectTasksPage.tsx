@@ -815,7 +815,7 @@ export function ProjectTasksPage() {
         <ProjectCopilotModal
           isOpen={copilotOpen}
           title="Copilot"
-          subtitle={`Task list assistant · ${taskRows.length} task${taskRows.length === 1 ? "" : "s"} in this project`}
+          subtitle={`Task list · ${taskRows.length} task${taskRows.length === 1 ? "" : "s"}`}
           contextType="task_list"
           projectId={project.id}
           currentUserId={session.userId}

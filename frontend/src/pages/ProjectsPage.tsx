@@ -1291,7 +1291,7 @@ export function ProjectsPage() {
         <ProjectCopilotModal
           isOpen={copilotOpen}
           title="Copilot"
-          subtitle={`Project list assistant · ${projects.length} project${projects.length === 1 ? "" : "s"} in view`}
+          subtitle={`Projects · ${projects.length} shown`}
           contextType="project_list"
           currentUserId={session.userId}
           currentUsername={session.username}
