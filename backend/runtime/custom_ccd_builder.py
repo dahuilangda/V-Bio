@@ -1,4 +1,5 @@
 """Custom-residue CCD (Chemical Component Definition) builder."""
+import json
 import re
 import sys
 from pathlib import Path
@@ -305,7 +306,9 @@ def residue_topology_from_backbone_override(mol: Chem.Mol, backbone: Dict[str, i
     }
 
 
-def build_custom_ccd_mol(smiles: str, *, kind: str = "residue", backbone: Optional[Dict[str, int]] = None, amidated: bool = False) -> Chem.Mol:
+def build_custom_ccd_mol(
+    smiles: str, *, kind: str = "residue", backbone: Optional[Dict[str, int]] = None, amidated: bool = False, base_residue: str = ""
+) -> Chem.Mol:
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         raise ValueError("RDKit failed to parse custom CCD SMILES.")
@@ -319,6 +322,10 @@ def build_custom_ccd_mol(smiles: str, *, kind: str = "residue", backbone: Option
         residue_topology = None
     mol = Chem.AddHs(mol)
     _set_custom_ccd_atom_properties(mol, kind=kind, residue_topology=residue_topology, amidated=amidated)
+    if kind == "residue":
+        mol.SetProp("residue_topology", json.dumps(residue_topology))
+        mol.SetProp("base_residue", base_residue)
+        mol.SetBoolProp("amidated", amidated)
     embed_status = AllChem.EmbedMolecule(mol, AllChem.ETKDGv3())
     if embed_status == -1:
         embed_status = AllChem.EmbedMolecule(mol, useRandomCoords=True)
@@ -510,24 +517,32 @@ def append_custom_residues_ccd_from_molecules(
     append_custom_residues_ccd(extra_files, cif_text, temp_dir, prefix)
 
 
-def build_custom_ccd_bundle(molecules: List[Dict[str, str]]) -> Tuple[str, Dict[str, Chem.Mol]]:
-    blocks: List[str] = []
+def build_custom_ccd_mols(molecules: List[Dict[str, str]]) -> Dict[str, Chem.Mol]:
+    """The custom components of a job as the platform defines them, keyed by CCD code."""
     mols: Dict[str, Chem.Mol] = {}
     for item in normalize_custom_ccd_molecules(molecules):
-        kind = item.get("kind") or "residue"
         ccd = item["ccd"]
-        amidated = bool(item.get("cTerminalAmidated") or False)
         try:
-            mol = build_custom_ccd_mol(item["smiles"], kind=kind, backbone=item.get("backbone"), amidated=amidated)
+            mol = build_custom_ccd_mol(
+                item["smiles"], kind=item.get("kind") or "residue", backbone=item.get("backbone"),
+                amidated=bool(item.get("cTerminalAmidated") or False), base_residue=item["base_residue"])
         except Exception as exc:
             raise CustomCCDError(f"CCD {ccd}: {exc}") from exc
         mol.name = ccd
         mols[ccd] = mol
-        blocks.append(_custom_ccd_mol_to_cif_block(
-            ccd,
-            mol,
-            kind=kind,
-            label=item.get("label") or ccd,
+    return mols
+
+
+def build_custom_ccd_bundle(molecules: List[Dict[str, str]]) -> Tuple[str, Dict[str, Chem.Mol]]:
+    mols = build_custom_ccd_mols(molecules)
+    blocks = [
+        _custom_ccd_mol_to_cif_block(
+            item["ccd"],
+            mols[item["ccd"]],
+            kind=item.get("kind") or "residue",
+            label=item.get("label") or item["ccd"],
             base_residue=item.get("base_residue") or "",
-        ))
+        )
+        for item in normalize_custom_ccd_molecules(molecules)
+    ]
     return "\n".join(blocks), mols

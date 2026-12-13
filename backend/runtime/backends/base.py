@@ -5,7 +5,7 @@ from abc import ABC, abstractmethod
 from collections import Counter
 from enum import Enum
 from dataclasses import dataclass, field
-from typing import Any, Callable, ClassVar, Iterable, Mapping
+from typing import Any, Callable, ClassVar, Iterable, Mapping, TYPE_CHECKING
 
 import yaml
 
@@ -17,6 +17,10 @@ from backend.runtime.backends.request import (
     with_cyclic_bonds,
 )
 from backend.runtime.ccd import CcdCatalog, normalize_ccd_code
+from backend.runtime.backends.residues import CustomResidues, ResidueNomenclature
+
+if TYPE_CHECKING:
+    from rdkit import Chem
 
 
 @dataclass
@@ -75,6 +79,7 @@ class StructureBackend(ABC):
     chain_id_rule: ClassVar[tuple[Callable[[str], bool], str] | None] = None
     chain_id_requirement: ClassVar[str | None] = None
     workflow: ClassVar[str | None] = None
+    residue_nomenclature: ClassVar[ResidueNomenclature] = ResidueNomenclature.INDEXED
     _catalog: CcdCatalog | None = None
 
     @classmethod
@@ -110,6 +115,20 @@ class StructureBackend(ABC):
         if self.validates_ccd_mmcif:
             from backend.runtime.ccd_contract import validate_ccd_additions
             validate_ccd_additions(bundle)
+
+    def custom_residues(self, molecules: list[dict]) -> CustomResidues:
+        """The custom components of a job, in the form this backend hands them to its predictor."""
+        return CustomResidues(self.custom_component_mols(molecules), self.residue_nomenclature)
+
+    def residue_geometry_options(self, request: PredictionRequest, options: Mapping[str, Any]) -> dict[str, Any]:
+        """Predictor options that keep the chemistry of modified residues, laid over the job's options."""
+        return {}
+
+    def custom_component_mols(self, molecules: list[dict]) -> dict[str, Chem.Mol]:
+        """The custom components in the platform's own definition, keyed by CCD code."""
+        from backend.runtime.custom_ccd_builder import build_custom_ccd_mols
+
+        return build_custom_ccd_mols(molecules)
 
     def validate_ccd_input(self, request: PredictionRequest, custom_ccd_molecules) -> CcdResolution:
         from backend.runtime.custom_ccd_builder import normalize_custom_ccd_molecules
