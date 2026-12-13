@@ -455,14 +455,40 @@ def test_satisfied_steric_floors_leave_the_structure_alone():
     assert torch.equal(potentials.ClashPotential().project(points, feats), torch.zeros_like(points))
 
 
-@pytest.mark.parametrize("copies", [1, 3000])
-def test_the_recorded_projection_replays_a_clash_step_bitwise(copies):
+def _zigzag(torch, atoms):
+    """``atoms`` on a straight zig-zag of 1.5 A bonds with every angle equal."""
+    potentials = _engine("protenix.tfg.potentials")
+    rise = 1.5 * math.cos(math.radians(35.0))
+    ordinal = torch.arange(atoms)
+    points = torch.stack([ordinal * rise, torch.where(ordinal % 2 == 0, 0.86, -0.86), torch.zeros(atoms)], dim=-1)
+    span = float(torch.linalg.vector_norm(points[2] - points[0]))
+    bonds = torch.stack([ordinal[:-1], ordinal[1:]])
+    angles = torch.stack([ordinal[:-2], ordinal[2:]])
+    element = torch.zeros(atoms, 118)
+    element[:, 6] = 1.0
+    feats = {
+        "pairwise_distance_index": torch.cat([bonds, angles], dim=1),
+        "pairwise_distance_upper_bound": torch.tensor([1.54] * (atoms - 1) + [span + 0.04] * (atoms - 2)),
+        "pairwise_distance_lower_bound": torch.tensor([1.46] * (atoms - 1) + [span - 0.04] * (atoms - 2)),
+        "pairwise_distance_is_bond": torch.tensor([1.0] * (atoms - 1) + [0.0] * (atoms - 2)),
+        "pairwise_distance_is_angle": torch.tensor([0.0] * (atoms - 1) + [1.0] * (atoms - 2)),
+        "ref_element": element,
+        "p2d_free": torch.ones(atoms),
+        "p2d_bonds": bonds,
+        "p2d_rotatable": torch.zeros(atoms - 1, dtype=torch.bool),
+    }
+    return potentials, points, feats
+
+
+@pytest.mark.parametrize("build", [lambda torch: _open_ring(60.0, 1), lambda torch: _open_ring(60.0, 3000),
+                                   lambda torch: _zigzag(torch, 400)])
+def test_the_recorded_projection_replays_bitwise(build):
     torch = pytest.importorskip("torch")
     if not torch.cuda.is_available():
         pytest.skip("needs a GPU")
     config = _engine("protenix.tfg.config")
     engine = _engine("protenix.tfg.engine")
-    potentials, points, feats = _open_ring(60.0, copies)
+    potentials, points, feats = build(torch)
     device = torch.device("cuda")
     feats = {name: value.to(device) for name, value in feats.items()}
     coords = points.to(device)

@@ -540,10 +540,12 @@ def _solve_constraint_projection(
     normal.diagonal(dim1=-2, dim2=-1).add_(diagonal, alpha=float(eps))
     rhs = (value.reshape(b, m_total) * active).float()
     ridge = normal + _RIDGE * torch.diag_embed(diagonal)
-    solved = torch.linalg.solve_ex(
-        torch.cat((normal, ridge)), torch.cat((rhs, rhs))[..., None], check_errors=False)
-    plain, regular = solved.result[:b, :, 0], solved.result[b:, :, 0]
-    suspect = (solved.info[:b] != 0) | ~(plain.abs().amax(dim=-1) <= _LAMBDA_LIMIT)
+    factor, info = torch.linalg.cholesky_ex(torch.cat((normal, ridge)), check_errors=False)
+    solved = torch.linalg.solve_triangular(
+        factor.mT, torch.linalg.solve_triangular(factor, torch.cat((rhs, rhs))[..., None], upper=False), upper=True
+    )[..., 0]
+    plain, regular = solved[:b], solved[b:]
+    suspect = (info[:b] != 0) | ~(plain.abs().amax(dim=-1) <= _LAMBDA_LIMIT)
     lam = torch.where(suspect[:, None], regular, plain)
     delta_atoms = -(jacobian.transpose(-1, -2) @ lam[..., None])[..., 0]
     if os.environ.get("PROTENIX_DISABLE_TFG_CLAMP", "").strip() not in {"1", "true", "yes"}:
