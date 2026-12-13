@@ -1321,7 +1321,7 @@ export function ProjectsPage() {
             },
             options: { backendOptions, workflowOptions: WORKFLOWS.map((item) => item.key) },
             filters: { search, typeFilter, stateFilter, sortBy, backendFilter, activityFilter, updatedWithinDays, minTaskCount },
-            projects: filteredProjects.slice(0, 40).map((project) => ({
+            projects: filteredProjects.slice(0, 400).map((project) => ({
               id: project.id,
               name: project.name,
               task_type: project.task_type,

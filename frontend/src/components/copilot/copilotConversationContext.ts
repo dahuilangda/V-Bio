@@ -1,10 +1,10 @@
 import type { ProjectCopilotMessage } from '../../types/models';
 import { readActionResolutions, type CopilotActionResolution } from './copilotTraceUi';
 
-const COPILOT_RECENT_CONTEXT_MESSAGES = 40;
-const COPILOT_SUMMARY_SOURCE_MESSAGES = 200;
-const COPILOT_CONTEXT_MESSAGE_CHARS = 700;
-const COPILOT_CONTEXT_SUMMARY_CHARS = 1800;
+const COPILOT_RECENT_CONTEXT_MESSAGES = 200;
+const COPILOT_SUMMARY_SOURCE_MESSAGES = 800;
+const COPILOT_CONTEXT_MESSAGE_CHARS = 6000;
+const COPILOT_CONTEXT_SUMMARY_CHARS = 24_000;
 
 const COPILOT_RECENT_ACTION_RESOLUTIONS = 12;
 

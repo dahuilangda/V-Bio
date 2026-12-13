@@ -860,7 +860,7 @@ export function ProjectTasksPage() {
               maxPae,
               visibleMetricColumns
             },
-            rows: filteredRows.slice(0, 60).map((row) => ({
+            rows: filteredRows.slice(0, 400).map((row) => ({
               id: row.task.id,
               name: row.task.name,
               task_id: row.task.task_id,
