@@ -217,6 +217,13 @@ unregister_wait() {
   redis_cmd ZREM "$WAITING_KEY" "$1" >/dev/null 2>&1 || true
 }
 
+busy_mib() {
+  local apps
+  apps=$(nvidia-smi --id="$1" --query-compute-apps=used_memory \
+           --format=csv,noheader,nounits 2>/dev/null) || return 1
+  printf '%s\n' "$apps" | awk '{ total += $1 } END { print total + 0 }'
+}
+
 # 输出 "<gpu> <owner>";rc=1 redis 故障,rc=2 等待超时,rc=3 NVML 坏死。
 # MSA_GPU_WAIT_SECONDS=0 表示无限 FIFO 等待(缺省 600s):BLPOP 即公平队列。
 lease_gpu() {
@@ -257,8 +264,8 @@ lease_gpu() {
       echo "[msa-gpu] GPU $value claimed elsewhere; picking next" >&2
       continue
     fi
-    # 池记账与显存现实可能漂移;空余显存不足以承载 CUDA 上下文的卡退租回插队尾,
-    # 等其持有者退出后自然过检。
+    # 池记账与显存现实可能漂移;空余显存不足以承载 CUDA 上下文、或仍有计算进程驻留的卡
+    # 退租回插队尾,等其持有者退出后自然过检(与 gpu_manager 的池外占用准入一致)。
     free_mib=$(nvidia-smi --id="$value" --query-gpu=memory.free                  --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -d ' ')
     if [[ ! "$free_mib" =~ ^[0-9]+$ ]]; then
       nvml_fail_count=$((nvml_fail_count + 1))
@@ -274,10 +281,12 @@ lease_gpu() {
       continue
     fi
     nvml_fail_count=0
-    if (( free_mib < ${MSA_GPU_MIN_FREE_MIB:-8000} )); then
+    busy=$(busy_mib "$value")
+    if (( free_mib < ${MSA_GPU_MIN_FREE_MIB:-8000} )) || [[ ! "$busy" =~ ^[0-9]+$ ]] \
+      || (( busy > ${MSA_GPU_MAX_BUSY_MIB:-200} )); then
       redis_cmd HDEL "$IN_USE_KEY" "$value" >/dev/null || true
       redis_cmd RPUSH "$POOL_KEY" "$value" >/dev/null || true
-      echo "[msa-gpu] GPU $value physically busy (${free_mib}MiB free); requeued" >&2
+      echo "[msa-gpu] GPU $value physically busy (${free_mib}MiB free, ${busy:-unknown}MiB held by compute processes); requeued" >&2
       sleep 5
       continue
     fi
@@ -299,10 +308,12 @@ lease_gpu() {
       sleep 5
       continue
     fi
-    if (( free2 < ${MSA_GPU_MIN_FREE_MIB:-8000} )); then
+    busy=$(busy_mib "$value")
+    if (( free2 < ${MSA_GPU_MIN_FREE_MIB:-8000} )) || [[ ! "$busy" =~ ^[0-9]+$ ]] \
+      || (( busy > ${MSA_GPU_MAX_BUSY_MIB:-200} )); then
       redis_cmd HDEL "$IN_USE_KEY" "$value" >/dev/null || true
       redis_cmd RPUSH "$POOL_KEY" "$value" >/dev/null || true
-      echo "[msa-gpu] GPU $value flaked after lease (${free2}MiB); requeued" >&2
+      echo "[msa-gpu] GPU $value flaked after lease (${free2}MiB free, ${busy:-unknown}MiB held by compute processes); requeued" >&2
       sleep 5
       continue
     fi
