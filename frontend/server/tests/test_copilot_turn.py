@@ -99,8 +99,10 @@ def make_harness(
 
 
 def _feedback_content(request_payload: dict[str, Any], marker: str) -> str:
-    """Return the harness feedback system message embedded in a planner request."""
+    """Return the harness feedback embedded in a planner request."""
     for message in request_payload["json"]["messages"]:
+        if str(message.get("role") or "") != "tool":
+            continue
         content = str(message.get("content") or "")
         if marker in content:
             return content
@@ -836,7 +838,7 @@ class ContextBudgetTests(unittest.TestCase):
     """Total-budget sanitization — the lead-opt regression."""
 
     @staticmethod
-    def _lead_opt_payload(candidate_rows: int = 365) -> dict[str, Any]:
+    def _lead_opt_payload(candidate_rows: int = 1_000) -> dict[str, Any]:
         candidates = [
             {
                 "smiles": f"CC(=O)N(C)C{'C' * (index % 7)}c1ccccc1O{'N' * (index % 3)}",

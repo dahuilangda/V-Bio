@@ -289,7 +289,7 @@ class ContextCompactionTests(unittest.TestCase):
 
     def test_compaction_elides_history_but_keeps_ledger(self):
         from management_api.copilot import CONTEXT_SOFT_LIMIT_CHARS
-        feedback_body = "F" * 150_000
+        feedback_body = "F" * (CONTEXT_SOFT_LIMIT_CHARS // 3)
         messages = [{"role": "system", "content": "P" * 20000}] + [
             {"role": "system", "content": f"feedback {i} " + feedback_body} for i in range(4)
         ]

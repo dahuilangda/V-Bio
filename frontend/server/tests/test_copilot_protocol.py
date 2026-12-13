@@ -584,21 +584,29 @@ class CopilotHarnessContractTests(unittest.TestCase):
             max_planner_rounds=rounds,
         )
 
-    def test_model_contract_failure_is_not_retried_or_downgraded(self) -> None:
-        session = StubSession([StubResponse(ok=False, status=400, text="unsupported contract")])
+    def test_planner_round_is_a_forced_tool_call_and_a_refusal_is_not_retried(self) -> None:
+        from management_api.copilot_model import ModelServiceError
+
+        session = StubSession([StubResponse(ok=False, status=400, text="unsupported tool calling")])
         assistant = self.assistant(session)
 
-        with self.assertRaisesRegex(RuntimeError, "required structured-output contract"):
+        with self.assertRaisesRegex(ModelServiceError, "HTTP 400"):
             assistant._call_model(
                 [{"role": "user", "content": "plan"}],
                 response_schema=EMPTY_OBJECT_SCHEMA,
             )
 
-        self.assertGreaterEqual(len(session.posts), 1)
+        self.assertEqual(len(session.posts), 1)
         body = session.posts[0]["json"]
-        self.assertEqual(body["response_format"]["type"], "json_schema")
-        self.assertTrue(body["response_format"]["json_schema"]["strict"])
+        self.assertEqual(
+            body["tools"],
+            [{"type": "function", "function": {
+                "name": "submit_plan", "description": "Submit one planning round.", "parameters": EMPTY_OBJECT_SCHEMA}}],
+        )
+        self.assertEqual(body["tool_choice"], {"type": "function", "function": {"name": "submit_plan"}})
+        self.assertNotIn("response_format", body)
         self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": False})
+        self.assertEqual(body["messages"], [{"role": "user", "content": "plan"}])
 
     def test_json_output_with_grammar_accepted(self) -> None:
         content = json.dumps({"message": "你好！我是 V-Bio Copilot。", "questions": [], "operations": []})
@@ -949,7 +957,7 @@ class CopilotHarnessContractTests(unittest.TestCase):
             str(message.get("content") or "")
             for post in session.posts
             for message in post["json"]["messages"]
-            if str(message.get("role") or "") == "system"
+            if str(message.get("role") or "") == "tool"
         )
         self.assertIn("were HELD and never applied", all_feedback)
         self.assertEqual(result["state"], "needs_input")
@@ -959,24 +967,6 @@ class CopilotHarnessContractTests(unittest.TestCase):
 
 
 class CopilotSchemaSanitizerTests(unittest.TestCase):
-    def test_strips_grammar_unsupported_keys_but_preserves_structure(self) -> None:
-        from management_api.copilot import _sanitize_schema_for_grammar
-
-        schema = {
-            "type": "object",
-            "properties": {
-                "tags": {"type": "array", "items": {"type": "string"}, "uniqueItems": True},
-                "identifier": {"type": "string", "pattern": "^[0-9]+$"},
-                "name": {"type": "string"},
-            },
-            "required": ["name"],
-        }
-        cleaned = _sanitize_schema_for_grammar(schema)
-        self.assertNotIn("uniqueItems", cleaned["properties"]["tags"])
-        self.assertNotIn("pattern", cleaned["properties"]["identifier"])
-        self.assertEqual(cleaned["properties"]["name"], {"type": "string"})
-        self.assertEqual(cleaned["required"], ["name"])
-
     def test_thinking_mode_json_extraction_ignores_trailing_braces(self) -> None:
         from management_api.copilot import CopilotAssistant
 

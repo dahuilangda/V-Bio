@@ -25,6 +25,7 @@ from management_api.copilot_skills.compute_skills import register_compute_skills
 from management_api.copilot_prompts import build_system_prompt as build_planner_system_prompt, select_guidance_section_ids as select_planner_guidance_ids
 from management_api.copilot_skills.translation import register_translation_skills
 from management_api.copilot_skills.online_databases import OnlineDatabaseSkills, OnlineSkillDefinition
+from management_api.copilot_model import PLANNER_TOOL, ModelChannel, ModelServiceError
 from management_api.copilot_trace import (
     TRACE_WRITES_MATERIALIZED,
     TRACE_AUDIT_REJECTED,
@@ -44,17 +45,20 @@ from management_api.copilot_trace import (
 )
 
 
-MAX_CONTEXT_STRING_CHARS = 1600
-MAX_CONTEXT_LIST_ITEMS = 40
-MAX_CONTEXT_DICT_KEYS = 80
-MAX_CONTEXT_TOTAL_CHARS = 120_000
-MAX_MODEL_MESSAGE_CHARS = 800_000
-CONTEXT_SOFT_LIMIT_CHARS = 600_000
-MAX_OBSERVATION_LONG_CHARS = 16_000
-MAX_LEDGER_LONG_CHARS = 4_000
-MAX_TURN_TOTAL_TOKENS = 500_000
+MAX_CONTEXT_STRING_CHARS = 100_000
+MAX_CONTEXT_LIST_ITEMS = 2_000
+MAX_CONTEXT_DICT_KEYS = 400
+MAX_CONTEXT_TOTAL_CHARS = 1_500_000
+MAX_MODEL_MESSAGE_CHARS = 2_400_000
+CONTEXT_SOFT_LIMIT_CHARS = 1_200_000
+MAX_OBSERVATION_LONG_CHARS = 120_000
+MAX_LEDGER_LONG_CHARS = 12_000
+MAX_TURN_TOTAL_TOKENS = 6_000_000
+MAX_ANSWER_TOKENS = 16_384
 
 _SUMMARY_META_KEYS = frozenset({"source", "query", "count", "ok", "error", "metadata", "index"})
+ELIDED_ROUND_NOTE = "[earlier harness feedback elided for context budget — the observation ledger in the latest report lists every value retrieved this turn]"
+ELIDED_TAIL = "… [elided]"
 
 
 def _observation_field_line(key: str, value: Any) -> str:
@@ -417,21 +421,6 @@ def _full_observation_records(observations: Dict[str, Dict[str, Any]]) -> List[D
                         return records
     return records
 
-_GRAMMAR_UNSUPPORTED_KEYS = frozenset({"uniqueItems", "pattern", "format"})
-
-
-def _sanitize_schema_for_grammar(schema: Any) -> Any:
-    if isinstance(schema, dict):
-        return {
-            key: _sanitize_schema_for_grammar(value)
-            for key, value in schema.items()
-            if key not in _GRAMMAR_UNSUPPORTED_KEYS
-        }
-    if isinstance(schema, list):
-        return [_sanitize_schema_for_grammar(item) for item in schema]
-    return schema
-
-
 def _read_skill_contracts(arguments: Dict[str, Any], definitions: Dict[str, Any]) -> Dict[str, Any]:
     """Return FULL read-skill contracts on demand (two-tier disclosure's detail tier)."""
     requested = arguments.get("skills")
@@ -551,6 +540,8 @@ def sanitize_context_payload_budgeted(value: Any, logger: Any = None) -> Any:
     """Sanitize under a TOTAL budget: tighten per-item caps in tiers until the payload fits."""
     tiers = (
         (MAX_CONTEXT_LIST_ITEMS, MAX_CONTEXT_STRING_CHARS),
+        (400, 16_000),
+        (40, 2_000),
         (12, 400),
         (4, 120),
     )
@@ -572,23 +563,6 @@ def sanitize_context_payload_budgeted(value: Any, logger: Any = None) -> Any:
             ", ".join(_largest_payload_paths(safe)),
         )
     return safe
-
-
-def normalize_chat_messages_for_template(messages: List[Dict[str, str]]) -> List[Dict[str, str]]:
-    system_parts: List[str] = []
-    non_system: List[Dict[str, str]] = []
-    for message in messages:
-        role = str(message.get("role") or "").strip() or "user"
-        content = str(message.get("content") or "").strip()
-        if not content:
-            continue
-        if role == "system":
-            system_parts.append(content)
-            continue
-        non_system.append({"role": role, "content": content})
-    if not system_parts:
-        return non_system
-    return [{"role": "system", "content": "\n\n".join(system_parts)}] + non_system
 
 
 def _normalize_json_control_chars(text: str) -> str:
@@ -625,31 +599,6 @@ def _normalize_json_control_chars(text: str) -> str:
                 in_string = True
             result.append(char)
     return "".join(result)
-
-
-def _extract_chat_message_content(message: Any) -> str:
-    if not isinstance(message, dict):
-        return ""
-    content = message.get("content")
-    if isinstance(content, str):
-        return content.strip()
-    if isinstance(content, list):
-        parts: List[str] = []
-        for item in content:
-            if isinstance(item, str):
-                parts.append(item)
-            elif isinstance(item, dict):
-                text = item.get("text")
-                if isinstance(text, str):
-                    parts.append(text)
-                elif isinstance(item.get("content"), str):
-                    parts.append(str(item.get("content")))
-        return "\n".join(part.strip() for part in parts if part and part.strip()).strip()
-    for key in ("text",):
-        value = message.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return ""
 
 
 def _extract_first_json_object(text: str) -> Any:
@@ -717,6 +666,15 @@ class CopilotAssistant:
         self.max_malformed_retries = max(0, min(6, int(max_malformed_retries)))
         self.enable_thinking = bool(enable_thinking)
         self._proxies: Optional[Dict[str, str]] = None
+        self._channel = ModelChannel(
+            api_url=self.chat_api_url,
+            api_key=self.chat_api_key,
+            model=self.chat_model,
+            timeout_seconds=self.timeout_seconds,
+            session=session,
+            logger=logger,
+            enable_thinking=enable_thinking,
+        )
         skills = OnlineDatabaseSkills(session=session, timeout_seconds=min(self.timeout_seconds, 30.0), access_check=self._skill_access)
         skills.register(
             OnlineSkillDefinition(
@@ -909,126 +867,51 @@ class CopilotAssistant:
         skills_obj = getattr(self.skill_harness, "skills", None)
         if skills_obj is not None and hasattr(skills_obj, "_proxies"):
             skills_obj._proxies = self._proxies
+        self._channel.configure(api_url=self.chat_api_url, api_key=self.chat_api_key, model=self.chat_model)
+        self.refresh_model_limits()
 
-    def _compact_for_send(self, messages: List[Dict[str, str]]) -> List[Dict[str, str]]:
-        """Return a compacted copy of the planner conversation that fits the context budget."""
+    def refresh_model_limits(self) -> None:
+        """Take the endpoint's published limits for the configured model."""
+        self._channel.refresh_limits()
+
+    def _compact_for_send(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """A copy of the planner conversation with the earlier rounds shortened once it outgrows the context budget."""
         total = sum(len(str(message.get("content") or "")) for message in messages)
         if total <= CONTEXT_SOFT_LIMIT_CHARS:
             return list(messages)
-        system_positions = [
-            index for index, message in enumerate(messages)
-            if str(message.get("role") or "").strip() == "system"
-        ]
-        keep_system = set(system_positions[:1]) | set(system_positions[-2:])
-        compacted: List[Dict[str, str]] = []
+        notes = [index for index, message in enumerate(messages) if str(message.get("role") or "") == "system" and index > 0]
+        keep_notes = set(notes[-2:])
+        compacted: List[Dict[str, Any]] = []
         for index, message in enumerate(messages):
-            role = str(message.get("role") or "").strip()
+            role = str(message.get("role") or "")
             content = str(message.get("content") or "")
-            if role == "system" and index not in keep_system and len(system_positions) > 3:
-                compacted.append({
-                    "role": "system",
-                    "content": (
-                        "[earlier harness feedback elided for context budget — the observation "
-                        "ledger in the latest report lists every value retrieved this turn]"
-                    ),
-                })
-            elif role == "assistant" and len(content) > 800:
-                compacted.append({"role": "assistant", "content": content[:800] + "… [elided]"})
+            if role == "system" and index in notes and index not in keep_notes:
+                compacted.append({**message, "content": ELIDED_ROUND_NOTE})
+            elif role == "assistant" and index < len(messages) - 2 and len(content) > 4_000:
+                compacted.append({**message, "content": content[:4_000] + ELIDED_TAIL})
             else:
-                compacted.append({"role": role, "content": content})
-        for index in range(1, len(compacted)):
-            content = str(compacted[index].get("content") or "")
-            if len(content) > 12000:
-                compacted[index] = {**compacted[index], "content": content[:12000] + "… [elided]"}
+                compacted.append(dict(message))
         self.logger.info(
             "Copilot context compacted for send: %d -> %d chars over %d messages",
             total,
-            sum(len(str(m.get("content") or "")) for m in compacted),
+            sum(len(str(message.get("content") or "")) for message in compacted),
             len(compacted),
         )
         return compacted
 
     def _call_model(
         self,
-        messages: List[Dict[str, str]],
+        messages: List[Dict[str, Any]],
         *,
         response_schema: Dict[str, Any],
-        schema_name: str = "vbio_copilot_turn",
+        schema_name: str = PLANNER_TOOL,
     ) -> Tuple[str, Dict[str, Any]]:
-        with self._config_lock:
-            api_url, api_key, chat_model = self.chat_api_url, self.chat_api_key, self.chat_model
-        if not api_url:
-            raise RuntimeError("Copilot API URL is not configured.")
-        messages = normalize_chat_messages_for_template(self._compact_for_send(messages))
+        messages = self._compact_for_send(messages)
         total_chars = sum(len(str(message.get("content") or "")) for message in messages)
         if total_chars > MAX_MODEL_MESSAGE_CHARS:
             raise ValueError(f"Copilot context is too large after compaction ({total_chars} chars).")
-        headers = {"Content-Type": "application/json"}
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
-        body: Dict[str, Any] = {
-            "model": chat_model,
-            "messages": messages,
-            "max_tokens": 16384 if self.enable_thinking else 8192,
-            "temperature": 0,
-            "chat_template_kwargs": {"enable_thinking": self.enable_thinking},
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": schema_name,
-                    "strict": True,
-                    "schema": _sanitize_schema_for_grammar(response_schema),
-                },
-            },
-        }
-        response = None
-        for gateway_attempt in range(3):
-            response = self.session.post(
-                api_url,
-                headers=headers,
-                json=body,
-                timeout=self.timeout_seconds,
-            )
-            status = response.status_code
-            if status < 400:
-                break
-            retryable = status == 429 or status in (500, 502, 503, 504)
-            if not retryable or gateway_attempt == 2:
-                break
-            retry_after = response.headers.get("Retry-After", "")
-            try:
-                delay = min(8.0, float(retry_after))
-            except (TypeError, ValueError):
-                delay = 1.0 * (gateway_attempt + 1)
-            self.logger.warning(
-                "Copilot model endpoint returned %s (attempt %d); retrying in %.1fs",
-                status,
-                gateway_attempt + 1,
-                delay,
-            )
-            time.sleep(delay)
-        if not response.ok:
-            self.logger.error(
-                "Copilot model rejected the required structured-output contract: status=%s response=%s",
-                response.status_code,
-                str(response.text or "")[:1000],
-            )
-            raise RuntimeError("Copilot model rejected the required structured-output contract.")
-        try:
-            payload = response.json()
-        except (TypeError, ValueError) as exc:
-            raise RuntimeError("Copilot model returned an invalid protocol response.") from exc
-        choices = payload.get("choices") if isinstance(payload, dict) else None
-        if not choices or not isinstance(choices[0], dict):
-            raise RuntimeError("Copilot model returned no planner choice.")
-        finish_reason = str(choices[0].get("finish_reason") or "").strip().lower()
-        if finish_reason == "length":
-            raise RuntimeError("model output truncated by token limit (finish_reason=length)")
-        content = _extract_chat_message_content(choices[0].get("message"))
-        if not content:
-            raise RuntimeError("Copilot model returned an empty structured response.")
-        usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
-        return content, usage
+        reply = self._channel.submit(messages, response_schema, tool=schema_name)
+        return reply.text, reply.usage
 
     @staticmethod
     def _parse_planner_turn(raw_content: str) -> Dict[str, Any]:
@@ -1067,19 +950,8 @@ class CopilotAssistant:
             if role == "system":
                 system_parts.append(content)
             elif role == "user":
-                answer_messages.append({"role": role, "content": content})
-        if len(system_parts) > 2:
-            elided = len(system_parts) - 2
-            merged_system = "\n\n".join(
-                [
-                    system_parts[0][:30000],
-                    f"[{elided} earlier harness feedback rounds elided — the report below lists "
-                    "every value retrieved this turn]",
-                    system_parts[-1][:20000],
-                ]
-            )
-        else:
-            merged_system = "\n\n".join(part[:30000] for part in system_parts)
+                answer_messages.append({**msg, "role": role, "content": content})
+        merged_system = "\n\n".join(system_parts)
         if observations:
             merged_system += (
                 "\n\nThe turn is complete and the retrieved data is included above. Now write your "
@@ -1096,45 +968,14 @@ class CopilotAssistant:
                 "Write in the user's language. Be helpful, specific, and complete."
             )
         answer_messages = [{"role": "system", "content": merged_system}] + answer_messages
-        answer_messages = self._compact_for_send(answer_messages)
-        with self._config_lock:
-            api_url, api_key, chat_model = self.chat_api_url, self.chat_api_key, self.chat_model
-        body: Dict[str, Any] = {
-            "model": chat_model,
-            "messages": answer_messages,
-            "max_tokens": 2048,
-            "temperature": 0,
-            "chat_template_kwargs": {"enable_thinking": False},
-            "response_format": {"type": "text"},
-        }
-        headers = {"Content-Type": "application/json"}
-        if self.chat_api_key:
-            headers["Authorization"] = f"Bearer {self.chat_api_key}"
         try:
-            response = self.session.post(
-                api_url,
-                headers=headers,
-                json=body,
-                timeout=self.timeout_seconds,
-            )
-        except (requests.RequestException, OSError, ValueError, TypeError) as exc:
+            full_answer = self._channel.complete(answer_messages, max_tokens=MAX_ANSWER_TOKENS).text
+        except (ModelServiceError, requests.RequestException, ValueError) as exc:
             self.logger.warning("Copilot phase-2 answer generation failed: %s", str(exc)[:200])
             return short_message
-        if not response.ok:
-            self.logger.warning("Copilot phase-2 answer rejected: status=%s", response.status_code)
-            return short_message
-        try:
-            payload = response.json()
-        except (TypeError, ValueError):
-            return short_message
-        choices = payload.get("choices") if isinstance(payload, dict) else None
-        if not choices or not isinstance(choices[0], dict):
-            return short_message
-        full_answer = _extract_chat_message_content(choices[0].get("message"))
         self.logger.info(
-            "Copilot phase-2 answer: short=%d chars, full=%d chars, preview=%s",
-            len(short_message), len(full_answer or ""),
-            repr((full_answer or "")[:100]),
+            "Copilot phase-2 answer: short=%d chars, full=%d chars",
+            len(short_message), len(full_answer),
         )
         if not full_answer or len(full_answer) < len(short_message):
             return short_message
@@ -1499,10 +1340,14 @@ class CopilotAssistant:
         abort: threading.Event | None = None,
         get_steering: Callable[[], List[str]] | None = None,
         get_follow_ups: Callable[[], List[str]] | None = None,
+        images: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         normalized_content = str(content or "").strip()
         if not normalized_content:
             raise ValueError("content is required.")
+        attached_images = [str(url) for url in (images or []) if str(url)]
+        if attached_images and not self._channel.limits.vision:
+            raise ValueError("The configured Copilot model does not accept images.")
         normalized_context = str(context_type or "").strip()
         safe_context_payload = sanitize_context_payload_budgeted(context_payload, logger=self.logger)
         workflow_key = infer_workflow_key(safe_context_payload, default="")
@@ -1568,9 +1413,12 @@ class CopilotAssistant:
             )
             + f"context_payload: {context_json}"
         )
-        planner_messages: List[Dict[str, str]] = [
+        opening: Dict[str, Any] = {"role": "user", "content": f"{username or user_id}: {normalized_content}"}
+        if attached_images:
+            opening["images"] = attached_images
+        planner_messages: List[Dict[str, Any]] = [
             {"role": "system", "content": f"{system_prompt}\n\n{context_block}"},
-            {"role": "user", "content": f"{username or user_id}: {normalized_content}"},
+            opening,
         ]
         observations: Dict[str, Dict[str, Any]] = {}
         trace = PlannerTrace(on_step=on_event)
@@ -1721,7 +1569,7 @@ class CopilotAssistant:
                 trace.record(round_index, TRACE_MALFORMED_OUTPUT, attempt=malformed_attempts, error=str(exc))
                 planner_messages.extend(
                     [
-                        {"role": "assistant", "content": str(raw_content or "")[:2000]},
+                        {"role": "assistant", "content": raw_content},
                         {
                             "role": "system",
                             "content": (
@@ -1790,7 +1638,7 @@ class CopilotAssistant:
                     )
                     planner_messages.extend(
                         [
-                            {"role": "assistant", "content": str(raw_content or "")[:2000]},
+                            {"role": "assistant", "content": raw_content},
                             {
                                 "role": "system",
                                 "content": (
@@ -1825,7 +1673,7 @@ class CopilotAssistant:
                 ) if len(rejected_audits) >= 2 else ""
                 planner_messages.extend(
                     [
-                        {"role": "assistant", "content": str(raw_content or "")[:2000]},
+                        {"role": "assistant", "content": raw_content},
                         {
                             "role": "system",
                             "content": (
@@ -1890,7 +1738,7 @@ class CopilotAssistant:
                     trace.record(round_index, TRACE_AUDIT_REJECTED, issues=["held confirmation operations unresolved at needs_input"])
                     planner_messages.extend(
                         [
-                            {"role": "assistant", "content": str(raw_content or "")[:2000]},
+                            {"role": "assistant", "content": raw_content},
                             {
                                 "role": "system",
                                 "content": _held_writes_reconsideration_prompt(pending_held_writes),
@@ -1911,7 +1759,7 @@ class CopilotAssistant:
                     trace.record(round_index, TRACE_AUDIT_REJECTED, issues=[state_issue])
                     planner_messages.extend(
                         [
-                            {"role": "assistant", "content": str(raw_content or "")[:2000]},
+                            {"role": "assistant", "content": raw_content},
                             {"role": "system", "content": _state_claim_correction_prompt(state_issue)},
                         ]
                     )
@@ -2299,7 +2147,7 @@ class CopilotAssistant:
                     )
                     planner_messages.extend(
                         [
-                            {"role": "assistant", "content": str(raw_content or "")[:2000]},
+                            {"role": "assistant", "content": raw_content},
                             {
                                 "role": "system",
                                 "content": (
@@ -2379,7 +2227,7 @@ class CopilotAssistant:
                             )
                             planner_messages.extend(
                                 [
-                                    {"role": "assistant", "content": str(raw_content or "")[:2000]},
+                                    {"role": "assistant", "content": raw_content},
                                     {
                                         "role": "system",
                                         "content": (
@@ -2403,7 +2251,7 @@ class CopilotAssistant:
                         trace.record(round_index, TRACE_AUDIT_REJECTED, issues=["held confirmation operations unresolved at outline completion"])
                         planner_messages.extend(
                             [
-                                {"role": "assistant", "content": str(raw_content or "")[:2000]},
+                                {"role": "assistant", "content": raw_content},
                                 {
                                     "role": "system",
                                     "content": (
@@ -2479,7 +2327,7 @@ class CopilotAssistant:
                 )
                 planner_messages.extend(
                     [
-                        {"role": "assistant", "content": str(raw_content or "")[:2000]},
+                        {"role": "assistant", "content": raw_content},
                         {
                             "role": "system",
                             "content": (
@@ -2521,7 +2369,7 @@ class CopilotAssistant:
                 trace.record(round_index, TRACE_AUDIT_REJECTED, issues=["held confirmation operations unresolved at completion"])
                 planner_messages.extend(
                     [
-                        {"role": "assistant", "content": str(raw_content or "")[:2000]},
+                        {"role": "assistant", "content": raw_content},
                         {
                             "role": "system",
                             "content": (
@@ -2548,7 +2396,7 @@ class CopilotAssistant:
                 trace.record(round_index, TRACE_AUDIT_REJECTED, issues=["held confirmation operations unresolved at needs_input"])
                 planner_messages.extend(
                     [
-                        {"role": "assistant", "content": str(raw_content or "")[:2000]},
+                        {"role": "assistant", "content": raw_content},
                         {
                             "role": "system",
                             "content": _held_writes_reconsideration_prompt(pending_held_writes),
@@ -2570,7 +2418,7 @@ class CopilotAssistant:
                 trace.record(round_index, TRACE_AUDIT_REJECTED, issues=[generic_state_issue])
                 planner_messages.extend(
                     [
-                        {"role": "assistant", "content": str(raw_content or "")[:2000]},
+                        {"role": "assistant", "content": raw_content},
                         {"role": "system", "content": _state_claim_correction_prompt(generic_state_issue)},
                     ]
                 )
@@ -2726,6 +2574,7 @@ class CopilotAssistant:
         abort: threading.Event | None = None,
         get_steering: Callable[[], List[str]] | None = None,
         get_follow_ups: Callable[[], List[str]] | None = None,
+        images: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """Goal-retention wrapper: run the turn, then persist/clear the session goal object at terminal boundaries (project_copilot_states via the injected goal_store)."""
         result = self._plan_turn_impl(
@@ -2738,6 +2587,7 @@ class CopilotAssistant:
             abort=abort,
             get_steering=get_steering,
             get_follow_ups=get_follow_ups,
+            images=images,
         )
         plan_progress = self._plan_progress_from_trace(result.get("trace") or [])
         if plan_progress:
