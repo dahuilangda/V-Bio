@@ -12,7 +12,6 @@ from backend.runtime.storage import task_storage
 
 
 def discover_cuda_devices() -> List[str]:
-    devices: List[str] = []
     try:
         smi_proc = subprocess.run(
             ["nvidia-smi", "-L"],
@@ -22,21 +21,25 @@ def discover_cuda_devices() -> List[str]:
             timeout=5,
             check=False,
         )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        smi_proc = None
-    if smi_proc and smi_proc.returncode == 0:
-        for line in smi_proc.stdout.splitlines():
-            line = line.strip()
-            if line.startswith("GPU"):
-                devices.append(line.split(":")[0].replace("GPU", "").strip())
-    return devices
+    except FileNotFoundError as exc:
+        raise RuntimeError("未找到 nvidia-smi，无法枚举 GPU。") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError("nvidia-smi -L 超时，无法枚举 GPU。") from exc
+    if smi_proc.returncode != 0:
+        raise RuntimeError(
+            f"nvidia-smi -L 失败 (exit {smi_proc.returncode}): "
+            f"{(smi_proc.stderr or '').strip()[:200]}")
+    return [
+        line.split(":")[0].replace("GPU", "").strip()
+        for line in smi_proc.stdout.splitlines()
+        if line.strip().startswith("GPU")
+    ]
 
 
 def determine_docker_gpu_arg(visible_devices: Optional[str]) -> str:
     available = discover_cuda_devices()
     if not available:
-        raise RuntimeError(
-            "当前后端需要 NVIDIA GPU，但当前环境未检测到可用的 CUDA 设备。")
+        raise RuntimeError("nvidia-smi 未列出任何 GPU。")
 
     if not visible_devices:
         return "all"
