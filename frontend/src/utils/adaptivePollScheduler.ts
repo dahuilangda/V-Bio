@@ -1,3 +1,5 @@
+const TICK_TIMEOUT_MS = 60_000;
+
 export interface AdaptivePollIntervals {
   activeMs: number;
   idleMs: number;
@@ -62,6 +64,7 @@ export function createAdaptivePollScheduler(
   let consecutiveErrors = 0;
   let lastTickCompletedAt = 0;
   let catchUpFiredForCurrentVisiblePeriod = false;
+  let tickToken = 0;
 
   const computeDelayMs = (): number | null => {
     const intervals = options.resolveIntervals();
@@ -83,6 +86,7 @@ export function createAdaptivePollScheduler(
       chainScheduled = false;
       return;
     }
+    if (timerHandle !== null) env.clearTimer(timerHandle);
     chainScheduled = true;
     timerHandle = env.setTimer(() => {
       void runTick();
@@ -92,18 +96,21 @@ export function createAdaptivePollScheduler(
   const runTick = async (): Promise<void> => {
     if (stopped || tickInFlight) return;
     tickInFlight = true;
+    const token = ++tickToken;
+    let watchdog: ReturnType<typeof setTimeout> | null = null;
+    const stalled = new Promise<never>((_, reject) => {
+      watchdog = setTimeout(() => reject(new Error('Poll tick timed out.')), TICK_TIMEOUT_MS);
+    });
     try {
-      const changed = await options.tick();
+      const changed = await Promise.race([options.tick(), stalled]);
       consecutiveErrors = 0;
-      if (changed) {
-        consecutiveUnchanged = 0;
-      } else {
-        consecutiveUnchanged += 1;
-      }
+      consecutiveUnchanged = changed ? 0 : consecutiveUnchanged + 1;
     } catch {
       consecutiveUnchanged += 1;
       consecutiveErrors += 1;
     } finally {
+      if (watchdog !== null) clearTimeout(watchdog);
+      if (token !== tickToken) return;
       tickInFlight = false;
       lastTickCompletedAt = env.now();
       scheduleNext();

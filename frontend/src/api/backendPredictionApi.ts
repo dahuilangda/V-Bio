@@ -6,6 +6,8 @@ import { buildPredictionYamlFromComponents, collectCustomCcdMoleculesFromCompone
 import { API_HEADERS, requestBackend } from './backendClient';
 import { isValidNotifyEmail } from '../utils/projectInputs';
 
+const SUBMIT_TIMEOUT_MESSAGE = 'Submission timed out before the server confirmed it. Check the task list in a moment; if the task is still missing, submit again.';
+
 export async function submitPrediction(input: PredictionSubmitInput): Promise<string> {
   const workflow =
     input.workflow === 'peptide_design'
@@ -215,23 +217,21 @@ export async function submitPrediction(input: PredictionSubmitInput): Promise<st
       body: form
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Unknown error';
-    if (message.startsWith('Backend request timeout')) {
-      throw new Error(`Prediction submit timed out. ${message}`);
+    const message = error instanceof Error ? error.message : '';
+    if (message.includes('Backend request timeout')) {
+      throw new Error(SUBMIT_TIMEOUT_MESSAGE);
     }
-    throw new Error(
-      `Failed to reach backend /predict endpoint. Check VITE_API_BASE_URL or Vite proxy setup. Original error: ${message}`
-    );
+    throw new Error('Could not reach the prediction service. Check your connection and try again.');
   }
 
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Failed to submit prediction (${res.status}): ${text}`);
+    await res.text();
+    throw new Error(`Could not submit the prediction (HTTP ${res.status}).`);
   }
 
   const data = (await res.json()) as { task_id?: string };
   if (!data.task_id) {
-    throw new Error('Backend response did not include task_id.');
+    throw new Error('The server accepted the submission but did not return a task ID. Check the task list before submitting again.');
   }
   return data.task_id;
 }

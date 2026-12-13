@@ -6,9 +6,8 @@ export const formatDateTime = (value?: string | null) => {
 };
 
 export const formatDuration = (seconds?: number | null) => {
-  if (!seconds && seconds !== 0) return '-';
-  if (seconds < 60) return `${Math.round(seconds)}s`;
-  const min = Math.floor(seconds / 60);
-  const sec = Math.round(seconds % 60);
-  return `${min}m ${sec}s`;
+  if (seconds === undefined || seconds === null || !Number.isFinite(seconds) || seconds < 0) return '-';
+  const total = Math.round(seconds);
+  if (total < 60) return `${total}s`;
+  return `${Math.floor(total / 60)}m ${total % 60}s`;
 };

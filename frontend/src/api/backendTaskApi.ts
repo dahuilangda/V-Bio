@@ -30,7 +30,8 @@ const pendingTaskStatusIds = new Set<string>();
 let taskStatusBatchTimer: ReturnType<typeof setTimeout> | null = null;
 const statusVerById = new Map<string, string>();
 const lastStatusById = new Map<string, TaskStatusResponse>();
-const STATUS_VER_MAP_MAX_ENTRIES = 20000;
+const STATUS_VER_MAP_MAX_ENTRIES = 2000;
+const TASK_STATUS_CACHE_MAX_ENTRIES = 2000;
 
 function trimMapToSize(map: Map<string, unknown>, maxEntries: number): void {
   const excess = map.size - maxEntries;
@@ -98,6 +99,26 @@ function writeCachedTaskStatus(status: TaskStatusResponse): void {
     status,
     expiresAt: Date.now() + taskStatusCacheMsForState(status.state),
   });
+  trimMap(taskStatusCache, TASK_STATUS_CACHE_MAX_ENTRIES, (entry) => entry.expiresAt <= Date.now());
+  trimMap(statusVerById, STATUS_VER_MAP_MAX_ENTRIES);
+  trimMap(lastStatusById, TASK_STATUS_CACHE_MAX_ENTRIES);
+}
+
+function trimMap<K, V>(map: Map<K, V>, limit: number, expired?: (value: V) => boolean): void {
+  if (map.size <= limit) return;
+  for (const [key, value] of map) {
+    if (expired?.(value)) map.delete(key);
+  }
+  for (const key of map.keys()) {
+    if (map.size <= limit) break;
+    map.delete(key);
+  }
+}
+
+function invalidateTaskStatus(taskId: string): void {
+  taskStatusCache.delete(taskId);
+  statusVerById.delete(taskId);
+  lastStatusById.delete(taskId);
 }
 
 async function flushPendingTaskStatusBatch(): Promise<void> {
@@ -306,24 +327,27 @@ export async function terminateTask(taskId: string): Promise<{
   if (!normalizedTaskId) {
     throw new Error('Missing task_id for termination.');
   }
-  const res = await requestBackend(`/tasks/${encodeURIComponent(normalizedTaskId)}`, {
-    method: 'DELETE',
-    headers: {
-      ...API_HEADERS,
-      Accept: 'application/json'
+  try {
+    const res = await requestBackend(`/tasks/${encodeURIComponent(normalizedTaskId)}`, {
+      method: 'DELETE',
+      headers: {
+        ...API_HEADERS,
+        Accept: 'application/json'
+      }
+    });
+    if (!res.ok) {
+      await res.text();
+      throw new Error(`Could not cancel the task (HTTP ${res.status}). Refresh and try again.`);
     }
-  });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Failed to terminate task (${res.status}): ${text}`);
+    return (await res.json().catch(() => ({}))) as {
+      status?: string;
+      task_id?: string;
+      terminated?: boolean;
+      details?: Record<string, unknown>;
+    };
+  } finally {
+    invalidateTaskStatus(normalizedTaskId);
   }
-  const payload = (await res.json().catch(() => ({}))) as {
-    status?: string;
-    task_id?: string;
-    terminated?: boolean;
-    details?: Record<string, unknown>;
-  };
-  return payload;
 }
 
 export type DownloadResultMode = 'view' | 'full';
