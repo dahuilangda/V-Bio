@@ -1,6 +1,6 @@
 import { appendCopilotMessageCache, copilotMessageCacheKey, filterCopilotMessageCache, readCachedCopilotMessages, writeCopilotMessageCache } from '../copilotLocalCache';
 import { ProjectCopilotMessage, ProjectCopilotState } from '../../types/models';
-import { asObjectRecord, buildInFilter, listUsersByIds, request } from './rest';
+import { asObjectRecord, listUsersByIds, request } from './rest';
 
 
 function normalizeChatMessageRole(value: unknown): ProjectCopilotMessage['role'] {
@@ -345,7 +345,6 @@ export async function deleteProjectCopilotMessagesBySession(input: {
   projectTaskId?: string | null;
   sessionId: string;
   userId?: string | null;
-  messageIds?: string[];
   conversationScope?: string | null;
 }): Promise<void> {
   const sessionId = String(input.sessionId || '').trim();
@@ -355,12 +354,6 @@ export async function deleteProjectCopilotMessagesBySession(input: {
   const projectTaskId = String(input.projectTaskId || '').trim();
   const userId = String(input.userId || '').trim();
   const conversationScope = String(input.conversationScope || '').trim();
-  const messageIds = Array.from(
-    new Set((input.messageIds || []).map((value) => String(value || '').trim()).filter(Boolean))
-  );
-  if (messageIds.length > 0) {
-    await request<unknown>('/project_copilot_messages', { method: 'DELETE' }, { id: buildInFilter(messageIds) });
-  }
   const query: Record<string, string> = {
     context_type: `eq.${contextType}`,
     project_id: projectId ? `eq.${projectId}` : 'is.null',

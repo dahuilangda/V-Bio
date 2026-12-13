@@ -12,6 +12,8 @@ import {
 } from '../../api/supabaseLite';
 import { getCopilotConfig, getCopilotSettings, requestCopilotStop, saveCopilotSettings, streamCopilotTurn, submitCopilotSteering, testCopilotSettings } from '../../api/copilotApi';
 import type { CopilotCapabilityHint, CopilotTestResult } from '../../api/copilotApi';
+import { copilotCapabilityChips } from './copilotCapabilities';
+import { describeCopilotError } from './copilotErrorText';
 import type { CopilotContextType, CopilotPlanAction, CopilotTraceStep, ProjectCopilotMessage } from '../../types/models';
 import { useAuth } from '../../hooks/useAuth';
 import { useOverlayPresence } from '../ui/OverlayContext';
@@ -25,7 +27,6 @@ import {
 import './ProjectCopilotModal.css';
 import { createCopilotDraftStore } from './copilotDraftStore';
 import { buildCopilotConversationContext, type CopilotActiveGoal } from './copilotConversationContext';
-import { copilotOpenStateDbKey } from './copilotSessionState';
 import { panelArea, placePanel, resolvePanel, samePanel, type PanelGeometry, type PanelPosition, type StoredPanelGeometry } from './copilotPanelGeometry';
 import { CopilotComposer } from './CopilotComposer';
 import { CopilotPanelShell } from './CopilotPanelShell';
@@ -260,6 +261,15 @@ const COPILOT_CONTINUATION_MESSAGE_APPLIED =
 const COPILOT_CONTINUATION_MESSAGE_FAILED =
   'Some of the confirmed actions failed (see the error field in the receipt). Diagnose the failure first, fix prerequisites or parameters, then re-propose those actions; use a valid alternative if unfixable; only report the blocker honestly if no path remains. Do not repeat failed actions verbatim, and never claim success when the receipt says failed.';
 
+const COPILOT_MESSAGES_FRESH_MS = 30_000;
+const COPILOT_PANEL_PERSIST_DEBOUNCE_MS = 400;
+
+function isTypingOutsideComposer(composer: HTMLTextAreaElement | null): boolean {
+  const active = document.activeElement as HTMLElement | null;
+  if (!active || active === composer || active === document.body || !document.contains(active)) return false;
+  return active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable;
+}
+
 function copilotContinuationStorageKey(userId: string): string {
   return `${COPILOT_CONTINUATION_STORAGE_PREFIX}${userId}`;
 }
@@ -454,16 +464,38 @@ export function ProjectCopilotModal({
   } | null>(null);
   const panelEditedRef = useRef(false);
   const [panel, setPanel] = useState<PanelGeometry>(() => resolvePanel(storedPanelState, panelArea()));
+  const panelStateRef = useRef(panel);
+  panelStateRef.current = panel;
+  const panelPersistRef = useRef<{ timer: number | null; patch: CopilotPanelState }>({ timer: null, patch: {} });
+  const persistPanel = useCallback((patch: CopilotPanelState) => {
+    const pending = panelPersistRef.current;
+    if (pending.timer !== null) window.clearTimeout(pending.timer);
+    pending.patch = { ...pending.patch, ...patch };
+    pending.timer = window.setTimeout(() => {
+      pending.timer = null;
+      writeStoredCopilotPanelState(currentUserId, pending.patch);
+      pending.patch = {};
+    }, COPILOT_PANEL_PERSIST_DEBOUNCE_MS);
+  }, [currentUserId]);
+  useEffect(() => () => {
+    const pending = panelPersistRef.current;
+    if (pending.timer === null) return;
+    window.clearTimeout(pending.timer);
+    pending.timer = null;
+    writeStoredCopilotPanelState(currentUserId, pending.patch);
+    pending.patch = {};
+  }, [currentUserId]);
   const [uploadedAttachments, setUploadedAttachments] = useState<CopilotUploadedAttachment[]>([]);
   const inputHistoryRef = useRef<string[]>([]);
   const historyNavRef = useRef<InputHistoryNav | null>(null);
   const activeTurnKeyRef = useRef<string | null>(null);
   const [steeredTurnTexts, setSteeredTurnTexts] = useState<string[]>([]);
   const [completionEnabled, setCompletionEnabled] = useState(false);
-  const [capabilityHints, setCapabilityHints] = useState<{
-    capabilities: CopilotCapabilityHint[];
-    boundaries: string[];
-  }>({ capabilities: [], boundaries: [] });
+  const [capabilities, setCapabilities] = useState<CopilotCapabilityHint[]>([]);
+  const capabilityChips = useMemo(
+    () => copilotCapabilityChips(contextType, contextPayload, capabilities),
+    [capabilities, contextPayload, contextType]
+  );
   const contextPayloadRef = useRef(contextPayload);
 
   const sourceContext = useMemo(
@@ -529,7 +561,7 @@ export function ProjectCopilotModal({
     return normalizedSessionId;
   }, [currentUserId]);
 
-  const focusComposer = useCallback(() => {
+  const focusComposer = useCallback((force = false) => {
     if (typeof window === 'undefined') return;
     if (focusComposerFrameRef.current) {
       window.cancelAnimationFrame(focusComposerFrameRef.current);
@@ -537,6 +569,7 @@ export function ProjectCopilotModal({
     focusComposerFrameRef.current = window.requestAnimationFrame(() => {
       focusComposerFrameRef.current = null;
       if (!isOpen || sending || applyingActionKey || bulkAction) return;
+      if (!force && isTypingOutsideComposer(textareaRef.current)) return;
       textareaRef.current?.focus({ preventScroll: true });
     });
   }, [applyingActionKey, bulkAction, isOpen, sending]);
@@ -549,7 +582,9 @@ export function ProjectCopilotModal({
     };
   }, []);
 
-  const sessionSwitchRef = useRef(false);
+  const messagesLoadedAtRef = useRef(0);
+  const messagesLoadSeqRef = useRef(0);
+  const messagesRevisionRef = useRef(0);
   const abortReasonRef = useRef<'user' | 'session-switch' | 'close' | 'unmount'>('user');
 
   const activeSessionIdRef = useRef(activeSessionId);
@@ -588,8 +623,15 @@ export function ProjectCopilotModal({
   const activeGoalRef = useRef<CopilotActiveGoal | null>(activeGoal);
   activeGoalRef.current = activeGoal;
 
+  useEffect(() => {
+    messagesLoadedAtRef.current = 0;
+  }, [messageScope]);
+
   const loadMessages = useCallback(async () => {
     if (!isOpen) return;
+    if (Date.now() - messagesLoadedAtRef.current < COPILOT_MESSAGES_FRESH_MS) return;
+    const seq = ++messagesLoadSeqRef.current;
+    const revision = messagesRevisionRef.current;
     const activeSessionIdNow = activeSessionIdRef.current;
     let cached: ProjectCopilotMessage[] = [];
     try {
@@ -606,28 +648,30 @@ export function ProjectCopilotModal({
     setError(null);
     try {
       const loaded = await listProjectCopilotMessages(messageScope);
-      setMessages(loaded);
-      if (sessionSwitchRef.current) {
-        sessionSwitchRef.current = false;
-        restoreSessionActions(loaded, activeSessionIdRef.current);
+      if (seq !== messagesLoadSeqRef.current) return;
+      messagesLoadedAtRef.current = Date.now();
+      if (messagesRevisionRef.current !== revision) {
+        const loadedIds = new Set(loaded.map((row) => row.id));
+        setMessages((prev) => [...loaded, ...prev.filter((row) => !loadedIds.has(row.id))]
+          .sort((a, b) => a.created_at.localeCompare(b.created_at)));
         return;
       }
+      setMessages(loaded);
       const storedActiveSessionId = await readStoredCopilotActiveSession(currentUserId);
+      if (seq !== messagesLoadSeqRef.current || messagesRevisionRef.current !== revision) return;
       const sessionIds = Array.from(new Set(loaded.map(readSessionId)));
-      const latestLoadedSessionId = loaded.length > 0 ? readSessionId(loaded[loaded.length - 1]) : '';
       const currentSessionId = activeSessionIdNow;
       const nextSessionId =
-        (storedActiveSessionId && sessionIds.includes(storedActiveSessionId) ? storedActiveSessionId : '') ||
+        (storedActiveSessionId && storedActiveSessionId !== 'default' ? storedActiveSessionId : '') ||
         (sessionIds.includes(currentSessionId) ? currentSessionId : '') ||
-        latestLoadedSessionId ||
-        sessionIds[sessionIds.length - 1] ||
+        (loaded.length > 0 ? readSessionId(loaded[loaded.length - 1]) : '') ||
         currentSessionId ||
         createSessionId();
       writeStoredCopilotActiveSession(currentUserId, nextSessionId);
       setActiveSessionId(nextSessionId);
       restoreSessionActions(loaded, nextSessionId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load Copilot messages.');
+      setError(describeCopilotError(err, 'Could not load messages.'));
     } finally {
       setLoading(false);
     }
@@ -637,12 +681,6 @@ export function ProjectCopilotModal({
     if (!isOpen) return;
     void loadMessages();
   }, [loadMessages, isOpen]);
-
-  useEffect(() => {
-    if (!currentUserId) return;
-    void upsertProjectCopilotState(currentUserId, copilotOpenStateDbKey(), { open: isOpen }).catch(() => {
-    });
-  }, [currentUserId, isOpen]);
 
   useEffect(() => {
     if (!currentUserId) return;
@@ -685,6 +723,12 @@ export function ProjectCopilotModal({
     }
     scheduleStickToBottom();
   }, [sessionMessages.length, liveTrace.length, sending, isOpen, scheduleStickToBottom]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    stickToBottomRef.current = true;
+    scheduleStickToBottom();
+  }, [isOpen, activeSessionId, scheduleStickToBottom]);
 
   useEffect(() => {
     if (!isOpen || visualViewportHeight == null) return;
@@ -785,7 +829,7 @@ export function ProjectCopilotModal({
       .then((config) => {
         if (cancelled) return;
         setCompletionEnabled(config.completionEnabled);
-        setCapabilityHints({ capabilities: config.capabilities, boundaries: config.boundaries });
+        setCapabilities(config.capabilities);
       })
       .catch(() => {
       });
@@ -820,16 +864,12 @@ export function ProjectCopilotModal({
       frame = window.requestAnimationFrame(() => {
         const rect = panelRef.current?.getBoundingClientRect();
         if (!rect) return;
-        setPanel((prev) => {
-          const next = resolvePanel(
-            { x: prev.position.x, y: prev.position.y, width: Math.round(rect.width), height: Math.round(rect.height) },
-            panelArea()
-          );
-          if (samePanel(prev, next)) return prev;
-          panelEditedRef.current = true;
-          writeStoredCopilotPanelState(currentUserId, { ...next.position, ...next.size });
-          return next;
-        });
+        const current = panelStateRef.current;
+        const next = resolvePanel({ ...current.position, width: Math.round(rect.width), height: Math.round(rect.height) }, panelArea());
+        if (samePanel(current, next)) return;
+        panelEditedRef.current = true;
+        setPanel(next);
+        persistPanel({ ...next.position, ...next.size });
       });
     });
     observer.observe(panelRef.current);
@@ -837,7 +877,7 @@ export function ProjectCopilotModal({
       if (frame) window.cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [currentUserId, isOpen, isMobileViewport, suppressedByOverlay]);
+  }, [isOpen, isMobileViewport, suppressedByOverlay, persistPanel]);
 
   const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (isMobileViewport) return;
@@ -857,18 +897,17 @@ export function ProjectCopilotModal({
   const moveDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    setPanel((prev) => {
-      const next = {
-        position: placePanel(
-          { x: drag.origin.x + event.clientX - drag.startX, y: drag.origin.y + event.clientY - drag.startY },
-          prev.size,
-          panelArea()
-        ),
-        size: prev.size
-      };
-      drag.geometry = next;
-      return next;
-    });
+    const current = panelStateRef.current;
+    const next = {
+      position: placePanel(
+        { x: drag.origin.x + event.clientX - drag.startX, y: drag.origin.y + event.clientY - drag.startY },
+        current.size,
+        panelArea()
+      ),
+      size: current.size
+    };
+    drag.geometry = next;
+    setPanel(next);
   };
 
   const endDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -877,13 +916,14 @@ export function ProjectCopilotModal({
     dragRef.current = null;
     if (drag.geometry) {
       panelEditedRef.current = true;
-      writeStoredCopilotPanelState(currentUserId, drag.geometry.position);
+      persistPanel(drag.geometry.position);
     }
     event.currentTarget.releasePointerCapture(event.pointerId);
   };
 
-  const sendMessage = async (overrideContent?: string) => {
+  const sendMessage = async (overrideContent?: string, options: { automatic?: boolean } = {}) => {
     const isChipAnswer = typeof overrideContent === 'string';
+    const isAutomatic = isChipAnswer && options.automatic === true;
     const draft = draftStore.get();
     const content = (isChipAnswer ? overrideContent! : draft).trim();
     if (!content || applyingActionKey || bulkAction) return;
@@ -926,8 +966,10 @@ export function ProjectCopilotModal({
       draftStore.set('');
       void deleteProjectCopilotState(currentUserId, copilotDraftDbKey());
     }
-    inputHistoryRef.current = appendInputHistory(inputHistoryRef.current, content);
-    writeStoredInputHistory(currentUserId, inputHistoryRef.current);
+    if (!isChipAnswer) {
+      inputHistoryRef.current = appendInputHistory(inputHistoryRef.current, content);
+      writeStoredInputHistory(currentUserId, inputHistoryRef.current);
+    }
     historyNavRef.current = null;
     try {
       if (pendingActions.length > 0) {
@@ -950,8 +992,14 @@ export function ProjectCopilotModal({
           userId: currentUserId,
           role: 'user',
           content,
-          metadata: { ...sourceContext, session_id: activeSessionId, attachments: attachmentMetadata }
+          metadata: {
+            ...sourceContext,
+            session_id: activeSessionId,
+            attachments: attachmentMetadata,
+            ...(isAutomatic ? { automatic_continuation: true } : {})
+          }
         });
+        messagesRevisionRef.current += 1;
         setMessages((prev) => [...prev, { ...userMessage, username: currentUsername }]);
       }
 
@@ -1021,6 +1069,7 @@ export function ProjectCopilotModal({
             planner_plan: turn.plan
           }
         };
+        setError('The reply could not be saved to your history.');
       }
       setMessages((prev) => [...prev, assistantMessage]);
       setPendingActions((prev) => {
@@ -1034,7 +1083,7 @@ export function ProjectCopilotModal({
         if (!isMobileViewport) focusComposer();
         return;
       }
-      setError(err instanceof Error ? err.message : 'Failed to send Copilot message.');
+      setError(describeCopilotError(err, 'Message could not be sent.'));
       if (!isChipAnswer) {
         draftStore.set(content);
       }
@@ -1042,8 +1091,6 @@ export function ProjectCopilotModal({
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null;
-      }
-      if (!controller.signal.aborted || abortReasonRef.current === 'user') {
         activeTurnKeyRef.current = null;
         setSteeredTurnTexts([]);
         setSending(false);
@@ -1116,7 +1163,8 @@ export function ProjectCopilotModal({
     continuationInFlightRef.current = armed;
     void Promise.resolve(
       sendMessageRef.current(
-        armed.outcome === 'failed' ? COPILOT_CONTINUATION_MESSAGE_FAILED : COPILOT_CONTINUATION_MESSAGE_APPLIED
+        armed.outcome === 'failed' ? COPILOT_CONTINUATION_MESSAGE_FAILED : COPILOT_CONTINUATION_MESSAGE_APPLIED,
+        { automatic: true }
       )
     ).finally(() => {
       if (continuationInFlightRef.current?.planId === armed.planId) {
@@ -1143,13 +1191,7 @@ export function ProjectCopilotModal({
 
   useEffect(() => {
     if (isOpen) return;
-    abortReasonRef.current = 'close';
-    abortRef.current?.abort();
-    abortRef.current = null;
-    setSending(false);
-    setLiveTrace([]);
-    setStreamStartedAt('');
-    rearmInFlightContinuation();
+    setError(null);
   }, [isOpen]);
 
   useEffect(() => {
@@ -1181,6 +1223,7 @@ export function ProjectCopilotModal({
   useEffect(() => () => {
     abortReasonRef.current = 'unmount';
     abortRef.current?.abort();
+    abortRef.current = null;
     if (continuationPollTimerRef.current !== null) {
       window.clearTimeout(continuationPollTimerRef.current);
       continuationPollTimerRef.current = null;
@@ -1238,7 +1281,6 @@ export function ProjectCopilotModal({
     abortReasonRef.current = 'session-switch';
     abortRef.current?.abort();
     abortRef.current = null;
-    sessionSwitchRef.current = true;
     const nextSessionId = createSessionId();
     activateSession(nextSessionId);
     setSending(false);
@@ -1261,7 +1303,6 @@ export function ProjectCopilotModal({
     abortReasonRef.current = 'session-switch';
     abortRef.current?.abort();
     abortRef.current = null;
-    sessionSwitchRef.current = true;
     activateSession(sessionId);
     setSending(false);
     setLiveTrace([]);
@@ -1275,20 +1316,18 @@ export function ProjectCopilotModal({
   };
 
   const deleteSession = async (sessionId: string) => {
-    if (!window.confirm('Delete this chat history?')) return;
+    if (!window.confirm('Delete this chat? This cannot be undone.')) return;
     setError(null);
     try {
-      const messageIds = messages
-        .filter((message) => readSessionId(message) === sessionId)
-        .map((message) => message.id);
-      await deleteProjectCopilotMessagesBySession({ ...messageScope, sessionId, userId: currentUserId, messageIds });
+      await deleteProjectCopilotMessagesBySession({ ...messageScope, sessionId, userId: currentUserId });
+      messagesRevisionRef.current += 1;
       setMessages((prev) => prev.filter((message) => readSessionId(message) !== sessionId));
       if (sessionId === activeSessionId) {
         clearStoredCopilotActiveSession(currentUserId);
         startNewChat();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete chat history.');
+      setError(describeCopilotError(err, 'Could not delete the chat.'));
     }
   };
 
@@ -1304,7 +1343,7 @@ export function ProjectCopilotModal({
   const loadCopilotSettings = useCallback(async () => {
     const token = await getSettingsToken();
     if (!token) {
-      setSettingsError('Administrator sign-in required to view settings.');
+      setSettingsError('Admin sign-in required.');
       return;
     }
     try {
@@ -1314,7 +1353,7 @@ export function ProjectCopilotModal({
       setSettingsHasKey(view.has_api_key);
       setSettingsError('');
     } catch (err) {
-      setSettingsError(err instanceof Error ? err.message : 'Failed to load settings.');
+      setSettingsError(describeCopilotError(err, 'Could not load settings.'));
     }
   }, [getSettingsToken]);
 
@@ -1329,7 +1368,7 @@ export function ProjectCopilotModal({
   const handleSaveSettings = useCallback(async () => {
     const token = await getSettingsToken();
     if (!token) {
-      setSettingsError('Administrator sign-in required to save settings.');
+      setSettingsError('Admin sign-in required.');
       return;
     }
     setSettingsSaving(true);
@@ -1347,7 +1386,7 @@ export function ProjectCopilotModal({
       setSettingsForm((prev) => ({ ...prev, api_key: '' }));
       setSettingsSaved(true);
     } catch (err) {
-      setSettingsError(err instanceof Error ? err.message : 'Failed to save settings.');
+      setSettingsError(describeCopilotError(err, 'Could not save settings.'));
     } finally {
       setSettingsSaving(false);
     }
@@ -1356,7 +1395,7 @@ export function ProjectCopilotModal({
   const handleTestSettings = useCallback(async () => {
     const token = await getSettingsToken();
     if (!token) {
-      setSettingsError('Administrator sign-in required to test settings.');
+      setSettingsError('Admin sign-in required.');
       return;
     }
     setSettingsTesting(true);
@@ -1371,7 +1410,7 @@ export function ProjectCopilotModal({
       });
       setSettingsTestResult(result);
     } catch (err) {
-      setSettingsError(err instanceof Error ? err.message : 'Settings test failed.');
+      setSettingsError(describeCopilotError(err, 'Connection test failed.'));
     } finally {
       setSettingsTesting(false);
     }
@@ -1387,7 +1426,7 @@ export function ProjectCopilotModal({
       const planId = String(action.plan_id || '').trim();
       const operationId = String(action.operation_id || '').trim();
       if (!planId || !operationId) {
-        throw new Error('Copilot confirmation operation is missing its plan identity.');
+        throw new Error('Invalid action: missing plan ID.');
       }
       return {
         plan_id: planId,
@@ -1405,12 +1444,12 @@ export function ProjectCopilotModal({
     });
     const actionLabels = actions.map((a) => a.label).filter(Boolean);
     const defaultContent = status === 'applied'
-      ? (actionLabels.length > 0 ? `${actionLabels.join(', ')} applied.` : `Applied ${actions.length} confirmed operation${actions.length === 1 ? '' : 's'}.`)
+      ? (actionLabels.length > 0 ? `${actionLabels.join(', ')} applied.` : `Applied ${actions.length} action${actions.length === 1 ? '' : 's'}.`)
       : status === 'failed'
         ? (actionLabels.length > 0
             ? `Failed to apply "${actionLabels.join('", "')}": ${errorMessage || 'Unknown error'}`
             : `Failed: ${errorMessage || 'Unknown error'}`)
-        : `Cancelled ${actions.length} pending operation${actions.length === 1 ? '' : 's'}.`;
+        : `Cancelled ${actions.length} pending action${actions.length === 1 ? '' : 's'}.`;
     const receipt = await insertProjectCopilotMessage({
       ...messageScope,
       userId: currentUserId,
@@ -1429,42 +1468,43 @@ export function ProjectCopilotModal({
       }
     }
     const resolvedKeys = new Set(actions.map(planActionKey));
+    messagesRevisionRef.current += 1;
     setMessages((prev) => [...prev, receipt]);
     setPendingActions((prev) => prev.filter((item) => !resolvedKeys.has(planActionKey(item))));
   }
 
   const executeAction = async (action: CopilotPlanAction): Promise<string | null> => {
     if (action.id === 'task_detail:apply_copilot_attachments') {
-      if (!sendAttachmentsAction) throw new Error('This page cannot apply Copilot file attachments.');
+      if (!sendAttachmentsAction) throw new Error("Attachments can't be applied from this page.");
       const rawApplications = action.payload?.attachmentApplications;
       if (!Array.isArray(rawApplications) || rawApplications.length === 0) {
-        throw new Error('Copilot attachment operation does not satisfy its declared contract.');
+        throw new Error('Invalid attachment action.');
       }
       const attachmentsById = new Map(uploadedAttachments.map((attachment) => [attachment.id, attachment]));
       const applications = rawApplications.map((item) => {
         if (!item || typeof item !== 'object') {
-          throw new Error('Copilot attachment operation does not satisfy its declared contract.');
+          throw new Error('Invalid attachment action.');
         }
         const row = item as Record<string, unknown>;
         const attachmentId = String(row.attachmentId || '').trim();
         const fileName = String(row.fileName || '').trim();
         const role = String(row.role || '').trim();
         if (!attachmentId || !fileName || (role !== 'target' && role !== 'ligand' && role !== 'template')) {
-          throw new Error('Copilot attachment operation does not satisfy its declared contract.');
+          throw new Error('Invalid attachment action.');
         }
         return { attachmentId, fileName, role } as CopilotAttachmentApplication;
       });
       const selectedAttachments = applications.map((application) => {
         const attachment = attachmentsById.get(application.attachmentId);
         if (!attachment || attachment.name !== application.fileName) {
-          throw new Error('A referenced Copilot attachment is no longer available.');
+          throw new Error('The attached file was removed.');
         }
         return attachment;
       });
       await sendAttachmentsAction(selectedAttachments, '', applications);
       return null;
     }
-    if (!applyPlanAction) throw new Error('This Copilot action cannot be applied on the current page.');
+    if (!applyPlanAction) throw new Error("This action can't be applied from this page.");
     const result = await applyPlanAction(action);
     return typeof result === 'string' ? result : null;
   };
@@ -1499,12 +1539,12 @@ export function ProjectCopilotModal({
       try {
         await persistActionResolutions([action], 'applied', detailMessage);
       } catch (persistErr) {
-        setError(persistErr instanceof Error ? persistErr.message : 'Applied, but saving the receipt failed. The operation stays listed — you can retry to record it.');
+        setError(persistErr instanceof Error ? persistErr.message : "Applied, but the confirmation wasn't saved. Click Apply again to record it.");
         return false;
       }
       return true;
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : 'Failed to apply Copilot action.';
+      const errorMsg = err instanceof Error ? err.message : 'The action could not be applied.';
       armPlanContinuation(false);
       try {
         await persistActionResolutions([action], 'failed', null, errorMsg);
@@ -1526,7 +1566,7 @@ export function ProjectCopilotModal({
     try {
       await persistActionResolutions([...pendingActions].sort(comparePlanActions), 'cancelled');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to cancel Copilot operations.');
+      setError(describeCopilotError(err, 'The actions could not be cancelled.'));
     } finally {
       setBulkAction(null);
     }
@@ -1598,7 +1638,7 @@ export function ProjectCopilotModal({
         streamStartedAt,
         steeredTurnTexts,
         liveTrace,
-        capabilityHints
+        capabilityChips
       }}
       turn={{
         isSending: sending,
@@ -1612,39 +1652,39 @@ export function ProjectCopilotModal({
       }}
       error={error}
     >
-      {<CopilotComposer
-          draft={{
-            store: draftStore,
-            textareaRef,
-            onDraftPersist: persistCopilotDraft,
-            historyNavRef,
-            inputHistoryRef
-          }}
-          completion={{
-            completionEnabled,
-            contextType,
-            currentUserId,
-            currentUsername,
-            contextPayloadRef,
-            conversationRef: completionConversationRef
-          }}
-          attachments={{
-            uploadedAttachments,
-            onRemoveAttachment: removeUploadedAttachment,
-            onAddFiles: addUploadedFiles,
-            plusMenuRef,
-            isPlusMenuOpen: plusMenuOpen,
-            setPlusMenuOpen,
-            fileInputRef
-          }}
-          turn={{
-            isSending: sending,
-            applyingActionKey,
-            bulkAction,
-            onCancelSending: cancelSending,
-            sendMessageAction: sendMessage
-          }}
-        />}
+      <CopilotComposer
+        draft={{
+          store: draftStore,
+          textareaRef,
+          onDraftPersist: persistCopilotDraft,
+          historyNavRef,
+          inputHistoryRef
+        }}
+        completion={{
+          completionEnabled,
+          contextType,
+          currentUserId,
+          currentUsername,
+          contextPayloadRef,
+          conversationRef: completionConversationRef
+        }}
+        attachments={{
+          uploadedAttachments,
+          onRemoveAttachment: removeUploadedAttachment,
+          onAddFiles: addUploadedFiles,
+          plusMenuRef,
+          isPlusMenuOpen: plusMenuOpen,
+          setPlusMenuOpen,
+          fileInputRef
+        }}
+        turn={{
+          isSending: sending,
+          applyingActionKey,
+          bulkAction,
+          onCancelSending: cancelSending,
+          sendMessageAction: sendMessage
+        }}
+      />
     </CopilotPanelShell>
   );
 }

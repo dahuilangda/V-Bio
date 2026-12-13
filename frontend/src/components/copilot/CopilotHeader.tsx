@@ -49,7 +49,7 @@ export function CopilotHeader(p: CopilotHeaderProps) {
             <Settings size={15} />
           </button>
         ) : null}
-        <button className="task-row-action-btn" type="button" onClick={p.onClose} aria-label="Close Copilot" title="Close">
+        <button className="task-row-action-btn" type="button" onClick={p.onClose} aria-label="Close Copilot" title="Close Copilot">
           <X size={15} />
         </button>
       </div>

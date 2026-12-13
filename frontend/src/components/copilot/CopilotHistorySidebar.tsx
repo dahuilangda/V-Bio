@@ -20,7 +20,7 @@ export function CopilotHistorySidebar(p: CopilotHistorySidebarProps) {
           <aside className="copilot-history">
             <div className="copilot-history-head">
               <span className="copilot-history-label">Chats</span>
-              <button type="button" className="copilot-history-new" onClick={p.onNewChat} title="New chat">
+              <button type="button" className="copilot-history-new" onClick={p.onNewChat} aria-label="New chat" title="New chat">
                 <MessageSquarePlus size={14} />
               </button>
             </div>

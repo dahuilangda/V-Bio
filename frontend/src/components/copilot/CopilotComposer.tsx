@@ -19,7 +19,7 @@ import { useCopilotKeymap } from './useCopilotKeymap';
 import { requestCopilotCompletions } from '../../api/copilotApi';
 import type { ProjectCopilotMessage } from '../../types/models';
 import { buildCopilotConversationContext } from './copilotConversationContext';
-import { completionCacheKey, createCompletionCache } from './copilotCompletionCache';
+import { completionCacheKey, createCompletionCache, type CopilotCompletionCache } from './copilotCompletionCache';
 import type { CopilotDraftStore } from './copilotDraftStore';
 import { useCopilotDraft } from './copilotDraftStore';
 import './CopilotComposer.css';
@@ -68,6 +68,9 @@ interface CopilotComposerProps {
 
 const COMPLETION_DEBOUNCE_MS = 900;
 const COMPLETION_MIN_DRAFT_CHARS = 2;
+const COMPLETION_CONTEXT_MESSAGES = 4;
+const COMPLETION_FAILURE_LIMIT = 3;
+const COMPLETION_BACKOFF_MS = 60_000;
 
 export function CopilotComposer({
   draft: draftGroup,
@@ -125,7 +128,10 @@ export function CopilotComposer({
   const completionTimerRef = useRef<number | null>(null);
   const completionAbortRef = useRef<AbortController | null>(null);
   const completionTokenRef = useRef(0);
-  const completionCacheRef = useRef(createCompletionCache());
+  const completionCacheRef = useRef<CopilotCompletionCache | null>(null);
+  const completionFailuresRef = useRef(0);
+  const completionBackoffUntilRef = useRef(0);
+  const [caretAtEnd, setCaretAtEnd] = useState(true);
   const isBusy = Boolean(isSending || applyingActionKey || bulkAction);
 
   const attachmentMentionState = useMemo(() => {
@@ -162,7 +168,9 @@ export function CopilotComposer({
     const textarea = textareaRef.current;
     if (!textarea) return;
     setMentionDismissedDraft(null);
-    setMentionCaret(textarea.selectionStart ?? textarea.value.length);
+    const caret = textarea.selectionStart ?? textarea.value.length;
+    setMentionCaret(caret);
+    setCaretAtEnd(caret === textarea.value.length);
   }, [textareaRef]);
 
   const completion = completions[0] || '';
@@ -176,6 +184,7 @@ export function CopilotComposer({
     historyNavRef.current = null;
     draftStore.set(next);
     setMentionCaret(next.length);
+    setCaretAtEnd(true);
     window.requestAnimationFrame(() => {
       textareaRef.current?.focus({ preventScroll: true });
       textareaRef.current?.setSelectionRange(next.length, next.length);
@@ -192,13 +201,15 @@ export function CopilotComposer({
     setCompletions([]);
     setCompletionPickerIndex(null);
 
-    if (!completionEnabled || isBusy || attachmentMentionState) {
+    if (!completionEnabled || isBusy || attachmentMentionState || !caretAtEnd) {
       return;
     }
     const snapshot = draft;
     if (snapshot.trim().length < COMPLETION_MIN_DRAFT_CHARS) return;
+    if (Date.now() < completionBackoffUntilRef.current) return;
+    const cache = completionCacheRef.current ?? (completionCacheRef.current = createCompletionCache());
     const cacheKey = completionCacheKey({ contextType, userId: currentUserId, draft: snapshot });
-    const cached = completionCacheRef.current.get(cacheKey);
+    const cached = cache.get(cacheKey);
     if (cached) {
       setCompletions(cached);
       return;
@@ -208,14 +219,24 @@ export function CopilotComposer({
       completionTimerRef.current = null;
       const controller = new AbortController();
       completionAbortRef.current = controller;
-      const conversationContext = buildCopilotConversationContext(conversationRef.current);
+      const conversationContext = buildCopilotConversationContext(
+        conversationRef.current.slice(-COMPLETION_CONTEXT_MESSAGES)
+      );
       const enrichedPayload = { ...contextPayloadRef.current, copilot_conversation: conversationContext };
       void requestCopilotCompletions(
         { contextType, contextPayload: enrichedPayload, userId: currentUserId, username: currentUsername, content: snapshot },
         controller.signal
       ).then((ranked) => {
         if (token !== completionTokenRef.current || controller.signal.aborted) return;
-        completionCacheRef.current.put(cacheKey, ranked);
+        if (ranked === null) {
+          completionFailuresRef.current += 1;
+          if (completionFailuresRef.current >= COMPLETION_FAILURE_LIMIT) {
+            completionBackoffUntilRef.current = Date.now() + COMPLETION_BACKOFF_MS;
+          }
+          return;
+        }
+        completionFailuresRef.current = 0;
+        cache.put(cacheKey, ranked);
         if (ranked.length > 0 && draftStore.get() === snapshot) setCompletions(ranked);
       });
     }, COMPLETION_DEBOUNCE_MS);
@@ -227,7 +248,7 @@ export function CopilotComposer({
       completionAbortRef.current?.abort();
       completionAbortRef.current = null;
     };
-  }, [attachmentMentionState, completionEnabled, contextType, conversationRef, currentUserId, currentUsername, contextPayloadRef, draft, draftStore, isBusy]);
+  }, [attachmentMentionState, caretAtEnd, completionEnabled, contextType, conversationRef, currentUserId, currentUsername, contextPayloadRef, draft, draftStore, isBusy]);
 
   useEffect(() => () => {
     completionAbortRef.current?.abort();
@@ -255,6 +276,7 @@ export function CopilotComposer({
   const applyHistoryValue = useCallback((value: string) => {
     draftStore.set(value);
     setMentionCaret(value.length);
+    setCaretAtEnd(true);
     window.requestAnimationFrame(() => {
       const textarea = textareaRef.current;
       if (!textarea) return;
@@ -277,6 +299,7 @@ export function CopilotComposer({
     draftStore.set(nextDraft);
     setMentionDismissedDraft(null);
     setMentionCaret(nextCaret);
+    setCaretAtEnd(nextCaret === nextDraft.length);
     if (typeof window !== 'undefined') {
       window.requestAnimationFrame(() => {
         textareaRef.current?.focus({ preventScroll: true });
@@ -334,7 +357,7 @@ export function CopilotComposer({
             className="copilot-mention-menu"
             role="listbox"
             id="copilot-mention-listbox"
-            aria-label="File mentions"
+            aria-label="Attached files"
           >
             {attachmentMentionState.options.map((attachment, index) => (
               <button
@@ -371,7 +394,7 @@ export function CopilotComposer({
                   }}
                 >
                   <Plus size={15} />
-                  <span>Attach file</span>
+                  <span>Add attachment</span>
                 </button>
               </div>
             ) : null}
@@ -381,7 +404,7 @@ export function CopilotComposer({
               onClick={() => setPlusMenuOpen((prev) => !prev)}
               disabled={Boolean(isSending || applyingActionKey || bulkAction)}
               aria-label="Add attachment"
-              title="Add"
+              title="Add attachment"
             >
               <Plus size={16} />
             </button>

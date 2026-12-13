@@ -46,7 +46,7 @@ describe('formatTraceStep', () => {
     expect(formatTraceStep({ round: 1, event: 'model_request' })).toBe('Refining the plan');
     expect(formatTraceStep({ round: 0, event: 'model_request', detail: { usage: { input_tokens: 9272, output_tokens: 114 } } })).toBe('Understanding your request');
     expect(formatTraceStep({ round: 0, event: 'malformed_output' })).toBe('Reformatting response');
-    expect(formatTraceStep({ round: 0, event: 'no_convergence' })).toContain('Could not settle');
+    expect(formatTraceStep({ round: 0, event: 'no_convergence' })).toContain('Plan not finalized');
   });
 
   it('hides technical audit issues but shows a user-friendly terminal label', () => {

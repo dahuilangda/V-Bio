@@ -21,10 +21,10 @@ export function CopilotStreamingBubble(p: CopilotStreamingBubbleProps) {
       <div className="copilot-message-body copilot-thinking" />
       {progress ? <PlanProgressList plan={progress} /> : null}
       {p.steeredTurnTexts.length > 0 ? (
-        <div className="copilot-steered-list" aria-label="Inserted steering messages">
+        <div className="copilot-steered-list" aria-label="Messages sent during generation">
           {p.steeredTurnTexts.map((text, index) => (
             <div className="copilot-steered-item" key={`${index}-${text.slice(0, 24)}`}>
-              <span className="copilot-steered-badge">Inserted</span>
+              <span className="copilot-steered-badge">Added</span>
               <span className="copilot-steered-text">{text}</span>
             </div>
           ))}

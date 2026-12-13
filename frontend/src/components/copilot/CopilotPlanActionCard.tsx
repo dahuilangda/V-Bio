@@ -4,6 +4,7 @@ import { planActionKey, formatActionSummary } from './copilotPlanHelpers';
 
 interface CopilotPlanActionCardProps {
   action: CopilotPlanAction;
+  stepCount: number;
   isApplying: boolean;
   isBlocked: boolean;
   bulkAction: 'apply' | 'cancel' | null;
@@ -15,12 +16,12 @@ export function CopilotPlanActionCard(p: CopilotPlanActionCardProps) {
   const actionKey = planActionKey(p.action);
   const summary = formatActionSummary(p.action);
   const isDestructive = p.action.payload?.destructive === true;
+  const cancelLabel = p.stepCount > 1 ? `Cancel all (${p.stepCount})` : 'Cancel';
   return (
 
-            <div className="copilot-action-stack" aria-label="Pending confirmation step">
-              {}
+            <div className="copilot-action-stack" aria-label="Pending confirmation">
               <div className="copilot-plan-pending-hint">
-                Not run yet — it takes effect only after you click Apply; the returned receipt is the actual result.
+                {p.stepCount > 1 ? `Step 1 of ${p.stepCount}. ` : ''}Nothing runs until you click Apply.
               </div>
               <div className="copilot-plan-actions">
                 <div
@@ -47,10 +48,10 @@ export function CopilotPlanActionCard(p: CopilotPlanActionCardProps) {
                       type="button"
                       onClick={() => void p.cancelAction()}
                       disabled={Boolean(p.isApplying || p.bulkAction)}
-                      title="Cancel"
+                      title={cancelLabel}
                     >
                       {p.bulkAction === 'cancel' ? <LoaderCircle size={14} className="spin" /> : <X size={14} />}
-                      <span>Cancel</span>
+                      <span>{cancelLabel}</span>
                     </button>
                     <button
                       className="copilot-plan-action-apply"

@@ -1,7 +1,8 @@
 import type { Dispatch, PointerEvent as ReactPointerEvent, ReactNode, RefObject, SetStateAction } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import type { CopilotPlanAction, CopilotTraceStep, ProjectCopilotMessage, Session } from '../../types/models';
-import type { CopilotCapabilityHint, CopilotTestResult } from '../../api/copilotApi';
+import type { CopilotTestResult } from '../../api/copilotApi';
+import type { CopilotCapabilityChip } from './copilotCapabilities';
 import { CopilotHeader } from './CopilotHeader';
 import { CopilotHistorySidebar, type CopilotSessionSummary } from './CopilotHistorySidebar';
 import { CopilotSettingsPanel } from './CopilotSettingsPanel';
@@ -74,10 +75,7 @@ export interface CopilotPanelShellMessagesProps {
   streamStartedAt: string;
   steeredTurnTexts: string[];
   liveTrace: CopilotTraceStep[];
-  capabilityHints: {
-    capabilities: CopilotCapabilityHint[];
-    boundaries: string[];
-  };
+  capabilityChips: CopilotCapabilityChip[];
 }
 
 export interface CopilotPanelShellTurnProps {
@@ -104,26 +102,14 @@ interface CopilotPanelShellProps {
   children: ReactNode;
 }
 
-function CopilotCapabilityCard({
-  hints
-}: {
-  hints: { capabilities: CopilotCapabilityHint[]; boundaries: string[] };
-}) {
-  const chips = hints.capabilities
-    .map((item) => ({ name: item.name, label: item.short || item.summary }))
-    .filter((item) => item.label)
-    .slice(0, 8);
+function CopilotCapabilityCard({ chips }: { chips: CopilotCapabilityChip[] }) {
   if (chips.length === 0) return null;
   return (
     <div className="copilot-capability-card">
       <div className="copilot-capability-chips">
-        {chips.map((item) => (
-          <span
-            className="copilot-capability-chip"
-            key={item.name || item.label}
-            title={hints.capabilities.find((c) => c.name === item.name)?.summary}
-          >
-            {item.label}
+        {chips.map((chip) => (
+          <span className="copilot-capability-chip" key={chip.label} title={chip.summary}>
+            {chip.label}
           </span>
         ))}
       </div>
@@ -198,7 +184,7 @@ export function CopilotPanelShell({
     streamStartedAt,
     steeredTurnTexts,
     liveTrace,
-    capabilityHints
+    capabilityChips
   } = messages;
   const {
     isSending,
@@ -210,6 +196,8 @@ export function CopilotPanelShell({
     applyAction,
     cancelAction
   } = plan;
+  const offset = sessionMessages.length - visibleSessionMessages.length;
+  const lastUserIndex = sessionMessages.reduce((last, message, index) => (message.role === 'user' ? index : last), -1);
 
   return (
     <div
@@ -289,15 +277,15 @@ export function CopilotPanelShell({
           onScroll={onMessagesScroll}
           role="log"
           aria-live="polite"
-          aria-label="Conversation"
+          aria-label="Chat"
         >
           {isLoading ? (
             <div className="copilot-empty">
               <LoaderCircle size={16} className="spin" />
-              Loading messages
+              Loading messages…
             </div>
           ) : sessionMessages.length === 0 ? (
-            <CopilotCapabilityCard hints={capabilityHints} />
+            <CopilotCapabilityCard chips={capabilityChips} />
           ) : (
             <>
               {sessionMessages.length > visibleMessageCount ? (
@@ -309,11 +297,12 @@ export function CopilotPanelShell({
                   Load earlier messages ({sessionMessages.length - visibleMessageCount} more)
                 </button>
               ) : null}
-              {visibleSessionMessages.map((message) => (
+              {visibleSessionMessages.map((message, index) => (
                 <CopilotMessageItem
                   key={message.id}
                   message={message}
                   isDisabled={isSending || Boolean(applyingActionKey || bulkAction)}
+                  isQuestionLocked={offset + index < lastUserIndex}
                   onAnswerQuestion={onAnswerQuestion}
                   onLoadTrace={onLoadTrace}
                 />
@@ -331,6 +320,7 @@ export function CopilotPanelShell({
         {pendingActions.length > 0 ? (
           <CopilotPlanActionCard
             action={pendingActions[0]}
+            stepCount={pendingActions.length}
             isApplying={applyingActionKey === planActionKey(pendingActions[0])}
             isBlocked={isSending || bulkAction !== null}
             bulkAction={bulkAction as 'apply' | 'cancel' | null}

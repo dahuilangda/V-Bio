@@ -24,7 +24,7 @@ export function CopilotSettingsPanel(p: CopilotSettingsPanelProps) {
               <div className="copilot-settings-head">
                 <span className="copilot-settings-title">
                   <Settings size={15} />
-                  Copilot Settings
+                  Copilot settings
                 </span>
                 <button type="button" className="copilot-settings-close" onClick={() => p.onClose()} aria-label="Close settings" title="Close settings">
                   <X size={16} />
@@ -32,17 +32,17 @@ export function CopilotSettingsPanel(p: CopilotSettingsPanelProps) {
               </div>
               <div className="copilot-settings-body">
                 <label className="copilot-settings-field">
-                  <span className="copilot-settings-label">Outbound Proxy</span>
+                  <span className="copilot-settings-label">Outbound proxy</span>
                   <input
                     type="text"
                     className="copilot-settings-input"
-                    placeholder="http://172.16.34.31:2080"
+                    placeholder="http://proxy.example.com:8080"
                     value={p.settingsForm.proxy}
                     onChange={(e) => p.onFormChange((prev) => ({ ...prev, proxy: e.target.value }))}
                   />
                 </label>
                 <label className="copilot-settings-field">
-                  <span className="copilot-settings-label">LLM Server URL</span>
+                  <span className="copilot-settings-label">LLM server URL</span>
                   <input
                     type="text"
                     className="copilot-settings-input"
@@ -74,11 +74,11 @@ export function CopilotSettingsPanel(p: CopilotSettingsPanelProps) {
                   />
                 </label>
                 {p.settingsError ? <div className="copilot-settings-error">{p.settingsError}</div> : null}
-                {p.isSettingsSaved ? <div className="copilot-settings-success">Settings saved — applied live.</div> : null}
+                {p.isSettingsSaved ? <div className="copilot-settings-success">Settings saved.</div> : null}
                 {p.settingsTestResult ? (
                   <div className="copilot-settings-test-results">
                     <div className={`copilot-settings-test-item ${testState(p.settingsTestResult.proxy)}`}>
-                      <span className="copilot-settings-test-name">Network</span>
+                      <span className="copilot-settings-test-name">Proxy</span>
                       <span className="copilot-settings-test-detail">{p.settingsTestResult.proxy.detail}</span>
                     </div>
                     <div className={`copilot-settings-test-item ${testState(p.settingsTestResult.llm)}`}>
@@ -96,7 +96,7 @@ export function CopilotSettingsPanel(p: CopilotSettingsPanelProps) {
                   disabled={p.isSettingsTesting || p.isSettingsSaving}
                 >
                   {p.isSettingsTesting ? <LoaderCircle size={14} className="spin" /> : null}
-                  Test Connection
+                  Test connection
                 </button>
                 <button
                   type="button"
@@ -105,7 +105,7 @@ export function CopilotSettingsPanel(p: CopilotSettingsPanelProps) {
                   disabled={p.isSettingsSaving || p.isSettingsTesting}
                 >
                   {p.isSettingsSaving ? <LoaderCircle size={14} className="spin" /> : null}
-                  Save Settings
+                  Save settings
                 </button>
               </div>
             </div>

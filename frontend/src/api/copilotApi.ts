@@ -111,7 +111,10 @@ const EMPTY_COPILOT_CONFIG: CopilotConfig = {
   boundaries: []
 };
 
-export async function getCopilotConfig(): Promise<CopilotConfig> {
+const COPILOT_CONFIG_TTL_MS = 5 * 60_000;
+let copilotConfigCache: { at: number; value: Promise<CopilotConfig> } | null = null;
+
+async function fetchCopilotConfig(): Promise<CopilotConfig> {
   const res = await requestManagement('/vbio-api/copilot/config', { method: 'GET', headers: API_HEADERS }, 10000);
   const payload = (await res.json().catch(() => ({}))) as Partial<CopilotConfig>;
   if (res.status === 404) return { ...EMPTY_COPILOT_CONFIG, enabled: true };
@@ -131,6 +134,21 @@ export async function getCopilotConfig(): Promise<CopilotConfig> {
       : [],
     boundaries: Array.isArray(payload.boundaries) ? payload.boundaries : []
   };
+}
+
+export function getCopilotConfig(options: { force?: boolean } = {}): Promise<CopilotConfig> {
+  const now = Date.now();
+  if (!options.force && copilotConfigCache && now - copilotConfigCache.at < COPILOT_CONFIG_TTL_MS) {
+    return copilotConfigCache.value;
+  }
+  const previous = copilotConfigCache?.value ?? null;
+  const value = fetchCopilotConfig().catch((error: unknown) => {
+    if (copilotConfigCache?.value === value) copilotConfigCache = null;
+    if (previous) return previous;
+    throw error;
+  });
+  copilotConfigCache = { at: now, value };
+  return value;
 }
 
 
@@ -288,19 +306,19 @@ export function validateCopilotTurnPayload(payload: Record<string, unknown>): Co
   const content = String(payload.content || '').trim();
   const state = String(payload.state || '').trim();
   const planId = String(payload.plan_id || '').trim();
-  if (!content) throw new Error('Copilot turn returned an empty response.');
-  if (!COPILOT_TURN_STATES.has(state)) throw new Error('Copilot turn returned an invalid state.');
-  if (!planId) throw new Error('Copilot turn returned no plan identity.');
+  if (!content) throw new Error('Copilot returned an empty response. Try again.');
+  if (!COPILOT_TURN_STATES.has(state)) throw new Error('Copilot returned an invalid response. Try again.');
+  if (!planId) throw new Error('Copilot returned an invalid response. Try again.');
   const rawQuestions = payload.questions;
   const questions = parseCopilotQuestions(rawQuestions);
   const rawActions = payload.actions;
   if (!Array.isArray(rawActions)) {
-    throw new Error('Copilot turn returned invalid confirmation operations.');
+    throw new Error('Copilot returned an invalid response. Try again.');
   }
   const operationKeys = new Set<string>();
   const actions = rawActions.map((item) => {
     if (!item || typeof item !== 'object') {
-      throw new Error('Copilot turn returned an invalid confirmation operation.');
+      throw new Error('Copilot returned an invalid response. Try again.');
     }
     const action = item as CopilotPlanAction;
     const operationId = String(action.operation_id || '').trim();
@@ -326,7 +344,7 @@ export function validateCopilotTurnPayload(payload: Record<string, unknown>): Co
       action.needs_confirmation !== true ||
       action.execute_now !== false
     ) {
-      throw new Error('Copilot turn returned an invalid confirmation operation.');
+      throw new Error('Copilot returned an invalid response. Try again.');
     }
     operationKeys.add(operationKey);
     return action;
@@ -386,7 +404,7 @@ export async function requestCopilotTurn(input: {
   );
   const payload = (await res.json()) as Record<string, unknown> & { error?: string };
   if (!res.ok) {
-    throw new Error(payload.error || `Copilot turn failed with HTTP ${res.status}.`);
+    throw new Error(payload.error || `Copilot request failed (HTTP ${res.status}).`);
   }
   return validateCopilotTurnPayload(payload);
 }
@@ -469,7 +487,7 @@ export async function streamCopilotTurn(
     signal?.removeEventListener('abort', onAbort);
     if (error instanceof DOMException && error.name === 'AbortError') {
       if (signal?.aborted) throw new DOMException('Aborted by user', 'AbortError');
-      throw new Error('Copilot stream timeout.');
+      throw new Error('Copilot did not respond in time. Try again.');
     }
     throw error;
   }
@@ -477,11 +495,11 @@ export async function streamCopilotTurn(
   if (!res.ok) {
     signal?.removeEventListener('abort', onAbort);
     const payload = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(payload.error || `Copilot stream failed with HTTP ${res.status}.`);
+    throw new Error(payload.error || `Copilot request failed (HTTP ${res.status}).`);
   }
   if (!res.body) {
     signal?.removeEventListener('abort', onAbort);
-    throw new Error('Copilot stream returned no response body.');
+    throw new Error('Copilot returned an empty response. Try again.');
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -526,7 +544,7 @@ export async function streamCopilotTurn(
         break;
       } else if (parsed.event === 'error') {
         const errorPayload = (parseJsonSafe(parsed.data) as { error?: string }) || {};
-        throw new Error(errorPayload.error || 'Copilot stream reported an error.');
+        throw new Error(errorPayload.error || 'Copilot could not complete the request.');
       }
     }
     if (result) break;
@@ -544,9 +562,9 @@ export async function streamCopilotTurn(
   }
   if (!result) {
     if (idleExpired) {
-      throw new Error(`Copilot stream timed out (no data for ${Math.round(STREAM_IDLE_TIMEOUT_MS / 1000)} s).`);
+      throw new Error('Copilot stopped responding. Try again.');
     }
-    throw new Error('Copilot stream ended without a result.');
+    throw new Error('The response was interrupted. Try again.');
   }
   return result;
 }
@@ -591,7 +609,7 @@ export async function requestCopilotCompletions(
     content: string;
   },
   signal?: AbortSignal
-): Promise<string[]> {
+): Promise<string[] | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4000);
   const onExternalAbort = () => controller.abort();
@@ -615,7 +633,7 @@ export async function requestCopilotCompletions(
       }),
       signal: controller.signal
     });
-    if (!res.ok) return [];
+    if (!res.ok) return null;
     const payload = (await res.json().catch(() => ({}))) as {
       suggestion?: string;
       completions?: unknown;
@@ -625,7 +643,7 @@ export async function requestCopilotCompletions(
     }
     return typeof payload.suggestion === 'string' && payload.suggestion.trim() ? [payload.suggestion] : [];
   } catch {
-    return [];
+    return null;
   } finally {
     clearTimeout(timer);
     if (signal) signal.removeEventListener('abort', onExternalAbort);

@@ -192,7 +192,7 @@ describe('streamCopilotTurn', () => {
 
   it('throws when the stream ends without a result frame', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sseResponse(['event: trace\ndata: {"round":0,"event":"x"}\n\n'])));
-    await expect(streamCopilotTurn(streamInput, () => {})).rejects.toThrow('without a result');
+    await expect(streamCopilotTurn(streamInput, () => {})).rejects.toThrow('interrupted');
   });
 
   it('throws on a non-ok HTTP response, surfacing the error message', async () => {

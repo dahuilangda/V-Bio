@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useState } from 'react';
-import { ChevronRight, Sparkles } from 'lucide-react';
+import { ChevronRight, ListTree, LoaderCircle } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { parseCopilotQuestions } from '../../api/copilotApi';
@@ -63,12 +63,12 @@ export const CopilotThinkingCard = memo(function CopilotThinkingCard({ steps, is
   if (isLive && steps.length === 0) {
     return (
       <span className="copilot-thinking-inline">
-        <Sparkles className="copilot-thinking-spark" size={13} aria-hidden="true" />
-        <span className="copilot-thinking-title">Thinking…</span>
+        <LoaderCircle className="copilot-thinking-spark spin" size={13} aria-hidden="true" />
+        <span className="copilot-thinking-title">Working…</span>
       </span>
     );
   }
-  const label = isLive ? 'Thinking' : 'Reasoning';
+  const ThinkingIcon = isLive ? LoaderCircle : ListTree;
   return (
     <div className={`copilot-thinking-card${isLive ? ' is-live' : ''}${open ? ' is-open' : ''}`}>
       <button
@@ -81,8 +81,8 @@ export const CopilotThinkingCard = memo(function CopilotThinkingCard({ steps, is
         }}
         aria-expanded={open}
       >
-        <Sparkles className="copilot-thinking-spark" size={13} aria-hidden="true" />
-        <span className="copilot-thinking-title">{label}</span>
+        <ThinkingIcon className={`copilot-thinking-spark${isLive ? ' spin' : ''}`} size={13} aria-hidden="true" />
+        <span className="copilot-thinking-title">{isLive ? 'Working' : 'Steps'}</span>
         <span className="copilot-thinking-meta">
           {isPending ? '' : `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`}
         </span>
@@ -90,7 +90,6 @@ export const CopilotThinkingCard = memo(function CopilotThinkingCard({ steps, is
       </button>
       <div className="copilot-thinking-body">
         <div className="copilot-thinking-body-inner">
-          {}
           {open ? <TraceStepList steps={steps} isLastHighlighted={isLive} /> : null}
         </div>
       </div>
@@ -144,7 +143,7 @@ function CopilotObservationCard({ records }: { records: ObservationRecord[] }) {
         className="copilot-observation-toggle"
         onClick={() => setExpanded((prev) => !prev)}
       >
-        {expanded ? '▾' : '▸'} Retrieved data ({records.length} record{records.length === 1 ? '' : 's'})
+        {expanded ? '▾' : '▸'} Retrieved data ({records.length})
       </button>
       {expanded ? (
         <div className="copilot-observation-records">
@@ -197,6 +196,7 @@ function CopilotQuestionCard({
     if (lines.length === 0) return;
     onAnswer(lines.join('\n'));
   };
+  const remaining = questions.length - Object.keys(answers).filter((index) => answers[Number(index)]).length;
   return (
     <div className="copilot-question-stack" aria-label="Copilot questions">
       {questions.map((question, questionIndex) => {
@@ -258,7 +258,7 @@ function CopilotQuestionCard({
                   disabled={isDisabled || !String(otherText[questionIndex] || '').trim()}
                   onClick={() => submitOther(questionIndex, question.text)}
                 >
-                  Submit
+                  Send
                 </button>
               </div>
             ) : null}
@@ -297,7 +297,7 @@ function CopilotQuestionCard({
           disabled={isDisabled || !allAnswered}
           onClick={submit}
         >
-          {allAnswered ? 'Submit answers' : `Answer ${questions.length - Object.keys(answers).length} more question(s)`}
+          {allAnswered ? 'Send answers' : `Answer ${remaining} more question${remaining === 1 ? '' : 's'}`}
         </button>
       ) : null}
     </div>
@@ -316,11 +316,13 @@ const EMPTY_TRACE: CopilotTraceStep[] = [];
 export const CopilotMessageItem = memo(function CopilotMessageItem({
   message,
   isDisabled,
+  isQuestionLocked,
   onAnswerQuestion,
   onLoadTrace
 }: {
   message: ProjectCopilotMessage;
   isDisabled: boolean;
+  isQuestionLocked: boolean;
   onAnswerQuestion: (answer: string) => void;
   onLoadTrace: (messageId: string) => void;
 }) {
@@ -358,7 +360,7 @@ export const CopilotMessageItem = memo(function CopilotMessageItem({
       {plan ? <PlanProgressList plan={plan} /> : null}
       {showObservations ? <CopilotObservationCard records={observations} /> : null}
       {showQuestions ? (
-        <CopilotQuestionCard questions={questions} isDisabled={isDisabled} onAnswer={onAnswerQuestion} />
+        <CopilotQuestionCard questions={questions} isDisabled={isDisabled || isQuestionLocked} onAnswer={onAnswerQuestion} />
       ) : null}
       {trace.length > 0 ? (
         <CopilotThinkingCard steps={trace} />

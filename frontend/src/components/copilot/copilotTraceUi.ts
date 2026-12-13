@@ -87,7 +87,7 @@ export function formatTraceStep(step: CopilotTraceStep): string {
     case 'progress_note':
       return String(detail.note || '').trim() || 'Working';
     case 'no_convergence':
-      return 'Could not settle on a plan — the reply explains what broke';
+      return 'Plan not finalized; see the reply';
     case 'outline': {
       const steps = Array.isArray(detail.steps) ? detail.steps.length : 0;
       return steps > 0 ? `Outlined ${steps}-step plan` : 'Planning';
@@ -127,7 +127,7 @@ export function formatTraceStep(step: CopilotTraceStep): string {
       return parts.join('; ');
     }
     default:
-      return step.event;
+      return 'Working';
   }
 }
 
