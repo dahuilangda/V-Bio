@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support import FakeCmd, atom
+from pymol_support import FakeCmd, atom
 from pymol_ops import viewing
 from pymol_ops.viewing import color, get_setting, hide, label, set_setting, setting, show, spectrum, unset_setting
 

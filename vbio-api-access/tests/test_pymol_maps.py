@@ -5,7 +5,7 @@ import types
 import unittest
 from unittest import mock
 
-from support import FakeCmd, atom
+from pymol_support import FakeCmd, atom
 from pymol_ops.maps import electrostatics, map_object, symmetry
 
 CmdException = type("CmdException", (Exception,), {"__module__": "pymol"})

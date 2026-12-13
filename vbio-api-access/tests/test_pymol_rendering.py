@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support import FakeCmd, atom
+from pymol_support import FakeCmd, atom
 from pymol_ops import rendering
 from pymol_ops.rendering import camera_action, movie, render, scene, _frame_angles
 

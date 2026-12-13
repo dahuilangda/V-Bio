@@ -11,7 +11,7 @@ import unittest
 from array import array
 from pathlib import Path
 
-from support import PEPTIDE_CIF, SCRIPTS, pymol_runtime, rcsb_reachable, wait_until
+from pymol_support import PEPTIDE_CIF, SCRIPTS, pymol_runtime, rcsb_reachable, wait_until
 
 
 def write_map(path: Path, grid: int = 16, spacing: float = 5.0) -> None:

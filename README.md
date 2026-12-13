@@ -11,8 +11,7 @@ capabilities/    模型服务代码
 configs/         引擎能力矩阵和配置模板
 deploy/docker/   Docker Compose 和镜像配置
 docs/            部署、配置、模型服务和接口文档
-vbio-api-access/ 供 AI 助手使用的 API Access 技能
-pymol-skill/     供 AI 助手使用的 PyMOL 操作技能
+vbio-api-access/ 供 AI 助手使用的 API Access 技能与 PyMOL 操作技能
 ```
 
 ## 快速启动
@@ -80,17 +79,15 @@ python3 -m pytest backend/tests
 python3 -m pytest frontend/server/tests
 cd frontend && npm run typecheck && npm test
 python3 -m unittest discover -s vbio-api-access/tests
-python3 -m unittest discover -s pymol-skill/tests
 ```
 
-网关测试需要与服务相同的 PostgREST 环境变量，并要求设置 `VBIO_RUNTIME_API_TOKEN` 与 `PGRST_JWT_SECRET`（任意非空值即可）。PyMOL 集成测试需要设置 `PYMOL_SKILL_TEST_PYTHON`，见 [pymol-skill/README_zh.md](pymol-skill/README_zh.md#开发)。行级安全的集成测试针对真实的 PostgREST 运行，需要设置 `VBIO_TEST_POSTGREST_URL` 与 `VBIO_TEST_JWT_SECRET_FILE`，未设置时跳过。
+网关测试需要与服务相同的 PostgREST 环境变量，并要求设置 `VBIO_RUNTIME_API_TOKEN` 与 `PGRST_JWT_SECRET`（任意非空值即可）。PyMOL 集成测试需要设置 `PYMOL_SKILL_TEST_PYTHON`，见 [vbio-api-access/README_zh.md](vbio-api-access/README_zh.md#开发)。行级安全的集成测试针对真实的 PostgREST 运行，需要设置 `VBIO_TEST_POSTGREST_URL` 与 `VBIO_TEST_JWT_SECRET_FILE`，未设置时跳过。
 
 ## AI 助手技能
 
 | 技能 | 用途 |
 | --- | --- |
-| [vbio-api-access](vbio-api-access/README_zh.md) | 准备、提交、跟踪 V-Bio 任务，并以 `.vbio` 工作区归档迁移任务。 |
-| [pymol-skill](pymol-skill/README_zh.md) | 安装 PyMOL，并通过常驻会话加载结构、测量、叠合、出图。 |
+| [vbio-api-access](vbio-api-access/README_zh.md) | 准备、提交、跟踪 V-Bio 任务并以 `.vbio` 工作区归档迁移任务；通过常驻会话操作 PyMOL 加载结果、测量、出图。 |
 
 两者都复制到助手的技能目录后使用，支持 Codex 和 Claude Code。
 

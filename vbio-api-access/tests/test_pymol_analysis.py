@@ -6,7 +6,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from support import LIG_POCKET_PAIRS, PEPTIDE_CIF, FakeCmd, atom, contact_names, side_atoms
+from pymol_support import LIG_POCKET_PAIRS, PEPTIDE_CIF, FakeCmd, atom, contact_names, side_atoms
 from pymol_ops import loading
 from pymol_ops.common import CHAIN_SELECTION, sanitize_object_name
 from pymol_ops.measuring import align_structures, analyze_pocket, find_contacts, measure

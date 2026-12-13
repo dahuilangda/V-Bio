@@ -1,10 +1,22 @@
-# V-Bio API Access 技能
+# V-Bio API Access 与 PyMOL 技能
 
 [English](README.md)
 
-一个客户端和一份 `SKILL.md`，供 AI 助手通过 API Access 网关准备、提交和跟踪 V-Bio 任务，并以 `.vbio` 工作区归档在 V-Bio 部署之间迁移任务。
+两份给 AI 助手用的技能，放在同一个目录里一起安装。`vbio` 通过 API Access 网关准备、提交和跟踪 V-Bio 任务，并以 `.vbio` 工作区归档在 V-Bio 部署之间迁移任务。`pymol` 通过常驻的本地会话替用户操作 PyMOL，加载结果、查看、测量、出图。
 
-## 概述
+## 安装
+
+把 [`vbio/`](vbio/) 和 [`pymol/`](pymol/) 复制到助手的技能目录。
+
+| 助手 | 项目级 | 用户级 |
+| --- | --- | --- |
+| Codex | `.agents/skills/vbio/`、`.agents/skills/pymol/` | `~/.agents/skills/vbio/`、`~/.agents/skills/pymol/` |
+| Claude Code | `.claude/skills/vbio/`、`.claude/skills/pymol/` | `~/.claude/skills/vbio/`、`~/.claude/skills/pymol/` |
+| WorkBuddy | `.workbuddy/skills/vbio/`、`.workbuddy/skills/pymol/` | `~/.workbuddy/skills/vbio/`、`~/.workbuddy/skills/pymol/` |
+
+然后在助手的技能列表中选择 `vbio` 和 `pymol`。`pymol` 要求机器上装有 PyMOL，见[安装 PyMOL](#安装-pymol)。
+
+## API Access 技能
 
 客户端是一个 Python 脚本。它在本地校验任务清单，发送到网关，并在工作目录中保存每个任务的记录。`SKILL.md` 告诉助手何时以及如何调用客户端。
 
@@ -17,7 +29,7 @@
 
 任何工作流都可以从 `.vbio` 归档导入到项目中。
 
-## 环境要求
+### 环境要求
 
 - 运行助手的机器上有 Python 3.8 或更高版本。客户端只使用标准库。
 - `PATH` 中有 curl。
@@ -26,7 +38,7 @@
 
 ![Token Registry](assets/token-registry.png)
 
-## 安装
+### 安装
 
 把 [`vbio/`](vbio/) 复制到助手的技能目录。
 
@@ -38,7 +50,7 @@
 
 然后在助手的技能列表中选择 `vbio`。
 
-## 配置
+### 配置
 
 在 V-Bio 中打开 **API → Command Builder → Environment**，获取网关地址和项目 ID。
 
@@ -53,7 +65,7 @@ export VBIO_API_TOKEN
 
 从同一个终端启动助手，使它继承这些变量。一个 token 绑定一个项目。切换到另一个项目时，使用另一套环境变量，或通过 `--connection-stdin` 以 JSON 形式从标准输入传入连接信息。详见[连接配置](vbio/references/connection.md)。
 
-## 使用
+### 使用
 
 在需要保存任务记录的工作目录中运行客户端。
 
@@ -84,7 +96,7 @@ python3 <skill>/scripts/vbio.py import task.vbio
 
 退出码：`0` 成功，`1` 出错，`3` 任务以 `FAILURE` 或 `REVOKED` 结束，`4` 等待时限已到，`64` 用法错误，`130` 被中断。
 
-## 工作原理
+### 工作原理
 
 **清单。** 一个包含 `workflow`、`fields` 和 `files` 的 JSON 对象。客户端在发起任何网络请求之前，按工作流允许的键对其进行检查。见[输入映射](vbio/references/command-builder.md)。
 
@@ -94,22 +106,85 @@ python3 <skill>/scripts/vbio.py import task.vbio
 
 **归档。** `.zip` 是引擎的原始输出。`.vbio` 归档还包含输入、设置和结果指标，`import` 会在具有相同工作流的项目中把它重建为一个新任务。
 
+## PyMOL 技能
+
+一个供 AI 助手使用的技能：助手通过常驻的本地会话替用户操作 PyMOL。用户用自然语言说出需求，助手加载结构、查看内容、选择、上色、标注，测量接触、口袋、界面和表面积，叠合模型，应用出版级样式并渲染图片，每一步都是一条命令。
+
+### 环境要求
+
+- 运行助手的机器上有 Python 3.9 或更高版本。
+- 有 conda 或 mamba，用于安装 PyMOL。
+- 助手执行的命令可以连接 127.0.0.1。
+- Codex、Claude Code、WorkBuddy 或其他能读取 `SKILL.md` 的助手。
+
+### 安装 PyMOL
+
+安装 PyMOL 并确认技能能找到它：
+
+```bash
+mamba create -n pymol -c conda-forge -c schrodinger pymol-open-source -y
+python3 pymol/scripts/pymol_ctl.py doctor
+```
+
+`doctor` 打印 PyMOL 版本，检查客户端能否连接回环地址；无头会话能启动时退出码为 0。
+```bash
+python3 pymol/scripts/pymol_ctl.py start
+python3 pymol/scripts/pymol_ctl.py load model.cif --name complex
+python3 pymol/scripts/pymol_ctl.py inspect
+python3 pymol/scripts/pymol_ctl.py pocket "complex and resn BEN" --select pocket
+python3 pymol/scripts/pymol_ctl.py style pocket complex --cavity
+python3 pymol/scripts/pymol_ctl.py render draft.png --draft
+python3 pymol/scripts/pymol_ctl.py stop
+```
+
+| 分组 | 命令 |
+| --- | --- |
+| 会话 | `doctor`、`start`、`stop`、`status`、`connect`、`history` |
+| 数据 | `load` 加载结构、结果 ZIP、`.vbio` 工作区、地图、会话文件或 PDB 条目；`save`；`inspect`；`sequence` |
+| 选择与对象 | `select`、`atoms`、`object`、`states` |
+| 编辑 | `edit` 处理氢原子、水、链名、残基编号、二级结构 |
+| 视图 | `show`、`hide`、`color`、`spectrum`、`label`、`set`、`get`、`unset`、`setting` |
+| 样式 | `style` 的 studio、complex、pocket、plddt、peptide、surface、silhouette、align |
+| 分析 | `measure`、`contacts`、`pocket`、`interface`、`sasa`、`align` |
+| 图与场 | `map`、`electrostatics`、`symmetry` |
+| 成图 | `camera`、`scene`、`render`、`movie` |
+| 原生命令 | `cmd`、`py` |
+
+每条命令输出 JSON。退出码 `0` 表示成功，`1` 表示出错并在标准错误中给出诊断，`2` 表示用法错误。`--help` 列出每条命令的选项。标注为只读的命令不改动任何内容。
+
 ## 目录结构
 
 ```
 vbio/
-  SKILL.md          给助手的说明
-  scripts/vbio.py   客户端：清单、提交、任务记录
+  SKILL.md                 给助手的说明
+  scripts/vbio.py          客户端：清单、提交、任务记录
   scripts/task_history.py  本地任务记录
-  references/       能力说明、示例、接口参考、输入契约
-assets/              Command Builder 与 Token Registry 的截图
-tests/test_cli.py    针对本地模拟网关的客户端测试
+  references/              能力说明、示例、接口参考、输入契约
+pymol/
+  SKILL.md                 给助手的操作说明
+  scripts/pymol_ctl.py     客户端：会话管理与各命令
+  scripts/pymol_server.py  服务端：运行在 PyMOL 环境中
+  scripts/pymol_ops/       操作层，按分组一模块，附注册表
+  references/              选择、视图、分析、成图、色板、工作流、排错
+assets/                   Command Builder 与 Token Registry 的截图
+tests/                    两个技能的单元测试，以及真实 PyMOL 下的集成测试
 ```
+
+`pymol` 的客户端只依赖 Python 标准库，未安装 PyMOL 也能运行。`start` 负责定位 PyMOL 环境并在其中启动服务端。
 
 ## 开发
 
-在仓库根目录运行测试。测试会启动一个本地模拟网关，不需要网络。
+在仓库根目录运行测试。`test_cli.py` 针对本地模拟网关，不需要网络；`pymol` 的单元测试不需要 PyMOL。设置 `PYMOL_SKILL_TEST_PYTHON` 指向 PyMOL 环境的 Python 后，会额外运行集成测试：启动无头会话并逐条执行所有命令。
 
-```sh
+```bash
 python3 -m unittest discover -s vbio-api-access/tests
 ```
+
+```bash
+PYMOL_SKILL_TEST_PYTHON=~/miniforge3/envs/pymol/bin/python \
+  python3 -m unittest discover -s vbio-api-access/tests
+```
+
+其中一项集成测试从 RCSB 拉取结构，没有网络时跳过。
+
+PyMOL 是 Schrödinger, LLC 的商标。

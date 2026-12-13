@@ -8,7 +8,7 @@ from io import StringIO
 from pathlib import Path
 
 import pymol_ctl
-from support import SKILL_DIR, parser_commands
+from pymol_support import SKILL_DIR, parser_commands
 
 SKILL_ROOT = SKILL_DIR.parent
 REFERENCES = ["analysis.md", "figures.md", "palettes.md", "selections.md", "troubleshooting.md", "viewing.md", "workflows.md"]
@@ -81,7 +81,7 @@ class ReferenceTests(unittest.TestCase):
                 for command in ("select", "inspect", "render", "style", "measure", "edit", "sequence"):
                     self.assertIn(command, text)
                 self.assertIn("troubleshooting", (SKILL_ROOT / "README.md").read_text(encoding="utf-8"))
-                self.assertNotIn("compatibility", text)
+                self.assertNotIn("compatibility", text.split("## PyMOL", 1)[1])
                 for target in re.findall(r"\]\((README[a-z_]*\.md)\)", text):
                     self.assertTrue((SKILL_ROOT / target).is_file(), f"{name}: {target}")
 

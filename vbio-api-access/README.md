@@ -1,10 +1,22 @@
-# V-Bio API Access Skill
+# V-Bio API Access and PyMOL Skills
 
 [简体中文](README_zh.md)
 
-A client and a `SKILL.md` that let an AI assistant prepare, submit, and track V-Bio jobs through the API Access gateway, and move tasks between V-Bio deployments as `.vbio` workspace archives.
+Two skills for AI assistants, installed together from one directory. `vbio` prepares, submits, and tracks V-Bio jobs through the API Access gateway and moves tasks between V-Bio deployments as `.vbio` workspace archives. `pymol` lets the assistant operate PyMOL for the user through a persistent local session to load results, inspect, measure, and render.
 
-## Overview
+## Install
+
+Copy [`vbio/`](vbio/) and [`pymol/`](pymol/) to the assistant's skills directory.
+
+| Assistant | Project | User |
+| --- | --- | --- |
+| Codex | `.agents/skills/vbio/`, `.agents/skills/pymol/` | `~/.agents/skills/vbio/`, `~/.agents/skills/pymol/` |
+| Claude Code | `.claude/skills/vbio/`, `.claude/skills/pymol/` | `~/.claude/skills/vbio/`, `~/.claude/skills/pymol/` |
+| WorkBuddy | `.workbuddy/skills/vbio/`, `.workbuddy/skills/pymol/` | `~/.workbuddy/skills/vbio/`, `~/.workbuddy/skills/pymol/` |
+
+Then select `vbio` and `pymol` in the assistant's skill list. `pymol` needs PyMOL on the machine; see [Install PyMOL](#install-pymol).
+
+## API Access skill
 
 The client is a single Python script. It validates a job manifest locally, sends it to the gateway, and keeps a record of every task in the working directory. The `SKILL.md` tells an assistant when and how to call the client.
 
@@ -17,7 +29,7 @@ The client is a single Python script. It validates a job manifest locally, sends
 
 Any workflow can also be imported into a project from a `.vbio` archive.
 
-## Requirements
+### Requirements
 
 - Python 3.8 or later on the machine that runs the assistant. The client uses only the standard library.
 - curl on `PATH`.
@@ -26,7 +38,7 @@ Any workflow can also be imported into a project from a `.vbio` archive.
 
 ![Token registry](assets/token-registry.png)
 
-## Install
+### Install
 
 Copy [`vbio/`](vbio/) into the assistant's skill directory.
 
@@ -38,7 +50,7 @@ Copy [`vbio/`](vbio/) into the assistant's skill directory.
 
 Then select `vbio` from the assistant's skill list.
 
-## Setup
+### Setup
 
 Open **API → Command Builder → Environment** in V-Bio for the gateway URL and project ID.
 
@@ -53,7 +65,7 @@ export VBIO_API_TOKEN
 
 Start the assistant from the same shell so it inherits the variables. A token is bound to one project. For a second project, use a second environment or pass the connection as JSON on stdin with `--connection-stdin`. Details are in [connection setup](vbio/references/connection.md).
 
-## Usage
+### Usage
 
 Run the client from the working directory that should hold the task records.
 
@@ -84,7 +96,7 @@ python3 <skill>/scripts/vbio.py import task.vbio
 
 Exit codes: `0` success, `1` error, `3` the task ended in `FAILURE` or `REVOKED`, `4` the wait budget ran out, `64` usage error, `130` interrupted.
 
-## How it works
+### How it works
 
 **Manifest.** A JSON object with `workflow`, `fields`, and `files`. The client checks it against the allowed keys for the workflow before any network call. See [input mapping](vbio/references/command-builder.md).
 
@@ -94,22 +106,85 @@ Exit codes: `0` success, `1` error, `3` the task ended in `FAILURE` or `REVOKED`
 
 **Archives.** A `.zip` is the raw engine output. A `.vbio` archive also carries the inputs, settings, and result metrics, and `import` recreates it as a new task in a project of the same workflow.
 
+## PyMOL skill
+
+An agent skill that lets an assistant operate PyMOL for the user through a persistent local session. The user says what they want in plain words; the assistant loads a structure, inspects it, selects, colors and labels, measures contacts, pockets, interfaces and surface areas, aligns models, applies publication styles and renders figures, one command at a time.
+
+### Requirements
+
+- Python 3.9 or later on the machine that runs the assistant.
+- conda or mamba to install PyMOL.
+- Permission for the assistant's commands to connect to 127.0.0.1.
+- Codex, Claude Code, WorkBuddy or another assistant that reads `SKILL.md`.
+
+### Install PyMOL
+
+Install PyMOL and verify that the skill finds it:
+
+```bash
+mamba create -n pymol -c conda-forge -c schrodinger pymol-open-source -y
+python3 pymol/scripts/pymol_ctl.py doctor
+```
+
+`doctor` prints the PyMOL version, checks that the client can reach the loopback address, and exits with code 0 when a headless session can start.
+```bash
+python3 pymol/scripts/pymol_ctl.py start
+python3 pymol/scripts/pymol_ctl.py load model.cif --name complex
+python3 pymol/scripts/pymol_ctl.py inspect
+python3 pymol/scripts/pymol_ctl.py pocket "complex and resn BEN" --select pocket
+python3 pymol/scripts/pymol_ctl.py style pocket complex --cavity
+python3 pymol/scripts/pymol_ctl.py render draft.png --draft
+python3 pymol/scripts/pymol_ctl.py stop
+```
+
+| Group | Commands |
+| --- | --- |
+| Session | `doctor`, `start`, `stop`, `status`, `connect`, `history` |
+| Data | `load` a structure, result ZIP, `.vbio` workspace, map, saved session or PDB entry; `save`; `inspect`; `sequence` |
+| Selections and objects | `select`, `atoms`, `object`, `states` |
+| Editing | `edit` hydrogens, waters, chain IDs, residue numbers, secondary structure |
+| View | `show`, `hide`, `color`, `spectrum`, `label`, `set`, `get`, `unset`, `setting` |
+| Style | `style` studio, complex, pocket, plddt, peptide, surface, silhouette, align |
+| Analysis | `measure`, `contacts`, `pocket`, `interface`, `sasa`, `align` |
+| Maps and fields | `map`, `electrostatics`, `symmetry` |
+| Figures | `camera`, `scene`, `render`, `movie` |
+| Escape hatch | `cmd`, `py` |
+
+Every command prints JSON. Exit code `0` is success, `1` an error with its diagnostic on stderr, `2` invalid usage. `--help` lists the options of every command. Commands marked read-only change nothing.
+
 ## Layout
 
 ```
 vbio/
-  SKILL.md          Instructions for the agent
-  scripts/vbio.py   Client: manifests, submission, task records
+  SKILL.md                 Instructions for the agent
+  scripts/vbio.py          Client: manifests, submission, task records
   scripts/task_history.py  Local task records
-  references/       Capability guide, examples, API reference, input contract
-assets/              Screenshots of the Command Builder and the Token Registry
-tests/test_cli.py    Client tests against a local gateway stub
+  references/              Capability guide, examples, API reference, input contract
+pymol/
+  SKILL.md                 Instructions for the agent
+  scripts/pymol_ctl.py     Client: session management and commands
+  scripts/pymol_server.py  Server: runs inside the PyMOL environment
+  scripts/pymol_ops/       Operations, one module per group, and their registry
+  references/              Selections, viewing, analysis, figures, palettes, workflows, troubleshooting
+assets/                   Screenshots of the Command Builder and the Token Registry
+tests/                    Unit tests of both skills, and tests against a real PyMOL
 ```
+
+The `pymol` client uses only the Python standard library and runs without PyMOL installed. `start` locates the PyMOL environment and launches the server there.
 
 ## Development
 
-Run the test suite from the repository root. It starts a local mock gateway and needs no network.
+Run the tests from the repository root. `test_cli.py` targets a local mock gateway and needs no network; the `pymol` unit tests need no PyMOL. With `PYMOL_SKILL_TEST_PYTHON` pointing at the Python of a PyMOL environment, the integration tests also run: they start a headless session and execute every command.
 
-```sh
+```bash
 python3 -m unittest discover -s vbio-api-access/tests
 ```
+
+```bash
+PYMOL_SKILL_TEST_PYTHON=~/miniforge3/envs/pymol/bin/python \
+  python3 -m unittest discover -s vbio-api-access/tests
+```
+
+One integration test fetches a structure from RCSB and is skipped without a network.
+
+PyMOL is a trademark of Schrödinger, LLC.

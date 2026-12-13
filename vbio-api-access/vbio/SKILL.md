@@ -35,6 +35,7 @@ python3 <skill>/scripts/vbio.py wait <task_id> --format vbio
 | Find a task, check progress, cancel, download, import a `.vbio` | [Task follow-up](references/task-follow-up.md). Start from a task ID or run `tasks`. |
 | A gateway route, status code or error message | [API reference](references/api.md). |
 | Summarize activity, success rates or failures | Run `stats`. Read [task follow-up](references/task-follow-up.md). |
+| Open a downloaded result in PyMOL | Use the `pymol` skill when it is installed: `python3 <pymol>/scripts/pymol_ctl.py load <archive>` takes the `.zip` or `.vbio`. |
 
 ## Commands and output
 

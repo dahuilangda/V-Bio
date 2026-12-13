@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from support import FakeCmd, atom
+from pymol_support import FakeCmd, atom
 from pymol_ops import atoms, edit, object_action, select, states
 
 RESIDUES = [

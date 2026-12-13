@@ -24,6 +24,7 @@ Every command prints JSON. Exit code `1` carries the diagnostic on stderr, `2` m
 | "Movie", "turntable", "same view for every panel" | `movie`, `scene`, `camera` | [Figures](references/figures.md) |
 | "Save as", "export", "give me the session" | `save` | |
 | PyMOL is missing, a session does not answer, a command fails | `doctor`, `status` | [Troubleshooting](references/troubleshooting.md) |
+| "Show my V-Bio result", "open the task I ran" | Download it with the `vbio` skill when needed, then `load` the `.zip` or `.vbio` | [Figures](references/figures.md) |
 
 Ask only for missing inputs: which file or entry, which chains, what to highlight. Choose colors, sizes, framing and render settings yourself.
 

@@ -8,7 +8,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from support import parser_commands, sample_args
+from pymol_support import parser_commands, sample_args
 import pymol_ctl
 import pymol_ops
 
