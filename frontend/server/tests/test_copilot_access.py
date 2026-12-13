@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
+import shutil
 import sys
+import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -160,6 +164,39 @@ class CopilotSessionTests(unittest.TestCase):
             response = vbio_management_api.app.test_client().post("/vbio-api/copilot/turn", json={"user_id": "someone-else", "content": "hi"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(plan.call_args.kwargs["user_id"], "u-a")
+
+    def test_the_image_route_needs_a_session(self) -> None:
+        response = vbio_management_api.app.test_client().post(
+            "/vbio-api/copilot/images", data={"file": (BytesIO(b"\x89PNG\r\n\x1a\n"), "a.png")})
+        self.assertEqual(response.status_code, 401)
+
+    def test_a_turn_carries_its_attached_and_earlier_images_to_the_planner(self) -> None:
+        root = Path(tempfile.mkdtemp())
+        png = b"\x89PNG\r\n\x1a\n" + bytes(32)
+        client = vbio_management_api.app.test_client()
+        with patch.object(vbio_management_api, "_require_copilot_session", return_value=(None, "u-a")), \
+                patch.object(vbio_management_api, "_copilot_is_configured", return_value=True), \
+                patch.object(vbio_management_api.copilot_images, "_root", root), \
+                patch.object(vbio_management_api.copilot_assistant, "plan_turn", return_value={"content": "ok", "actions": [], "state": "done"}) as plan:
+            uploaded = client.post("/vbio-api/copilot/images", data={"file": (BytesIO(png), "gel.png")})
+            self.assertEqual(uploaded.status_code, 201)
+            image = uploaded.get_json()
+            self.assertEqual((image["type"], image["size"]), ("image/png", len(png)))
+            refused = client.post("/vbio-api/copilot/images", data={"file": (BytesIO(b"<svg/>"), "s.svg")})
+            self.assertEqual(refused.status_code, 400)
+            older = b"\xff\xd8\xff\xe0" + bytes(16)
+            earlier = client.post("/vbio-api/copilot/images", data={"file": (BytesIO(older), "old.jpg")}).get_json()
+            gone = client.post("/vbio-api/copilot/turn", json={
+                "content": "hi", "copilot_attachments": [{"id": "expired", "type": "image/png"}]})
+            self.assertEqual(gone.status_code, 400)
+            self.assertIn("no longer available", gone.get_json()["error"])
+            client.post("/vbio-api/copilot/turn", json={"content": "hi", "copilot_attachments": [image],
+                                                        "copilot_prior_images": [earlier["id"]]})
+        self.assertEqual(plan.call_args.kwargs["images"], [
+            "data:image/png;base64," + base64.b64encode(png).decode(),
+            "data:image/jpeg;base64," + base64.b64encode(older).decode(),
+        ])
+        shutil.rmtree(root)
 
     def test_task_reachability_follows_the_gateway_access_model(self) -> None:
         row = {"id": "row-1", "project_id": "p-1"}

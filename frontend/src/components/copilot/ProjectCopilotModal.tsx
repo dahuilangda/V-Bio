@@ -10,7 +10,7 @@ import {
   listProjectCopilotMessages,
   upsertProjectCopilotState
 } from '../../api/supabaseLite';
-import { getCopilotConfig, getCopilotSettings, requestCopilotStop, saveCopilotSettings, streamCopilotTurn, submitCopilotSteering, testCopilotSettings } from '../../api/copilotApi';
+import { getCopilotConfig, getCopilotSettings, isCopilotImage, requestCopilotStop, saveCopilotSettings, streamCopilotTurn, submitCopilotSteering, testCopilotSettings, uploadCopilotImage } from '../../api/copilotApi';
 import type { CopilotCapabilityHint, CopilotTestResult } from '../../api/copilotApi';
 import { copilotCapabilityChips } from './copilotCapabilities';
 import { describeCopilotError } from './copilotErrorText';
@@ -263,6 +263,7 @@ const COPILOT_CONTINUATION_MESSAGE_FAILED =
 
 const COPILOT_MESSAGES_FRESH_MS = 30_000;
 const COPILOT_PANEL_PERSIST_DEBOUNCE_MS = 400;
+const COPILOT_PRIOR_IMAGES = 4;
 
 function isTypingOutsideComposer(composer: HTMLTextAreaElement | null): boolean {
   const active = document.activeElement as HTMLElement | null;
@@ -945,20 +946,41 @@ export function ProjectCopilotModal({
         return;
       }
     }
+    setSending(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    abortReasonRef.current = 'user';
+    const images = uploadedAttachments.filter((attachment) => isCopilotImage(attachment));
+    const storedImageIds = new Map<string, string>();
+    if (images.length > 0) {
+      try {
+        const uploaded = await Promise.all(images.map((attachment) => uploadCopilotImage(attachment.file, controller.signal)));
+        images.forEach((attachment, index) => storedImageIds.set(attachment.id, uploaded[index].id));
+      } catch (err) {
+        if (!controller.signal.aborted) setError(describeCopilotError(err, 'The image could not be uploaded.'));
+        if (!isMobileViewport) focusComposer();
+        setSending(false);
+        return;
+      }
+    }
     const attachmentMetadata = uploadedAttachments.map((attachment) => ({
-      id: attachment.id,
+      id: storedImageIds.get(attachment.id) || attachment.id,
       name: attachment.name,
       type: attachment.type,
       size: attachment.size,
       mention: `@${attachment.name}`,
       mentioned: content.includes(`@${attachment.name}`)
     }));
+    const priorImageIds = sessionMessages
+      .filter((message) => message.role === 'user' && readSessionId(message) === activeSessionId)
+      .flatMap((message) => (Array.isArray(message.metadata?.attachments) ? message.metadata.attachments : []))
+      .flatMap((attachment) => {
+        const row = attachment as { id?: unknown; type?: unknown };
+        return typeof row?.id === 'string' && String(row?.type || '').startsWith('image/') ? [row.id] : [];
+      })
+      .slice(-COPILOT_PRIOR_IMAGES);
     const conversationContext = buildCopilotConversationContext(sessionMessages, activeGoalRef.current);
     const copilotMemory = collectCopilotMemory(sessionMessages, activeSessionId);
-    setSending(true);
-    const controller = new AbortController();
-    abortRef.current = controller;
-    abortReasonRef.current = 'user';
     setStreamStartedAt(new Date().toISOString());
     setError(null);
     setLiveTrace([]);
@@ -1010,12 +1032,13 @@ export function ProjectCopilotModal({
             ...contextPayload,
             copilot_session_id: activeSessionIdRef.current,
             copilot_conversation: conversationContext,
-            ...(copilotMemory.length > 0 ? { copilot_memory: copilotMemory } : {}),
-            ...(attachmentMetadata.length > 0 ? { copilot_attachments: attachmentMetadata } : {})
+            ...(copilotMemory.length > 0 ? { copilot_memory: copilotMemory } : {})
           },
           userId: currentUserId,
           username: currentUsername,
-          content
+          content,
+          attachments: attachmentMetadata,
+          priorImageIds
         },
         (step) => setLiveTrace((prev) => [...prev, step]),
         controller.signal,

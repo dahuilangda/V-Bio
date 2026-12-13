@@ -6,9 +6,10 @@ function copilotSessionHeaders(): Record<string, string> {
 }
 import type { CopilotPlanAction, CopilotPlannerQuestion, CopilotQuestionOption, CopilotTraceStep } from '../types/models';
 
-const MAX_CONTEXT_STRING_CHARS = 1600;
-const MAX_CONTEXT_LIST_ITEMS = 40;
-const MAX_CONTEXT_DICT_KEYS = 80;
+const MAX_CONTEXT_STRING_CHARS = 100_000;
+const MAX_CONTEXT_LIST_ITEMS = 2_000;
+const MAX_CONTEXT_DICT_KEYS = 400;
+const COPILOT_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 const REDACTED_FILE_TEXT_KEYS = new Set([
   'content',
   'structure_text',
@@ -438,6 +439,41 @@ function parseJsonSafe(value: string): unknown {
   }
 }
 
+export interface CopilotTurnAttachment {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  mention?: string;
+  mentioned?: boolean;
+}
+
+export function isCopilotImage(file: { type?: string }): boolean {
+  return COPILOT_IMAGE_TYPES.has(String(file.type || '').toLowerCase());
+}
+
+export async function uploadCopilotImage(file: File, signal?: AbortSignal): Promise<CopilotTurnAttachment> {
+  const form = new FormData();
+  form.append('file', file);
+  let res: Response;
+  try {
+    res = await fetch(managementApiUrl('/vbio-api/copilot/images'), {
+      method: 'POST',
+      headers: { ...copilotSessionHeaders() },
+      body: form,
+      signal
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new Error('Network error. Check your connection and try again.');
+  }
+  const payload = (await res.json().catch(() => ({}))) as Partial<CopilotTurnAttachment> & { error?: string };
+  if (!res.ok || !payload.id) {
+    throw new Error(payload.error || `The image could not be uploaded (HTTP ${res.status}).`);
+  }
+  return { id: payload.id, name: file.name, type: String(payload.type || file.type), size: Number(payload.size || file.size) };
+}
+
 export async function streamCopilotTurn(
   input: {
     contextType: string;
@@ -446,6 +482,8 @@ export async function streamCopilotTurn(
     username: string;
     content: string;
     turnKey?: string;
+    attachments?: CopilotTurnAttachment[];
+    priorImageIds?: string[];
   },
   onTrace: (step: CopilotTraceStep) => void,
   signal?: AbortSignal,
@@ -477,7 +515,9 @@ export async function streamCopilotTurn(
           user_id: input.userId,
           username: input.username,
           content: input.content,
-          ...(input.turnKey ? { turn_key: input.turnKey } : {})
+          ...(input.turnKey ? { turn_key: input.turnKey } : {}),
+          ...(input.attachments?.length ? { copilot_attachments: input.attachments } : {}),
+          ...(input.priorImageIds?.length ? { copilot_prior_images: input.priorImageIds } : {})
         }),
         signal: timeoutController.signal
       }

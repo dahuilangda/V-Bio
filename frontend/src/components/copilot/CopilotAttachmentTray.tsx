@@ -1,4 +1,5 @@
-import { X } from 'lucide-react';
+import { Image as ImageIcon, X } from 'lucide-react';
+import { isCopilotImage } from '../../api/copilotApi';
 import type { CopilotUploadedAttachment } from './ProjectCopilotModal';
 
 interface CopilotAttachmentTrayProps {
@@ -16,9 +17,12 @@ export function CopilotAttachmentTray(p: CopilotAttachmentTrayProps) {
           className="copilot-attachment-chip"
           type="button"
           key={attachment.id}
-          onClick={() => p.onInsert(attachment)}
-          title={`Insert @${attachment.name}`}
+          onClick={() => {
+            if (!isCopilotImage(attachment)) p.onInsert(attachment);
+          }}
+          title={isCopilotImage(attachment) ? 'Sent with your next message' : `Insert @${attachment.name}`}
         >
+          {isCopilotImage(attachment) ? <ImageIcon size={13} /> : null}
           <span className="copilot-attachment-name">{attachment.name}</span>
           <small>{Math.max(1, Math.round(attachment.size / 1024))} KB</small>
           <span

@@ -15,7 +15,7 @@ import secrets
 from pathlib import Path
 import sys
 import time
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -42,6 +42,7 @@ from management_api.ccd_download import build_task_ccd_response
 from management_api.task_templates import build_task_templates_response
 from management_api.workspace_service import export_task_workspace, import_task_workspace
 from management_api.copilot import CopilotAssistant
+from management_api.copilot_attachments import ImageStore, resolve_images
 from management_api.copilot_complete import CopilotCompleter, completion_config_from_env
 from management_api.copilot_settings import (
     apply_runtime_overrides,
@@ -49,6 +50,7 @@ from management_api.copilot_settings import (
     mark_settings_reloaded,
     merge_and_save,
     public_view,
+    SETTINGS_FILE,
     reload_settings_if_changed,
     test_connectivity,
     validate_api_url,
@@ -129,7 +131,9 @@ def _env_int(name: str, default: int) -> int:
 
 
 COPILOT_TIMEOUT_SECONDS = _env_float("VBIO_COPILOT_TIMEOUT_SECONDS", 90.0)
-COPILOT_MAX_REQUEST_BYTES = _env_int("VBIO_COPILOT_MAX_REQUEST_BYTES", 524288)
+COPILOT_MAX_REQUEST_BYTES = _env_int("VBIO_COPILOT_MAX_REQUEST_BYTES", 8_388_608)
+COPILOT_IMAGE_MAX_BYTES = _env_int("VBIO_COPILOT_IMAGE_MAX_BYTES", 10_485_760)
+COPILOT_IMAGE_TTL_SECONDS = _env_int("VBIO_COPILOT_IMAGE_TTL_SECONDS", 86_400)
 COPILOT_ENABLE_THINKING = os.environ.get("VBIO_COPILOT_ENABLE_THINKING", "").strip().lower() in {"1", "true", "yes", "on"}
 _COPILOT_COMPLETE_API_URL, _COPILOT_COMPLETE_API_KEY, _COPILOT_COMPLETE_MODEL = completion_config_from_env(os.environ.get)
 COPILOT_COMPLETE_API_URL = _COPILOT_COMPLETE_API_URL or COPILOT_API_URL
@@ -280,10 +284,42 @@ def _recompute_copilot_configured(settings: Dict[str, Any]) -> None:
     _copilot_runtime_state["configured"] = enabled
 
 
+copilot_images = ImageStore(
+    Path(SETTINGS_FILE).resolve().parent / "copilot_images",
+    max_bytes=COPILOT_IMAGE_MAX_BYTES,
+    ttl_seconds=COPILOT_IMAGE_TTL_SECONDS,
+)
+
 _copilot_saved_settings = load_saved_settings()
 if _copilot_saved_settings:
     apply_runtime_overrides(copilot_assistant, copilot_completer, _copilot_saved_settings)
     _recompute_copilot_configured(_copilot_saved_settings)
+copilot_assistant.refresh_model_limits()
+
+
+@app.post("/vbio-api/copilot/images")
+def copilot_upload_image() -> Tuple[Response, int]:
+    forbidden, auth_user_id = _require_copilot_session()
+    if forbidden:
+        return forbidden
+    upload = request.files.get("file")
+    content_length = request.content_length or 0
+    if content_length > COPILOT_IMAGE_MAX_BYTES + 65_536:
+        return jsonify({"error": "The image is too large."}), 413
+    try:
+        if upload is None:
+            raise ValueError("Attach an image file.")
+        record = copilot_images.save(auth_user_id, upload.read())
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(record), 201
+
+
+def _copilot_turn_attachments(user_id: str, payload: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """The turn's attachments as the model sees them listed, and its images as data URLs."""
+    attachments = [item for item in (payload.get("copilot_attachments") if isinstance(payload.get("copilot_attachments"), list) else []) if isinstance(item, dict)]
+    earlier = payload.get("copilot_prior_images") if isinstance(payload.get("copilot_prior_images"), list) else []
+    return attachments, resolve_images(copilot_images, user_id, attachments, [item for item in earlier if isinstance(item, (str, int))])
 
 
 def _parse_env_set(value: str) -> set[str]:
@@ -1083,13 +1119,18 @@ def copilot_turn() -> Tuple[Response, int]:
     if _copilot_request_too_large():
         return jsonify({"error": "Copilot request is too large. Attach files by reference instead of sending file content."}), 413
     payload = request.get_json(silent=True) or {}
+    context_payload = payload.get("context_payload") if isinstance(payload.get("context_payload"), dict) else {}
     try:
+        attachments, images = _copilot_turn_attachments(auth_user_id, payload)
+        if attachments:
+            context_payload = {**context_payload, "copilot_attachments": attachments}
         result = copilot_assistant.plan_turn(
             context_type=str(payload.get("context_type") or "").strip(),
-            context_payload=payload.get("context_payload") if isinstance(payload.get("context_payload"), dict) else {},
+            context_payload=context_payload,
             user_id=auth_user_id,
             username=str(payload.get("username") or "").strip(),
             content=str(payload.get("content") or "").strip(),
+            images=images,
         )
         return jsonify(result), 200
     except ValueError as exc:
@@ -1121,6 +1162,13 @@ def copilot_stream() -> Response:
         register_steering(registry_key_for(user_id, turn_key))
         register_steering(f"{registry_key_for(user_id, turn_key)}::followup")
 
+    try:
+        attachments, images = _copilot_turn_attachments(user_id, payload)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if attachments:
+        context_payload = {**context_payload, "copilot_attachments": attachments}
+
     def plan(on_step, abort, get_steering=None, get_follow_ups=None):
         return copilot_assistant.plan_turn(
             context_type=context_type,
@@ -1132,6 +1180,7 @@ def copilot_stream() -> Response:
             abort=abort,
             get_steering=get_steering,
             get_follow_ups=get_follow_ups,
+            images=images,
         )
 
     return Response(

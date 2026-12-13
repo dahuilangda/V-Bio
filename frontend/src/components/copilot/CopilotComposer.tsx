@@ -12,6 +12,7 @@ import {
 import { LoaderCircle, Plus, Send, Square } from 'lucide-react';
 import { CopilotAttachmentTray } from './CopilotAttachmentTray';
 import type { CopilotUploadedAttachment } from './ProjectCopilotModal';
+import { isCopilotImage } from '../../api/copilotApi';
 import type { InputHistoryNav } from './copilotInputHistory';
 import { nextInputHistoryNav, shouldNavigateHistory } from './copilotInputHistory';
 import { fuzzyRank } from '../../utils/fuzzyScore';
@@ -414,7 +415,7 @@ export function CopilotComposer({
             className="copilot-file-input"
             type="file"
             multiple
-            accept=".pdb,.ent,.cif,.mmcif,.sdf,.sd,.mol2,.mol,.txt,.csv,.tsv"
+            accept=".pdb,.ent,.cif,.mmcif,.sdf,.sd,.mol2,.mol,.txt,.csv,.tsv,.png,.jpg,.jpeg,.webp,.gif"
             onChange={(event) => {
               if (event.target.files) onAddFiles(event.target.files);
               event.currentTarget.value = '';
@@ -491,6 +492,12 @@ export function CopilotComposer({
                 syncMentionCaretFromTextarea();
               }}
               onScroll={syncGhostScroll}
+              onPaste={(event) => {
+                const images = Array.from(event.clipboardData.files).filter(isCopilotImage);
+                if (images.length === 0) return;
+                event.preventDefault();
+                onAddFiles(images);
+              }}
               placeholder="Type a message…"
               readOnly={Boolean(isSending || applyingActionKey || bulkAction)}
             />
