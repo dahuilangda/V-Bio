@@ -827,12 +827,11 @@ def merge_custom_ccd_with_existing_cache(
 
 def prepare_task_boltz_custom_mols_dir(
     temp_dir: str,
-    molecules: List[Dict[str, str]],
+    custom_mols: Dict[str, Chem.Mol],
     source_mols_dir: Path,
     container_base_mols_dir: str,
 ) -> Optional[Path]:
-    custom_molecules = normalize_custom_ccd_molecules(molecules)
-    if not custom_molecules:
+    if not custom_mols:
         return None
     if not source_mols_dir.is_dir():
         raise RuntimeError(f"Boltz2 molecule cache directory is missing: {source_mols_dir}")
@@ -846,22 +845,13 @@ def prepare_task_boltz_custom_mols_dir(
         link_path.symlink_to(f"{container_base_mols_dir.rstrip('/')}/{source.name}")
 
     Chem.SetDefaultPickleProperties(Chem.PropertyPickleOptions.AllProps)
-    for item in custom_molecules:
-        amidated = bool(item.get("cTerminalAmidated") or False)
-        custom_mol = build_custom_ccd_mol(item["smiles"], kind=item.get("kind") or "residue", backbone=item.get("backbone"), amidated=amidated)
-        aliases = boltz_custom_ccd_aliases(item["ccd"])
-        for alias in aliases:
+    for ccd, mol in custom_mols.items():
+        for alias in boltz_custom_ccd_aliases(ccd):
             mol_path = task_mols / f"{alias}.pkl"
             if mol_path.exists() or mol_path.is_symlink():
                 mol_path.unlink()
             with mol_path.open("wb") as handle:
-                pickle.dump(custom_mol, handle)
-        alias_note = f" aliases={','.join(aliases)}" if len(aliases) > 1 else ""
-        print(
-            f"Registered custom residue CCD {item['ccd']} from drawn SMILES{alias_note}"
-            + (f" at base residue {item['base_residue']}" if item.get("base_residue") else ""),
-            file=sys.stderr,
-        )
+                pickle.dump(mol, handle)
     return task_mols
 
 

@@ -4,7 +4,7 @@ import os
 import shlex
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Any, Mapping, Optional
 
 import yaml
 
@@ -15,7 +15,12 @@ from backend.runtime.backends.base import (
     StructureBackend,
 )
 from backend.runtime.backends.request import PredictionRequest
+from backend.runtime.backends.residues import ResidueNomenclature
 from backend.runtime.ccd import CcdCatalog, ImageCcdCatalog, apply_custom_ccd_code_remap
+
+if TYPE_CHECKING:
+    from rdkit import Chem
+
 
 _BOLTZ_CCD_READER = (
     "import pickle\n"
@@ -59,6 +64,15 @@ def boltz_cli_arguments(predict_args, model_name, low_vram, data_path, out_dir) 
     return positional + options
 
 
+def boltz_component(mol: Chem.Mol) -> Chem.Mol:
+    """A custom component in the form Boltz's own CCD preprocessing leaves it: heavy atoms, stereo assigned."""
+    from rdkit import Chem
+
+    component = Chem.RemoveHs(mol)
+    Chem.AssignStereochemistry(component, cleanIt=True, force=True)
+    return component
+
+
 class BoltzBackend(StructureBackend):
     name = "boltz"
     cyclic_mode = CyclicMode.NATIVE
@@ -67,6 +81,15 @@ class BoltzBackend(StructureBackend):
     msa_mode = DeliveryMode.DOCUMENT
     injects_referenced_presets = True
     validates_ccd_mmcif = True
+    residue_nomenclature = ResidueNomenclature.PDB
+
+    def custom_component_mols(self, molecules: list[dict]) -> dict[str, Chem.Mol]:
+        return {code: boltz_component(mol) for code, mol in super().custom_component_mols(molecules).items()}
+
+    def residue_geometry_options(self, request: PredictionRequest, options: Mapping[str, Any]) -> dict[str, Any]:
+        if options.get("model_name") not in (None, "boltz2") or not any(e.modifications for e in request.entities):
+            return {}
+        return {"use_potentials": True}
 
     def ccd_catalog(self) -> CcdCatalog:
         from backend.core.config import BOLTZ2_DOCKER_IMAGE
@@ -104,6 +127,7 @@ class BoltzBackend(StructureBackend):
         from backend.runtime.constraints_pipeline import print_constraint_residue_summary
         from backend.runtime.custom_ccd_builder import (
             append_custom_residues_ccd_from_molecules,
+            boltz_custom_ccd_aliases,
         )
 
         from backend.runtime.run_single_prediction import (
@@ -133,7 +157,7 @@ class BoltzBackend(StructureBackend):
             task_labels,
         )
 
-        predict_args = ctx.options.get("predict_args") or {}
+        predict_args = {**(ctx.options.get("predict_args") or {}), **self.residue_geometry_options(request, ctx.options)}
         model_name = ctx.options.get("model_name")
         low_vram = bool(ctx.options.get("low_vram", False))
         ipsae_ligand_chain_id = ctx.options.get("ipsae_ligand_chain_id")
@@ -144,6 +168,16 @@ class BoltzBackend(StructureBackend):
         if ccd.remap:
             normalized_yaml = apply_custom_ccd_code_remap(normalized_yaml, ccd.remap)
             print(f"[WARN] 自定义 CCD 编码与标准冲突，已自动重命名: {ccd.remap}", file=sys.stderr)
+        for molecule in custom_molecules:
+            aliases = boltz_custom_ccd_aliases(molecule["ccd"])
+            print(
+                f"Registered custom residue CCD {molecule['ccd']} from drawn SMILES"
+                + (f" aliases={','.join(aliases)}" if len(aliases) > 1 else "")
+                + (f" at base residue {molecule['base_residue']}" if molecule.get("base_residue") else ""),
+                file=sys.stderr,
+            )
+        residues = self.custom_residues(custom_molecules)
+        normalized_yaml = residues.input_document(normalized_yaml)
 
         ensure_image(str(BOLTZ2_DOCKER_IMAGE or "").strip())
         print_constraint_residue_summary(normalized_yaml)
@@ -206,10 +240,10 @@ class BoltzBackend(StructureBackend):
 
         container_base_mols_dir = "/root/.boltz_base_mols"
         custom_mols_dir: Optional[Path] = None
-        if custom_molecules:
+        if residues.mols:
             custom_mols_dir = prepare_task_boltz_custom_mols_dir(
                 ctx.temp_dir,
-                custom_molecules,
+                residues.mols,
                 Path(host_cache_dir) / "mols",
                 container_base_mols_dir,
             )
@@ -256,6 +290,7 @@ class BoltzBackend(StructureBackend):
         output_directory_path = find_results_dir(str(results_root))
         if not os.listdir(output_directory_path):
             raise RuntimeError(f"Boltz result directory is empty: {output_directory_path}. Full log: {boltz_log_path}")
+        residues.restore_output_names(Path(output_directory_path))
 
         extra_archive_files: list[tuple[Path, str]] = []
         try:
