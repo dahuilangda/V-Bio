@@ -118,6 +118,45 @@ def test_the_constraints_channel_keeps_conjugated_atoms_coplanar(monkeypatch):
     assert planar.weight(0.0) == 0.0
 
 
+def _side_channel():
+    import logging
+    from typing import Any
+
+    import numpy as np
+
+    torch = pytest.importorskip("torch")
+    tree = ast.parse((_VENDOR / "protenix" / "model" / "protenix.py").read_text())
+    functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+                 and node.name in ("_stack_index", "_apply_p2d_features")]
+    space = {"np": np, "torch": torch, "Any": Any, "logger": logging.getLogger("protenix")}
+    exec(compile(ast.Module(body=functions, type_ignores=[]), "protenix.py", "exec"), space)
+    return space["_apply_p2d_features"]
+
+
+def test_injected_stereo_rows_follow_the_rows_of_the_featurizer():
+    import numpy as np
+
+    torch = pytest.importorskip("torch")
+    inject = _side_channel()
+    channel = {"tfg_constraints": {
+        "stereo_bond_index": np.array([[41, 42, 43, 44], [51, 52, 53, 54]]).T,
+        "stereo_bond_orientation": np.array([1.0, 0.0], dtype=np.float32)}}
+    feats = {"stereo_bond_index": torch.tensor([[10, 11, 12, 13], [20, 21, 22, 23]]).T,
+             "stereo_bond_orientation": torch.tensor([0.0, 1.0])}
+
+    inject(channel, feats, torch.device("cpu"))
+
+    assert feats["stereo_bond_index"].tolist() == [[10, 20, 41, 51], [11, 21, 42, 52],
+                                                   [12, 22, 43, 53], [13, 23, 44, 54]]
+    assert feats["stereo_bond_orientation"].tolist() == [0.0, 1.0, 1.0, 0.0]
+
+    empty = {"stereo_bond_index": torch.empty(4, 0, dtype=torch.long),
+             "stereo_bond_orientation": torch.empty(0)}
+    inject(channel, empty, torch.device("cpu"))
+    assert empty["stereo_bond_index"].tolist() == [[41, 51], [42, 52], [43, 53], [44, 54]]
+    assert empty["stereo_bond_orientation"].tolist() == [1.0, 0.0]
+
+
 def _branched(degrees):
     import math
 

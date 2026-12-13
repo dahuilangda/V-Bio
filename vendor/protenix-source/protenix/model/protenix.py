@@ -88,16 +88,12 @@ def _stack_index(
     input_feature_dict: dict[str, Any], name: str, rows: np.ndarray, device: torch.device
 ) -> None:
     """Append index rows of a constraint family behind the featurizer's rows."""
-    def aligned(tensor: torch.Tensor) -> torch.Tensor:
-        tensor = tensor.to(device)
-        return tensor if tensor.shape[0] == 4 else tensor.T
-
-    incoming = aligned(torch.from_numpy(np.asarray(rows)).long())
+    incoming = torch.from_numpy(np.asarray(rows)).to(device).long()
     have = input_feature_dict.get(name)
     if have is None or have.numel() == 0:
         input_feature_dict[name] = incoming
     else:
-        input_feature_dict[name] = torch.cat([aligned(have.long()), incoming], dim=0)
+        input_feature_dict[name] = torch.cat([have.to(device).long(), incoming], dim=1)
 
 
 def _apply_p2d_features(
