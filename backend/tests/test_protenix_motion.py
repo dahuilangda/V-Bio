@@ -501,6 +501,6 @@ def test_the_recorded_projection_replays_bitwise(build):
                                 inner_steps=0, projection_outer_steps=1, projection_inner_steps=3, terms=terms)
     instance = engine.TFGEngine(guidance, device=device, dtype=torch.float32)
     with torch.no_grad():
-        expected = engine._projection_rounds(coords, feats, 0.5, list(instance._projection_terms_sorted), 3)
-        assert torch.equal(instance._project(coords, feats, t=0.5, step_i=0), expected)
-        assert torch.equal(instance._project(coords, feats, t=0.5, step_i=0), expected)
+        expected = engine._projection_rounds(coords, feats, list(instance._projection_terms_sorted), 3)
+        assert torch.equal(instance._project(coords, feats, step_i=0), expected)
+        assert torch.equal(instance._project(coords, feats, step_i=0), expected)

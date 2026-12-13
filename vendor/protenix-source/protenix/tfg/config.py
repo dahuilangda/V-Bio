@@ -135,6 +135,24 @@ class PiecewiseStepFunction(Schedule):
         return float(self.values[idx])
 
 
+_REFUSAL = "a projection may not read a scheduled parameter"
+
+
+class _Scheduled:
+    """Stands in for a parameter that changes with time; a projection may not read it."""
+
+    def __bool__(self) -> bool:
+        raise TypeError(_REFUSAL)
+
+    def __eq__(self, other: object) -> bool:
+        raise TypeError(_REFUSAL)
+
+    __hash__ = None
+
+
+_SCHEDULED = _Scheduled()
+
+
 def schedule_from_cfg(obj: Any) -> Schedule:
     """Parse a schedule from a config object.
 
@@ -340,20 +358,24 @@ class Term:
         e, g = self._potential.energy_and_grad(coords, feats, self._params_at(t))
         return e * w, g * w
 
-    def project(
-        self, coords: torch.Tensor, feats: Mapping[str, Any], t: float
-    ) -> torch.Tensor:
-        """Optional projection update.
+    def _projection_params(self) -> dict[str, Any]:
+        """The parameters of ``_params_at`` with every scheduled one replaced by a value no projection can read."""
+        params = self._params_at(0.0)
+        for name, value in self.param_templates.items():
+            if isinstance(value, Schedule) and not isinstance(value, Constant):
+                params[name] = _SCHEDULED
+        return params
 
-        Some potentials implement an auxiliary `project()` method (e.g. to enforce
-        constraints). If not available, returns zeros.
-        """
+    def project(
+        self, coords: torch.Tensor, feats: Mapping[str, Any]
+    ) -> torch.Tensor:
+        """Projection update, the same at every time; zeros when the potential has none."""
         if not hasattr(self._potential, "project"):
             # For potentials without a projection operator, we return zeros so
             # the caller can safely accumulate deltas.
             return torch.zeros_like(coords)
 
-        return self._potential.project(coords, feats, self._params_at(t))
+        return self._potential.project(coords, feats, self._projection_params())
 
 
 def _build_terms(term_cfg: Mapping[str, Any] | None) -> list[Term]:

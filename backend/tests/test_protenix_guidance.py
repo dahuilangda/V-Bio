@@ -251,7 +251,7 @@ def test_the_guidance_runs_its_matrix_products_at_full_single_precision(monkeypa
     monkeypatch.setattr(torch.backends.cuda.matmul, "allow_tf32", True)
     coords = torch.zeros(1, 4, 3)
 
-    engine._project(coords, {}, t=0.5, step_i=0)
+    engine._project(coords, {}, step_i=0)
     engine._energy(coords, {}, t=0.5, step_i=0)
     engine._energy_and_grad(coords, {}, t=0.5, step_i=0)
 
@@ -272,33 +272,26 @@ def test_the_recorded_projection_replays_the_rounds_bitwise():
 
         project = _project
 
-    def guidance(step):
-        term = config.Term(name="PairwiseDistancePotential", interval=1, weight=config.Constant(1.0),
-                          param_templates=step, _potential=Potential(), enable_projection=True)
-        return engine.TFGConfig(enable=True, rho=0.0, mu=0.0, eps_std=0.0, eps_batch=1, outer_steps=1,
+    term = config.Term(name="PocketPotential", interval=1, weight=config.Constant(1.0),
+                       param_templates={"step": 0.2, "softmin_lambda": config.ExponentialInterpolation(8.0, 0.0, -2.0)},
+                       _potential=Potential(), enable_projection=True)
+    guidance = engine.TFGConfig(enable=True, rho=0.0, mu=0.0, eps_std=0.0, eps_batch=1, outer_steps=1,
                                 inner_steps=0, projection_outer_steps=1, projection_inner_steps=4, terms=(term,))
-
     device = torch.device("cuda")
     coords = torch.randn(2, 6, 3, device=device)
     feats = {"pull": torch.randn(2, 6, 3, device=device)}
-    recorded = engine.TFGEngine(guidance({"step": 0.2}), device=device, dtype=torch.float32)
-    scheduled = engine.TFGEngine(
-        guidance({"step": config.ExponentialInterpolation(0.4, 0.1)}), device=device, dtype=torch.float32)
-    assert recorded._replayable and not scheduled._replayable
+    recorded = engine.TFGEngine(guidance, device=device, dtype=torch.float32)
+    terms = list(recorded._projection_terms_sorted)
 
     with torch.no_grad():
-        for instance in (recorded, scheduled):
-            terms = list(instance._projection_terms_sorted)
-            assert torch.equal(instance._project(coords, feats, t=0.5, step_i=0),
-                               engine._projection_rounds(coords, feats, 0.5, terms, 4))
-            assert torch.equal(instance._project(coords, feats, t=0.5, step_i=0),
-                               engine._projection_rounds(coords, feats, 0.5, terms, 4))
-        recorded._project(coords, {"pull": feats["pull"].clone()}, t=0.5, step_i=0)
+        assert torch.equal(recorded._project(coords, feats, step_i=0), engine._projection_rounds(coords, feats, terms, 4))
+        assert torch.equal(recorded._project(coords, feats, step_i=0), engine._projection_rounds(coords, feats, terms, 4))
+        recorded._project(coords, {"pull": feats["pull"].clone()}, step_i=0)
 
-    assert len(recorded._recorded) == 2 and len(scheduled._recorded) == 0
+    assert len(recorded._recorded) == 2
 
 
-def _engine_with(update, name="PairwiseDistancePotential"):
+def _engine_with(update, templates=None, name="PairwiseDistancePotential"):
     torch = pytest.importorskip("torch")
     config = _engine("protenix.tfg.config")
     engine = _engine("protenix.tfg.engine")
@@ -316,10 +309,24 @@ def _engine_with(update, name="PairwiseDistancePotential"):
             return coords[..., 0], coords
 
     term = config.Term(name=name, interval=1, weight=config.Constant(1.0),
-                      param_templates={}, _potential=Potential(), enable_projection=True)
+                      param_templates=templates or {}, _potential=Potential(), enable_projection=True)
     guidance = engine.TFGConfig(enable=True, rho=0.0, mu=0.0, eps_std=0.0, eps_batch=1, outer_steps=1,
                                 inner_steps=0, projection_outer_steps=1, projection_inner_steps=4, terms=(term,))
     return engine.TFGEngine(guidance, device=torch.device("cpu"), dtype=torch.float32)
+
+
+def test_a_projection_that_reads_a_scheduled_parameter_is_refused():
+    torch = pytest.importorskip("torch")
+    config = _engine("protenix.tfg.config")
+    scaling = _engine_with(lambda coords, feats, params: coords * params["step"],
+                           {"step": config.ExponentialInterpolation(0.4, 0.1)})
+    deciding = _engine_with(lambda coords, feats, params: coords if params["step"] else -coords,
+                            {"step": config.ExponentialInterpolation(0.4, 0.1)})
+
+    with pytest.raises(TypeError):
+        scaling.project(torch.ones(1, 4, 3), {}, step_i=0, num_diffusion_steps=10)
+    with pytest.raises(TypeError, match="a projection may not read a scheduled parameter"):
+        deciding.project(torch.ones(1, 4, 3), {}, step_i=0, num_diffusion_steps=10)
 
 
 def test_the_final_diffusion_step_projects_until_the_atoms_stop_moving():

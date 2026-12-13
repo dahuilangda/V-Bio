@@ -36,7 +36,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 import torch
 
-from protenix.tfg.config import Constant, Schedule, Term, TFGConfig, validate_features
+from protenix.tfg.config import Term, TFGConfig, validate_features
 
 from protenix.tfg.potentials import Potential
 from protenix.utils.logger import get_logger
@@ -91,7 +91,6 @@ def _full_precision():
 def _projection_rounds(
     coords: torch.Tensor,
     feats: Mapping[str, Any],
-    t: float,
     terms: Sequence[Term],
     rounds: int,
 ) -> torch.Tensor:
@@ -99,19 +98,10 @@ def _projection_rounds(
     delta = torch.zeros_like(coords)
     for _ in range(rounds):
         for term in terms:
-            d = term.project(coords + delta, feats, t)
+            d = term.project(coords + delta, feats)
             if d is not None:
                 delta = delta + d
     return delta
-
-
-def _constant_params(term: Term) -> bool:
-    """Whether the parameters of ``term`` take the same value at every time."""
-    return all(
-        isinstance(value, Constant)
-        for value in term.param_templates.values()
-        if isinstance(value, Schedule)
-    )
 
 
 def _storage_key(feats: Mapping[str, Any]) -> tuple:
@@ -130,7 +120,6 @@ class _Recorded:
         self,
         coords: torch.Tensor,
         feats: Mapping[str, Any],
-        t: float,
         terms: Sequence[Term],
         rounds: int,
     ) -> None:
@@ -139,11 +128,11 @@ class _Recorded:
         stream = torch.cuda.Stream()
         stream.wait_stream(torch.cuda.current_stream())
         with torch.cuda.stream(stream):
-            _projection_rounds(self.coords, feats, t, terms, rounds)
+            _projection_rounds(self.coords, feats, terms, rounds)
         torch.cuda.current_stream().wait_stream(stream)
         self.graph = torch.cuda.CUDAGraph()
         with torch.cuda.graph(self.graph, capture_error_mode="thread_local"):
-            self.delta = _projection_rounds(self.coords, feats, t, terms, rounds)
+            self.delta = _projection_rounds(self.coords, feats, terms, rounds)
 
     def __call__(self, coords: torch.Tensor) -> torch.Tensor:
         self.coords.copy_(coords)
@@ -178,7 +167,6 @@ class TFGEngine:
                 else 2
             ),
         )
-        self._replayable = all(_constant_params(term) for term in self.cfg.terms)
         self._recorded: dict[tuple, _Recorded] = {}
 
     def _energy_and_grad(
@@ -366,7 +354,7 @@ class TFGEngine:
         return avg_logp, grad
 
     def _project(
-        self, coords: torch.Tensor, feats: Mapping[str, Any], *, t: float, step_i: int,
+        self, coords: torch.Tensor, feats: Mapping[str, Any], *, step_i: int,
         final: bool = False,
     ) -> torch.Tensor:
         """Run iterative projection steps for projection-enabled terms.
@@ -379,7 +367,6 @@ class TFGEngine:
         Args:
             coords: Coordinates to project, shape `[*batch, N_atom, 3]`.
             feats: Feature dict consumed by projection terms.
-            t: Diffusion "time" in [0, 1].
             step_i: 0-based diffusion step index.
             final: Whether this is the last diffusion step.
 
@@ -409,10 +396,10 @@ class TFGEngine:
         rounds = self.cfg.projection_outer_steps * self.cfg.projection_inner_steps
         with _full_precision():
             if not final:
-                return self._pass(coords, feats, t, sorted_terms, rounds)
+                return self._pass(coords, feats, sorted_terms, rounds)
             delta = torch.zeros_like(coords)
             for _ in range(_FINAL_PASSES):
-                step = self._pass(coords + delta, feats, t, sorted_terms, rounds)
+                step = self._pass(coords + delta, feats, sorted_terms, rounds)
                 delta = delta + step
                 if float(step.abs().max()) < _SETTLED_STEP:
                     break
@@ -422,13 +409,12 @@ class TFGEngine:
         self,
         coords: torch.Tensor,
         feats: Mapping[str, Any],
-        t: float,
         terms: Sequence[Term],
         rounds: int,
     ) -> torch.Tensor:
         """One pass of ``rounds`` projection rounds, replayed from a recording when the setup allows."""
-        if not (self._replayable and coords.is_cuda and not torch.is_grad_enabled()):
-            return _projection_rounds(coords, feats, t, terms, rounds)
+        if not (coords.is_cuda and not torch.is_grad_enabled()):
+            return _projection_rounds(coords, feats, terms, rounds)
         key = (
             _storage_key(feats),
             coords.shape,
@@ -438,7 +424,7 @@ class TFGEngine:
         )
         if key not in self._recorded:
             logger.info("TFG projection recorded as a CUDA graph")
-            self._recorded[key] = _Recorded(coords, feats, t, terms, rounds)
+            self._recorded[key] = _Recorded(coords, feats, terms, rounds)
         return self._recorded[key](coords)
 
     def project(
@@ -463,9 +449,7 @@ class TFGEngine:
         Returns:
             Projection delta with the same shape as `coords`.
         """
-        # Map the discrete step index to a continuous time in [0, 1].
-        t = 1.0 - float(step_i) / float(max(1, num_diffusion_steps))
-        return self._project(coords, feats, t=t, step_i=step_i, final=step_i == num_diffusion_steps - 1)
+        return self._project(coords, feats, step_i=step_i, final=step_i == num_diffusion_steps - 1)
 
     def step(
         self,
@@ -629,7 +613,7 @@ class TFGEngine:
             if "p2d_pin" in input_feature_dict:
                 fixed = input_feature_dict["p2d_pin"].unsqueeze(-1)
                 x0_ref = torch.where(fixed, input_feature_dict["p2d_ref"].to(x0_ref.dtype), x0_ref)
-            x0_ref = x0_ref + self._project(x0_ref, input_feature_dict, t=t, step_i=step_i, final=final)
+            x0_ref = x0_ref + self._project(x0_ref, input_feature_dict, step_i=step_i, final=final)
             _nan_report("x0_projected", x0_ref)
 
             # 4) refinement directly on x0
