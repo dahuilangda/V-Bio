@@ -313,10 +313,6 @@
   .copilot-chat-window .copilot-composer {
     display: block;
   }
-
-  .copilot-send-btn {
-    width: 30px;
-  }
 }
 
 /* Inline-completion top-10 picker: reuses the mention menu surface; the suffix preview

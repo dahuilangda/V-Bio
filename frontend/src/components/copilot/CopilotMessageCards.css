@@ -35,7 +35,7 @@
   cursor: pointer;
   font: inherit;
   font-size: 0.8em;
-  color: #9aaca1;
+  color: var(--muted);
   text-align: left;
   transition: color 0.14s ease;
 }
@@ -59,12 +59,12 @@
 }
 
 .copilot-chat-window .copilot-thinking-meta {
-  color: #b6c2bb;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
 .copilot-chat-window .copilot-thinking-chev {
-  color: #b6c2bb;
+  color: var(--muted);
   transition: transform 0.2s ease;
 }
 
@@ -113,7 +113,7 @@
   padding: 4px 0 4px 12px;
   font-size: 0.82em;
   line-height: 1.4;
-  color: #97a89e;
+  color: var(--muted);
   word-break: break-word;
 }
 

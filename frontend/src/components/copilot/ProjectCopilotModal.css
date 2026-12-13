@@ -206,12 +206,12 @@
 }
 
 .copilot-history-item.active .copilot-history-delete {
-  color: rgba(255, 255, 255, 0.5);
+  color: #5f7a6c;
 }
 
 .copilot-history-item.active .copilot-history-delete:hover {
-  color: #ff8888;
-  background: rgba(255, 255, 255, 0.12);
+  color: #a33c3c;
+  background: rgba(163, 60, 60, 0.12);
 }
 
 .copilot-history-empty {

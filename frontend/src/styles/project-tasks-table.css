@@ -4,7 +4,9 @@
 
 .task-run-note details,
 details.task-run-note {
+  display: block;
   max-width: 460px;
+  -webkit-line-clamp: unset;
 }
 
 details.task-run-note summary {
