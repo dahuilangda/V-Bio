@@ -1028,6 +1028,16 @@ class NumericClaimAuditTests(unittest.TestCase):
         )
         self.assertIsNotNone(issue)
 
+    def test_summary_counts_named_after_their_family_are_declared_counts(self):
+        ctx = {"summary": {"totalProjects": 9, "activeProjects": 1, "failedProjects": 2, "emptyProjects": 3}}
+        self.assertIsNone(
+            CopilotSkillHarness.numeric_claim_issue(message="目前有 1 个项目正在运行", context_payload=ctx, numeric_sources="")
+        )
+        issue = CopilotSkillHarness.numeric_claim_issue(
+            message="目前有 4 个项目正在运行", context_payload=ctx, numeric_sources=""
+        )
+        self.assertIsNotNone(issue)
+
     def test_label_digits_never_count_as_values(self):
         sources = json.dumps({"results": [{"activityType": "IC50", "value": 1.2, "units": "nM"}]})
         issue = CopilotSkillHarness.numeric_claim_issue(

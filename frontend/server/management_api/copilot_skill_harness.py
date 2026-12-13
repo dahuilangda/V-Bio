@@ -1222,8 +1222,7 @@ class CopilotSkillHarness:
                 token = path.rsplit(".", 1)[-1].lower()
                 is_count_key = (
                     token in {"count", "total", "queued", "running", "success", "failure", "failed", "draft", "pending"}
-                    or token.endswith("_count")
-                    or token.endswith("count")
+                    or token.endswith(("_count", "count", family, family[:-1]))
                     or token.startswith("total")
                 )
                 if is_count_key:
