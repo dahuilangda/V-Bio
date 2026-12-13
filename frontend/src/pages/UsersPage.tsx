@@ -32,9 +32,10 @@ export function UsersPage() {
 
   const onCreate = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const formElement = e.currentTarget;
     setCreateError(null);
 
-    const form = new FormData(e.currentTarget);
+    const form = new FormData(formElement);
     const username = String(form.get('username') || '').trim().toLowerCase();
     const name = String(form.get('name') || '').trim();
     const email = String(form.get('email') || '').trim().toLowerCase();
@@ -56,7 +57,7 @@ export function UsersPage() {
         is_admin
       });
       setUsers((prev) => [toAppUser(created), ...prev]);
-      (e.currentTarget as HTMLFormElement).reset();
+      formElement.reset();
     } catch (err) {
       setCreateError(err instanceof Error ? err.message : 'Failed to create user.');
     } finally {
@@ -68,8 +69,8 @@ export function UsersPage() {
 
   const toggleAdmin = async (user: AppUser) => {
     if (isSuperAdminIdentity(user.username, user.email) || busyUserId) return;
-    const verb = user.is_admin ? 'revoke admin from' : 'grant admin to';
-    if (!window.confirm(`Are you sure you want to ${verb} "${user.username}"?`)) return;
+    const role = user.is_admin ? 'Revoke' : 'Grant';
+    if (!window.confirm(`${role} admin role for "${user.username}"?`)) return;
     setBusyUserId(user.id);
     setError(null);
     try {
@@ -85,8 +86,8 @@ export function UsersPage() {
   const resetPassword = async (user: AppUser) => {
     const value = window.prompt(`Enter a new password for ${user.username}`);
     if (!value || busyUserId) return;
-    if (value.length < 6) {
-      setError('Password must be at least 6 characters.');
+    if (value.length < 8) {
+      setError('Password must be at least 8 characters.');
       return;
     }
     setBusyUserId(user.id);
@@ -103,7 +104,7 @@ export function UsersPage() {
 
   const removeUser = async (user: AppUser) => {
     if (isSuperAdminIdentity(user.username, user.email) || busyUserId) return;
-    if (!window.confirm(`Delete user "${user.username}"?`)) return;
+    if (!window.confirm(`Delete user "${user.username}"? They will lose access immediately.`)) return;
     setBusyUserId(user.id);
     setError(null);
     try {
@@ -134,7 +135,7 @@ export function UsersPage() {
       </section>
 
       <section className="panel">
-        <h2>Create User</h2>
+        <h2>Create user</h2>
         <form className="form-grid users-create" onSubmit={onCreate}>
           <Field label="Username">
             <input name="username" required />
@@ -146,14 +147,14 @@ export function UsersPage() {
             <input name="email" type="email" />
           </Field>
           <Field label="Initial Password">
-            <input name="password" type="password" required />
+            <input name="password" type="password" minLength={8} required />
           </Field>
           <label className="switch-field">
             <input type="checkbox" name="is_admin" />
             <span>Admin role</span>
           </label>
           <button className="btn btn-primary" type="submit" disabled={creating}>
-            {creating ? 'Creating...' : 'Create user'}
+            {creating ? 'Creating…' : 'Create user'}
           </button>
         </form>
         {createError && <div className="alert error" role="alert">{createError}</div>}
@@ -191,7 +192,7 @@ export function UsersPage() {
                       <div className="row gap-6">
                         <button type="button"
                           className="icon-btn"
-                          title="Toggle admin role"
+                          title={user.is_admin ? 'Revoke admin role' : 'Grant admin role'}
                           aria-busy={busyUserId === user.id}
                           disabled={isSuperAdminIdentity(user.username, user.email) || busyUserId === user.id}
                           onClick={() => void toggleAdmin(user)}
