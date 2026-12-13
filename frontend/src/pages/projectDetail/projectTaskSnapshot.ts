@@ -77,7 +77,11 @@ const TASK_INPUT_OPTION_KEYS: Array<keyof PredictionOptions> = [
   'leadOptReferenceSmiles',
   'leadOptKeepFragmentSmiles',
   'leadOptEditAtomIndices',
-  'lowVram'
+  'lowVram',
+  'affinityDockBlind',
+  'peptideProposerBackend',
+  'peptideScorerBackend',
+  'rfd4Spec'
 ];
 
 export interface LeadOptPersistedUpload {

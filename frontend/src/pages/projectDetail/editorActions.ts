@@ -121,10 +121,17 @@ function normalizePeptideMask(value: unknown, binderLength: number): string {
   return cleaned.slice(0, binderLength).padEnd(binderLength, 'X');
 }
 
+export function peptideEffectiveLength(options: Partial<PredictionOptions>): number {
+  const rangeMax = Math.floor(Number(options.peptideLengthMax));
+  return Number.isFinite(rangeMax) && rangeMax > 0
+    ? rangeMax
+    : Math.max(5, Math.floor(Number(options.peptideBinderLength) || 20));
+}
+
 function normalizePeptideInitializationOptions(
   options: NonNullable<DraftLike['inputConfig']['options']>
 ): Pick<NonNullable<DraftLike['inputConfig']['options']>, 'peptideUseInitialSequence' | 'peptideInitialSequence' | 'peptideSequenceMask'> {
-  const binderLength = Math.max(5, Math.floor(Number(options.peptideBinderLength) || 20));
+  const binderLength = peptideEffectiveLength(options);
   return {
     peptideUseInitialSequence: options.peptideUseInitialSequence === true,
     peptideInitialSequence: normalizePeptideInitialSequence(options.peptideInitialSequence, binderLength),
@@ -154,7 +161,7 @@ function normalizePeptideNonNaturalRange(
   options: NonNullable<DraftLike['inputConfig']['options']>,
   pool: PeptideResiduePoolSelection[] = options.peptideResiduePool || []
 ): Pick<NonNullable<DraftLike['inputConfig']['options']>, 'peptideNonNaturalMin' | 'peptideNonNaturalMax'> {
-  const binderLength = Math.max(1, Math.floor(Number(options.peptideBinderLength) || 20));
+  const binderLength = Math.max(1, peptideEffectiveLength(options));
   if (countSelectedNonNaturalResidues(pool) === 0) {
     return { peptideNonNaturalMin: 0, peptideNonNaturalMax: 0 };
   }
@@ -767,7 +774,7 @@ export function handleRuntimePeptideNonNaturalRangeChangeAction<TDraft extends D
 }): void {
   const { min, max, setDraft } = params;
   patchDraftOptions(setDraft, (options) => {
-    const binderLength = Math.max(1, Math.floor(Number(options.peptideBinderLength) || 20));
+    const binderLength = Math.max(1, peptideEffectiveLength(options));
     if (countSelectedNonNaturalResidues(options.peptideResiduePool) === 0) {
       return {
         ...options,

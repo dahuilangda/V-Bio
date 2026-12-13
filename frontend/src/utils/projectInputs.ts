@@ -265,6 +265,9 @@ export function normalizeInputComponents(components: InputComponent[]): InputCom
         numCopies,
         sequence,
         useMsa: component?.useMsa !== false,
+        ...(component?.msaMode === 'none' || component?.msaMode === 'uniref' || component?.msaMode === 'env'
+          ? { msaMode: component.msaMode }
+          : {}),
         cyclic: Boolean(component?.cyclic),
         modifications: normalizeProteinModifications((component as unknown as Record<string, unknown>)?.modifications, sequence)
       };
@@ -596,6 +599,14 @@ function normalizeOptions(value: unknown): PredictionOptions {
   const affinityDockBlind = normalizeBooleanOption(
     raw.affinityDockBlind ?? rawObj.affinity_dock_blind, false
   );
+  const peptideProposerBackend = raw.peptideProposerBackend === 'rfd4' || raw.peptideProposerBackend === 'esm3'
+    ? raw.peptideProposerBackend
+    : undefined;
+  const peptideScorerBackend = typeof raw.peptideScorerBackend === 'string' && raw.peptideScorerBackend.trim()
+    ? raw.peptideScorerBackend.trim()
+    : undefined;
+  const rfd4Spec = typeof raw.rfd4Spec === 'string' ? raw.rfd4Spec : undefined;
+  const lowVram = raw.lowVram === true ? true : undefined;
   const notifyEmailRaw = String(raw.notifyEmail ?? rawObj.notify_email ?? '').trim();
   const notifyEmail = isValidNotifyEmail(notifyEmailRaw) ? notifyEmailRaw : '';
   const peptideDockPocket = normalizeAffinityDockPocket(raw.peptideDockPocket ?? rawObj.peptide_dock_pocket);
@@ -766,6 +777,10 @@ function normalizeOptions(value: unknown): PredictionOptions {
       peptideStructureUpload: isPeptideStructureUpload(raw.peptideStructureUpload)
         ? raw.peptideStructureUpload
         : null,
+      peptideProposerBackend,
+      peptideScorerBackend,
+      rfd4Spec,
+      lowVram,
       peptideBinderLength,
       peptideLengthMin,
       peptideLengthMax,
@@ -819,6 +834,10 @@ function normalizeOptions(value: unknown): PredictionOptions {
     peptideStructureUpload: isPeptideStructureUpload(raw.peptideStructureUpload)
       ? raw.peptideStructureUpload
       : null,
+    peptideProposerBackend,
+    peptideScorerBackend,
+    rfd4Spec,
+    lowVram,
     peptideBinderLength,
     peptideLengthMin,
     peptideLengthMax,
