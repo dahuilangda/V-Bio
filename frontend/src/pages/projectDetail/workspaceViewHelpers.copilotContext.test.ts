@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  summarizeCopilotOptions,
   summarizeCopilotTask,
   summarizeCopilotTaskProperties
 } from './workspaceViewHelpers';
@@ -152,5 +153,27 @@ describe('summarizeCopilotTaskProperties — bounded lead-opt context contract',
     expect(serialized).not.toContain('ligandAtomPlddts');
     expect(summary.id).toBe('row-1');
     expect(summary.task_state).toBe('SUCCESS');
+  });
+});
+
+describe('summarizeCopilotOptions', () => {
+  it('describes large inputs by size instead of sending them', () => {
+    const summary = summarizeCopilotOptions({
+      seed: 42,
+      virtualScreeningInput: 'C'.repeat(500_000),
+      virtualScreeningPredictions: {
+        'boltz::CCO': { state: 'SUCCESS', taskId: 't1', backend: 'boltz', ligandPlddt: 80, interfaceMetricValue: 0.5, interfaceMetricLabel: 'ipSAE', pairIptm: 0.6, pairPae: 1 } as never,
+        'mol1::CCO': { state: 'QUEUED', taskId: 't2', backend: 'mol1', ligandPlddt: null, interfaceMetricValue: null, interfaceMetricLabel: 'ipTM', pairIptm: null, pairPae: null } as never
+      },
+      peptideStructureUpload: { fileName: 'seed.pdb', format: 'pdb', content: 'ATOM'.repeat(10_000), chainId: 'B' }
+    } as never);
+    expect(summary).not.toHaveProperty('virtualScreeningInput');
+    expect(summary).not.toHaveProperty('virtualScreeningPredictions');
+    expect(summary.virtualScreeningLibraryChars).toBe(500_000);
+    expect(summary.virtualScreeningPredictionStates).toEqual({ SUCCESS: 1, QUEUED: 1 });
+    expect(summary.peptideStructureUpload).toEqual({ fileName: 'seed.pdb', format: 'pdb', chainId: 'B' });
+    expect(summary.seed).toBe(42);
+    expect(JSON.stringify(summary).length).toBeLessThan(400);
+    expect(summarizeCopilotOptions(undefined)).toEqual({});
   });
 });

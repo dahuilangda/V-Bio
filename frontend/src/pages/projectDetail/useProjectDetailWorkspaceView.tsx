@@ -71,6 +71,7 @@ import {
   asRecord,
   hasExplicitPeptideResiduePool,
   summarizeCopilotComponents,
+  summarizeCopilotOptions,
   summarizeCopilotConstraints,
   summarizeCopilotTask,
   normalizeCopilotPrefillComponents,
@@ -2041,7 +2042,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
         taskName: draft.taskName,
         taskSummary: draft.taskSummary,
         backend: draft.backend,
-        options: draft.inputConfig?.options,
+        options: summarizeCopilotOptions(draft.inputConfig?.options),
         components: summarizeCopilotComponents(draft.inputConfig?.components),
         constraints: summarizeCopilotConstraints(draft.inputConfig?.constraints)
       },

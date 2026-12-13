@@ -1,4 +1,4 @@
-import type { InputComponent, PredictionConstraint, ProjectTask } from '../../types/models';
+import type { InputComponent, PredictionConstraint, PredictionOptions, ProjectTask } from '../../types/models';
 import { normalizeLeadOptPredictionBackend } from '../../utils/leadOptimization';
 import {
   buildLeadOptPredictionRecordKey,
@@ -68,6 +68,23 @@ export function summarizePeptideDesignCandidates(confidence: Record<string, unkn
       sequenceLength: readText(row.peptide_sequence ?? row.binder_sequence ?? row.candidate_sequence ?? row.designed_sequence ?? row.sequence).trim().length,
       structureName: readText(row.structureName ?? row.structure_name ?? row.structure_file ?? row.structure_path).trim()
     }))
+  };
+}
+
+export function summarizeCopilotOptions(options: PredictionOptions | null | undefined): Record<string, unknown> {
+  if (!options) return {};
+  const { virtualScreeningInput, virtualScreeningPredictions, peptideStructureUpload, ...settings } = options;
+  const predictionStates: Record<string, number> = {};
+  for (const record of Object.values(virtualScreeningPredictions || {})) {
+    predictionStates[record.state] = (predictionStates[record.state] || 0) + 1;
+  }
+  return {
+    ...settings,
+    virtualScreeningLibraryChars: virtualScreeningInput?.length ?? 0,
+    virtualScreeningPredictionStates: predictionStates,
+    peptideStructureUpload: peptideStructureUpload
+      ? { fileName: peptideStructureUpload.fileName, format: peptideStructureUpload.format, chainId: peptideStructureUpload.chainId }
+      : null
   };
 }
 
