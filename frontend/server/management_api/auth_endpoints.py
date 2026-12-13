@@ -417,6 +417,7 @@ def handle_update_token(gateway, token_id: str) -> Tuple[Any, int]:
     if "revoked_at" in payload:
         value = payload.get("revoked_at")
         patch["revoked_at"] = str(value).strip() if value else None
+        patch["is_active"] = patch["revoked_at"] is None
     if not patch:
         return jsonify({"error": "Nothing to update."}), 400
     updated = gateway.auth_service.postgrest.request(

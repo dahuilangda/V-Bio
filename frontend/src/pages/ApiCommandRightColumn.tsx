@@ -1,4 +1,3 @@
-import type { Dispatch, SetStateAction } from 'react';
 import { CommandItem } from './ApiCommandItem';
 import { CommandHistory } from './ApiCommandHistory';
 import type {
@@ -14,7 +13,7 @@ export interface ApiCommandClipboardProps {
   copiedActionId: string;
   copyTextAction: (text: string, okMessage: string, historyLabel?: string, copyId?: string) => Promise<void>;
   commandHistory: CommandHistoryEntry[];
-  setCommandHistory: Dispatch<SetStateAction<CommandHistoryEntry[]>>;
+  clearHistory: () => void;
   onApplyCommandHistory: (entry: CommandHistoryEntry) => void;
 }
 
@@ -55,7 +54,7 @@ export function ApiCommandRightColumn({
     copiedActionId,
     copyTextAction,
     commandHistory,
-    setCommandHistory,
+    clearHistory,
     onApplyCommandHistory
   } = clipboard;
   const {
@@ -163,7 +162,7 @@ export function ApiCommandRightColumn({
         copiedId={copiedActionId}
         onCopy={copyTextAction}
         onApply={onApplyCommandHistory}
-        onClear={() => setCommandHistory([])}
+        onClear={clearHistory}
       />
     </div>
   );

@@ -86,6 +86,22 @@ class AuthEndpointsSecurityTests(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertFalse(any(t == "api_tokens" for _, t, _ in postgrest.calls))
 
+    def test_update_token_keeps_active_flag_in_step_with_revocation(self) -> None:
+        for revoked_at, is_active in (("2026-12-13T00:00:00Z", False), (None, True)):
+            def handler(method, table, kwargs):
+                return [{"id": "token-1", "revoked_at": revoked_at, "is_active": is_active}]
+
+            gateway, postgrest = self._gateway(handler)
+            caller = {"id": self.owner_id, "username": "alice", "email": "alice@x.io", "is_admin": False}
+            token_id = "token-1"
+            with self.app.test_request_context(f"/vbio-api/tokens/{token_id}", method="PATCH", json={"revoked_at": revoked_at}):
+                with mock.patch.object(auth_endpoints, "_session_user", return_value=caller):
+                    resp, status = auth_endpoints.handle_update_token(gateway, token_id)
+
+            self.assertEqual(status, 200)
+            payload = next(kwargs["payload"] for method, table, kwargs in postgrest.calls if table == "api_tokens")
+            self.assertEqual(payload, {"revoked_at": revoked_at, "is_active": is_active})
+
     def test_create_token_allows_project_owner_and_shared_editor(self) -> None:
         for is_owner in (True, False):
             def handler(method, table, kwargs, _is_owner=is_owner):

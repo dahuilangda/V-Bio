@@ -637,6 +637,7 @@ update public.api_tokens set allow_delete = false where allow_delete is null;
 update public.api_tokens set allow_cancel = true where allow_cancel is null;
 update public.api_tokens set scopes = '[]'::jsonb where scopes is null;
 update public.api_tokens set is_active = true where is_active is null;
+update public.api_tokens set is_active = false where revoked_at is not null and is_active;
 update public.api_tokens set created_at = now() where created_at is null;
 update public.api_tokens set updated_at = now() where updated_at is null;
 delete from public.api_tokens where user_id is null;

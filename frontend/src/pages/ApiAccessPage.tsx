@@ -111,11 +111,11 @@ import {
   normalizeBuilderCcd,
   normalizeChainId,
   normalizePredictionBackend,
+  apiTokenStatus,
   normalizePredictionChainValue,
   normalizeProjectStatsSort,
   normalizeProjectStatsWorkflowFilter,
   normalizeUsageWindow,
-  readCommandHistoryFromStorage,
   shortUuidLike,
   usageSince
 } from './apiAccessHelpers';
@@ -366,7 +366,7 @@ export function ApiAccessPage() {
     const projectTokens = tokens.filter((item) => item.project_id === selectedProjectId);
     if (projectTokens.length === 0) return;
     if (!projectTokens.some((item) => item.id === selectedTokenId)) {
-      const preferred = projectTokens.find((item) => item.is_active) || projectTokens[0];
+      const preferred = projectTokens.find((item) => apiTokenStatus(item) === 'active') || projectTokens[0];
       setSelectedTokenId(preferred.id);
     }
   }, [tokens, selectedTokenId, selectedProjectId, isProjectScoped, scopedProjectId]);
@@ -421,10 +421,6 @@ export function ApiAccessPage() {
       cancelled = true;
     };
   }, [tokens, usageWindow, isProjectScoped, scopedProjectId]);
-
-  useEffect(() => {
-    setCommandHistory(readCommandHistoryFromStorage());
-  }, []);
 
   useEffect(() => {
     const query = new URLSearchParams(location.search);
@@ -617,6 +613,9 @@ export function ApiAccessPage() {
     : selectedPredictionBackend === 'nesso'
       ? 'boltz'
       : selectedPredictionBackend;
+  const effectiveSubmitBackend = isPeptideDesignWorkflow && builderDesignStrategy === 'rfd4'
+    ? 'rfd4'
+    : effectivePredictionBackend;
   const isNessoPredictionBackend = isVirtualScreeningWorkflow;
   const builderFeature = (feature: 'template' | 'custom_ccd') =>
     engineSupportsFeature(builderPredictionBackend, feature, isVirtualScreeningWorkflow ? 'virtual_screening' : 'prediction');
@@ -657,7 +656,7 @@ export function ApiAccessPage() {
         workflowKey,
         workflowLabel: workflow.shortTitle,
         tokenCount: projectTokens.length,
-        activeTokenCount: projectTokens.filter((token) => token.is_active).length,
+        activeTokenCount: projectTokens.filter((token) => apiTokenStatus(token) === 'active').length,
         totalCalls,
         successRate,
         lastEventAt,
@@ -677,7 +676,9 @@ export function ApiAccessPage() {
     }
     for (const projectId of Object.keys(grouped)) {
       grouped[projectId].sort((a, b) => {
-        if (a.is_active !== b.is_active) return a.is_active ? -1 : 1;
+        const liveA = apiTokenStatus(a) === 'active' ? 1 : 0;
+        const liveB = apiTokenStatus(b) === 'active' ? 1 : 0;
+        if (liveA !== liveB) return liveB - liveA;
         return a.name.localeCompare(b.name);
       });
     }
@@ -894,7 +895,7 @@ export function ApiAccessPage() {
     const keyword = tokenQuery.trim().toLowerCase();
     if (!keyword) return registryTokensSource;
     return registryTokensSource.filter((item) => {
-      const hay = `${item.name} ${item.token_prefix} ${item.token_last4}`.toLowerCase();
+      const hay = item.name.toLowerCase();
       return hay.includes(keyword);
     });
   }, [registryTokensSource, tokenQuery]);
@@ -1065,7 +1066,7 @@ export function ApiAccessPage() {
     [yamlBuilderLeftWidth]
   );
 
-  const curlToken = String(builderTokenPlainInput || '').trim() || String(selectedToken?.token_plain || '').trim() || String(newTokenPlainText || '').trim() || '<YOUR_API_TOKEN>';
+  const curlToken = String(builderTokenPlainInput || '').trim() || String(selectedToken?.token_plain || '').trim() || '<YOUR_API_TOKEN>';
   const taskIdForCommand = '${TASK_ID}';
   const taskNameForCommand = builderTaskName.trim();
   const taskSummaryForCommand = builderTaskSummary.trim();
@@ -1244,7 +1245,7 @@ export function ApiAccessPage() {
     setBuilderVsLibraryPath('');
   }, [isVirtualScreeningWorkflow, selectedTokenProjectId]);
 
-  const yamlBuilderText = (() => {
+  const yamlBuilderText = useMemo(() => {
     if (isVirtualScreeningWorkflow) {
       try {
         return buildVirtualScreeningYaml({
@@ -1263,7 +1264,7 @@ export function ApiAccessPage() {
     try {
       return buildPredictionYamlFromComponents(normalizedYamlBuilderComponents, {
         constraints: builderYamlConstraints.filter((constraint) => allowedConstraintTypesFor(
-          effectiveSubmitBackend, isVirtualScreeningWorkflow ? 'virtual_screening' : 'prediction').includes(constraint.type)),
+          effectiveSubmitBackend, 'prediction').includes(constraint.type)),
         properties: builderYamlProperties,
         templates: builderFeature('template') ? predictionTemplateEntries.map((entry) => ({
           fileName: entry.fileName,
@@ -1273,10 +1274,22 @@ export function ApiAccessPage() {
         })) : [],
         preserveLigandSmiles: true
       });
-    } catch {
-      return '# YAML generation failed. Please check component content.';
+    } catch (error) {
+      return `# ${error instanceof Error ? error.message : 'YAML generation failed.'}`;
     }
-  })();
+  }, [
+    isVirtualScreeningWorkflow,
+    vsLibraryFileMode,
+    builderVirtualScreeningProtein,
+    builderVirtualScreeningInput,
+    selectedProject?.name,
+    normalizedYamlBuilderComponents,
+    builderYamlConstraints,
+    effectiveSubmitBackend,
+    builderYamlProperties,
+    builderPredictionBackend,
+    predictionTemplateEntries
+  ]);
   const predictionTemplateFlags = builderFeature('template') && predictionTemplateEnabled
     ? predictionTemplateEntries.map((entry) => ` \\\n  -F "template_files=@${entry.escapedPath}"`).join('')
     : '';
@@ -1396,9 +1409,6 @@ else
   echo "TASK_ID=$TASK_ID"
 fi
 `;
-  const effectiveSubmitBackend = isPeptideDesignWorkflow && builderDesignStrategy === 'rfd4'
-    ? 'rfd4'
-    : effectivePredictionBackend;
   const peptideDesignCurlFlags = selectedWorkflow.key !== 'peptide_design'
     ? ''
     : builderDesignStrategy === 'rfd4' && builderPeptideDesignMode === 'bicyclic'
@@ -1440,10 +1450,12 @@ ${submitTaskIdCapture}`;
     copiedActionId,
     commandHistory,
     copyText,
-    setCommandHistory,
+    clearHistory,
   } = useCommandClipboard({
     onError: setError,
     onSuccess: setSuccess,
+    userId: session?.userId ?? null,
+    secrets: () => [curlToken],
     buildEntryContext: () => ({
       workflow: builderWorkflowKey,
       backend: submitBackendLabel,
@@ -1498,7 +1510,7 @@ ${submitTaskIdCapture}`;
       setSelectedTokenId('');
       return;
     }
-    const preferred = projectTokens.find((item) => item.is_active) || projectTokens[0];
+    const preferred = projectTokens.find((item) => apiTokenStatus(item) === 'active') || projectTokens[0];
     setSelectedTokenId(preferred.id);
   };
 
@@ -1805,7 +1817,7 @@ ${submitTaskIdCapture}`;
                 ) : (
                   selectedProjectTokens.map((token) => (
                     <option key={token.id} value={token.id}>
-                      {token.name} ({token.token_prefix}...{token.token_last4})
+                      {token.name}
                     </option>
                   ))
                 )}
@@ -2242,7 +2254,7 @@ ${submitTaskIdCapture}`;
               copiedActionId,
               copyTextAction: copyText,
               commandHistory,
-              setCommandHistory,
+              clearHistory,
               onApplyCommandHistory: applyCommandHistory
             }}
             commands={{

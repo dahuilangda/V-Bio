@@ -2,6 +2,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import { KeyRound, LoaderCircle, ShieldOff, Trash2, X } from 'lucide-react';
 import type { ModalDialogProps } from '../components/ui/useModalDialog';
 import type { ApiToken, Project } from '../types/models';
+import { API_TOKEN_STATUS_LABEL, apiTokenStatus } from './apiAccessHelpers';
 import './ApiProjectTokenModal.css';
 
 interface ApiProjectTokenModalProps {
@@ -64,11 +65,10 @@ export function ApiProjectTokenModal({
                 <article key={token.id} className="api-project-token-modal-item">
                   <div className="api-project-token-modal-main">
                     <strong>{token.name}</strong>
-                    <code>{token.token_prefix}...{token.token_last4}</code>
                   </div>
                   <div className="api-project-token-modal-meta">
-                    <span className={`badge ${token.is_active ? '' : 'badge-muted'}`}>
-                      {token.is_active ? 'active' : 'revoked'}
+                    <span className={`badge ${apiTokenStatus(token) === 'active' ? '' : 'badge-muted'}`}>
+                      {API_TOKEN_STATUS_LABEL[apiTokenStatus(token)]}
                     </span>
                     <button
                       type="button"
@@ -79,9 +79,9 @@ export function ApiProjectTokenModal({
                         setProjectTokenPanelProjectId(null);
                       }}
                     >
-                      Use
+                      Select
                     </button>
-                    {token.is_active && (
+                    {apiTokenStatus(token) === 'active' && (
                       <button
                         type="button"
                         className="icon-btn"
@@ -89,7 +89,11 @@ export function ApiProjectTokenModal({
                         aria-label="Revoke token"
                         disabled={tokenRevokingId === token.id}
                         aria-busy={tokenRevokingId === token.id}
-                        onClick={() => { void revokeTokenAction(token.id); }}
+                        onClick={() => {
+                          if (window.confirm(`Revoke token "${token.name}"? Scripts using it will stop working immediately.`)) {
+                            void revokeTokenAction(token.id);
+                          }
+                        }}
                       >
                         {tokenRevokingId === token.id ? <LoaderCircle size={13} className="spin" /> : <ShieldOff size={13} />}
                       </button>

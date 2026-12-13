@@ -4,6 +4,7 @@ import { Field } from '../components/common/Field';
 import type { ModalDialogProps } from '../components/ui/useModalDialog';
 import type { ApiToken, Project } from '../types/models';
 import { formatDateTime } from '../utils/date';
+import { API_TOKEN_STATUS_LABEL, apiTokenStatus } from './apiAccessHelpers';
 import './ApiTokenRegistryModal.css';
 
 interface ApiTokenRegistryModalProps {
@@ -240,9 +241,10 @@ export function ApiTokenRegistryModal({
                   ) : (
                     pagedTokens.map((token) => {
                       const projectName = projects.find((item) => item.id === token.project_id)?.name || '-';
+                      const status = apiTokenStatus(token);
                       return (
                         <tr key={token.id} className={selectedTokenId === token.id ? 'row-selected' : ''}>
-                          <td>{token.name}<br /><code>{token.token_prefix}...{token.token_last4}</code></td>
+                          <td>{token.name}</td>
                           {isRegistryProjectColumnVisible && <td>{projectName}</td>}
                           <td>
                             <div className="api-token-perm-badges">
@@ -252,12 +254,10 @@ export function ApiTokenRegistryModal({
                             </div>
                           </td>
                           <td>
-                            <span className={`api-token-status-chip ${token.is_active ? 'active' : 'revoked'}`}>
-                              {token.is_active ? 'Active' : 'Revoked'}
-                            </span>
+                            <span className={`api-token-status-chip ${status}`}>{API_TOKEN_STATUS_LABEL[status]}</span>
                             {token.expires_at && (
                               <span className="muted" style={{ display: 'block', fontSize: 11, marginTop: 2 }}>
-                                exp. {formatDateTime(token.expires_at)}
+                                {status === 'expired' ? 'Expired' : 'Expires'} {formatDateTime(token.expires_at)}
                               </span>
                             )}
                           </td>
@@ -277,10 +277,12 @@ export function ApiTokenRegistryModal({
                                 type="button"
                                 title="Revoke"
                                 aria-label="Revoke token"
-                                disabled={!token.is_active || tokenRevokingId === token.id}
+                                disabled={status !== 'active' || tokenRevokingId === token.id}
                                 aria-busy={tokenRevokingId === token.id}
                                 onClick={() => {
-                                  void revokeTokenAction(token.id);
+                                  if (window.confirm(`Revoke token "${token.name}"? Scripts using it will stop working immediately.`)) {
+                                    void revokeTokenAction(token.id);
+                                  }
                                 }}
                               >
                                 {tokenRevokingId === token.id ? <LoaderCircle size={14} className="spin" /> : <ShieldOff size={14} />}

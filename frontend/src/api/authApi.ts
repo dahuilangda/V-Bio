@@ -3,6 +3,7 @@ import { requestManagement } from './backendClient';
 import { ENV } from '../utils/env';
 
 const SESSION_KEY = 'vbio_session';
+export const COMMAND_HISTORY_STORAGE_PREFIX = 'vbio_api_command_history_v1';
 
 export function parseEnvList(value: string): Set<string> {
   return new Set(
@@ -51,8 +52,18 @@ export function loadSession(): Session | null {
   }
 }
 
+function clearStoredCommandHistory(): void {
+  const keys: string[] = [];
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index);
+    if (key && key.startsWith(COMMAND_HISTORY_STORAGE_PREFIX)) keys.push(key);
+  }
+  for (const key of keys) localStorage.removeItem(key);
+}
+
 export function clearSession(): void {
   localStorage.removeItem(SESSION_KEY);
+  clearStoredCommandHistory();
 }
 
 

@@ -1,5 +1,7 @@
+import { COMMAND_HISTORY_STORAGE_PREFIX } from '../api/authApi';
 import type { CSSProperties } from 'react';
 import type {
+  ApiToken,
   ApiTokenUsageDaily,
   InputComponent,
   PredictionProperties,
@@ -67,7 +69,29 @@ export const EVENT_PAGE_SIZE = 20;
 export const DAILY_USAGE_PAGE_SIZE = 30;
 export const PROJECT_STATS_PAGE_SIZE = 8;
 export const COMMAND_HISTORY_LIMIT = 12;
-export const COMMAND_HISTORY_STORAGE_KEY = 'vbio_api_command_history_v1';
+export const COMMAND_HISTORY_TOKEN_PLACEHOLDER = '<YOUR_API_TOKEN>';
+
+export function commandHistoryStorageKey(userId?: string | null): string {
+  return `${COMMAND_HISTORY_STORAGE_PREFIX}:${String(userId || '').trim().toLowerCase() || 'anonymous'}`;
+}
+
+export function maskCommandSecrets(command: string, secrets: Array<string | null | undefined>): string {
+  let masked = command;
+  for (const secret of secrets) {
+    const value = String(secret || '').trim();
+    if (value && value !== COMMAND_HISTORY_TOKEN_PLACEHOLDER) {
+      masked = masked.split(value).join(COMMAND_HISTORY_TOKEN_PLACEHOLDER);
+    }
+  }
+  return masked;
+}
+
+export function restoreCommandSecrets(command: string, secret?: string | null): string {
+  const value = String(secret || '').trim();
+  return value && value !== COMMAND_HISTORY_TOKEN_PLACEHOLDER
+    ? command.split(COMMAND_HISTORY_TOKEN_PLACEHOLDER).join(value)
+    : command;
+}
 export const LEAD_OPT_API_ACCESS_ENABLED: boolean = false;
 export const AFFINITY_TARGET_UPLOAD_COMPONENT_ID = '__affinity_target_upload__';
 export const AFFINITY_LIGAND_UPLOAD_COMPONENT_ID = '__affinity_ligand_upload__';
@@ -333,10 +357,25 @@ export function isAffinityUploadComponent(value: unknown): boolean {
   return role === 'target' || role === 'ligand';
 }
 
-export function readCommandHistoryFromStorage(): CommandHistoryEntry[] {
+export type ApiTokenStatus = 'active' | 'revoked' | 'expired';
+
+export const API_TOKEN_STATUS_LABEL: Record<ApiTokenStatus, string> = {
+  active: 'Active',
+  revoked: 'Revoked',
+  expired: 'Expired'
+};
+
+export function apiTokenStatus(token: ApiToken): ApiTokenStatus {
+  if (token.revoked_at || !token.is_active) return 'revoked';
+  const expiresAt = token.expires_at ? Date.parse(token.expires_at) : Number.NaN;
+  return Number.isFinite(expiresAt) && expiresAt <= Date.now() ? 'expired' : 'active';
+}
+
+export function readCommandHistoryFromStorage(userId?: string | null): CommandHistoryEntry[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = window.localStorage.getItem(COMMAND_HISTORY_STORAGE_KEY);
+    window.localStorage.removeItem(COMMAND_HISTORY_STORAGE_PREFIX);
+    const raw = window.localStorage.getItem(commandHistoryStorageKey(userId));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];

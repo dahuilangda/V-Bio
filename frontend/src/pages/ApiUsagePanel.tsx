@@ -40,7 +40,7 @@ export function UsagePanel(p: UsagePanelProps) {
           ) : (
             p.selectedProjectTokens.map((token) => (
               <option key={token.id} value={token.id}>
-                {token.name} ({token.token_prefix}...{token.token_last4})
+                {token.name}
               </option>
             ))
           )}
