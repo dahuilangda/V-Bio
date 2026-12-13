@@ -74,7 +74,11 @@ export function createRpc<M, T>(options: RpcOptions<M, T>): Rpc<M, T> {
       const settled = new Promise<T>((resolve, reject) => {
         pending.set(id, { resolve: (value) => resolve(value as T), reject });
       });
-      transport.send(id, payload);
+      try {
+        transport.send(id, payload);
+      } catch (error) {
+        settle(id, { error: error instanceof Error ? error : new Error(String(error)) });
+      }
       return settled;
     }
   };

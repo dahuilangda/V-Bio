@@ -8,6 +8,7 @@ interface ListProjectsOptions {
   includeDeleted?: boolean;
   search?: string;
   lightweight?: boolean;
+  limit?: number;
 }
 
 export async function listProjects(options: ListProjectsOptions = {}): Promise<Project[]> {
@@ -36,8 +37,9 @@ export async function listProjects(options: ListProjectsOptions = {}): Promise<P
       ].join(',');
   const query: Record<string, string | undefined> = {
     select: projectSelect,
-    order: 'updated_at.desc'
+    order: 'updated_at.desc,id.desc'
   };
+  if (options.limit) query.limit = String(Math.max(1, Math.floor(options.limit)));
 
   if (!options.includeDeleted) {
     query.deleted_at = 'is.null';

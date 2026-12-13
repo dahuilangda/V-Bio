@@ -12,7 +12,7 @@ import {
 } from '../../utils/commandRegistry';
 
 
-const RECENT_CACHE_KEY = 'vbio:palette:recent-projects:v1';
+const RECENT_CACHE_PREFIX = 'vbio:palette:recent-projects:v2';
 const RECENT_CACHE_TTL_MS = 5 * 60 * 1000;
 
 interface CachedRecent {
@@ -20,9 +20,13 @@ interface CachedRecent {
   projects: Array<{ id: string; name: string; task_type: string }>;
 }
 
-function readCachedRecent(): CachedRecent | null {
+function recentCacheKey(userId?: string | null): string {
+  return `${RECENT_CACHE_PREFIX}:${String(userId || 'anonymous').trim().toLowerCase() || 'anonymous'}`;
+}
+
+function readCachedRecent(userId?: string | null): CachedRecent | null {
   try {
-    const raw = window.sessionStorage.getItem(RECENT_CACHE_KEY);
+    const raw = window.sessionStorage.getItem(recentCacheKey(userId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CachedRecent;
     if (!parsed || typeof parsed.at !== 'number' || !Array.isArray(parsed.projects)) return null;
@@ -33,9 +37,9 @@ function readCachedRecent(): CachedRecent | null {
   }
 }
 
-function writeCachedRecent(projects: Array<{ id: string; name: string; task_type: string }>): void {
+function writeCachedRecent(userId: string | null | undefined, projects: Array<{ id: string; name: string; task_type: string }>): void {
   try {
-    window.sessionStorage.setItem(RECENT_CACHE_KEY, JSON.stringify({ at: Date.now(), projects } satisfies CachedRecent));
+    window.sessionStorage.setItem(recentCacheKey(userId), JSON.stringify({ at: Date.now(), projects } satisfies CachedRecent));
   } catch {
   }
 }
@@ -47,7 +51,7 @@ export function CommandPalette({ initialOpen = false }: { initialOpen?: boolean 
   const [query, setQuery] = useState('');
   const [activeId, setActiveId] = useState('');
   const [recent, setRecent] = useState<Array<{ id: string; name: string; task_type: string }>>(
-    () => (typeof window === 'undefined' ? [] : readCachedRecent()?.projects ?? [])
+    () => (typeof window === 'undefined' ? [] : readCachedRecent(session?.userId)?.projects ?? [])
   );
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -75,25 +79,27 @@ export function CommandPalette({ initialOpen = false }: { initialOpen?: boolean 
     window.requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }));
   }, [open]);
 
+  const userId = session?.userId ?? null;
   useEffect(() => {
-    if (!open || recent.length > 0 || !session?.userId) return;
+    setRecent(readCachedRecent(userId)?.projects ?? []);
+  }, [userId]);
+
+  useEffect(() => {
+    if (!open || recent.length > 0 || !userId) return;
     let cancelled = false;
-    void listProjects({ userId: session.userId })
+    void listProjects({ userId, limit: 6 })
       .then((projects) => {
         if (cancelled) return;
-        const top = [...projects]
-          .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))
-          .slice(0, 5)
-          .map((project) => ({ id: project.id, name: project.name, task_type: project.task_type }));
+        const top = projects.map((project) => ({ id: project.id, name: project.name, task_type: project.task_type }));
         setRecent(top);
-        writeCachedRecent(top);
+        writeCachedRecent(userId, top);
       })
       .catch(() => {
       });
     return () => {
       cancelled = true;
     };
-  }, [open, recent.length, session?.userId]);
+  }, [open, recent.length, userId]);
 
   const runCommand = useCallback(
     (command: PaletteCommand) => {
@@ -115,8 +121,8 @@ export function CommandPalette({ initialOpen = false }: { initialOpen?: boolean 
       },
       {
         id: 'nav:shares',
-        label: 'Sharing & tokens',
-        hint: 'shares',
+        label: 'Shares',
+        hint: 'shared projects and tasks',
         group: 'Navigation',
         order: 20,
         run: () => navigate('/shares'),
@@ -124,21 +130,25 @@ export function CommandPalette({ initialOpen = false }: { initialOpen?: boolean 
       {
         id: 'action:new-project',
         label: 'New project',
-        hint: 'create prediction docking screening project',
+        hint: 'Start a new project',
         group: 'Actions',
         order: 30,
         run: () => {
-          try {
-            window.sessionStorage.setItem('vbio:palette:open-create', '1');
-          } catch {
+          if (window.location.pathname === '/projects') {
+            window.dispatchEvent(new CustomEvent('vbio:new-project'));
+          } else {
+            try {
+              window.sessionStorage.setItem('vbio:palette:open-create', '1');
+            } catch {
+            }
           }
           navigate('/projects');
         },
       },
       {
         id: 'action:open-copilot',
-        label: 'Open Copilot assistant',
-        hint: 'copilot assistant panel',
+        label: 'Open Copilot',
+        hint: 'AI assistant',
         group: 'Actions',
         order: 40,
         run: () => {
@@ -149,7 +159,7 @@ export function CommandPalette({ initialOpen = false }: { initialOpen?: boolean 
     const recents: PaletteCommand[] = recent.map((project, index) => ({
       id: `recent:${project.id}`,
       label: project.name,
-      hint: `Recent project ${project.task_type}`,
+      hint: 'Recent project',
       group: 'Recent projects',
       order: 100 + index,
       run: () => navigate(`/projects/${project.id}`),

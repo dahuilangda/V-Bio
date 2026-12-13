@@ -541,14 +541,16 @@ export function ProjectsPage() {
   });
 
   useEffect(() => {
+    const onNewProject = () => openCreateModalRef.current?.();
+    window.addEventListener('vbio:new-project', onNewProject);
     try {
-      if (window.sessionStorage.getItem('vbio:palette:open-create') !== '1') return;
-      window.sessionStorage.removeItem('vbio:palette:open-create');
+      if (window.sessionStorage.getItem('vbio:palette:open-create') === '1') {
+        window.sessionStorage.removeItem('vbio:palette:open-create');
+        onNewProject();
+      }
     } catch {
-      return;
     }
-    openCreateModalRef.current?.();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => window.removeEventListener('vbio:new-project', onNewProject);
   }, []);
 
   const openCreateModalRef = useRef<((workflowKey?: WorkflowKey) => void) | null>(null);

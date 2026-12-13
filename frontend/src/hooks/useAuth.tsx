@@ -9,7 +9,8 @@ import {
   managementSessionNeedsRefresh,
   register,
   renewManagementSession,
-  saveSession
+  saveSession,
+  SESSION_KEY
 } from '../api/authApi';
 import { fetchMe } from '../api/authServerApi';
 
@@ -35,6 +36,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const existing = loadSession();
     setSession(existing);
     setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    const syncSession = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== SESSION_KEY) return;
+      authGenerationRef.current += 1;
+      setSession(loadSession());
+    };
+    window.addEventListener('storage', syncSession);
+    return () => window.removeEventListener('storage', syncSession);
   }, []);
 
   const refreshSession = async () => {

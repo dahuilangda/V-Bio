@@ -2,7 +2,7 @@ import type { AuthLoginInput, AuthRegisterInput, Session } from '../types/models
 import { requestManagement } from './backendClient';
 import { ENV } from '../utils/env';
 
-const SESSION_KEY = 'vbio_session';
+export const SESSION_KEY = 'vbio_session';
 export const COMMAND_HISTORY_STORAGE_PREFIX = 'vbio_api_command_history_v1';
 
 export function parseEnvList(value: string): Set<string> {
