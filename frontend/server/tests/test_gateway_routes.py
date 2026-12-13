@@ -74,6 +74,7 @@ GATEWAY_ROUTES = (
         "POST /vbio-api/auth/users/by-ids",
         "POST /vbio-api/ccd/resolve",
         "POST /vbio-api/copilot/complete",
+        "POST /vbio-api/copilot/images",
         "POST /vbio-api/copilot/settings",
         "POST /vbio-api/copilot/settings/test",
         "POST /vbio-api/copilot/steer",
