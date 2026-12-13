@@ -67,14 +67,13 @@ export function ProjectTasksPage() {
   const [exportProgress, setExportProgress] = useState<ExportProgressInfo | null>(null);
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
-  const exportCancelledRef = useRef(false);
+  const exportRunIdRef = useRef(0);
   const activeExportIdRef = useRef<string | null>(null);
   useEffect(() => {
-    exportCancelledRef.current = false;
     setExportingExcel(false);
     setExportProgress(null);
     return () => {
-      exportCancelledRef.current = true;
+      exportRunIdRef.current += 1;
     };
   }, [projectId]);
   const [sharedTaskRow, setSharedTaskRow] = useState<ProjectTask | null>(null);
@@ -262,8 +261,8 @@ export function ProjectTasksPage() {
   const downloadExcel = useCallback(async () => {
     if (!project || filteredRows.length === 0) return;
     const clickedProjectId = projectId;
-    const exportAbandoned = () =>
-      exportCancelledRef.current || projectIdRef.current !== clickedProjectId;
+    const runId = ++exportRunIdRef.current;
+    const exportAbandoned = () => exportRunIdRef.current !== runId || projectIdRef.current !== clickedProjectId;
     setExportingExcel(true);
     activeExportIdRef.current = null;
     setError(null);
@@ -323,7 +322,7 @@ export function ProjectTasksPage() {
   }, [project, filteredRows.length, tasks.length, allTasksLoaded, projectId, ensureAllTasksLoaded, setError]);
 
   const cancelExcelExport = useCallback(() => {
-    exportCancelledRef.current = true;
+    exportRunIdRef.current += 1;
     setExportingExcel(false);
     setExportProgress(null);
     const exportId = activeExportIdRef.current;

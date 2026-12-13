@@ -133,7 +133,6 @@ export default function App() {
           <ProtectedRoute>
             <ShellPage>
               <Suspense fallback={<RouteSkeleton />}>
-                {}
                 <ApiAccessPage />
               </Suspense>
             </ShellPage>

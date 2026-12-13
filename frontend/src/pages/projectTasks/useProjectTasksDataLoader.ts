@@ -72,6 +72,30 @@ const taskListRuntimeCache = new Map<string, TaskListRuntimeCacheEntry>();
 let legacyRuntimeCacheCleanupDone = false;
 
 
+const rowSignatures = new WeakMap<ProjectTask, string>();
+
+function contentSignature(value: unknown): string {
+  const text = (value && typeof value === 'object' ? JSON.stringify(value) : String(value ?? ''))
+    .replace(/"updatedAt":\d+/g, '"updatedAt":0');
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(36);
+}
+
+function taskRowSignature(row: ProjectTask): string {
+  let signature = rowSignatures.get(row);
+  if (signature) return signature;
+  signature = [
+    row.id, row.task_state, row.updated_at, row.status_text, row.completed_at,
+    contentSignature(row.confidence), contentSignature(row.affinity), contentSignature(row.properties)
+  ].join(':');
+  rowSignatures.set(row, signature);
+  return signature;
+}
+
 function mergeLeadOptProperties(nextValue: unknown, prevValue: unknown): ProjectTask['properties'] | null {
   const next = asRecord(nextValue);
   const prev = asRecord(prevValue);
@@ -300,6 +324,9 @@ export function useProjectTasksDataLoader({
   const resultHydrationAttemptsRef = useRef<Map<string, number>>(new Map());
   const runtimeSnapshotTaskIdsRef = useRef<Set<string>>(new Set());
   const tasksSignatureRef = useRef<string>('');
+  const rowsRevisionRef = useRef(0);
+  const unmountedRef = useRef(false);
+  const [isPageVisible, setIsPageVisible] = useState(() => typeof document === 'undefined' || document.visibilityState === 'visible');
   const pendingForceRefetchRef = useRef(false);
   const loadDataRef = useRef<((options?: LoadTaskDataOptions) => Promise<void>) | null>(null);
 
@@ -328,6 +355,19 @@ export function useProjectTasksDataLoader({
   useEffect(() => {
     tasksRef.current = sanitizeTaskRows(tasks);
   }, [tasks]);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+    };
+  }, []);
+
+  const publishTaskRows = useCallback((rows: ProjectTask[]) => {
+    tasksSignatureRef.current = rows.map(taskRowSignature).join('|');
+    rowsRevisionRef.current += 1;
+    setTasks(rows);
+  }, []);
 
   useEffect(() => {
     resultHydrationInFlightRef.current.clear();
@@ -433,17 +473,8 @@ export function useProjectTasksDataLoader({
       }
       setProject(synced.project);
       const mergedRows = sanitizeTaskRows(mergeTaskRowPages(syncedRows, tasksRef.current));
-      const mergedSig = mergedRows
-        .map((row) => `${row.id}:${row.task_state}:${row.updated_at}:${row.status_text}`)
-        .join('|');
-      if (mergedSig !== tasksSignatureRef.current) {
-        tasksSignatureRef.current = mergedSig;
-        setTasks(mergedRows);
-      }
-      persistRuntimeCache(
-        synced.project,
-        sanitizeTaskRows(mergeTaskRowPages(syncedRows, dropDeletedTaskRows(cachedTasks)))
-      );
+      if (mergedRows.map(taskRowSignature).join('|') !== tasksSignatureRef.current) publishTaskRows(mergedRows);
+      persistRuntimeCache(synced.project, mergedRows);
       if (pendingForceRefetchRef.current) {
         pendingForceRefetchRef.current = false;
         window.setTimeout(() => {
@@ -664,6 +695,16 @@ export function useProjectTasksDataLoader({
     void loadData();
   }, [loadData]);
 
+  useEffect(() => () => {
+    loadSeqRef.current += 1;
+  }, []);
+
+  useEffect(() => {
+    const onVisibilityChange = () => setIsPageVisible(document.visibilityState === 'visible');
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
+
   useEffect(() => {
     if (workspaceView !== 'tasks') return;
     let lastFocusRefresh = 0;
@@ -695,7 +736,6 @@ export function useProjectTasksDataLoader({
     const currentRows = sanitizeTaskRows(tasksRef.current);
     if (currentRows.length === 0) return;
 
-    let cancelled = false;
     void (async () => {
       try {
         const hydrated = await hydrateTaskMetricsFromResultRows(projectRow, currentRows, {
@@ -703,29 +743,19 @@ export function useProjectTasksDataLoader({
           resultHydrationDoneRef,
           resultHydrationAttemptsRef
         });
-        if (cancelled) return;
-        const nextRows = dropDeletedTaskRows(sanitizeTaskRows(hydrated.taskRows));
-        const nextProject = hydrated.project;
-        const projectChanged = String(nextProject.updated_at || '') !== String(projectRef.current?.updated_at || '');
-        const rowsChanged = nextRows.length !== tasksRef.current.length
-            || nextRows.some((row, i) => {
-                const prev = tasksRef.current[i];
-                return !prev || prev.id !== row.id || prev.task_state !== row.task_state
-                    || prev.updated_at !== row.updated_at;
-            });
-        if (!projectChanged && !rowsChanged) return;
-        setProject(nextProject);
-        setTasks((prev) => sanitizeTaskRows(mergeTaskRowPages(sortProjectTasks(nextRows), prev)));
-        persistRuntimeCache(nextProject, nextRows);
+        if (unmountedRef.current || projectRef.current?.id !== projectRow.id) return;
+        const hydratedRows = dropDeletedTaskRows(sanitizeTaskRows(hydrated.taskRows))
+          .filter((row) => !currentRows.includes(row));
+        if (hydratedRows.length === 0) return;
+        const mergedRows = sanitizeTaskRows(mergeTaskRowPages(hydratedRows, tasksRef.current));
+        if (hydrated.project !== projectRow) setProject(hydrated.project);
+        publishTaskRows(mergedRows);
+        persistRuntimeCache(hydrated.project, mergedRows);
       } catch (err) {
         console.error('Background result hydration failed; keeping lightweight rows.', err);
       }
     })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [dropDeletedTaskRows, persistRuntimeCache, tasks, workspaceView]);
+  }, [dropDeletedTaskRows, persistRuntimeCache, publishTaskRows, tasks, workspaceView]);
 
   const runtimePollState = useMemo(() => {
     let hasActiveRuntime = false;
@@ -753,18 +783,13 @@ export function useProjectTasksDataLoader({
   }, [tasks]);
 
   useEffect(() => {
-    if (workspaceView !== 'tasks') return;
+    if (workspaceView !== 'tasks' || !isPageVisible) return;
     if (!runtimePollState.hasActiveRuntime) return;
-    let pauseChainOnce = false;
     const scheduler = createAdaptivePollScheduler({
       tickOnStart: true,
       resolveIntervals: () => {
-        if (pauseChainOnce) {
-          pauseChainOnce = false;
-          return null;
-        }
         if (runtimePollState.hasRunning) {
-          return { activeMs: 2500, idleMs: 9000 };
+          return { activeMs: 2500, idleMs: 2500 };
         }
         if (runtimePollState.hasQueued) {
           return { activeMs: 4000, idleMs: 12000 };
@@ -775,15 +800,16 @@ export function useProjectTasksDataLoader({
       hiddenIntervalMultiplier: 2,
       maxIntervalMs: 30000,
       tick: async () => {
+        const revision = rowsRevisionRef.current;
         await syncCachedRuntimeState();
-        return true;
+        return rowsRevisionRef.current !== revision;
       }
     });
     scheduler.start();
     return () => {
       scheduler.stop();
     };
-  }, [runtimePollState.hasActiveRuntime, runtimePollState.hasQueued, runtimePollState.hasRunning, syncCachedRuntimeState, workspaceView]);
+  }, [isPageVisible, runtimePollState.hasActiveRuntime, runtimePollState.hasQueued, runtimePollState.hasRunning, syncCachedRuntimeState, workspaceView]);
 
   useEffect(() => {
     if (workspaceView !== 'tasks') return;
