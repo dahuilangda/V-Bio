@@ -13,7 +13,7 @@ rdkit
 openpyxl
 pillow
 shape-complementarity  # Lawrence-Colman Sc in result_archive interface metrics
-ipsae2 @ git+https://github.com/DunbrackLab/IPSAE2.git@  # Dunbrack directional per-pair ipSAE
+ipsae2 @ https://codeload.github.com/DunbrackLab/IPSAE2/tar.gz/fe560f4c2461eeb91aebded61ac8c1e83b264f60  # Dunbrack directional per-pair ipSAE
 
 # HALO lead-optimization module (capabilities/halo)
 torch
