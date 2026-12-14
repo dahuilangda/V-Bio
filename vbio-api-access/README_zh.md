@@ -96,11 +96,12 @@ python3 <skill>/scripts/vbio.py import task.vbio
 
 ## PyMOL 技能
 
-一个供 AI 助手使用的技能：助手通过常驻的本地会话替用户操作 PyMOL。用户用自然语言说出需求，助手加载结构、查看内容、选择、上色、标注，测量接触、口袋、界面和表面积，叠合模型，应用出版级样式并渲染图片，每一步都是一条命令。
+一个供 AI 助手使用的技能：助手在用户机器上打开 PyMOL 窗口并操作它，用户实时可见每一步。用户用自然语言说出需求，助手加载结构、查看内容、选择、上色、标注，测量接触、口袋、界面和表面积，叠合模型，应用出版级样式并渲染图片，每一步都是一条命令。
 
 ### 环境要求
 
 - 运行助手的机器上有 Python 3.9 或更高版本。
+- 该机器有桌面会话；没有时用 `start --headless` 在后台运行 PyMOL。
 - 有 conda 或 mamba，用于安装 PyMOL。
 - 助手执行的命令可以连接 127.0.0.1。
 - Codex、Claude Code、WorkBuddy 或其他能读取 `SKILL.md` 的助手。
@@ -114,7 +115,7 @@ mamba create -n pymol -c conda-forge -c schrodinger pymol-open-source -y
 python3 pymol/scripts/pymol_ctl.py doctor
 ```
 
-`doctor` 打印 PyMOL 版本，检查客户端能否连接回环地址；无头会话能启动时退出码为 0。
+`doctor` 打印 PyMOL 版本，检查客户端能否连接回环地址，报告本机能否打开窗口；PyMOL 能启动时退出码为 0。`start` 默认打开 PyMOL 窗口，助手操作，用户实时可见；没有桌面会话的机器用 `start --headless`。
 ```bash
 python3 pymol/scripts/pymol_ctl.py start
 python3 pymol/scripts/pymol_ctl.py load model.cif --name complex

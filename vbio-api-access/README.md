@@ -96,11 +96,12 @@ Exit codes: `0` success, `1` error, `3` the task ended in `FAILURE` or `REVOKED`
 
 ## PyMOL skill
 
-An agent skill that lets an assistant operate PyMOL for the user through a persistent local session. The user says what they want in plain words; the assistant loads a structure, inspects it, selects, colors and labels, measures contacts, pockets, interfaces and surface areas, aligns models, applies publication styles and renders figures, one command at a time.
+An agent skill that opens PyMOL in a window on the user's machine and lets an assistant operate it, so the user watches every change. The user says what they want in plain words; the assistant loads a structure, inspects it, selects, colors and labels, measures contacts, pockets, interfaces and surface areas, aligns models, applies publication styles and renders figures, one command at a time.
 
 ### Requirements
 
 - Python 3.9 or later on the machine that runs the assistant.
+- A desktop session on that machine. Without one, `start --headless` runs PyMOL without a window.
 - conda or mamba to install PyMOL.
 - Permission for the assistant's commands to connect to 127.0.0.1.
 - Codex, Claude Code, WorkBuddy or another assistant that reads `SKILL.md`.
@@ -114,7 +115,7 @@ mamba create -n pymol -c conda-forge -c schrodinger pymol-open-source -y
 python3 pymol/scripts/pymol_ctl.py doctor
 ```
 
-`doctor` prints the PyMOL version, checks that the client can reach the loopback address, and exits with code 0 when a headless session can start.
+`doctor` prints the PyMOL version, checks that the client can reach the loopback address, reports whether a window can open on this machine, and exits with code 0 when PyMOL can start.
 ```bash
 python3 pymol/scripts/pymol_ctl.py start
 python3 pymol/scripts/pymol_ctl.py load model.cif --name complex

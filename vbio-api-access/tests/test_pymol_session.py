@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import queue
 import socket
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from unittest import mock
 
 from pymol_support import Bridge, BridgeCase, FakeCmd
 import pymol_ctl
+import pymol_ops
 import pymol_server
 
 CmdException = type("CmdException", (Exception,), {"__module__": "pymol"})
@@ -157,6 +159,114 @@ class BridgeRequestTests(BridgeCase):
         self.assertIn("TypeError: bad argument", err.getvalue())
 
 
+class WindowExecutor:
+    def __init__(self) -> None:
+        self.jobs: queue.Queue = queue.Queue()
+        self.calls: list[str] = []
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+        self.thread_id = self.thread.ident
+
+    def serve(self) -> None:
+        while True:
+            function, args, outcome = self.jobs.get()
+            try:
+                outcome.put((True, function(*args)))
+            except BaseException as exc:
+                outcome.put((False, exc))
+
+    def call(self, function: Any, *args: Any) -> Any:
+        self.calls.append(args[0])
+        outcome: queue.Queue = queue.Queue(maxsize=1)
+        self.jobs.put((function, args, outcome))
+        ok, value = outcome.get()
+        if not ok:
+            raise value
+        return value
+
+
+class WindowBridgeTests(BridgeCase):
+    def start(self, cmd: Any, **options: Any) -> tuple[Any, Any, threading.Event]:
+        stopped = threading.Event()
+        server, runtime = pymol_server.start_bridge_server(
+            cmd, mode="window", state_file=self.state_file, executor=WindowExecutor(),
+            on_stop=stopped.set, **options,
+        )
+        self.addCleanup(server.server_close)
+        self.addCleanup(pymol_server._release_state, self.state_file)
+        return server, runtime, stopped
+
+    def test_the_window_session_reports_its_mode_and_loads_on_the_window_thread(self) -> None:
+        class Recording(FakeCmd):
+            def load(self, path, name=None, **kwargs):
+                self.calls.append(("load", (path, name), {"thread": threading.get_ident()}))
+
+        cmd = Recording()
+        server, runtime, stopped = self.start(cmd)
+        self.addCleanup(server.shutdown)
+        state = json.loads(self.state_file.read_text(encoding="utf-8"))
+        self.assertEqual(pymol_ctl._http_call(state, "ping", {})["mode"], "window")
+        pymol_ctl._http_call(state, "load", {"path": str(self.work / "saved.pse")})
+        self.assertEqual(runtime.executor.calls, ["load"])
+        self.assertEqual(next(extra["thread"] for name, _, extra in cmd.calls if name == "load"), runtime.executor.thread_id)
+        self.assertFalse(stopped.is_set())
+        self.assertEqual(pymol_ctl._http_call(state, "shutdown", {}), {"stopping": True})
+        self.assertTrue(stopped.wait(5))
+
+    def test_an_idle_window_session_is_handed_to_its_stop_handler(self) -> None:
+        _server, _runtime, stopped = self.start(FakeCmd(), idle_timeout=1)
+        self.assertTrue(stopped.wait(6))
+
+
+class StartCommandTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        self.state_file = self.work / "state.json"
+
+    def start(self, *argv: str) -> None:
+        args = pymol_ctl.build_parser().parse_args(["--session", str(self.state_file), "start", *argv])
+        report = {"ok": True, "mode": "window", "pid": 4242, "objects": [], "version": "0.0.0"}
+        process = mock.Mock(pid=4242)
+        process.poll.return_value = None
+
+        def launch(command: list, **kwargs: Any) -> mock.Mock:
+            self.command, self.env = command, kwargs["env"]
+            self.state_file.write_text("{}", encoding="utf-8")
+            return process
+
+        with mock.patch.object(pymol_ctl, "_find_pymol_runtime", return_value=("/env/bin/pymol", "/env/bin/python")), \
+                mock.patch.object(pymol_ctl, "_rpc", return_value=report), \
+                mock.patch.object(pymol_ctl.subprocess, "Popen", side_effect=launch), \
+                mock.patch.object(pymol_ctl, "_has_desktop", return_value=True), redirect_stdout(io.StringIO()):
+            pymol_ctl.cmd_start(args)
+        self.headless = self.command[0] == "/env/bin/python"
+
+    def test_start_opens_a_window_and_leaves_the_idle_timeout_off(self) -> None:
+        self.start()
+        self.assertEqual(self.command, ["/env/bin/pymol", "-r", str(pymol_ctl.WINDOW_SCRIPT)])
+        self.assertEqual(self.env["PYMOL_CTL_IDLE_TIMEOUT"], "0")
+        self.assertEqual(self.env[pymol_ctl.SCRIPTS_ENV], str(pymol_ctl.SCRIPT_DIR))
+        self.assertNotIn("QT_QPA_PLATFORM", self.env)
+
+    def test_headless_runs_the_server_without_a_window_and_expires_when_idle(self) -> None:
+        self.start("--headless")
+        self.assertTrue(self.headless)
+        self.assertEqual(self.command, ["/env/bin/python", str(pymol_ctl.SERVER_SCRIPT)])
+        self.assertEqual((self.env["QT_QPA_PLATFORM"], self.env["PYMOL_CTL_IDLE_TIMEOUT"]), ("offscreen", "1800"))
+        self.state_file.unlink()
+        self.start("--headless", "--idle-timeout", "60")
+        self.assertEqual(self.env["PYMOL_CTL_IDLE_TIMEOUT"], "60")
+
+    def test_without_a_desktop_the_window_is_refused_and_nothing_starts(self) -> None:
+        args = pymol_ctl.build_parser().parse_args(["--session", str(self.state_file), "start"])
+        with mock.patch.object(pymol_ctl, "_has_desktop", return_value=False), \
+                mock.patch.object(pymol_ctl.subprocess, "Popen") as popen, self.assertRaisesRegex(ValueError, "no desktop session"):
+            pymol_ctl.cmd_start(args)
+        popen.assert_not_called()
+
+
 @unittest.skipIf(sys.platform == "win32", "reads /proc for the session process")
 class StateOwnershipTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -209,6 +319,22 @@ class StateOwnershipTests(unittest.TestCase):
         holder.kill()
         holder.wait()
         pymol_ctl._discard_stale(self.state_file, "not answering")
+        self.assertFalse(self.state_file.exists())
+
+    def test_stop_names_a_live_window_process_and_a_closed_window_leaves_no_stale_state(self) -> None:
+        holder = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "pymol_window.py"])
+        self.addCleanup(holder.kill)
+        self.write_state(pid=holder.pid, mode="window")
+        with self.assertRaisesRegex(ValueError, f"kill {holder.pid}"):
+            self.stop()
+        with mock.patch.object(pymol_ctl, "_session_running", return_value=True):
+            with self.assertRaisesRegex(ValueError, "Could not reach the PyMOL session"):
+                pymol_ctl._rpc(self.state_file, "status", {})
+        self.assertTrue(self.state_file.exists())
+        holder.kill()
+        holder.wait()
+        with self.assertRaisesRegex(ValueError, "No active PyMOL session.*process ended"):
+            pymol_ctl._rpc(self.state_file, "status", {})
         self.assertFalse(self.state_file.exists())
 
     def test_unreadable_state_files_are_named(self) -> None:

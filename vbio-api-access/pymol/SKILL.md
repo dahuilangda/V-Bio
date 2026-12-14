@@ -1,6 +1,6 @@
 ---
 name: pymol
-description: Operate PyMOL for the user through a persistent local session. Load PDB, mmCIF, SDF, V-Bio workspaces or PDB entries; select, show, color and label; measure contacts, pockets, interfaces, SASA and RMSD; apply publication styles, and render figures and turntables. Use when the user asks to show, analyze, compare or make a figure of a structure. Not for submitting V-Bio jobs (use the vbio skill).
+description: Operate PyMOL for the user in a window they can watch. Load PDB, mmCIF, SDF, V-Bio workspaces or PDB entries; select, show, color and label; measure contacts, pockets, interfaces, SASA and RMSD; apply publication styles, and render figures and turntables. Use when the user asks to show, analyze, compare or make a figure of a structure. Not for submitting V-Bio jobs (use the vbio skill).
 license: Apache-2.0
 metadata:
   version: "2.0.0"
@@ -8,7 +8,7 @@ metadata:
 
 # PyMOL Operation
 
-Drive PyMOL through [scripts/pymol_ctl.py](scripts/pymol_ctl.py), written `<ctl>` below. Run it from the user's working directory by its path relative to this skill directory: `python3 <skill>/scripts/pymol_ctl.py <command>`. One headless session keeps state between commands, so each step builds on the last. Do not write `.pml` files and do not restart PyMOL per command.
+Drive PyMOL through [scripts/pymol_ctl.py](scripts/pymol_ctl.py), written `<ctl>` below. Run it from the user's working directory by its path relative to this skill directory: `python3 <skill>/scripts/pymol_ctl.py <command>`. One PyMOL window keeps state between commands, so each step builds on the last and the user watches every change. `start` opens it. On a machine with no desktop session, `start --headless` runs the same commands without a window. Do not write `.pml` files and do not restart PyMOL per command.
 
 Every command prints JSON. Exit code `1` carries the diagnostic on stderr, `2` marks a usage error. `--help` on any command lists its options. Commands marked read-only change nothing. The client needs Python 3.9+; PyMOL runs in its own conda environment, which `doctor` locates.
 

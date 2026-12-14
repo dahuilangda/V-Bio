@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 STATE_FILE_ENV = "PYMOL_CTL_STATE_FILE"
+SCRIPTS_ENV = "PYMOL_CTL_SCRIPTS"
 DEFAULT_STATE_FILE = Path(".pymol-session") / "state.json"
 CHAIN_SELECTION = "byres (polymer or (neighbor polymer))"
 MOLECULE = "object:molecule"

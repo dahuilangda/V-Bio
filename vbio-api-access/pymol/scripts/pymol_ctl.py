@@ -23,7 +23,7 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from pymol_ops import commands
-from pymol_ops.common import FETCH_TYPES
+from pymol_ops.common import FETCH_TYPES, SCRIPTS_ENV
 from pymol_ops.maps import MAP_ACTIONS
 from pymol_ops.measuring import MEASUREMENTS
 from pymol_ops.objects import EDIT_ACTIONS, OBJECT_ACTIONS
@@ -34,7 +34,13 @@ from pymol_ops.viewing import REPRESENTATIONS, SPECTRUM_EXPRESSIONS
 STATE_FILE_ENV = "PYMOL_CTL_STATE_FILE"
 DEFAULT_STATE_FILE = Path(".pymol-session") / "state.json"
 SERVER_SCRIPT = SCRIPT_DIR / "pymol_server.py"
+WINDOW_SCRIPT = SCRIPT_DIR / "pymol_window.py"
 SERVER_LOG = "server.log"
+HEADLESS_IDLE_TIMEOUT = 1800
+NO_DISPLAY = (
+    "This machine has no desktop session, so a PyMOL window cannot open here. "
+    "Run 'start --headless' for a session without a window, or run the assistant on the user's desktop."
+)
 PING_TIMEOUT = 10
 SHUTDOWN_TIMEOUT = 15
 DEFAULT_TIMEOUT = 300
@@ -59,6 +65,10 @@ exit codes:
   1  the session reported an error or could not be reached
   2  invalid usage
 """
+
+
+class SessionUnreachable(ValueError):
+    pass
 
 
 class SessionError(ValueError):
@@ -222,11 +232,15 @@ def _loopback_ok() -> bool:
         return False
 
 
+def _has_desktop() -> bool:
+    return not sys.platform.startswith("linux") or any(os.environ.get(name) for name in ("DISPLAY", "WAYLAND_DISPLAY"))
+
+
 def _read_state(session_file: Path) -> dict[str, Any]:
     if not session_file.is_file():
         raise ValueError(
-            f"No active PyMOL session at {session_file}. Run 'start' for a headless session, "
-            "or 'connect' for a PyMOL started with 'pymol -R'."
+            f"No active PyMOL session at {session_file}. Run 'start' to open a PyMOL window, "
+            "'start --headless' for a session without a window, or 'connect' for a PyMOL started with 'pymol -R'."
         )
     try:
         state = json.loads(session_file.read_text(encoding="utf-8"))
@@ -237,16 +251,22 @@ def _read_state(session_file: Path) -> dict[str, Any]:
     return state
 
 
-def _session_pid(session_file: Path) -> int | None:
+def _session_marker(state: dict[str, Any]) -> str:
+    return WINDOW_SCRIPT.name if state.get("mode") == "window" else SERVER_SCRIPT.name
+
+
+def _session_process(session_file: Path) -> tuple[int | None, str]:
     try:
         state = json.loads(session_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
-    pid = state.get("pid") if isinstance(state, dict) else None
-    return pid if isinstance(pid, int) else None
+        return None, SERVER_SCRIPT.name
+    if not isinstance(state, dict):
+        return None, SERVER_SCRIPT.name
+    pid = state.get("pid")
+    return (pid if isinstance(pid, int) else None), _session_marker(state)
 
 
-def _session_running(pid: int | None) -> bool:
+def _session_running(pid: int | None, marker: str = SERVER_SCRIPT.name) -> bool:
     if pid is None or sys.platform == "win32":
         return False
     if sys.platform.startswith("linux"):
@@ -254,24 +274,24 @@ def _session_running(pid: int | None) -> bool:
             cmdline = Path(f"/proc/{pid}/cmdline").read_bytes()
         except OSError:
             return False
-        return b"pymol_server.py" in cmdline
+        return marker.encode() in cmdline
     try:
         done = subprocess.run(["ps", "-p", str(pid), "-o", "args="], capture_output=True, text=True, timeout=10, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return False
-    return "pymol_server.py" in done.stdout
+    return marker in done.stdout
 
 
 def _discard_stale(session_file: Path, reason: str) -> None:
-    pid = _session_pid(session_file)
-    if _session_running(pid):
+    pid, marker = _session_process(session_file)
+    if _session_running(pid, marker):
         raise ValueError(f"{reason}\nThe session process {pid} is still running. Run 'stop', or end it with: kill {pid}")
     session_file.unlink(missing_ok=True)
 
 
-def _wait_for_exit(pid: int | None, timeout: float = SHUTDOWN_TIMEOUT) -> None:
+def _wait_for_exit(pid: int | None, marker: str = SERVER_SCRIPT.name, timeout: float = SHUTDOWN_TIMEOUT) -> None:
     deadline = time.monotonic() + timeout
-    while _session_running(pid):
+    while _session_running(pid, marker):
         if time.monotonic() > deadline:
             raise ValueError(f"The PyMOL session {pid} is still shutting down after {timeout:g} s. Run 'status' later.")
         time.sleep(0.05)
@@ -312,7 +332,7 @@ def _http_call(state: dict[str, Any], method: str, params: dict[str, Any], timeo
     except urllib.error.URLError as exc:
         if isinstance(exc.reason, (http.client.HTTPException, BrokenPipeError, ConnectionResetError)):
             raise _closed_connection(method, exc.reason, log) from None
-        raise ValueError(
+        raise SessionUnreachable(
             f"Could not reach the PyMOL session at {state['url']} ({exc.reason}). Run 'start' to launch a new session."
         ) from None
     except TIMEOUT_ERRORS:
@@ -370,13 +390,13 @@ def _xmlrpc_call(state: dict[str, Any], method: str, params: dict[str, Any]) -> 
         elif action in _XMLRPC_CAMERA:
             _XMLRPC_CAMERA[action](proxy, params)
         else:
-            raise ValueError(f"camera {action} needs a managed session. Run 'start' for a headless session.")
+            raise ValueError(f"camera {action} needs a managed session. Run 'start'.")
         return {"action": action, "view": [round(float(v), 6) for v in proxy.get_view()]}
     if method in ("render", "save"):
         _XMLRPC_COMMANDS[method](proxy, params)
         return {method: str(Path(params["out"]).expanduser().resolve())}
     raise ValueError(
-        f"'{method}' needs a managed session. Run 'start' for a headless session with the full command set."
+        f"'{method}' needs a managed session. Run 'start' for the full command set."
     )
 
 
@@ -385,7 +405,13 @@ def _rpc(session_file: Path, method: str, params: dict[str, Any], timeout: float
     if state.get("transport") == "xmlrpc":
         socket.setdefaulttimeout(timeout)
         return _xmlrpc_call(state, method, params)
-    return _http_call(state, method, params, timeout=timeout, log=session_file.parent / SERVER_LOG)
+    try:
+        return _http_call(state, method, params, timeout=timeout, log=session_file.parent / SERVER_LOG)
+    except SessionUnreachable:
+        if _session_running(state.get("pid"), _session_marker(state)):
+            raise
+        session_file.unlink(missing_ok=True)
+        raise ValueError(f"No active PyMOL session at {session_file}: the PyMOL process ended. Run 'start'.") from None
 
 
 def _session_report(session_file: Path, ping: dict[str, Any], reused: bool) -> None:
@@ -405,11 +431,14 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         except ValueError as exc:
             session_error = str(exc).splitlines()[0]
     loopback = _loopback_ok()
+    desktop = _has_desktop()
     hints: list[str] = []
     if not manager:
         hints.append("Neither mamba nor conda was found. Install Miniforge first.")
     if not loopback:
         hints.append("Python cannot connect to this machine's own loopback address. Allow local networking for the assistant's sandbox.")
+    if not desktop:
+        hints.append("No desktop session on this machine: 'start' needs one, 'start --headless' runs without a window.")
     if session_error:
         hints.append(f"The session state file is stale or the session does not answer: {session_error}")
     report = {
@@ -420,6 +449,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         "version": version,
         "manager": manager,
         "loopback": loopback,
+        "desktop": desktop,
         "ffmpeg": shutil.which("ffmpeg"),
         "active_session": active_session,
         "session_error": session_error,
@@ -440,6 +470,12 @@ def _end_child(proc: subprocess.Popen) -> None:
         proc.wait(timeout=10)
 
 
+def _idle_timeout(args: argparse.Namespace) -> int:
+    if args.idle_timeout is not None:
+        return args.idle_timeout
+    return HEADLESS_IDLE_TIMEOUT if args.headless else 0
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     session_file = _session_path(args.session)
     if session_file.is_file():
@@ -449,6 +485,8 @@ def cmd_start(args: argparse.Namespace) -> int:
         except ValueError as exc:
             _discard_stale(session_file, f"A session state file exists but does not answer: {exc}")
 
+    if not args.headless and not _has_desktop():
+        raise ValueError(NO_DISPLAY)
     pymol_bin, python_bin = _find_pymol_runtime(args.pymol_bin, args.env)
     if not pymol_bin:
         manager = _find_manager(args.env)
@@ -457,8 +495,9 @@ def cmd_start(args: argparse.Namespace) -> int:
             if manager else "Install Miniforge first; it provides mamba and conda."
         )
         raise ValueError(f"PyMOL is not installed or not found.\n{advice}")
-    if not python_bin:
+    if args.headless and not python_bin:
         raise ValueError(f"Could not find Python alongside {pymol_bin}; pass --pymol-bin inside the pymol environment.")
+    command = [python_bin, str(SERVER_SCRIPT)] if args.headless else [pymol_bin, "-r", str(WINDOW_SCRIPT)]
 
     session_file.parent.mkdir(parents=True, exist_ok=True)
     log_path = session_file.parent / SERVER_LOG
@@ -466,16 +505,14 @@ def cmd_start(args: argparse.Namespace) -> int:
     env[STATE_FILE_ENV] = str(session_file)
     env["PYMOL_CTL_TOKEN"] = secrets.token_hex(24)
     env["PYMOL_CTL_PORT"] = str(args.port)
-    env["PYMOL_CTL_IDLE_TIMEOUT"] = str(args.idle_timeout)
-    env.setdefault("QT_QPA_PLATFORM", "offscreen")
+    env["PYMOL_CTL_IDLE_TIMEOUT"] = str(_idle_timeout(args))
+    env[SCRIPTS_ENV] = str(SCRIPT_DIR)
+    if args.headless:
+        env.setdefault("QT_QPA_PLATFORM", "offscreen")
+    else:
+        env.pop("QT_QPA_PLATFORM", None)
     with log_path.open("wb") as log_fh:
-        proc = subprocess.Popen(
-            [python_bin, str(SERVER_SCRIPT)],
-            stdout=log_fh,
-            stderr=subprocess.STDOUT,
-            env=env,
-            start_new_session=True,
-        )
+        proc = subprocess.Popen(command, stdout=log_fh, stderr=subprocess.STDOUT, env=env, start_new_session=True)
 
     deadline = time.monotonic() + 25.0
     while time.monotonic() < deadline:
@@ -530,7 +567,8 @@ def cmd_stop(args: argparse.Namespace) -> int:
         _discard_stale(session_file, f"The session did not accept the shutdown request: {exc}")
         print(json.dumps({"stopped": True, "stale": True}))
         return 0
-    _wait_for_exit(state.get("pid"))
+    _wait_for_exit(state.get("pid"), _session_marker(state))
+    session_file.unlink(missing_ok=True)
     print(json.dumps({"stopped": True}))
     return 0
 
@@ -605,7 +643,7 @@ def _choices(values) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Operate a live local PyMOL session.",
+        description="Operate PyMOL in a window on this machine, or headless when there is no desktop.",
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -618,16 +656,18 @@ def build_parser() -> argparse.ArgumentParser:
     doc.add_argument("--pymol-bin", help=PYMOL_BIN_HELP)
     doc.add_argument("--env", default="pymol", help=ENV_HELP)
 
-    st = sub.add_parser("start", help="Start a persistent headless PyMOL session.")
+    st = sub.add_parser("start", help="Start a PyMOL window the user can watch and the assistant operates. It stays up until stopped.")
     st.add_argument("--pymol-bin", help=PYMOL_BIN_HELP)
     st.add_argument("--env", default="pymol", help=ENV_HELP)
     st.add_argument("--port", type=int, default=0, help="Fixed loopback port (default: a free port).")
-    st.add_argument("--idle-timeout", type=int, default=1800, help="Seconds of inactivity before the session exits (default: 1800).")
+    st.add_argument("--headless", action="store_true", help="Run without a window, for a machine with no desktop session.")
+    st.add_argument("--idle-timeout", type=int,
+                    help="Seconds of inactivity before an idle session exits (default: never with a window, 1800 with --headless).")
 
     conn = sub.add_parser("connect", help="Attach to a running PyMOL started with 'pymol -R' (add -K when headless).")
     conn.add_argument("--url", default="http://127.0.0.1:9123", help="URL of the XML-RPC server (default: http://127.0.0.1:9123).")
 
-    sub.add_parser("stop", help="Stop the headless session, or detach from an attached one.")
+    sub.add_parser("stop", help="Close the PyMOL window, stop a headless session, or detach from an attached one.")
     sub.add_parser("status", help="Report the session, its loaded objects and whether it is busy." + READ_ONLY)
     sub.add_parser("history", help="Show the operations run in this session." + READ_ONLY)
 

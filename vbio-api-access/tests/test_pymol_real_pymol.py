@@ -11,7 +11,7 @@ import unittest
 from array import array
 from pathlib import Path
 
-from pymol_support import PEPTIDE_CIF, SCRIPTS, pymol_runtime, rcsb_reachable, wait_until
+from pymol_support import PEPTIDE_CIF, SCRIPTS, desktop_session, pymol_launcher, pymol_runtime, rcsb_reachable, wait_until
 
 
 def write_map(path: Path, grid: int = 16, spacing: float = 5.0) -> None:
@@ -112,9 +112,9 @@ class SessionTests(SessionCase):
         self.killed = True
         self.proc.kill()
         self.proc.wait(timeout=10)
-        self.assertIn("Run 'start' to launch a new session", self.fails("status"))
-        self.assertEqual(self.ask("stop"), {"stopped": True, "stale": True})
+        self.assertIn("the PyMOL process ended", self.fails("status"))
         self.assertFalse(self.state.exists())
+        self.assertEqual(self.ask("stop"), {"stopped": False, "reason": "no active session"})
 
     def test_the_command_channel_stops_at_errors_and_refuses_process_enders(self) -> None:
         self.load()
@@ -133,7 +133,7 @@ class SessionTests(SessionCase):
         self.assertEqual(self.ask("cmd", "rms_cur pred and polymer, pred and polymer")["output"], "(no output)")
 
 
-@unittest.skipUnless(pymol_runtime() and (Path(pymol_runtime()).parent / "pymol").is_file(), "needs the pymol launcher")
+@unittest.skipUnless(pymol_runtime() and pymol_launcher(), "needs the pymol launcher")
 class LifecycleTests(unittest.TestCase):
     def test_stop_then_start_replaces_the_session_and_keeps_it_reachable(self) -> None:
         pymol_bin = Path(pymol_runtime()).parent / "pymol"
@@ -148,15 +148,42 @@ class LifecycleTests(unittest.TestCase):
                 self.assertEqual(done.returncode, 0, done.stderr)
                 return json.loads(done.stdout)
 
-            first = start("start", "--pymol-bin", pymol_bin)
+            first = start("start", "--headless", "--pymol-bin", pymol_bin)
             self.assertEqual((first["reused"], isinstance(first["pid"], int)), (False, True))
             self.assertEqual(start("start")["reused"], True)
             self.assertEqual(start("stop"), {"stopped": True})
-            second = start("start", "--pymol-bin", pymol_bin)
+            second = start("start", "--headless", "--pymol-bin", pymol_bin)
             self.assertNotEqual(second["pid"], first["pid"])
             self.assertTrue(wait_until(lambda: start("status")["pid"] == second["pid"]))
             self.assertEqual(start("stop"), {"stopped": True})
             self.assertFalse(state.exists())
+
+
+@unittest.skipUnless(pymol_runtime() and pymol_launcher() and desktop_session(), "needs the pymol launcher and a desktop session")
+class WindowLifecycleTests(unittest.TestCase):
+    def test_the_window_is_reused_and_closes_on_stop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "peptide.cif").write_text(PEPTIDE_CIF, encoding="utf-8")
+            state = work / "state.json"
+            env = {key: value for key, value in os.environ.items() if key != "QT_QPA_PLATFORM"}
+            env["PYMOL_CTL_STATE_FILE"] = str(state)
+            ctl = [sys.executable, str(SCRIPTS / "pymol_ctl.py")]
+
+            def ask(*args: object) -> dict:
+                done = subprocess.run(ctl + [str(arg) for arg in args], cwd=work, env=env, capture_output=True, text=True, timeout=120)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                return json.loads(done.stdout)
+
+            first = ask("start", "--pymol-bin", str(pymol_launcher()))
+            self.assertEqual((first["mode"], first["reused"]), ("window", False))
+            self.assertEqual(ask("load", str(work / "peptide.cif"))["object"], "peptide")
+            self.assertEqual(ask("start")["reused"], True)
+            self.assertEqual(ask("stop"), {"stopped": True})
+            self.assertFalse(state.exists())
+            done = subprocess.run(ctl + ["status"], cwd=work, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 1)
+            self.assertIn("No active PyMOL session", done.stderr)
 
 
 class DataTests(SessionCase):

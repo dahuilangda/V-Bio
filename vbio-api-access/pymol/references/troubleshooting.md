@@ -11,7 +11,7 @@ python3 <skill>/scripts/pymol_ctl.py doctor
 
 `pymol-open-source` is the community build. PyMOL is a trademark of Schrödinger, LLC.
 
-`doctor` reports the PyMOL binary, its version, whether a headless session can start, whether Python can reach the loopback address, whether `ffmpeg` is on PATH, and any active session. `install_commands` are built from the mamba or conda it found. Exit code 0 means a working runtime; `hints` lists what to do next.
+`doctor` reports the PyMOL binary, its version, whether PyMOL can start, whether a window can open on this machine (`desktop`), whether Python can reach the loopback address, whether `ffmpeg` is on PATH, and any active session. `install_commands` are built from the mamba or conda it found. Exit code 0 means a working runtime; `hints` lists what to do next.
 
 Pass `--pymol-bin` or `--env <name>` to `doctor` and `start` when the environment has another name.
 
@@ -23,15 +23,18 @@ python3 <skill>/scripts/pymol_ctl.py start
 python3 <skill>/scripts/pymol_ctl.py stop
 ```
 
-`status` answers while another command is still running and reports `busy`. `start` reuses a running session. `stop` ends it and returns once the process has exited. A session left idle for 30 minutes exits on its own. State lives in `.pymol-session/` under the working directory; set `PYMOL_CTL_STATE_FILE` to place it elsewhere.
+`start` opens a PyMOL window the assistant operates and the user can watch or use directly. `status` answers while another command is still running and reports `busy`. `start` reuses a running session. `stop` closes the window and returns once the process has exited. The window stays open until `stop` or the user closes it.
 
-A session that crashed is replaced by `stop` and `start`. Its log is `.pymol-session/server.log`.
+A machine without a desktop session cannot open a window. `start` says so and starts nothing; `start --headless` runs the same commands without a window and exits after 30 minutes without a command. State lives in `.pymol-session/` under the working directory; set `PYMOL_CTL_STATE_FILE` to place it elsewhere.
+
+A session that ended leaves no state behind: the next command reports `No active PyMOL session`. Its log is `.pymol-session/server.log`.
 
 ## Messages and what to do
 
 | Message | Meaning | Do |
 | --- | --- | --- |
-| `No active PyMOL session` | Nothing is running. | `start`. |
+| `No active PyMOL session` | Nothing is running, or the window was closed. | `start`. |
+| `This machine has no desktop session` | The assistant runs where no window can open. | `start --headless`, or work from the user's desktop. |
 | `Selection '…' matched 0 atoms` | The selection parses but finds nothing. | Read names with `inspect`, name the object when several are loaded. |
 | `Invalid selection name '…'` | PyMOL does not know the word. | It is an undefined object or selection name. Check `object list`. |
 | `Object '…' is not loaded` | Wrong object name. | `object list`. |

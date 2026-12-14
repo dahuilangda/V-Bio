@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import hmac
 import json
 import os
@@ -27,8 +28,71 @@ EXPECTED_ERRORS = (ValueError, RuntimeError, OSError)
 MAIN_THREAD_OPERATIONS = frozenset({"load"})
 
 
+def _run(job: tuple) -> None:
+    function, args, outcome = job
+    try:
+        outcome.put((True, function(*args)))
+    except BaseException as exc:
+        outcome.put((False, exc))
+
+
+def _outcome() -> queue.Queue:
+    return queue.Queue(maxsize=1)
+
+
+def _await(outcome: queue.Queue) -> Any:
+    ok, value = outcome.get()
+    if not ok:
+        raise value
+    return value
+
+
+class QueuedThread:
+    def __init__(self) -> None:
+        self.thread_id = threading.get_ident()
+        self.jobs: queue.Queue = queue.Queue()
+
+    def call(self, function: Any, *args: Any) -> Any:
+        if threading.get_ident() == self.thread_id:
+            return function(*args)
+        outcome = _outcome()
+        self.jobs.put((function, args, outcome))
+        return _await(outcome)
+
+    def pump(self, stop_event: threading.Event) -> None:
+        try:
+            while not stop_event.is_set():
+                try:
+                    job = self.jobs.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                _run(job)
+        finally:
+            stop_event.set()
+
+
+class WindowThread:
+    def __init__(self) -> None:
+        from pymol.Qt import QtCore
+
+        class Relay(QtCore.QObject):
+            requested = QtCore.Signal(object)
+
+        self.thread_id = threading.get_ident()
+        self.relay = Relay()
+        self.relay.requested.connect(_run)
+
+    def call(self, function: Any, *args: Any) -> Any:
+        if threading.get_ident() == self.thread_id:
+            return function(*args)
+        outcome = _outcome()
+        self.relay.requested.emit((function, args, outcome))
+        return _await(outcome)
+
+
 class SessionRuntime:
-    def __init__(self, cmd: Any, *, mode: str, state_file: Path, token: str, idle_timeout: int) -> None:
+    def __init__(self, cmd: Any, *, mode: str, state_file: Path, token: str, idle_timeout: int,
+                 executor: Any = None, on_stop: Any = None) -> None:
         self.cmd = cmd
         self.mode = mode
         self.state_file = state_file
@@ -36,14 +100,14 @@ class SessionRuntime:
         self.idle_timeout = idle_timeout
         self.version = cmd.get_version()[0]
         self.lock = threading.Lock()
-        self.main_thread_id = threading.get_ident()
-        self.main_queue: queue.Queue = queue.Queue()
         self.stop_event = threading.Event()
         self.busy = False
         self.last_active = time.monotonic()
         self.objects: list[str] = []
         self.history: list[dict[str, Any]] = []
         self.extract_root = state_file.parent / "files"
+        self.executor = executor if executor is not None else QueuedThread()
+        self.on_stop = on_stop if on_stop is not None else self.stop_event.set
 
     def dispatch(self, method: str, params: dict[str, Any]) -> Any:
         self.last_active = time.monotonic()
@@ -65,7 +129,7 @@ class SessionRuntime:
             self.busy = True
             try:
                 if method in MAIN_THREAD_OPERATIONS:
-                    result = self.call_on_main(pymol_ops.invoke, method, self.cmd, params)
+                    result = self.executor.call(pymol_ops.invoke, method, self.cmd, params)
                 else:
                     result = pymol_ops.invoke(method, self.cmd, params)
                 self.objects = object_names(self.cmd)
@@ -74,31 +138,6 @@ class SessionRuntime:
             finally:
                 self.busy = False
                 self.last_active = time.monotonic()
-
-    def call_on_main(self, function: Any, *args: Any, **kwargs: Any) -> Any:
-        if threading.get_ident() == self.main_thread_id:
-            return function(*args, **kwargs)
-        outcome: queue.Queue = queue.Queue(maxsize=1)
-        self.main_queue.put((function, args, kwargs, outcome))
-        ok, value = outcome.get()
-        if not ok:
-            raise value
-        return value
-
-    def pump(self) -> None:
-        self.main_thread_id = threading.get_ident()
-        try:
-            while not self.stop_event.is_set():
-                try:
-                    function, args, kwargs, outcome = self.main_queue.get(timeout=0.2)
-                except queue.Empty:
-                    continue
-                try:
-                    outcome.put((True, function(*args, **kwargs)))
-                except BaseException as exc:
-                    outcome.put((False, exc))
-        finally:
-            self.stop_event.set()
 
 
 def _error_body(exc: BaseException) -> dict[str, Any]:
@@ -132,7 +171,7 @@ def _make_handler(runtime: SessionRuntime):
                 self._send(200, {"result": result})
             finally:
                 if method == "shutdown":
-                    runtime.stop_event.set()
+                    runtime.on_stop()
 
         def _read_request(self) -> tuple[str, dict[str, Any]]:
             length = int(self.headers.get("Content-Length", "0"))
@@ -181,6 +220,7 @@ def _watchdog(runtime: SessionRuntime) -> None:
         idle = time.monotonic() - runtime.last_active
         if runtime.idle_timeout > 0 and not runtime.busy and idle > runtime.idle_timeout:
             runtime.stop_event.set()
+            runtime.on_stop()
 
 
 def start_bridge_server(
@@ -191,9 +231,14 @@ def start_bridge_server(
     port: int = 0,
     token: str | None = None,
     idle_timeout: int = 1800,
+    executor: Any = None,
+    on_stop: Any = None,
 ) -> tuple[ThreadingHTTPServer, SessionRuntime]:
     tok = token or secrets.token_hex(24)
-    runtime = SessionRuntime(cmd, mode=mode, state_file=state_file, token=tok, idle_timeout=idle_timeout)
+    runtime = SessionRuntime(
+        cmd, mode=mode, state_file=state_file, token=tok, idle_timeout=idle_timeout,
+        executor=executor, on_stop=on_stop,
+    )
     server = ThreadingHTTPServer(("127.0.0.1", port), _make_handler(runtime))
     _write_state(
         state_file,
@@ -222,7 +267,7 @@ def _session_settings() -> tuple[Path, int, str | None, int]:
 
 def serve(server: ThreadingHTTPServer, runtime: SessionRuntime) -> None:
     try:
-        runtime.pump()
+        runtime.executor.pump(runtime.stop_event)
     finally:
         server.shutdown()
         server.server_close()
@@ -245,6 +290,21 @@ def run_headless() -> None:
         signal.signal(signal.SIGTERM, _handle_sig)
         signal.signal(signal.SIGINT, _handle_sig)
         serve(server, runtime)
+
+
+def run_window(cmd: Any) -> None:
+    state_file, port, token, idle_timeout = _session_settings()
+    executor = WindowThread()
+
+    def _stop() -> None:
+        threading.Thread(target=executor.call, args=(cmd.quit,), daemon=True).start()
+
+    server, runtime = start_bridge_server(
+        cmd, mode="window", state_file=state_file, port=port, token=token,
+        idle_timeout=idle_timeout, executor=executor, on_stop=_stop,
+    )
+    atexit.register(_release_state, state_file)
+    return server, runtime
 
 
 if __name__ == "__main__":

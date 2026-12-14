@@ -211,6 +211,15 @@ def pymol_runtime() -> str | None:
     return value if value and Path(value).is_file() else None
 
 
+def desktop_session() -> bool:
+    return not sys.platform.startswith("linux") or any(os.environ.get(name) for name in ("DISPLAY", "WAYLAND_DISPLAY"))
+
+
+def pymol_launcher() -> Path | None:
+    launcher = Path(pymol_runtime()).parent / "pymol" if pymol_runtime() else None
+    return launcher if launcher and launcher.is_file() else None
+
+
 def rcsb_reachable() -> bool:
     import socket
 
