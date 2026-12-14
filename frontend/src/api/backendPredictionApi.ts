@@ -8,7 +8,13 @@ import { isValidNotifyEmail } from '../utils/projectInputs';
 
 const SUBMIT_TIMEOUT_MESSAGE = 'Submission timed out before the server confirmed it. Check the task list in a moment; if the task is still missing, submit again.';
 
-export async function submitPrediction(input: PredictionSubmitInput): Promise<string> {
+export interface PredictionSubmission {
+  taskId: string;
+  seed: number | null;
+  msaMode: string | null;
+}
+
+export async function submitPrediction(input: PredictionSubmitInput): Promise<PredictionSubmission> {
   const workflow =
     input.workflow === 'peptide_design'
       ? 'peptide_design'
@@ -229,9 +235,13 @@ export async function submitPrediction(input: PredictionSubmitInput): Promise<st
     throw new Error(`Could not submit the prediction (HTTP ${res.status}).`);
   }
 
-  const data = (await res.json()) as { task_id?: string };
+  const data = (await res.json()) as { task_id?: string; seed?: number | null; msa_mode?: string | null };
   if (!data.task_id) {
     throw new Error('The server accepted the submission but did not return a task ID. Check the task list before submitting again.');
   }
-  return data.task_id;
+  return {
+    taskId: data.task_id,
+    seed: typeof data.seed === 'number' && Number.isFinite(data.seed) ? data.seed : null,
+    msaMode: typeof data.msa_mode === 'string' && data.msa_mode ? data.msa_mode : null
+  };
 }

@@ -6,6 +6,18 @@ import {
 } from '../../utils/taskRuntime';
 import type { SortDirection, SortKey } from './taskListTypes';
 
+const TASK_MODE_LABELS: Record<string, string> = {
+  none: 'None',
+  auto: 'Auto',
+  uniref: 'UniRef',
+  env: 'UniRef+Env',
+  provided: 'Input MSA'
+};
+
+function taskModeLabel(value: string): string {
+  return TASK_MODE_LABELS[value] ?? value;
+}
+
 function compareNullableNumber(a: number | null, b: number | null, ascending: boolean): number {
   if (a === null && b === null) return 0;
   if (a === null) return 1;
@@ -94,6 +106,7 @@ interface LoadTaskDataOptions {
 export {
   compareNullableNumber,
   defaultSortDirection,
+  taskModeLabel,
   nextSortDirection,
   inferTaskStateFromStatusPayload,
   waitForRuntimeTaskToStop,

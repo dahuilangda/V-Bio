@@ -140,6 +140,7 @@ export async function listProjectTasksForList(
           'properties_ligand:properties->>ligand',
           'properties_binder:properties->>binder',
           'properties_affinity_mode:properties->__vbio_input_options_v1->>affinityMode',
+          'properties_msa_mode:properties->__vbio_input_options_v1->>msaMode',
           'properties_peptide_preview_design_mode:properties->peptide_preview->>design_mode',
           'properties_peptide_preview_binder_length:properties->peptide_preview->>binder_length',
           'properties_peptide_preview_iterations:properties->peptide_preview->>iterations',
@@ -519,6 +520,7 @@ export async function listProjectTasksForList(
             ligand: readText(rowRecord.properties_ligand),
             binder: readText(rowRecord.properties_binder),
             affinity_mode_summary: readText(rowRecord.properties_affinity_mode),
+            msa_mode_summary: readText(rowRecord.properties_msa_mode),
             ...(Object.keys(peptidePreview).length > 0 ? { [PEPTIDE_TASK_PREVIEW_KEY]: peptidePreview } : {})
           });
         })()

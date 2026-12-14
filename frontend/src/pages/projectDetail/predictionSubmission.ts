@@ -7,7 +7,7 @@ import { extractPrimaryProteinAndLigand, normalizeProjectInputConfig, PEPTIDE_DE
 import { buildQueuedPeptidePreviewFromOptions, PEPTIDE_TASK_PREVIEW_KEY } from '../../utils/peptideTaskPreview';
 import { DOCKING_ENGINE_ID, DOCKING_ENGINE_REQUIRES_TEMPLATE, dockingEngineAvailable } from '../../utils/dockingEngine';
 import type { CustomCcdMoleculeInput, InputComponent, PredictionConstraint, Project, ProjectInputConfig, ProjectTask, ProteinModification, ProteinTemplateUpload } from '../../types/models';
-import { mergeTaskInputOptionsIntoProperties } from './projectTaskSnapshot';
+import { mergeTaskInputOptionsIntoProperties, withTaskMsaMode } from './projectTaskSnapshot';
 import { selectedCustomResidueDefinitions } from './peptideCustomResidues';
 import { pocketOptionsWithRestoredTemplate } from '../../utils/peptidePocket';
 import { parseVirtualScreeningInput, validateVirtualScreeningSmiles } from '../../utils/virtualScreening';
@@ -555,7 +555,7 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
         });
       }
 
-      const taskId = await submitPrediction({
+      const submission = await submitPrediction({
         projectId: project.id,
         projectName: project.name,
         proteinSequence,
@@ -593,6 +593,7 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
             : undefined
       });
 
+      const taskId = submission.taskId;
       const queuedAt = new Date().toISOString();
       const queuedTaskProperties: ProjectTask['properties'] = (() => {
         if (!isPeptideDesignWorkflow) {
@@ -617,12 +618,12 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
         status_text: 'Task submitted and waiting in queue',
         error_text: '',
         backend: effectiveBackend,
-        seed: submissionConfig.options.seed ?? null,
+        seed: submission.seed,
         protein_sequence: proteinSequence,
         ligand_smiles: ligandSmiles,
         components: snapshotComponents,
         constraints: submissionConfig.constraints,
-        properties: queuedTaskProperties,
+        properties: withTaskMsaMode(queuedTaskProperties, submission.msaMode),
         confidence: isPeptideDesignWorkflow
           ? buildQueuedPeptideDesignConfidenceSnapshot(submissionConfig.options)
           : {},

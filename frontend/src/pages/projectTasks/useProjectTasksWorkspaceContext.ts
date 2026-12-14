@@ -78,19 +78,25 @@ function readTaskRowRuntimeCacheSignature(task: ProjectTask): string {
   });
 }
 
-function readAffinityModeValue(task: ProjectTask, workflowKey: string): string {
-  if (workflowKey !== 'affinity') return '';
+const TASK_MODE_KEYS: Record<string, readonly [option: string, summary: string]> = {
+  affinity: ['affinityMode', 'affinity_mode_summary'],
+  prediction: ['msaMode', 'msa_mode_summary']
+};
+
+function readTaskModeValue(task: ProjectTask, workflowKey: string): string {
+  const [option, summary] = TASK_MODE_KEYS[workflowKey] || [];
+  if (!option) return '';
   const properties =
     task.properties && typeof task.properties === 'object' && !Array.isArray(task.properties)
       ? (task.properties as unknown as Record<string, unknown>)
       : {};
+  const inputOptions = properties.__vbio_input_options_v1;
   const options =
-    properties.__vbio_input_options_v1 &&
-    typeof properties.__vbio_input_options_v1 === 'object' &&
-    !Array.isArray(properties.__vbio_input_options_v1)
-      ? (properties.__vbio_input_options_v1 as Record<string, unknown>)
+    inputOptions && typeof inputOptions === 'object' && !Array.isArray(inputOptions)
+      ? (inputOptions as Record<string, unknown>)
       : {};
-  const raw = String(options.affinityMode || properties.affinity_mode_summary || '').trim().toLowerCase();
+  const raw = String(options[option] || properties[summary] || '').trim().toLowerCase();
+  if (workflowKey === 'prediction') return raw;
   if (raw === 'pose' || raw === 'refine' || raw === 'interface' || raw === 'dock') return raw;
   return raw === 'score' ? 'score' : '';
 }
@@ -290,7 +296,7 @@ export function useProjectTasksWorkspaceContext({
         },
         submittedTs,
         backendValue: resolveTaskBackendValue(task, project?.backend || ''),
-        modeValue: virtualScreening?.modeValue || readAffinityModeValue(task, workflowKey),
+        modeValue: virtualScreening?.modeValue || readTaskModeValue(task, workflowKey),
         ligandSmiles:
           virtualScreening?.ligandSmiles ||
           (workflowKey === 'peptide_design' ? '' : selection.ligandSmiles),

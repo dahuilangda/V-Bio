@@ -359,7 +359,7 @@ export function useVirtualScreeningPredictions({
 
     try {
       const predictionComponents = buildTriageComponents(components, smiles);
-      const taskId = await submitPrediction({
+      const { taskId } = await submitPrediction({
         projectId: 'virtual-screening-triage',
         projectName: 'Virtual Screening triage',
         proteinSequence: normalizedTargetSequence,

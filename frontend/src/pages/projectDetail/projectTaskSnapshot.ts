@@ -137,6 +137,17 @@ function readTaskOptionsFromConfidence(task: ProjectTask): Partial<PredictionOpt
   return normalizeTaskInputOptions(mergedRaw);
 }
 
+export function withTaskMsaMode(
+  properties: ProjectInputConfig['properties'] | null | undefined,
+  msaMode: string | null
+): ProjectInputConfig['properties'] {
+  const base = asRecord(properties);
+  return {
+    ...base,
+    ...(msaMode ? { [TASK_INPUT_OPTIONS_KEY]: { ...asRecord(base[TASK_INPUT_OPTIONS_KEY]), msaMode } } : {})
+  } as unknown as ProjectInputConfig['properties'];
+}
+
 export function mergeTaskInputOptionsIntoProperties(
   properties: ProjectInputConfig['properties'] | null | undefined,
   options: Partial<ProjectInputConfig['options']>

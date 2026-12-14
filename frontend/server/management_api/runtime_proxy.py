@@ -63,7 +63,6 @@ class RuntimeProxy:
         session: requests.Session,
         logger: Any,
         form_fields_internal: set[str],
-        default_protenix_predict_seed: int,
         max_inflight_requests: int = 128,
         status_history_size: int = 200,
     ) -> None:
@@ -73,7 +72,6 @@ class RuntimeProxy:
         self.session = session
         self.logger = logger
         self.form_fields_internal = set(form_fields_internal)
-        self.default_protenix_predict_seed = int(default_protenix_predict_seed)
         self.max_inflight_requests = max(1, int(max_inflight_requests))
         self._inflight_slots = threading.BoundedSemaphore(self.max_inflight_requests)
         self._state_lock = threading.Lock()
@@ -179,18 +177,6 @@ class RuntimeProxy:
                 self.logger.info(
                     "Auto-filled use_msa_server=%s for /predict because the form field was missing.",
                     inferred_use_msa,
-                )
-
-            raw_seed = request_obj.form.get("seed")
-            form_backend = str(request_obj.form.get("backend") or "boltz").strip().lower()
-            if form_backend in {"nesso1", "nesso-1"}:
-                form_backend = "nesso"
-            if (raw_seed is None or not str(raw_seed).strip()) and form_backend in {"protenix", "nesso"}:
-                data.append(("seed", str(self.default_protenix_predict_seed)))
-                self.logger.info(
-                    "Auto-filled seed=%s for /predict because backend=%s and the form field was missing.",
-                    self.default_protenix_predict_seed,
-                    form_backend,
                 )
 
         files: List[Tuple[str, Tuple[str, Any, str]]] = []

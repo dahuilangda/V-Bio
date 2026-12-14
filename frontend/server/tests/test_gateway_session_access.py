@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -93,6 +94,7 @@ class Store:
         self.db = db
         self.deleted: list[str] = []
         self.cancelled: list[str] = []
+        self.snapshots: list[dict] = []
 
     def get_project_task(self, task_id: str, project_id: str | None = None) -> dict | None:
         for row in self.db.model["project_tasks"]:
@@ -127,6 +129,9 @@ class Store:
 
     def remember_task_alias(self, *args: Any) -> None:
         return None
+
+    def insert_snapshot(self, **payload: Any) -> None:
+        self.snapshots.append(payload)
 
     def reconcile_terminal_rows(self, project_id: str, terminal: dict) -> int:
         return 0
@@ -284,7 +289,7 @@ class GatewayHarness(unittest.TestCase):
         self.auth = AuthService(self.db, session_resolver=self._session_user)
         self.gateway = GatewayHandlers(
             auth_service=self.auth, usage_tracker=FakeUsage(), runtime_proxy=self.runtime, task_store=self.store,
-            lead_opt_overlay_service=None, logger=mock.Mock(), default_protenix_predict_seed=42,
+            lead_opt_overlay_service=None, logger=mock.Mock(),
         )
         app = Flask(__name__)
         _routes(app, self.gateway)
@@ -627,6 +632,29 @@ class SessionResolverTests(unittest.TestCase):
 
         with self._server(verify=reject), self.assertRaises(PermissionError):
             auth_endpoints.resolve_session_user("session")
+
+
+class SubmitSnapshotTests(GatewayHarness):
+    def _submit(self, runtime_body: dict) -> dict:
+        self.runtime.body = runtime_body
+        response = self.call("POST", "/vbio-api/predict", session="s-alice",
+                             data={"project_id": "P1", "backend": "boltz"})
+        self.assertEqual(response.status_code, 200)
+        deadline = time.monotonic() + 5
+        while not self.store.snapshots and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return self.store.snapshots[0]
+
+    def test_the_snapshot_keeps_the_seed_and_msa_mode_the_runtime_resolved(self) -> None:
+        snapshot = self._submit({"task_id": "t-seeded", "seed": 101, "msa_mode": "provided"})
+        self.assertEqual((snapshot["task_id"], snapshot["seed"]), ("t-seeded", 101))
+        self.assertEqual(snapshot["extra_payload"]["properties"]["__vbio_input_options_v1"],
+                         {"msaMode": "provided"})
+
+    def test_a_runtime_without_a_seed_leaves_the_column_empty(self) -> None:
+        snapshot = self._submit({"task_id": "t-unseeded"})
+        self.assertIsNone(snapshot["seed"])
+        self.assertEqual(snapshot["extra_payload"], {})
 
 
 if __name__ == "__main__":

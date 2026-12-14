@@ -9,9 +9,9 @@ from flask import Response, request
 
 from management_api.gateway_call import GatewayCall, api_token
 from management_api.task_snapshot import (
+    TASK_INPUT_OPTIONS_KEY,
     build_affinity_task_snapshot,
     build_prediction_task_snapshot_from_yaml,
-    read_seed,
     read_task_name,
     read_task_summary,
 )
@@ -73,16 +73,20 @@ def forward_submit(gateway: Any, upstream_path: str, action: str) -> Tuple[Respo
         call.authorize(gateway._authorize_submit, call.project_id, api_token())
         backend = gateway._task_backend_label(request.form.get("backend", ""))
         extra_snapshot_payload = _build_submit_snapshot(gateway, upstream_path)
+        task_id: Optional[str] = None
+        seed: Optional[int] = None
+        msa_mode: Optional[str] = None
 
         upstream = gateway._proxy_multipart(upstream_path, submitter=call.token.user_id)
         response, status_code = gateway._build_flask_response(upstream)
 
-        task_id: Optional[str] = None
         succeeded = 200 <= status_code < 300
         if succeeded:
             try:
                 payload = upstream.json()
                 task_id = str(payload.get("task_id") or "").strip() or None
+                seed = payload.get("seed")
+                msa_mode = payload.get("msa_mode")
             except Exception:  # noqa: BLE001
                 task_id = None
 
@@ -90,11 +94,9 @@ def forward_submit(gateway: Any, upstream_path: str, action: str) -> Tuple[Respo
                 call.task_id = task_id
                 task_name = read_task_name(request, task_id)
                 task_summary = read_task_summary(request)
-                seed = read_seed(
-                    request,
-                    backend=backend,
-                    default_protenix_predict_seed=gateway.default_protenix_predict_seed,
-                )
+                if msa_mode:
+                    properties = extra_snapshot_payload.setdefault("properties", {})
+                    properties.setdefault(TASK_INPUT_OPTIONS_KEY, {})["msaMode"] = msa_mode
                 gateway.task_store.remember_task_alias(call.project_id, task_id)
                 snapshot_kwargs = {
                     "gateway": gateway,

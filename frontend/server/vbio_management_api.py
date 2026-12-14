@@ -176,7 +176,6 @@ SUPER_ADMIN_USERNAMES = os.environ.get("VBIO_SUPER_ADMIN_USERNAMES", "").strip()
 SUPER_ADMIN_EMAILS = os.environ.get("VBIO_SUPER_ADMIN_EMAILS", "").strip() or os.environ.get("VITE_SUPER_ADMIN_EMAILS", "").strip()
 
 FORM_FIELDS_INTERNAL = {"project_id", "task_name", "task_summary", "operation_mode"}
-DEFAULT_PROTENIX_PREDICT_SEED = 42
 
 app = Flask(__name__)
 
@@ -241,7 +240,6 @@ runtime_proxy = RuntimeProxy(
     session=runtime_http,
     logger=logger,
     form_fields_internal=FORM_FIELDS_INTERNAL,
-    default_protenix_predict_seed=DEFAULT_PROTENIX_PREDICT_SEED,
     max_inflight_requests=RUNTIME_MAX_INFLIGHT_REQUESTS,
     status_history_size=RUNTIME_STATUS_HISTORY_SIZE,
 )
@@ -511,7 +509,6 @@ gateway = GatewayHandlers(
     task_store=task_store,
     lead_opt_overlay_service=lead_opt_overlay_service,
     logger=logger,
-    default_protenix_predict_seed=DEFAULT_PROTENIX_PREDICT_SEED,
 )
 task_status_janitor.start()
 

@@ -26,7 +26,6 @@ class GatewayHandlers:
         task_store: ProjectTaskStore,
         lead_opt_overlay_service: LeadOptOverlayService,
         logger: Any,
-        default_protenix_predict_seed: int,
     ) -> None:
         self.auth_service = auth_service
         self.usage_tracker = usage_tracker
@@ -34,7 +33,6 @@ class GatewayHandlers:
         self.task_store = task_store
         self.lead_opt_overlay_service = lead_opt_overlay_service
         self.logger = logger
-        self.default_protenix_predict_seed = int(default_protenix_predict_seed)
 
     def _record_usage(
         self,

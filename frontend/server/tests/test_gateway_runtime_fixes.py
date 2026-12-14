@@ -72,7 +72,6 @@ class RuntimeProxyMultipartTests(unittest.TestCase):
             session=session,
             logger=mock.Mock(),
             form_fields_internal={"project_id", "task_name", "task_summary", "operation_mode"},
-            default_protenix_predict_seed=42,
         )
         with app.test_request_context(
             "/vbio-api/predict",
@@ -102,7 +101,6 @@ class RuntimeProxyMultipartTests(unittest.TestCase):
             session=session,
             logger=mock.Mock(),
             form_fields_internal=set(),
-            default_protenix_predict_seed=42,
         )
         with app.test_request_context(
             "/vbio-api/predict",

@@ -642,21 +642,6 @@ def build_affinity_task_snapshot(request_obj: Any, upstream_path: str) -> Dict[s
     }
 
 
-def read_seed(request_obj: Any, backend: str = "", default_protenix_predict_seed: int = 42) -> Optional[int]:
-    seed_raw = (request_obj.form.get("seed") or "").strip()
-    if not seed_raw:
-        normalized_backend = str(backend).strip().lower()
-        if normalized_backend in {"nesso1", "nesso-1"}:
-            normalized_backend = "nesso"
-        if normalized_backend in {"protenix", "nesso"}:
-            return int(default_protenix_predict_seed)
-        return None
-    try:
-        return int(seed_raw)
-    except ValueError:
-        return None
-
-
 def read_task_name(request_obj: Any, default_task_id: str) -> str:
     name = (request_obj.form.get("task_name") or "").strip()
     if name:
