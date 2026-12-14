@@ -1708,7 +1708,7 @@ class ResultArchiveService:
             result = subprocess.run(
                 command, capture_output=True, text=True, timeout=300)
             if result.returncode != 0 or not out_path.exists():
-                logging.getLogger(__name__).warning(
+                logging.getLogger(__name__).error(
                     'ipsae2 failed on %s: %s', best['cif'],
                     (result.stderr or '')[-200:])
                 return None
