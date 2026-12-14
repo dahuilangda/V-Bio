@@ -1306,9 +1306,6 @@ class ResultArchiveService:
             v = payload.get(k)
             if isinstance(v, (int, float)):
                 out[k] = v
-        pair = payload.get('chain_pair_iptm')
-        if isinstance(pair, list) and pair:
-            out['chain_pair_iptm'] = pair
         ligand_iptm = pick('ligand_iptm')
         if ligand_iptm is not None:
             out['ligand_iptm'] = ligand_iptm
@@ -1316,6 +1313,27 @@ class ResultArchiveService:
         if protein_iptm is not None:
             out['protein_iptm'] = protein_iptm
         return out
+
+    @staticmethod
+    def _chain_pair_iptm(summary: Dict[str, Any], structure_text: str) -> Dict[str, Any]:
+        """Chain-pair ipTM of a sample with the chain labels of its rows."""
+        matrix = summary.get('chain_pair_iptm')
+        if not (isinstance(matrix, list) and matrix and all(isinstance(row, list) for row in matrix)):
+            pairs = summary.get('pair_chains_iptm')
+            try:
+                order = sorted(pairs, key=int)
+                matrix = [[float(pairs[i][j]) for j in order] for i in order]
+            except (AttributeError, KeyError, TypeError, ValueError):
+                return {}
+        try:
+            structure = gemmi.make_structure_from_block(gemmi.cif.read_string(structure_text).sole_block())
+            structure.setup_entities()
+        except Exception:
+            return {}
+        chain_ids = [chain.name for chain in structure[0]] if len(structure) else []
+        if len(chain_ids) != len(matrix) or any(len(row) != len(chain_ids) for row in matrix):
+            return {}
+        return {'chain_ids': chain_ids, 'chain_pair_iptm': matrix}
 
     @staticmethod
     def _extract_compact_pae_from_zip(src_zip) -> Optional[Dict[str, Any]]:
@@ -2007,6 +2025,9 @@ class ResultArchiveService:
                         if csv_rank is not None:
                             normalized['ranking_score'] = float(csv_rank)
                         for key, value in normalized.items():
+                            merged.setdefault(key, value)
+                        structure_text = src_zip.read(best['cif']).decode('utf-8', errors='replace')
+                        for key, value in self._chain_pair_iptm(best['summary'], structure_text).items():
                             merged.setdefault(key, value)
                 except Exception:  # noqa: BLE001 — scalar supplement is additive
                     pass
