@@ -38,18 +38,6 @@
 
 ![Token Registry](assets/token-registry.png)
 
-### 安装
-
-把 [`vbio/`](vbio/) 复制到助手的技能目录。
-
-| 助手 | 项目级 | 用户级 |
-| --- | --- | --- |
-| Codex | `.agents/skills/vbio/` | `~/.agents/skills/vbio/` |
-| Claude Code | `.claude/skills/vbio/` | `~/.claude/skills/vbio/` |
-| WorkBuddy | `.workbuddy/skills/vbio/` | `~/.workbuddy/skills/vbio/` |
-
-然后在助手的技能列表中选择 `vbio`。
-
 ### 配置
 
 在 V-Bio 中打开 **API → Command Builder → Environment**，获取网关地址和项目 ID。

@@ -38,18 +38,6 @@ Any workflow can also be imported into a project from a `.vbio` archive.
 
 ![Token registry](assets/token-registry.png)
 
-### Install
-
-Copy [`vbio/`](vbio/) into the assistant's skill directory.
-
-| Assistant | Project scope | User scope |
-| --- | --- | --- |
-| Codex | `.agents/skills/vbio/` | `~/.agents/skills/vbio/` |
-| Claude Code | `.claude/skills/vbio/` | `~/.claude/skills/vbio/` |
-| WorkBuddy | `.workbuddy/skills/vbio/` | `~/.workbuddy/skills/vbio/` |
-
-Then select `vbio` from the assistant's skill list.
-
 ### Setup
 
 Open **API → Command Builder → Environment** in V-Bio for the gateway URL and project ID.
