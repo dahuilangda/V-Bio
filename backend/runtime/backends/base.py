@@ -28,7 +28,7 @@ class BackendRunContext:
     temp_dir: str
     yaml_content: str
     output_archive_path: str
-    seed: int = 101
+    seed: int
     task_id: str | None = None
     options: dict[str, Any] = field(default_factory=dict)
 
@@ -80,6 +80,7 @@ class StructureBackend(ABC):
     chain_id_requirement: ClassVar[str | None] = None
     workflow: ClassVar[str | None] = None
     residue_nomenclature: ClassVar[ResidueNomenclature] = ResidueNomenclature.INDEXED
+    default_seed: ClassVar[int] = 101
     _catalog: CcdCatalog | None = None
 
     @classmethod
@@ -123,6 +124,21 @@ class StructureBackend(ABC):
     def residue_geometry_options(self, request: PredictionRequest, options: Mapping[str, Any]) -> dict[str, Any]:
         """Predictor options that keep the chemistry of modified residues, laid over the job's options."""
         return {}
+
+    def resolve_seed(self, seed: int | None) -> int:
+        """The seed a job runs with when the request names none."""
+        return self.default_seed if seed is None else seed
+
+    def msa_mode_label(self, yaml_content: str, requested_mode: str) -> str:
+        """MSA mode of a job as the task list labels it."""
+        from backend.services.common_utils import ProteinMsaMode, extract_protein_msa_policies
+
+        if self.msa_mode is DeliveryMode.NONE or requested_mode == "none":
+            return "none"
+        modes = {policy.mode for policy in extract_protein_msa_policies(yaml_content)}
+        if ProteinMsaMode.EXTERNAL in modes:
+            return requested_mode
+        return ProteinMsaMode.PROVIDED.value if ProteinMsaMode.PROVIDED in modes else "none"
 
     def custom_component_mols(self, molecules: list[dict]) -> dict[str, Chem.Mol]:
         """The custom components in the platform's own definition, keyed by CCD code."""

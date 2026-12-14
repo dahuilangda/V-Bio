@@ -903,8 +903,6 @@ def main():
                 or worker_predict_args.pop("ipsae_ligand_chain_id", None)
                 or ""
             ).strip() or None
-            if worker_seed is not None:
-                worker_predict_args["seed"] = worker_seed
             worker_ccd_resolution = resolve_ccd_before_gpu(
                 worker_backend, worker_yaml_content, worker_custom_ccd_molecules)
             try:
@@ -964,6 +962,7 @@ def main():
                     )
                 else:
                     worker_engine = structure_backend(worker_backend)
+                    worker_predict_args["seed"] = worker_seed = worker_engine.resolve_seed(worker_seed)
                     worker_alignments = None
                     if worker_engine.msa_mode is not DeliveryMode.NONE:
                         worker_work_root = _resolve_backend_work_root(
@@ -978,7 +977,7 @@ def main():
                         temp_dir=worker_temp_dir,
                         yaml_content=worker_yaml_content,
                         output_archive_path=worker_output_archive_path,
-                        seed=worker_seed or 101,
+                        seed=worker_seed,
                         task_id=worker_task_id,
                         options=worker_options,
                     ),
@@ -1059,6 +1058,8 @@ def main():
             if template_inputs or (yaml.safe_load(yaml_content) or {}).get("templates"):
                 processed_yaml, templates = build_templates(yaml_content, template_inputs, work_root)
             engine = None if workflow == "peptide_design" or backend == "nesso" else structure_backend(backend)
+            if workflow != "peptide_design":
+                seed = structure_backend(backend).resolve_seed(seed)
             if engine is not None and engine.msa_mode is not DeliveryMode.NONE:
                 alignments = build_alignments(
                     processed_yaml, work_root, str(predict_args.get("msa_mode") or "auto"))
@@ -1114,7 +1115,7 @@ def main():
                         temp_dir=temp_dir,
                         yaml_content=processed_yaml,
                         output_archive_path=output_archive_path,
-                        seed=seed or 101,
+                        seed=seed,
                         task_id=runtime_task_id,
                         options={
                             "low_vram": low_vram,
@@ -1132,7 +1133,7 @@ def main():
                         temp_dir=temp_dir,
                         yaml_content=processed_yaml,
                         output_archive_path=output_archive_path,
-                        seed=seed or 101,
+                        seed=seed,
                         task_id=runtime_task_id,
                         options={"low_vram": low_vram},
                     ),
@@ -1146,7 +1147,7 @@ def main():
                         temp_dir=temp_dir,
                         yaml_content=processed_yaml,
                         output_archive_path=output_archive_path,
-                        seed=seed or 101,
+                        seed=seed,
                         task_id=runtime_task_id,
                         options={
                             "custom_ccd_molecules": custom_ccd_molecules,
@@ -1165,7 +1166,7 @@ def main():
                         temp_dir=temp_dir,
                         yaml_content=processed_yaml,
                         output_archive_path=output_archive_path,
-                        seed=seed or 101,
+                        seed=seed,
                         task_id=runtime_task_id,
                         options={
                             "custom_ccd_molecules": custom_ccd_molecules,
@@ -1174,15 +1175,14 @@ def main():
                     ),
                 )
             else:
-                if seed is not None:
-                    predict_args["seed"] = seed
+                predict_args["seed"] = seed
                 structure_backend("boltz").execute(
                     PredictionRequest.from_yaml(processed_yaml),
                     BackendRunContext(
                         temp_dir=temp_dir,
                         yaml_content=processed_yaml,
                         output_archive_path=output_archive_path,
-                        seed=seed or 101,
+                        seed=seed,
                         task_id=runtime_task_id,
                         options={
                             "predict_args": predict_args,

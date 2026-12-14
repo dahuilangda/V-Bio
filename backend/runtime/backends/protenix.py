@@ -105,6 +105,7 @@ def _protenix_failure_hint(tail_text: str) -> str:
 
 class ProtenixEngineBackend(StructureBackend):
     ccd_code_pattern = r"[A-Z0-9]{1,12}"
+    default_seed = 42
     injects_referenced_presets = True
     validates_ccd_mmcif = True
 
@@ -191,7 +192,7 @@ class ProtenixBackend(ProtenixEngineBackend):
         ipsae_ligand_chain_id = ctx.options.get("ipsae_ligand_chain_id")
         low_vram = bool(ctx.options.get("low_vram", False))
         template_payloads = request.templates.payloads if request.templates else []
-        seed = ctx.seed or 101
+        seed = ctx.seed
         temp_dir = ctx.temp_dir
 
         print("Using Protenix backend", file=sys.stderr)

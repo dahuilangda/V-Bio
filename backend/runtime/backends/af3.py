@@ -306,7 +306,7 @@ class Af3Backend(StructureBackend):
             task_labels,
         )
 
-        seed = ctx.seed or 101
+        seed = ctx.seed
         template_payloads = request.templates.payloads if request.templates else []
         low_vram = bool(ctx.options.get("low_vram", False))
 

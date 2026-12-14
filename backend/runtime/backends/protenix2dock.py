@@ -209,7 +209,7 @@ class Protenix2DockBackend(ProtenixEngineBackend):
             yaml_content = apply_custom_ccd_code_remap(yaml_content, ccd.remap)
         prep = parse_yaml_for_protenix(yaml_content, default_input_name=SAMPLE_NAME)
 
-        seed = int(ctx.seed or 101)
+        seed = int(ctx.seed)
         results_root = resolve_backend_results_root(self.name, ctx.task_id, ctx.temp_dir)
         work_root = resolve_backend_work_root(results_root)
         input_dir = work_root / "input"
@@ -287,7 +287,7 @@ class Protenix2DockBackend(ProtenixEngineBackend):
             "--peptide_chain", scaffold.binder,
             "--output_dir", str(output_dir),
             "--work_dir", str(p2d_work),
-            "--seed", str(int(ctx.seed or 101)),
+            "--seed", str(int(ctx.seed)),
             "--blind_peptide",
         ])
         bond_pairs = _bond_pairs(request, scaffold.binder)

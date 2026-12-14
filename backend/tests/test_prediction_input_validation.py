@@ -106,5 +106,52 @@ class PredictRouteInputValidationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 202, response.get_json())
 
 
+class PredictRouteRunSettingsTests(unittest.TestCase):
+    def test_the_engine_seed_is_used_and_returned_when_none_is_given(self):
+        for backend, seed in (("boltz", 101), ("alphafold3", 101), ("mol1", 101), ("esmfold2", 101),
+                              ("protenix", 42)):
+            with self.subTest(backend=backend):
+                app, predict_task = _app()
+                response = _post(app, backend=backend)
+                self.assertEqual(response.status_code, 202, response.get_json())
+                self.assertEqual(response.get_json()["seed"], seed)
+                self.assertEqual(predict_task.apply_async.call_args.kwargs["args"][0]["seed"], seed)
+
+    def test_peptide_design_keeps_its_random_seed_and_no_msa_label(self):
+        app, predict_task = _app()
+        response = _post(app, backend="protenix", workflow="peptide_design")
+        self.assertEqual(response.status_code, 202, response.get_json())
+        self.assertIsNone(response.get_json()["seed"])
+        self.assertIsNone(response.get_json()["msa_mode"])
+        self.assertIsNone(predict_task.apply_async.call_args.kwargs["args"][0]["seed"])
+
+    def test_a_given_seed_is_kept(self):
+        app, predict_task = _app()
+        response = _post(app, backend="boltz", seed="7")
+        self.assertEqual(response.get_json()["seed"], 7)
+        self.assertEqual(predict_task.apply_async.call_args.kwargs["args"][0]["seed"], 7)
+
+    def test_the_response_names_the_msa_mode_the_engine_runs_with(self):
+        def document(msa):
+            protein = {"id": "A", "sequence": "ACDEFGHIK"}
+            if msa is not None:
+                protein["msa"] = msa
+            return yaml.safe_dump({"sequences": [{"protein": protein}]})
+
+        cases = (
+            ("boltz", document("empty"), {}, "none"),
+            ("boltz", document("/work/A_msa.a3m"), {}, "provided"),
+            ("boltz", document(None), {}, "auto"),
+            ("boltz", document(None), {"msa_mode": "env"}, "env"),
+            ("esmfold2", document(None), {"msa_mode": "env"}, "none"),
+        )
+        for backend, text, fields, expected in cases:
+            with self.subTest(backend=backend, msa=fields):
+                app, _ = _app()
+                response = _post(app, backend=backend, yaml_file=(io.BytesIO(text.encode()), "input.yaml"), **fields)
+                self.assertEqual(response.status_code, 202, response.get_json())
+                self.assertEqual(response.get_json()["msa_mode"], expected)
+
+
 if __name__ == "__main__":
     unittest.main()

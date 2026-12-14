@@ -591,10 +591,14 @@ def register_prediction_routes(
             from backend.services.mailer import is_valid_notify_email
             if not is_valid_notify_email(notify_email):
                 return jsonify({'error': "notify_email must be a valid email address."}), 400
+        engine = structure_backend(backend) if is_structure_backend(backend) else None
         seed_value = parse_int(request.form.get('seed'), None)
-        if seed_value is None and backend in {'protenix', 'nesso', 'protenix2dock'}:
-            seed_value = 42
-            logger.info('seed parameter missing for backend=%s; defaulting to %s for client %s.', backend, seed_value, request.remote_addr)
+        if engine is not None and requested_workflow != 'peptide_design':
+            seed_value = engine.resolve_seed(seed_value)
+        msa_label = (
+            engine.msa_mode_label(yaml_content, msa_mode)
+            if engine is not None and requested_workflow == 'prediction' else None
+        )
 
         custom_ccd_molecules = _parse_custom_ccd_molecules(request.form.get('custom_ccd_molecules'))
         if custom_ccd_molecules is None:
@@ -746,6 +750,8 @@ def register_prediction_routes(
         _consume_tenant_quota(tenant_id)
         response_payload = {
             'task_id': task.id,
+            'seed': seed_value,
+            'msa_mode': msa_label,
             'queue': target_queue,
             'capability': requested_capability,
             'queue_selection': queue_selection,

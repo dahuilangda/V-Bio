@@ -89,7 +89,7 @@ class Mol1Backend(StructureBackend):
             handle.write(yaml_content)
 
         pocket_sequence_contacts = ctx.options.get("pocket_sequence_contacts")
-        seed = int(ctx.seed or 101)
+        seed = int(ctx.seed)
 
         image, _ = image_and_python(mol1_image)
         runtime_task_id = str(ctx.task_id or os.environ.get("VBIO_TASK_ID") or "").strip()

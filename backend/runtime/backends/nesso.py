@@ -12,6 +12,7 @@ class NessoBackend(StructureBackend):
     cyclic_mode = CyclicMode.NONE
     template_mode = DeliveryMode.NONE
     msa_mode = DeliveryMode.NONE
+    default_seed = 42
     supported_entity_kinds: ClassVar[frozenset[str]] = frozenset({"protein", "ligand"})
 
     def ccd_catalog(self) -> CcdCatalog:
