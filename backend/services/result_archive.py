@@ -1373,7 +1373,7 @@ class ResultArchiveService:
                         numeric = len(bounds)
                     bounds.append({'chain': numeric, 'start': idx, 'end': idx})
                 prev = chain
-        return {'pae_matrix': matrix, 'pae_chain_bounds': bounds}
+        return {'pae': float(arr.mean()), 'pae_matrix': matrix, 'pae_chain_bounds': bounds}
 
     @staticmethod
     def _cif_chain_atoms(cif_text: str) -> Dict[str, list]:
@@ -1967,14 +1967,10 @@ class ResultArchiveService:
                         best_metric_value = value
                     if best_metric_value is not None:
                         merged[metric_key] = best_metric_value
-                pair_pae = self._to_finite_float(merged.get('pair_pae'))
-                if pair_pae is not None:
-                    for alias in ('complex_pde', 'complex_pae', 'pae'):
-                        if self._to_finite_float(merged.get(alias)) is None:
-                            merged[alias] = pair_pae
                 try:
                     pae_block = self._extract_compact_pae_from_zip(src_zip)
                     if pae_block:
+                        merged['pae'] = merged['complex_pae'] = pae_block['pae']
                         merged.setdefault('pae_matrix', pae_block['pae_matrix'])
                         merged.setdefault('pae_chain_bounds', pae_block['pae_chain_bounds'])
                 except Exception as exc:  # noqa: BLE001 — pae is additive

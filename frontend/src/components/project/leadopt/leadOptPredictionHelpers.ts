@@ -569,7 +569,7 @@ function readPairPaeForChains(
     if (m1 !== null || m2 !== null) return Math.min(m1 ?? Number.POSITIVE_INFINITY, m2 ?? Number.POSITIVE_INFINITY);
   }
 
-  const scalar = readFirstFiniteMetric(confidence, ['complex_pde', 'complex_pae', 'gpde', 'pae']);
+  const scalar = readFirstFiniteMetric(confidence, ['complex_pde', 'gpde', 'complex_pae', 'pae']);
   if (scalar !== null) return normalizePae(scalar);
   return null;
 }

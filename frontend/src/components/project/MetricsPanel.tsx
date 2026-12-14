@@ -356,7 +356,7 @@ function ConfidencePanel({
     );
   const selectedPairIptm = readPairIptmForChains(data, selectedTargetChainId, selectedLigandChainId, chainIds);
   const ptm = pickNumber(data, ['ptm']);
-  const pae = pickNumber(data, ['complex_pde', 'complex_pae', 'pair_pae', 'pairPae', 'pair_pde', 'pair_gpde', 'gpde', 'pae']);
+  const pae = pickNumber(data, ['pae', 'complex_pae', 'pair_pae', 'pairPae', 'complex_pde', 'pair_pde', 'pair_gpde', 'gpde']);
   const ipsaeDom = readIpsaeDomMetric(data);
   const ligandIpsaeMax = readLigandIpsaeMaxMetric(data);
   const interfaceMetric = readInterfaceMetricIpsaeChannel(data);

@@ -91,14 +91,14 @@ function readTaskConfidenceMetrics(task: ProjectTask, context?: TaskMetricContex
     ? selectedPairIptm
     : selectedPairIptm ?? readFirstFiniteMetric(confidence, ['iptm', 'ligand_iptm', 'protein_iptm']);
   const paeRaw = readFirstFiniteMetric(confidence, [
-    'complex_pde',
+    'pae',
     'complex_pae',
     'pair_pae',
     'pairPae',
+    'complex_pde',
     'pair_pde',
     'pair_gpde',
-    'gpde',
-    'pae'
+    'gpde'
   ]);
   const mergedPlddt = selectedLigandPlddt ?? plddtRaw;
   return {

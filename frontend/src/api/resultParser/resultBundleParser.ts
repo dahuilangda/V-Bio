@@ -1995,25 +1995,6 @@ export async function parseResultBundle(blob: Blob, options?: ParseResultBundleO
       af3Metrics.iptm = iptm;
     }
 
-    const chainPairPaeMin = summary?.chain_pair_pae_min;
-    if (Array.isArray(chainPairPaeMin) && chainPairPaeMin.length > 0) {
-      let paeBest: number | null = null;
-      for (let i = 0; i < chainPairPaeMin.length; i += 1) {
-        const row = chainPairPaeMin[i];
-        if (!Array.isArray(row)) continue;
-        for (let j = 0; j < row.length; j += 1) {
-          if (i === j) continue;
-          const value = toFiniteNumber(row[j]);
-          if (value === null) continue;
-          if (paeBest === null || value < paeBest) paeBest = value;
-        }
-      }
-      if (paeBest !== null) {
-        af3Metrics.complex_pae = paeBest;
-        af3Metrics.pae = paeBest;
-      }
-    }
-
     confidence = {
       ...confidence,
       ...af3Metrics,
@@ -2047,18 +2028,9 @@ export async function parseResultBundle(blob: Blob, options?: ParseResultBundleO
         confidence = { ...confidence, ...(compactMetrics as Record<string, unknown>) };
       }
       const raw = confidence as Record<string, unknown>;
-      const paeScalar =
-        toFiniteNumber(raw.complex_pde) ??
-        toFiniteNumber(raw.complex_pae) ??
-        toFiniteNumber(raw.gpde) ??
-        toFiniteNumber(raw.pae);
+      const paeScalar = toFiniteNumber(raw.pae) ?? toFiniteNumber(raw.complex_pae);
       if (paeScalar !== null) {
-        confidence = {
-          ...confidence,
-          complex_pde: paeScalar,
-          complex_pae: paeScalar,
-          pae: paeScalar
-        };
+        confidence = { ...confidence, complex_pae: paeScalar, pae: paeScalar };
       }
       const chainPairGpde = raw.chain_pair_gpde;
       if (Array.isArray(chainPairGpde) && !Array.isArray(raw.chain_pair_pae)) {
