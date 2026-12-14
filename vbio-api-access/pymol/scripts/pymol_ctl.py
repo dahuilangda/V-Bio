@@ -325,6 +325,7 @@ def _http_call(state: dict[str, Any], method: str, params: dict[str, Any], timeo
 
 
 _XMLRPC_COMMANDS = {
+    "cmd": lambda proxy, p: proxy.do(p["command"]),
     "load": lambda proxy, p: proxy.load(str(Path(p["path"]).expanduser().resolve()), p.get("name") or Path(p["path"]).stem),
     "align": lambda proxy, p: getattr(proxy, p.get("method", "align"))(p["mobile"], p["target"]),
     "render": lambda proxy, p: proxy.png(

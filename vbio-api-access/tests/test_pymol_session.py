@@ -67,7 +67,7 @@ class BridgeControlPlaneTests(BridgeCase):
         self.addCleanup(bridge.stop)
         bridge.call("load", {"path": str(self.work / "saved.pse")})
         bridge.call("cmd", {"command": "count_atoms pred"})
-        threads = {name: extra["thread"] for name, _, extra in cmd.calls}
+        threads = {name: extra["thread"] for name, _, extra in cmd.calls if "thread" in extra}
         self.assertEqual(threads["load"], bridge.main_thread[0])
         self.assertNotEqual(threads["do"], bridge.main_thread[0])
 

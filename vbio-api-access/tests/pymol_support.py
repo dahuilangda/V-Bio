@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import time
+import unittest
 import urllib.error
 import urllib.request
 from collections import defaultdict
@@ -186,12 +187,13 @@ class Bridge:
             raise RuntimeError("bridge did not stop")
 
 
-class BridgeCase:
+class BridgeCase(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.work = Path(tmp.name)
         self.state_file = self.work / "state.json"
+        (self.work / "saved.pse").write_bytes(b"")
 
 
 def sample_args(argv: list[str]) -> Any:
