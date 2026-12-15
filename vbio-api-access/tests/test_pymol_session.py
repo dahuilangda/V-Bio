@@ -5,6 +5,7 @@ import json
 import os
 import queue
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,6 @@ from unittest import mock
 from pymol_support import Bridge, BridgeCase, FakeCmd
 from pymol_ops.common import IDLE_TIMEOUT_ENV, PORT_ENV, STATE_FILE_ENV, TOKEN_ENV
 import pymol_ctl
-import pymol_ops
 import pymol_server
 
 CmdException = type("CmdException", (Exception,), {"__module__": "pymol"})
@@ -371,7 +371,9 @@ class ClientTransportTests(BridgeCase):
         self.addCleanup(bridge.stop)
         with self.assertRaisesRegex(ValueError, r"did not finish 'cmd' within 0\.3 s.*--timeout"):
             bridge.call("cmd", {"command": "wait"}, timeout=0.3)
-        time.sleep(2.0)
+        with mock.patch.object(socketserver.BaseServer, "handle_error") as handle_error:
+            time.sleep(2.0)
+        handle_error.assert_not_called()
         self.assertEqual(bridge.call("ping")["objects"], ["late"])
 
     def test_a_dropped_connection_names_the_log(self) -> None:
