@@ -1324,20 +1324,29 @@ class ResultArchiveService:
         return out
 
     @staticmethod
-    def _chain_pair_iptm(summary: Dict[str, Any], structure_text: str) -> Dict[str, Any]:
+    def _chain_pair_iptm(src_zip, sample: Dict[str, Any]) -> Dict[str, Any]:
         """Chain-pair ipTM of a sample with the chain labels of its rows."""
+        summary = sample['summary']
+        logger = logging.getLogger(__name__)
+        if not isinstance(summary, dict):
+            return {}
         matrix = summary.get('chain_pair_iptm')
         if not (isinstance(matrix, list) and matrix and all(isinstance(row, list) for row in matrix)):
             pairs = summary.get('pair_chains_iptm')
+            if not isinstance(pairs, dict):
+                return {}
             try:
                 order = sorted(pairs, key=int)
                 matrix = [[float(pairs[i][j]) for j in order] for i in order]
-            except (AttributeError, KeyError, TypeError, ValueError):
+            except (KeyError, TypeError, ValueError) as exc:
+                logger.warning('chain pair iptm: unreadable pair table in %s: %s', sample['summary_name'], exc)
                 return {}
         try:
-            structure = gemmi.make_structure_from_block(gemmi.cif.read_string(structure_text).sole_block())
+            structure = gemmi.make_structure_from_block(
+                gemmi.cif.read_string(src_zip.read(sample['cif']).decode('utf-8', errors='replace')).sole_block())
             structure.setup_entities()
-        except Exception:
+        except Exception as exc:
+            logger.error('chain pair iptm: unreadable structure %s: %s', sample['cif'], exc)
             return {}
         chain_ids = [chain.name for chain in structure[0]] if len(structure) else []
         if len(chain_ids) != len(matrix) or any(len(row) != len(chain_ids) for row in matrix):
@@ -2024,52 +2033,52 @@ class ResultArchiveService:
                     ):
                         if pair_block.get(pair_key) is not None:
                             merged[legacy_key] = pair_block[pair_key]
+                sample: Optional[Dict[str, Any]] = None
                 try:
-                    names = [n for n in src_zip.namelist() if not n.endswith('/')]
                     samples = self._prediction_samples(src_zip, names)
                     if samples:
-                        best = self._best_sample(samples)
-                        normalized = self._sample_confidence(best['summary'])
-                        csv_rank = best.get('csv_rank')
+                        sample = self._best_sample(samples)
+                        normalized = self._sample_confidence(sample['summary'])
+                        csv_rank = sample.get('csv_rank')
                         if csv_rank is not None:
                             normalized['ranking_score'] = float(csv_rank)
                         for key, value in normalized.items():
                             merged.setdefault(key, value)
-                        structure_text = src_zip.read(best['cif']).decode('utf-8', errors='replace')
-                        for key, value in self._chain_pair_iptm(best['summary'], structure_text).items():
-                            merged.setdefault(key, value)
-                except Exception:  # noqa: BLE001 — scalar supplement is additive
-                    pass
+                except Exception as exc:
+                    self.logger.warning('scalar supplement skipped: %s', exc)
+                if sample is not None:
+                    for key, value in self._chain_pair_iptm(src_zip, sample).items():
+                        merged.setdefault(key, value)
                 if 'msa' not in merged:
                     try:
                         msa_block = self._extract_msa_stats_from_zip(src_zip)
                         if msa_block:
                             merged['msa'] = msa_block
-                    except Exception:  # noqa: BLE001 — msa is additive
-                        pass
-                try:
-                    summary_name = next(n for n in src_zip.namelist()
-                                        if n.lower().endswith('output/summary.json'))
-                    root_summary = json.loads(src_zip.read(summary_name))
-                    msa_stats = root_summary.get('msa')
-                    if isinstance(msa_stats, dict) and msa_stats.get('depth'):
-                        existing = merged.get('msa')
-                        if (not msa_stats.get('chains')
-                                and isinstance(existing, dict)
-                                and existing.get('chains')):
-                            merged['msa'] = {**existing, 'depth': msa_stats['depth']}
-                        else:
-                            merged['msa'] = msa_stats
-                except Exception:  # noqa: BLE001 — zip 无 summary.json 时跳过
-                    pass
+                    except Exception as exc:
+                        self.logger.warning('msa stats extraction skipped: %s', exc)
+                summary_name = next((n for n in names if n.lower().endswith('output/summary.json')), None)
+                if summary_name is not None:
+                    try:
+                        msa_stats = json.loads(src_zip.read(summary_name)).get('msa')
+                        if isinstance(msa_stats, dict) and msa_stats.get('depth'):
+                            existing = merged.get('msa')
+                            if (not msa_stats.get('chains')
+                                    and isinstance(existing, dict)
+                                    and existing.get('chains')):
+                                merged['msa'] = {**existing, 'depth': msa_stats['depth']}
+                            else:
+                                merged['msa'] = msa_stats
+                    except Exception as exc:
+                        self.logger.warning('root summary msa stats skipped: %s', exc)
                 archive_stem = Path(source_zip_path).stem.removesuffix('_results')
                 msa_path = Path(source_zip_path).parent / 'mol1' / archive_stem / 'output' / 'summary.json'
-                try:
-                    disk_msa = json.loads(msa_path.read_text()).get('msa')
-                    if isinstance(disk_msa, dict) and disk_msa.get('depth'):
-                        merged['msa'] = disk_msa
-                except Exception:  # noqa: BLE001 — no on-disk summary: keep zip value
-                    pass
+                if msa_path.is_file():
+                    try:
+                        disk_msa = json.loads(msa_path.read_text()).get('msa')
+                        if isinstance(disk_msa, dict) and disk_msa.get('depth'):
+                            merged['msa'] = disk_msa
+                    except Exception as exc:
+                        self.logger.warning('on-disk summary msa stats skipped: %s', exc)
                 return merged or None
         except Exception as exc:
             self.logger.debug('Failed to extract compact prediction metrics from %s: %s', source_zip_path, exc)

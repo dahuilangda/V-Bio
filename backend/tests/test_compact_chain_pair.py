@@ -63,3 +63,22 @@ def test_pairs_are_left_out_when_the_structure_does_not_have_one_chain_per_row(t
     }, _structure_cif("A"))
     assert "chain_pair_iptm" not in compact
     assert "chain_ids" not in compact
+
+
+def test_an_unreadable_structure_is_reported_and_the_other_metrics_stay(tmp_path, monkeypatch, caplog):
+    with caplog.at_level(logging.ERROR, logger="backend.services.result_archive"):
+        compact = _compact(tmp_path, monkeypatch, {
+            "iptm": 0.55, "chain_pair_iptm": [[0.77, 0.54], [0.55, 0.80]],
+        }, "data_x\nnot a structure")
+    assert compact["iptm"] == 0.55
+    assert "chain_ids" not in compact
+    assert "unreadable structure data_model_0.cif" in caplog.text
+
+
+def test_a_pair_table_that_cannot_be_read_is_reported(tmp_path, monkeypatch, caplog):
+    with caplog.at_level(logging.WARNING, logger="backend.services.result_archive"):
+        compact = _compact(tmp_path, monkeypatch, {
+            "iptm": 0.55, "pair_chains_iptm": {"A": {"A": 0.77}},
+        }, _structure_cif("A"))
+    assert "chain_pair_iptm" not in compact
+    assert "unreadable pair table in confidence_data_model_0.json" in caplog.text
