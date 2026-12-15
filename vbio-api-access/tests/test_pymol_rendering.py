@@ -85,7 +85,8 @@ class RenderTests(unittest.TestCase):
         self.assertEqual((result["frames"], result["video"], result["fps"]), (3, None, 24))
         self.assertEqual([Path(path).name for path in sorted((self.work / "frames").iterdir())], ["frame_0001.png", "frame_0002.png", "frame_0003.png"])
         self.assertEqual([args for args in cmd.named("turn")], [("y", 0.0), ("y", 30.0), ("y", 60.0)])
-        self.assertEqual(cmd.calls[-2:], [("set_view", ((0.5,) * 18,), {}), ("set", ("max_threads", "max_threads-before"), {})])
+        self.assertIn(("set_view", ((0.5,) * 18,), {}), cmd.calls)
+        self.assertEqual(cmd.calls[-1], ("set", ("max_threads", "max_threads-before"), {}))
         self.assertIn(" -framerate 24 -i", result["encode_command"])
         self.assertEqual([round(angle) for angle in _frame_angles("rock", 4, 90)], [0, 45, 0, -45])
 

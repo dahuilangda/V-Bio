@@ -521,8 +521,13 @@ class SceneTests(SessionCase):
         labelled = self.ask("style", "pocket", "complex", "--ligand", "LIG", "--labels")
         self.assertGreaterEqual(len(labelled["labels"]["labeled"]), 1)
         self.assertEqual((labelled["labels"]["leaders"], labelled["series"]), ("complex_labels_leaders", "baker"))
+        self.ask("py", "cmd.alter('pred and chain A', \"chain='B'\"); cmd.create('bound', 'host or (pred and chain B and polymer)')")
+        blank = self.ask("style", "interface", "bound", "--hotspot")
+        self.assertEqual((blank["selections"]["receptor"], blank["selections"]["surface"]), ("bound_receptor", "bound_receptor_surface"))
+        self.assertGreater(self.count("bound_receptor and name CA"), 10)
         self.assertEqual(self.ask("style", "complex", "receptor", "--surface", "0.5")["style"], "complex")
         self.assertEqual(self.ask("style", "confidence", "pred", "--scale", "0-1")["thresholds"], [0.5, 0.7, 0.9])
+        self.assertNotIn("pred_pocket", [entry["name"] for entry in self.ask("select")["selections"]])
         interface = self.ask("style", "interface", "pred", "--hotspot", "--side-chains", "--series", "journal", "--palette", "npg")
         self.assertEqual((interface["style"], interface["series"], interface["palette"], interface["selections"]["surface"]),
                          ("interface", "journal", "npg", "pred_receptor_surface"))

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .common import CHAIN_SELECTION, CRYSTALLIZATION_ADDITIVES, NUCLEIC_RESN, SOLVENT_RESN, STANDARD_AA
+from .common import BLANK_CHAIN, CHAIN_SELECTION, CRYSTALLIZATION_ADDITIVES, NUCLEIC_RESN, SOLVENT_RESN, STANDARD_AA
 
 
 def inspect_object(cmd: Any, obj: str) -> dict[str, Any]:
@@ -21,7 +21,7 @@ def inspect_object(cmd: Any, obj: str) -> dict[str, Any]:
     for atom in model.atom:
         bfactors.append(float(atom.b))
         resn = str(atom.resn or "").strip().upper()
-        chain = str(atom.chain or "").strip() or "_"
+        chain = str(atom.chain or "").strip() or BLANK_CHAIN
         resi = f"{atom.resi}{getattr(atom, 'ins_code', '') or ''}"
         if resn in SOLVENT_RESN:
             solvent_atoms += 1

@@ -59,7 +59,7 @@ class SurfaceTests(unittest.TestCase):
             self.addCleanup(os.chdir, os.getcwd())
             os.chdir(tmp)
             _, params = pymol_ctl.request(sample_args(["--session", "other.json", "--timeout", "5", "load", "model.cif", "--name", "m"]))
-            self.assertEqual(params, {"path": str(Path(tmp) / "model.cif"), "name": "m", "with_template": False, "split_states": False})
+            self.assertEqual(params, {"path": str(Path(tmp) / "model.cif"), "name": "m"})
             _, params = pymol_ctl.request(sample_args(["movie", "--out-dir", "frames", "--encode", "turn.mp4"]))
             self.assertEqual((params["out_dir"], params["encode"]), (str(Path.cwd() / "frames"), str(Path.cwd() / "turn.mp4")))
 
@@ -122,8 +122,7 @@ class RequestBuilderTests(unittest.TestCase):
             existing = Path(tmp) / "3PTB"
             existing.write_text("", encoding="utf-8")
             self.assertEqual(pymol_ctl._load_request(sample_args(["load", str(existing)]))["path"], str(existing))
-            self.assertEqual(pymol_ctl._load_request(sample_args(["load", "3ptb"])),
-                             {"fetch": "3ptb", "type": "cif", "with_template": False, "split_states": False})
+            self.assertEqual(pymol_ctl._load_request(sample_args(["load", "3ptb"])), {"fetch": "3ptb"})
             self.assertEqual(pymol_ctl._load_request(sample_args(["load", "3PTB", "--type", "2fofc", "--name", "map"]))["type"], "2fofc")
             with self.assertRaisesRegex(ValueError, "File not found"):
                 pymol_ctl._load_request(sample_args(["load", "missing-file.cif"]))
@@ -138,13 +137,16 @@ class RequestBuilderTests(unittest.TestCase):
 
     def test_flags_are_translated_for_the_operations(self) -> None:
         self.assertEqual(pymol_ctl.request(sample_args(["contacts", "a", "b", "--all", "--limit", "5"]))[1],
-                         {"sel1": "a", "sel2": "b", "cutoff": 3.5, "polar_only": False, "show_name": None, "color": "0x36495E", "limit": 5})
+                         {"sel1": "a", "sel2": "b", "polar_only": False, "limit": 5})
+        self.assertEqual(pymol_ctl.request(sample_args(["contacts", "a", "b"]))[1], {"sel1": "a", "sel2": "b", "polar_only": True})
         self.assertEqual(pymol_ctl.request(sample_args(["sasa", "ligand", "--molecular", "--buried-by", "polymer"]))[1],
-                         {"selection": "ligand", "solvent": False, "per_residue": False, "buried_by": "polymer", "limit": 200})
-        self.assertEqual(pymol_ctl.request(sample_args(["spectrum", "--min", "1", "--max", "2"]))[1]["minimum"], 1.0)
-        self.assertEqual(pymol_ctl.request(sample_args(["map", "color", "density"]))[1]["maximum"], 3.0)
-        self.assertFalse(pymol_ctl.request(sample_args(["spectrum", "--no-byres"]))[1]["byres"])
-        self.assertTrue(pymol_ctl.request(sample_args(["spectrum"]))[1]["byres"])
+                         {"selection": "ligand", "solvent": False, "buried_by": "polymer"})
+        self.assertEqual(pymol_ctl.request(sample_args(["spectrum", "--min", "1", "--max", "2"]))[1], {"minimum": 1.0, "maximum": 2.0})
+        self.assertEqual(pymol_ctl.request(sample_args(["map", "color", "density", "--max", "5"]))[1],
+                         {"action": "color", "args": ["density"], "maximum": 5.0})
+        self.assertEqual(pymol_ctl.request(sample_args(["spectrum", "--no-byres"]))[1], {"byres": False})
+        self.assertEqual(pymol_ctl.request(sample_args(["style", "confidence", "m", "--scale", "0-1", "--labels"]))[1],
+                         {"style": "confidence", "object": "m", "scale": "0-1", "labels": True})
 
 
 if __name__ == "__main__":

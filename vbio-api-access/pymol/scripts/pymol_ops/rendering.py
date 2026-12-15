@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import contextlib
 import math
 import os
 import shutil
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -105,6 +107,37 @@ def _render_size(layout: str, width: int | None, height: int | None, dpi: int | 
     return w, h, int(dpi or (150 if draft else base_dpi))
 
 
+@contextlib.contextmanager
+def _print_frame(cmd: Any, width: int, height: int) -> Iterator[float | None]:
+    look = active(cmd)
+    scale = None
+    settings = {name: cmd.get(name) for name in RENDER_SETTINGS}
+    view = cmd.get_view()
+    try:
+        cmd.set("max_threads", RENDER_THREADS)
+        if has_labels(cmd):
+            scale = print_labels(cmd, width, height, look["label_size"], look["outline"])
+        yield scale
+    finally:
+        cmd.set_view(view)
+        if scale is not None:
+            screen_labels(cmd, look["screen_label_size"])
+        for name, value in settings.items():
+            cmd.set(name, value)
+
+
+def _write(cmd: Any, target: Path, width: int, height: int, dpi: int) -> None:
+    if target.exists():
+        target.unlink()
+    cmd.png(str(target), width=width, height=height, dpi=dpi, ray=1, quiet=1)
+
+
+def _written(targets: list[Path], what: str) -> None:
+    for target in targets:
+        if not target.is_file() or target.stat().st_size == 0:
+            raise RuntimeError(f"PyMOL did not write {what}: {target}")
+
+
 def render(cmd: Any, out: str, layout: str = "hd", width: int | None = None, height: int | None = None, dpi: int | None = None,
            transparent: bool | None = None, draft: bool = False, mode: str | None = None, shadows: bool | None = None,
            views: int = 1, state: int | None = None) -> dict[str, Any]:
@@ -116,15 +149,8 @@ def render(cmd: Any, out: str, layout: str = "hd", width: int | None = None, hei
     first = Path(out).expanduser().resolve()
     first.parent.mkdir(parents=True, exist_ok=True)
     targets = [first] if views == 1 else [first.with_name(f"{first.stem}_{index:02d}{first.suffix}") for index in range(1, views + 1)]
-    look = active(cmd)
-    labeled = has_labels(cmd)
-    previous = {name: cmd.get(name) for name in RENDER_SETTINGS}
     frame = int(cmd.get_setting_int("state"))
-    view = cmd.get_view()
-    try:
-        cmd.set("max_threads", RENDER_THREADS)
-        if labeled:
-            print_labels(cmd, w, h, look["label_size"], look["outline"])
+    with _print_frame(cmd, w, h):
         if transparent is not None:
             cmd.set("ray_opaque_background", 0 if transparent else 1)
         if draft:
@@ -137,22 +163,12 @@ def render(cmd: Any, out: str, layout: str = "hd", width: int | None = None, hei
             cmd.frame(int(state))
         cmd.deselect()
         for index, target in enumerate(targets):
-            if target.exists():
-                target.unlink()
-            cmd.png(str(target), width=w, height=h, dpi=d, ray=1, quiet=1)
+            _write(cmd, target, w, h, d)
             if index + 1 < len(targets):
                 cmd.turn("y", 360.0 / views)
-    finally:
-        cmd.set_view(view)
-        if labeled:
-            screen_labels(cmd, look["screen_label_size"])
-        for name, value in previous.items():
-            cmd.set(name, value)
         if state is not None:
             cmd.frame(frame)
-    for target in targets:
-        if not target.is_file() or target.stat().st_size == 0:
-            raise RuntimeError(f"PyMOL did not write image file: {target}")
+    _written(targets, "image file")
     result: dict[str, Any] = {"png": str(targets[0]), "width": w, "height": h, "dpi": d, "draft": draft,
                               "bytes": targets[0].stat().st_size}
     if views > 1:
@@ -186,30 +202,15 @@ def movie(cmd: Any, motion: str = "spin", frames: int = 60, degrees: float = 360
     h = int(height or (720 if draft else 1440))
     d = 150 if draft else 300
     view = cmd.get_view()
-    threads = cmd.get("max_threads")
-    look = active(cmd)
-    labeled = has_labels(cmd)
-    try:
-        cmd.set("max_threads", RENDER_THREADS)
-        if labeled:
-            scale = print_labels(cmd, w, h, look["label_size"], look["outline"])
+    with _print_frame(cmd, w, h) as scale:
         for index, angle in enumerate(_frame_angles(motion, frames, float(degrees))):
             cmd.set_view(view)
             cmd.turn("y", angle)
-            if labeled:
+            if scale is not None:
                 reflow_labels(cmd, w / h, scale)
-            target = directory / FRAME_PATTERN.format(index=index + 1)
-            if target.exists():
-                target.unlink()
-            cmd.png(str(target), width=w, height=h, dpi=d, ray=1, quiet=1)
-    finally:
-        cmd.set_view(view)
-        if labeled:
-            screen_labels(cmd, look["screen_label_size"])
-        cmd.set("max_threads", threads)
+            _write(cmd, directory / FRAME_PATTERN.format(index=index + 1), w, h, d)
     first = directory / FRAME_PATTERN.format(index=1)
-    if not first.is_file():
-        raise RuntimeError(f"PyMOL did not write frame file: {first}")
+    _written([first], "frame file")
     result: dict[str, Any] = {
         "motion": motion, "frames": frames, "directory": str(directory), "first": str(first),
         "width": w, "height": h, "fps": fps, "video": None,

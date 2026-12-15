@@ -63,9 +63,9 @@ class StructureCmd(FakeCmd):
         return []
 
     def count_atoms(self, selection: str) -> int:
-        if " of (byres (obj and chain 'A' and resi " in selection:
+        if " of (byres (obj and index " in selection:
             self.calls.append(("count_atoms", (selection,), {}))
-            return 7 if "resi 2 and" in selection else 4
+            return 7 if "index 5))" in selection else 4
         return FakeCmd.__getattr__(self, "count_atoms")(selection)
 
     def get_view(self) -> list[float]:
@@ -81,10 +81,9 @@ def calls(cmd: Any, name: str) -> list[tuple]:
 
 
 class PaletteTests(unittest.TestCase):
-    def test_codes_parse_from_every_written_form(self) -> None:
+    def test_codes_become_unit_rgb(self) -> None:
         self.assertEqual(palettes.rgb("8E97CC"), [round(0x8E / 255, 4), round(0x97 / 255, 4), round(0xCC / 255, 4)])
-        self.assertEqual(palettes.rgb("#F5A15C"), palettes.rgb("0xF5A15C"))
-        self.assertEqual(len(palettes.rgb("F5A15C")), 3)
+        self.assertEqual(palettes.rgb("000000"), [0.0, 0.0, 0.0])
 
     def test_registration_names_every_role_chain_band_and_element(self) -> None:
         cmd = FakeCmd()
@@ -109,7 +108,7 @@ class SeriesTests(unittest.TestCase):
     def test_a_series_sets_its_background_its_settings_and_screen_labels(self) -> None:
         cmd = FakeCmd()
         look = series.apply_series(cmd, "slides")
-        self.assertEqual((look["series"], look["palette"], look["veil"], look["label_size"], look["screen_label_size"]),
+        self.assertEqual((look["series"], look["palette"], look["context_transparency"], look["label_size"], look["screen_label_size"]),
                          ("slides", "tableau", 0.55, 18, 26))
         self.assertEqual(calls(cmd, "bg_color"), [("0x14181D",)])
         settings = dict(calls(cmd, "set"))
@@ -129,7 +128,8 @@ class SeriesTests(unittest.TestCase):
         cmd = FakeCmd()
         self.assertEqual(series.active(cmd)["series"], "baker")
         look = series.apply_series(cmd, "journal", palette="okabe-ito")
-        self.assertEqual((series.active(cmd)["palette"], look["palette"], look["outline"]), ("okabe-ito", "okabe-ito", "white"))
+        self.assertEqual((series.active(cmd)["palette"], look["palette"], look["outline"], look["leader"]),
+                         ("okabe-ito", "okabe-ito", "white", "okabe-ito_contact"))
         self.assertIn(("set_color", ("okabe-ito_binder", palettes.rgb("0072B2")), {}), cmd.calls)
         with self.assertRaisesRegex(ValueError, "Unknown series 'poster'.*baker.*journal.*slides.*mono"):
             series.apply_series(FakeCmd(), "poster")
@@ -137,9 +137,13 @@ class SeriesTests(unittest.TestCase):
     def test_every_series_carries_the_look_a_motif_needs(self) -> None:
         for name, entry in series.SERIES.items():
             self.assertIn(entry["palette"], palettes.PALETTES, name)
-            self.assertLessEqual({"background", "label", "outline", "veil", "label_size", "screen_label_size"}, set(entry), name)
+            self.assertEqual(set(series.look(name)), {"series", "palette", "transparent", "context_transparency", "label_color",
+                                                      "outline", "leader", "label_size", "screen_label_size"}, name)
+            self.assertEqual((series.look(name)["leader"], series.look(name)["outline"]),
+                             (entry["leader"] or f"{entry['palette']}_contact", entry["outline"]), name)
             self.assertGreaterEqual(entry["screen_label_size"], entry["label_size"], name)
             self.assertNotIn("label_size", entry["settings"], name)
+        self.assertEqual(series.look("baker", "npg"), {**series.look("baker"), "palette": "npg", "leader": "npg_contact"})
 
 
 class FramingTests(unittest.TestCase):
@@ -147,7 +151,8 @@ class FramingTests(unittest.TestCase):
         point = [3.0, -4.0, 7.5]
         camera = framing.camera_point(VIEW, point)
         self.assertEqual([round(value, 9) for value in framing.model_point(VIEW, camera)], point)
-        self.assertEqual(framing.camera_point(VIEW, VIEW[12:15]), [0.0, 0.0, 0.0])
+        self.assertEqual(framing.camera_point(VIEW, VIEW[framing.ORIGIN:framing.ORIGIN + 3]), [0.0, 0.0, 0.0])
+        self.assertAlmostEqual(framing.half_height(StructureCmd(), VIEW), 100.0 * math.tan(math.radians(10)), places=9)
 
     def test_the_turn_is_a_rotation_that_sends_a_direction_behind_the_scene(self) -> None:
         for degrees in (1, 20, 90, 150, 179):
@@ -181,6 +186,8 @@ class FramingTests(unittest.TestCase):
         cmd.atoms["focus"] = [atom(index=1, coord=(0.0, 0.0, 0.0))]
         self.assertEqual(framing.face(cmd, "focus", "focus"), VIEW)
         self.assertEqual(calls(cmd, "set_view"), [])
+        with self.assertRaisesRegex(ValueError, "Selection 'ghost' matched 0 atoms"):
+            framing.face(cmd, "ghost", "focus")
 
     def test_labels_are_brought_in_front_only_in_an_orthoscopic_view(self) -> None:
         cmd = StructureCmd()
@@ -226,8 +233,7 @@ class LabelTests(unittest.TestCase):
         self.assertEqual([(row["resi"], row["contacts"]) for row in rows], [("2", 7), ("1", 4)])
         self.assertEqual(labels._ranked(cmd, "obj_pocket", "obj_lig", 1), rows[:1])
         self.assertEqual(calls(cmd, "count_atoms")[:2],
-                         [("(obj_lig) within 4.0 of (byres (obj and chain 'A' and resi 1 and name CA))",),
-                          ("(obj_lig) within 4.0 of (byres (obj and chain 'A' and resi 2 and name CA))",)])
+                         [("(obj_lig) within 4.0 of (byres (obj and index 2))",), ("(obj_lig) within 4.0 of (byres (obj and index 5))",)])
         with self.assertRaisesRegex(ValueError, "has no residue to label"):
             labels._ranked(StructureCmd(), "obj_binder and name CB", "obj_lig", 8)
 
@@ -281,7 +287,7 @@ class LabelTests(unittest.TestCase):
         cmd = StructureCmd()
         cmd.returns["get_viewport"] = (640, 480)
         with mock.patch.dict("sys.modules", {"pymol": SimpleNamespace(cgo=self.cgo())}):
-            labels.place_labels(cmd, "obj_pocket", partner="obj_lig", limit=1, name="obj_labels", cut="obj_lig")
+            labels.place_labels(cmd, "obj_pocket", partner="obj_lig", limit=1, name="obj_labels", color="baker_contact", cut="obj_lig")
             nearest = max(framing.camera_point(VIEW, list(entry.coord))[2] for entry in cmd.atoms["obj_lig"])
             anchor = framing.camera_point(VIEW, list(cmd.atoms["obj"][4].coord))
             screen = calls(cmd, "set")[0][1]
@@ -303,14 +309,14 @@ class LabelTests(unittest.TestCase):
         cmd.png = png
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict("sys.modules", {"pymol": SimpleNamespace(cgo=self.cgo())}):
             series.apply_series(cmd, "baker")
-            labels.place_labels(cmd, "obj_pocket", partner="obj_lig", limit=1, name="obj_labels")
+            labels.place_labels(cmd, "obj_pocket", partner="obj_lig", limit=1, name="obj_labels", color="baker_contact")
             render(cmd, str(Path(tmp) / "figure.png"), draft=True, width=160, height=160)
             self.assertEqual([args[1] for name, args, _ in cmd.calls if name == "set" and args[0] == "label_size"], [22.0, 10.0, 22.0])
             self.assertEqual(calls(cmd, "unset")[-1], ("label_outline_color",))
             drawn = len(calls(cmd, "load_cgo"))
             labels.settle_labels(cmd)
             self.assertEqual(len(calls(cmd, "load_cgo")), drawn)
-            cmd.current_view = VIEW[3:12] + [0.0, 0.0, 0.0] + VIEW[12:]
+            cmd.current_view = VIEW[:3] + [-0.6, 0.0, 0.8] + VIEW[6:]
             labels.settle_labels(cmd)
             self.assertEqual(len(calls(cmd, "load_cgo")), drawn + 1)
             labels.settle_labels(cmd)
@@ -320,15 +326,15 @@ class LabelTests(unittest.TestCase):
         self.assertFalse(labels.has_labels(cmd))
 
     def test_the_viewport_is_read_safely_and_the_label_count_is_positive(self) -> None:
-        self.assertEqual((labels.viewport(FakeCmd()), labels.viewport_aspect(FakeCmd()), labels._scale(FakeCmd(), 720)), ((0, 0), 4 / 3, 1.0))
+        self.assertEqual((labels.viewport(FakeCmd()), labels.viewport_aspect(FakeCmd()), labels.output_scale(FakeCmd(), 720)), ((0, 0), 4 / 3, 1.0))
         narrow = StructureCmd()
         narrow.returns["get_viewport"] = (1, 408)
         self.assertEqual((labels.viewport(narrow), labels.viewport_aspect(narrow)), ((1, 408), 4 / 3))
         wide = StructureCmd()
         wide.returns["get_viewport"] = (1280, 720)
-        self.assertEqual((labels.viewport_aspect(wide), labels._scale(wide, 1440)), (16 / 9, 2.0))
+        self.assertEqual((labels.viewport_aspect(wide), labels.output_scale(wide, 1440)), (16 / 9, 2.0))
         with self.assertRaisesRegex(ValueError, "count of one or more"):
-            labels.place_labels(StructureCmd(), "obj_pocket", limit=0)
+            labels.place_labels(StructureCmd(), "obj_pocket", limit=0, color="black")
 
 
 class StyleTests(unittest.TestCase):
@@ -336,7 +342,7 @@ class StyleTests(unittest.TestCase):
         cmd = StructureCmd()
         self.assertEqual(styling.present(cmd, "obj"), {"style": "complex", "object": "obj", "chains": 2, "ligands": 1})
         self.assertEqual(calls(cmd, "show"), [("cartoon", POLYMER), ("sticks", NON_NATURAL), ("sticks", LIGAND), ("spheres", "(obj) and metals")])
-        self.assertEqual(calls(cmd, "set"), [("stick_radius", 0.18, LIGAND)])
+        self.assertEqual(calls(cmd, "set"), [("stick_radius", 0.2, LIGAND)])
         colors = calls(cmd, "color")
         self.assertEqual(colors[0], ("baker_chain_1", f"{POLYMER} and chain A"))
         self.assertIn(("baker_chain_2", f"{POLYMER} and chain B"), colors)
@@ -387,7 +393,7 @@ class StyleTests(unittest.TestCase):
             result = styling.style_object(cmd, "interface", "obj", receptor="A", binder="B", hotspot=True, labels=True, side_chains=True)
         self.assertEqual((result["selections"]["surface"], result["selections"]["binder_interface"], result["labels"]["leaders"]),
                          ("obj_receptor_surface", "obj_binder_interface", "obj_labels_leaders"))
-        self.assertEqual(calls(cmd, "select")[1], ("obj_receptor", f"({POLYMER} and chain A)"))
+        self.assertEqual(calls(cmd, "select")[1], ("obj_receptor", f"{POLYMER} and chain A"))
         self.assertEqual((calls(cmd, "create"), calls(cmd, "show")[:3]),
                          ([("obj_receptor_surface", "obj_receptor")],
                           [("surface", "obj_receptor_surface"), ("cartoon", "obj_binder"), ("sticks", "obj_binder_interface and not (name C+N+O)")]))
@@ -405,19 +411,35 @@ class StyleTests(unittest.TestCase):
         seen: list[str] = []
         cmd.count_atoms = lambda selection: seen.append(selection) or (0 if "within" in selection else 1)
         styling.style_object(cmd, "interface", "obj", binder="A")
-        self.assertEqual(calls(cmd, "select")[1], ("obj_receptor", f"({POLYMER} and chain B)"))
-        self.assertIn(f"(({POLYMER}) and chain B) within 6.50 of (obj_binder)", seen)
+        self.assertEqual(calls(cmd, "select")[1], ("obj_receptor", f"{POLYMER} and chain B"))
+        self.assertIn(f"({POLYMER} and chain B) within 6.50 of (obj_binder)", seen)
 
     def test_studio_changes_the_look_only_and_a_restyled_object_drops_its_helpers(self) -> None:
         cmd = StructureCmd()
         cmd.types.update(obj_hbonds="object:molecule", obj_labels_leaders="object:cgo", obj_receptor_surface="object:molecule")
         look = styling.style_object(cmd, "studio", series="journal")
-        self.assertEqual((look["series"], look["palette"], look["veil"]), ("journal", "npg", 0.35))
+        self.assertEqual((look["series"], look["palette"], look["context_transparency"]), ("journal", "npg", 0.35))
         self.assertEqual((calls(cmd, "show"), calls(cmd, "delete"), calls(cmd, "create")), ([], [], []))
-        cmd.types["obj_receptor_surface"] = "selection"
         styling.style_object(cmd, "complex", "obj")
-        self.assertEqual(sorted(calls(cmd, "delete")), [("obj_hbonds",), ("obj_labels_leaders",)])
+        self.assertEqual(sorted(calls(cmd, "delete")), sorted((name,) for name in (
+            "obj_lig", "obj_pocket", "obj_receptor", "obj_binder", "obj_interface", "obj_binder_interface", "obj_receptor_surface",
+            "obj_labels_leaders", "obj_hbonds")))
         self.assertEqual(styling.inspect_object(cmd, "obj")["bfactor_range"], [20.0, 20.0])
+
+    def test_a_blank_chain_id_is_selected_by_excluding_the_named_chains(self) -> None:
+        blank = StructureCmd()
+        for entry in blank.atoms["obj"]:
+            if entry.chain == "B":
+                entry.chain = ""
+        with mock.patch.dict("sys.modules", {"pymol": SimpleNamespace(cgo=LabelTests.cgo())}):
+            blank.returns["get_fastastr"] = lambda cmd, selection: ">obj_\nGGGGGGGGGG\n>obj_A\nMA" if selection == POLYMER else ""
+            styling.style_object(blank, "interface", "obj", receptor="_", binder="A")
+        self.assertEqual(calls(blank, "select")[:2], [("obj_binder", f"{POLYMER} and chain A"), ("obj_receptor", f"{POLYMER} and not chain A")])
+        colored = StructureCmd()
+        colored.returns["get_fastastr"] = lambda cmd, selection: ">obj_\nMA\n>obj_B\nGGGGGGGGGG" if selection == POLYMER else ""
+        styling.present(colored, "obj")
+        self.assertEqual(calls(colored, "color")[0], ("baker_chain_1", f"{POLYMER} and not chain B"))
+        self.assertEqual(styling._chain_scope(POLYMER, "_", ""), POLYMER)
 
     def test_confidence_bands_and_surface_colorings(self) -> None:
         cmd = StructureCmd()
@@ -425,7 +447,7 @@ class StyleTests(unittest.TestCase):
         self.assertEqual(styling.style_object(cmd, "confidence", "obj")["thresholds"], [50.0, 70.0, 90.0])
         self.assertEqual(calls(cmd, "color")[:4], [("confidence_0", POLYMER), ("confidence_50", f"{POLYMER} and b > 50.0"),
                                                    ("confidence_70", f"{POLYMER} and b > 70.0"), ("confidence_90", f"{POLYMER} and b > 90.0")])
-        self.assertEqual(styling.style_object(cmd, "confidence", "obj", plddt_scale="0-1")["thresholds"], [0.5, 0.7, 0.9])
+        self.assertEqual(styling.style_object(cmd, "confidence", "obj", scale="0-1")["thresholds"], [0.5, 0.7, 0.9])
         self.assertEqual(styling.style_object(cmd, "surface", "obj", color_by="yrb")["color_by"], "yrb")
         self.assertIn(("element_o", f"{POLYMER} and ((resn ASP and name OD1+OD2) or (resn GLU and name OE1+OE2))"), calls(cmd, "color"))
 

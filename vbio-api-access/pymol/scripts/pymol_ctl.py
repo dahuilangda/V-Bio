@@ -23,7 +23,9 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from pymol_ops import commands
-from pymol_ops.common import FETCH_TYPES, SCRIPTS_ENV
+from pymol_ops.common import (
+    FETCH_TYPES, HEADLESS_IDLE_TIMEOUT, IDLE_TIMEOUT_ENV, PORT_ENV, SCRIPTS_ENV, STATE_FILE_ENV, TOKEN_ENV, resolve_state_file,
+)
 from pymol_ops.maps import MAP_ACTIONS
 from pymol_ops.measuring import MEASUREMENTS
 from pymol_ops.objects import EDIT_ACTIONS, OBJECT_ACTIONS
@@ -33,12 +35,9 @@ from pymol_ops.series import DEFAULT_SERIES, SERIES
 from pymol_ops.styling import COLORINGS, STYLES
 from pymol_ops.viewing import REPRESENTATIONS, SPECTRUM_EXPRESSIONS
 
-STATE_FILE_ENV = "PYMOL_CTL_STATE_FILE"
-DEFAULT_STATE_FILE = Path(".pymol-session") / "state.json"
 SERVER_SCRIPT = SCRIPT_DIR / "pymol_server.py"
 WINDOW_SCRIPT = SCRIPT_DIR / "pymol_window.py"
 SERVER_LOG = "server.log"
-HEADLESS_IDLE_TIMEOUT = 1800
 NO_DISPLAY = (
     "This machine has no desktop session, so a PyMOL window cannot open here. "
     "Run 'start --headless' for a session without a window, or run the assistant on the user's desktop."
@@ -79,15 +78,6 @@ class SessionError(ValueError):
         self.traceback = traceback_text
 
 
-def _session_path(explicit: Path | None) -> Path:
-    if explicit is not None:
-        return explicit.expanduser().resolve()
-    configured = os.environ.get(STATE_FILE_ENV, "").strip()
-    if configured:
-        return Path(configured).expanduser().resolve()
-    return (Path.cwd() / DEFAULT_STATE_FILE).resolve()
-
-
 def _absolute(path: str | Path) -> str:
     return str(Path(path).expanduser().resolve())
 
@@ -95,14 +85,10 @@ def _absolute(path: str | Path) -> str:
 def _candidate_env_roots(env_name: str = "pymol") -> list[Path]:
     home = Path.home()
     roots: list[Path] = []
-    for var in ("CONDA_PREFIX",):
-        val = os.environ.get(var, "").strip()
-        if val:
-            roots.append(Path(val))
-    for var in ("MAMBA_ROOT_PREFIX", "CONDA_ROOT"):
-        val = os.environ.get(var, "").strip()
-        if val:
-            roots.append(Path(val) / "envs" / env_name)
+    for var in ("CONDA_PREFIX", "MAMBA_ROOT_PREFIX", "CONDA_ROOT"):
+        value = os.environ.get(var, "").strip()
+        if value:
+            roots.append(Path(value) if var == "CONDA_PREFIX" else Path(value) / "envs" / env_name)
     for base in (
         home / "miniforge3",
         home / "mambaforge",
@@ -181,33 +167,27 @@ def _install_commands(manager: str) -> dict[str, str]:
     }
 
 
-def _probe_runtime(pymol_bin: str | None, python_bin: str | None) -> tuple[bool, str | None]:
+def _runtime_version(command: list[str]) -> str | None:
     env = dict(os.environ)
     env.setdefault("QT_QPA_PLATFORM", "offscreen")
-    if python_bin:
-        try:
-            proc = subprocess.run(
-                [python_bin, "-c", "import pymol2; pm = pymol2.PyMOL(); pm.start(); print('VER=' + pm.cmd.get_version()[0]); pm.stop()"],
-                capture_output=True, text=True, timeout=25, env=env, check=False,
-            )
-            if proc.returncode == 0:
-                for line in proc.stdout.splitlines():
-                    if line.startswith("VER="):
-                        return True, line.split("=", 1)[1].strip()
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+    try:
+        proc = subprocess.run(command, capture_output=True, text=True, timeout=25, env=env, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    for line in proc.stdout.splitlines() if proc.returncode == 0 else ():
+        if line.startswith("VER="):
+            return line.split("=", 1)[1].strip()
+    return None
+
+
+def _probe_runtime(pymol_bin: str | None, python_bin: str | None) -> tuple[bool, str | None]:
+    probes = [[python_bin, "-c", "import pymol2; pm = pymol2.PyMOL(); pm.start(); print('VER=' + pm.cmd.get_version()[0]); pm.stop()"]] if python_bin else []
     if pymol_bin:
-        try:
-            proc = subprocess.run(
-                [pymol_bin, "-cq", "-d", "import pymol; print('VER=' + pymol.cmd.get_version()[0])"],
-                capture_output=True, text=True, timeout=25, env=env, check=False,
-            )
-            if proc.returncode == 0:
-                for line in proc.stdout.splitlines():
-                    if line.startswith("VER="):
-                        return True, line.split("=", 1)[1].strip()
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        probes.append([pymol_bin, "-cq", "-d", "import pymol; print('VER=' + pymol.cmd.get_version()[0])"])
+    for command in probes:
+        version = _runtime_version(command)
+        if version:
+            return True, version
     return False, None
 
 
@@ -421,7 +401,7 @@ def _session_report(session_file: Path, ping: dict[str, Any], reused: bool) -> N
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:
-    session_file = _session_path(args.session)
+    session_file = resolve_state_file(args.session)
     pymol_bin, python_bin = _find_pymol_runtime(args.pymol_bin, args.env)
     ok, version = _probe_runtime(pymol_bin, python_bin)
     manager = _find_manager(args.env)
@@ -479,7 +459,7 @@ def _idle_timeout(args: argparse.Namespace) -> int:
 
 
 def cmd_start(args: argparse.Namespace) -> int:
-    session_file = _session_path(args.session)
+    session_file = resolve_state_file(args.session)
     if session_file.is_file():
         try:
             _session_report(session_file, _rpc(session_file, "ping", {}, timeout=PING_TIMEOUT), reused=True)
@@ -505,9 +485,9 @@ def cmd_start(args: argparse.Namespace) -> int:
     log_path = session_file.parent / SERVER_LOG
     env = dict(os.environ)
     env[STATE_FILE_ENV] = str(session_file)
-    env["PYMOL_CTL_TOKEN"] = secrets.token_hex(24)
-    env["PYMOL_CTL_PORT"] = str(args.port)
-    env["PYMOL_CTL_IDLE_TIMEOUT"] = str(_idle_timeout(args))
+    env[TOKEN_ENV] = secrets.token_hex(24)
+    env[PORT_ENV] = str(args.port)
+    env[IDLE_TIMEOUT_ENV] = str(_idle_timeout(args))
     env[SCRIPTS_ENV] = str(SCRIPT_DIR)
     if args.headless:
         env.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -539,7 +519,7 @@ def cmd_start(args: argparse.Namespace) -> int:
 
 
 def cmd_connect(args: argparse.Namespace) -> int:
-    session_file = _session_path(args.session)
+    session_file = resolve_state_file(args.session)
     url = args.url.rstrip("/")
     if not url.endswith("/RPC2"):
         url = f"{url}/RPC2"
@@ -554,7 +534,7 @@ def cmd_connect(args: argparse.Namespace) -> int:
 
 
 def cmd_stop(args: argparse.Namespace) -> int:
-    session_file = _session_path(args.session)
+    session_file = resolve_state_file(args.session)
     if not session_file.is_file():
         print(json.dumps({"stopped": False, "reason": "no active session"}))
         return 0
@@ -575,14 +555,18 @@ def cmd_stop(args: argparse.Namespace) -> int:
     return 0
 
 
+def _given(args: argparse.Namespace) -> dict[str, Any]:
+    return {key: value for key, value in vars(args).items() if key not in CONTROL_KEYS and value is not None}
+
+
 def _load_request(args: argparse.Namespace) -> dict[str, Any]:
-    params = {key: value for key, value in vars(args).items() if key not in CONTROL_KEYS and value is not None}
+    params = _given(args)
     source = str(args.path).strip()
     if Path(source).expanduser().exists():
         params["path"] = _absolute(source)
     elif source.isalnum() and len(source) == 4:
         params.pop("path")
-        params.update(fetch=source, type=args.type or "cif")
+        params["fetch"] = source
     else:
         raise ValueError(f"File not found: {Path(source).expanduser().resolve()}. A PDB entry ID has four characters, for example 3PTB.")
     return params
@@ -620,31 +604,32 @@ def _camera_request(args: argparse.Namespace) -> dict[str, Any]:
     return params
 
 
+def _negated(source: str, target: str) -> Any:
+    def build(args: argparse.Namespace) -> dict[str, Any]:
+        params = _given(args)
+        params.pop(source, None)
+        params[target] = not getattr(args, source)
+        return params
+    return build
+
+
 _BUILDERS = {
     "load": _load_request,
     "py": _py_request,
     "camera": _camera_request,
-    "contacts": lambda a: {"sel1": a.sel1, "sel2": a.sel2, "cutoff": a.cutoff, "polar_only": not a.all_contacts,
-                           "show_name": a.show_name, "color": a.color, "limit": a.limit},
-    "sasa": lambda a: {"selection": a.selection, "solvent": not a.molecular, "per_residue": a.per_residue,
-                       "buried_by": a.buried_by, "limit": a.limit},
+    "contacts": _negated("all_contacts", "polar_only"),
+    "sasa": _negated("molecular", "solvent"),
 }
 METHOD_NAMES = {"status": "ping"}
 
 
 def request(args: argparse.Namespace) -> tuple[str, dict[str, Any]]:
     builder = _BUILDERS.get(args.op)
-    params = builder(args) if builder else {
-        key: value for key, value in vars(args).items() if key not in CONTROL_KEYS and value is not None
-    }
+    params = builder(args) if builder else _given(args)
     for key in PATH_KEYS:
         if key in params:
             params[key] = _absolute(params[key])
     return METHOD_NAMES.get(args.op, args.op), params
-
-
-def _choices(values) -> str:
-    return ", ".join(values)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -668,7 +653,7 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--port", type=int, default=0, help="Fixed loopback port (default: a free port).")
     st.add_argument("--headless", action="store_true", help="Run without a window, for a machine with no desktop session.")
     st.add_argument("--idle-timeout", type=int,
-                    help="Seconds of inactivity before an idle session exits (default: never with a window, 1800 with --headless).")
+                    help=f"Seconds of inactivity before an idle session exits (default: never with a window, {HEADLESS_IDLE_TIMEOUT} with --headless).")
 
     conn = sub.add_parser("connect", help="Attach to a running PyMOL started with 'pymol -R' (add -K when headless).")
     conn.add_argument("--url", default="http://127.0.0.1:9123", help="URL of the XML-RPC server (default: http://127.0.0.1:9123).")
@@ -681,32 +666,32 @@ def build_parser() -> argparse.ArgumentParser:
     ld.add_argument("path", help="File path, or a PDB entry ID such as 3PTB.")
     ld.add_argument("--name", help="Object name (default: the file stem or the entry ID).")
     ld.add_argument("--member", help="One structure file inside a ZIP or .vbio archive.")
-    ld.add_argument("--with-template", action="store_true", help="Also load the receptor template of a .vbio workspace.")
+    ld.add_argument("--with-template", action="store_true", default=None, help="Also load the receptor template of a .vbio workspace.")
     ld.add_argument("--type", choices=FETCH_TYPES, help="What to fetch for a PDB entry (default: cif). 2fofc and fofc load maps.")
     ld.add_argument("--assembly", type=int, help="Biological assembly number of a mmCIF entry.")
     ld.add_argument("--state", type=int, help="Load only this model of a multi-model file.")
-    ld.add_argument("--split-states", action="store_true", help="Load every model of a multi-model file as its own object.")
+    ld.add_argument("--split-states", action="store_true", default=None, help="Load every model of a multi-model file as its own object.")
 
     sv = sub.add_parser("save", help="Save a .pse session, a structure file (.cif/.pdb/.sdf/.mol2/.pqr/.fasta) or 3D geometry (.wrl/.obj/.pov).")
     sv.add_argument("out", help="Output file; the extension selects the format.")
-    sv.add_argument("--selection", default="all", help="Atoms to save (default: all).")
+    sv.add_argument("--selection", help="Atoms to save (default: all).")
     sv.add_argument("--state", help="A state number, or all for every state (default: the current state).")
 
     ins = sub.add_parser("inspect", help="Inspect loaded objects, chains, ligands, non-natural residues, states and B-factors." + READ_ONLY)
     ins.add_argument("object", nargs="?", help="One object (default: every object).")
 
     seq = sub.add_parser("sequence", help="Report the sequence of each chain in FASTA form." + READ_ONLY)
-    seq.add_argument("selection", nargs="?", default="all", help="Atoms to read (default: all).")
+    seq.add_argument("selection", nargs="?", help="Atoms to read (default: all).")
 
     sel = sub.add_parser("select", help="Name a selection, report one, list them, or delete one. A new selection reports its atoms.")
     sel.add_argument("name", nargs="?", help="Selection name.")
     sel.add_argument("expression", nargs="?", help="Selection expression. Without it the selection is reported.")
-    sel.add_argument("--delete", action="store_true", help="Delete the named selection.")
+    sel.add_argument("--delete", action="store_true", default=None, help="Delete the named selection.")
 
     at = sub.add_parser("atoms", help="List the atoms of a selection with residue, element, B-factor and coordinates." + READ_ONLY)
     at.add_argument("selection", help="Atoms to list.")
-    at.add_argument("--limit", type=int, default=200, help="Rows to return (default: 200; 0 returns all).")
-    at.add_argument("--offset", type=int, default=0, help="Rows to skip first (default: 0).")
+    at.add_argument("--limit", type=int, help="Rows to return (default: 200; 0 returns all).")
+    at.add_argument("--offset", type=int, help="Rows to skip first (default: 0).")
 
     obj = sub.add_parser("object", help="Manage objects: list, create, extract, copy, rename, delete or split them.")
     obj.add_argument("action", choices=OBJECT_ACTIONS,
@@ -727,29 +712,29 @@ def build_parser() -> argparse.ArgumentParser:
 
     sh = sub.add_parser("show", help="Show a representation for a selection.")
     sh.add_argument("representation", choices=REPRESENTATIONS, help="Representation to show.")
-    sh.add_argument("selection", nargs="?", default="all", help="Atoms to show (default: all).")
-    sh.add_argument("--only", action="store_true", help="Turn every other representation off for the selection first.")
+    sh.add_argument("selection", nargs="?", help="Atoms to show (default: all).")
+    sh.add_argument("--only", action="store_true", default=None, help="Turn every other representation off for the selection first.")
 
     hd = sub.add_parser("hide", help="Hide a representation for a selection.")
-    hd.add_argument("representation", nargs="?", default="everything", choices=REPRESENTATIONS,
+    hd.add_argument("representation", nargs="?", choices=REPRESENTATIONS,
                     help="Representation to hide (default: everything).")
-    hd.add_argument("selection", nargs="?", default="all", help="Atoms to hide (default: all).")
+    hd.add_argument("selection", nargs="?", help="Atoms to hide (default: all).")
 
     co = sub.add_parser("color", help="Color a selection with one color, or by chain, secondary structure or element.")
     co.add_argument("color", help="A PyMOL color name, 0xRRGGBB, or by-chain, by-ss, by-element.")
-    co.add_argument("selection", nargs="?", default="all", help="Atoms to color (default: all).")
+    co.add_argument("selection", nargs="?", help="Atoms to color (default: all).")
     co.add_argument("--carbon", help="Carbon color for by-element.")
-    co.add_argument("--palette", choices=PALETTES, default=DEFAULT_PALETTE,
+    co.add_argument("--palette", choices=PALETTES,
                     help=f"Palette for by-chain and by-element (default: {DEFAULT_PALETTE}).")
 
     sp = sub.add_parser("spectrum", help="Color a selection by a gradient of B-factor, occupancy or chain position.")
-    sp.add_argument("expression", nargs="?", default="b", choices=SPECTRUM_EXPRESSIONS, help="Property to map (default: b).")
-    sp.add_argument("selection", nargs="?", default="all", help="Atoms to color (default: all).")
-    sp.add_argument("--palette", default="rainbow", help="Gradient name, for example rainbow, rainbow_rev or blue_white_red.")
+    sp.add_argument("expression", nargs="?", choices=SPECTRUM_EXPRESSIONS, help="Property to map (default: b).")
+    sp.add_argument("selection", nargs="?", help="Atoms to color (default: all).")
+    sp.add_argument("--palette", help="Gradient name, for example rainbow, rainbow_rev or blue_white_red.")
     sp.add_argument("--min", dest="minimum", type=float, help="Fixed lower end of the range.")
     sp.add_argument("--max", dest="maximum", type=float, help="Fixed upper end of the range.")
-    sp.add_argument("--no-byres", dest="byres", action="store_false", default=True, help="Color each atom by its own value.")
-    sp.add_argument("--putty", action="store_true", help="Also draw a cartoon whose thickness follows the value.")
+    sp.add_argument("--no-byres", dest="byres", action="store_false", default=None, help="Color each atom by its own value.")
+    sp.add_argument("--putty", action="store_true", default=None, help="Also draw a cartoon whose thickness follows the value.")
 
     la = sub.add_parser("label", help="Label residues or atoms.")
     la.add_argument("selection", help="Atoms to label. Residues are labelled on their CA by default.")
@@ -758,8 +743,8 @@ def build_parser() -> argparse.ArgumentParser:
     la.add_argument("--color", help="Label color.")
     la.add_argument("--outline", help="Outline color, usually white.")
     la.add_argument("--position", type=float, nargs=3, metavar=("X", "Y", "Z"), help="Label offset in angstrom.")
-    la.add_argument("--every-atom", action="store_true", help="Label every atom instead of one atom per residue.")
-    la.add_argument("--clear", action="store_true", help="Remove the labels of the selection.")
+    la.add_argument("--every-atom", action="store_true", default=None, help="Label every atom instead of one atom per residue.")
+    la.add_argument("--clear", action="store_true", default=None, help="Remove the labels of the selection.")
 
     se = sub.add_parser("set", help="Set a PyMOL setting, globally or for one selection.")
     se.add_argument("name", help="Setting name. Look it up with 'setting'.")
@@ -777,36 +762,36 @@ def build_parser() -> argparse.ArgumentParser:
     de = sub.add_parser("setting", help="Describe a setting from the PyMOL reference, or list a family by prefix." + READ_ONLY)
     de.add_argument("name", nargs="?", help="Setting name.")
     de.add_argument("--prefix", help="List the settings whose name starts with this text.")
-    de.add_argument("--limit", type=int, default=200, help="Rows to return (default: 200).")
+    de.add_argument("--limit", type=int, help="Rows to return (default: 200).")
 
     sty = sub.add_parser("style", help="Apply a figure series and a representation to an object.")
     sty.add_argument("style", choices=STYLES,
                      help="studio applies the series look only; align takes the mobile object and --target.")
     sty.add_argument("object", nargs="?", help="Object to style; the mobile object when style is align.")
     sty.add_argument("--target", help="Target object when style is align.")
-    sty.add_argument("--align-method", choices=("align", "super", "cealign"), default="align", help="Alignment method (default: align).")
-    sty.add_argument("--series", choices=SERIES, default=DEFAULT_SERIES, help=f"Figure series (default: {DEFAULT_SERIES}).")
+    sty.add_argument("--align-method", choices=("align", "super", "cealign"), help="Alignment method (default: align).")
+    sty.add_argument("--series", choices=SERIES, help=f"Figure series (default: {DEFAULT_SERIES}).")
     sty.add_argument("--palette", choices=PALETTES, help="Palette; the series palette by default.")
-    sty.add_argument("--transparent", action="store_true", help="Transparent background.")
+    sty.add_argument("--transparent", action="store_true", default=None, help="Transparent background.")
     sty.add_argument("--surface", type=float,
-                    help="Surface transparency from 0 to 1: the cavity with pocket --cavity, the receptor with interface, "
-                         "the chain-colored surface with complex.")
-    sty.add_argument("--cavity", action="store_true",
+                    help="Surface transparency from 0 to 1: of the cavity with pocket --cavity, the receptor with interface, "
+                         "and the surface of complex and surface.")
+    sty.add_argument("--cavity", action="store_true", default=None,
                     help="Cut the receptor surface open in front of the ligand, instead of the cartoon (style pocket).")
-    sty.add_argument("--side-chains", action="store_true",
+    sty.add_argument("--side-chains", action="store_true", default=None,
                      help="Show the side chains of the binder at the interface (style interface).")
-    sty.add_argument("--hotspot", action="store_true",
+    sty.add_argument("--hotspot", action="store_true", default=None,
                     help="Color the receptor surface within 4 Å of the binder in the hotspot color (style interface).")
     sty.add_argument("--ligand", help="Ligand residue name or selection (default: detected).")
     sty.add_argument("--receptor", help="Receptor chain IDs joined by + (style interface).")
     sty.add_argument("--binder", help="Binder chain IDs joined by + (style interface).")
-    sty.add_argument("--cutoff", type=float, default=4.5, help="Distance cutoff in Å (default: 4.5).")
-    sty.add_argument("--labels", action="store_true",
+    sty.add_argument("--cutoff", type=float, help="Distance cutoff in Å (default: 4.5).")
+    sty.add_argument("--labels", action="store_true", default=None,
                     help="Label the residues around the ligand or at the binder interface, most contacts first.")
-    sty.add_argument("--label-limit", type=int, default=8, help="Residues to label, most contacts first (default: 8).")
-    sty.add_argument("--scale", dest="plddt_scale", choices=("auto", "0-1", "0-100"), default="auto",
+    sty.add_argument("--label-limit", type=int, help="Residues to label, most contacts first (default: 8).")
+    sty.add_argument("--scale", choices=("auto", "0-1", "0-100"),
                      help="Scale of the B-factor column when style is confidence (default: auto).")
-    sty.add_argument("--color-by", choices=COLORINGS, default="chain", help="Surface coloring (default: chain).")
+    sty.add_argument("--color-by", choices=COLORINGS, help="Surface coloring (default: chain).")
 
     me = sub.add_parser("measure", help="Measure a distance, angle or dihedral, or a center, extent or overlap." + READ_ONLY)
     me.add_argument("kind", choices=MEASUREMENTS,
@@ -818,53 +803,53 @@ def build_parser() -> argparse.ArgumentParser:
     ct = sub.add_parser("contacts", help="List polar or heavy-atom contacts between two selections." + READ_ONLY)
     ct.add_argument("sel1", help="First selection.")
     ct.add_argument("sel2", help="Second selection.")
-    ct.add_argument("--cutoff", type=float, default=3.5, help="Distance cutoff in Å (default: 3.5).")
-    ct.add_argument("--all", dest="all_contacts", action="store_true",
+    ct.add_argument("--cutoff", type=float, help="Distance cutoff in Å (default: 3.5).")
+    ct.add_argument("--all", dest="all_contacts", action="store_true", default=None,
                     help="List every pair of heavy atoms, not only N or O on both sides.")
-    ct.add_argument("--limit", type=int, default=200, help="Rows to return, nearest first (default: 200; 0 returns all).")
+    ct.add_argument("--limit", type=int, help="Rows to return, nearest first (default: 200; 0 returns all).")
     ct.add_argument("--show", dest="show_name", help="Draw the contacts as dashes under this object name.")
-    ct.add_argument("--color", default="0x36495E", help="Color of the dashes (default: 0x36495E).")
+    ct.add_argument("--color", help="Color of the dashes (default: the color of the series).")
 
     pk = sub.add_parser("pocket", help="List chain residues within a cutoff of a ligand." + READ_ONLY)
     pk.add_argument("ligand", help="Ligand selection.")
     pk.add_argument("--object", help="Object that holds the pocket (default: every object).")
-    pk.add_argument("--cutoff", type=float, default=4.5, help="Distance cutoff in Å (default: 4.5).")
+    pk.add_argument("--cutoff", type=float, help="Distance cutoff in Å (default: 4.5).")
     pk.add_argument("--select", dest="select_name", help="Keep the pocket residues as a selection under this name.")
 
     iface = sub.add_parser("interface", help="Report interface residues and buried surface area." + READ_ONLY)
     iface.add_argument("sel1", help="First side.")
     iface.add_argument("sel2", help="Second side.")
-    iface.add_argument("--cutoff", type=float, default=4.5, help="Distance cutoff in Å (default: 4.5).")
-    iface.add_argument("--per-residue", action="store_true", help="Also rank the residues of each side by buried area.")
-    iface.add_argument("--limit", type=int, default=30, help="Residues to rank (default: 30).")
+    iface.add_argument("--cutoff", type=float, help="Distance cutoff in Å (default: 4.5).")
+    iface.add_argument("--per-residue", action="store_true", default=None, help="Also rank the residues of each side by buried area.")
+    iface.add_argument("--limit", type=int, help="Residues to rank (default: 30).")
 
     sa = sub.add_parser("sasa", help="Compute solvent-accessible or molecular surface area." + READ_ONLY)
     sa.add_argument("selection", help="Atoms to measure.")
-    sa.add_argument("--molecular", action="store_true", help="Molecular surface instead of solvent-accessible area.")
-    sa.add_argument("--per-residue", action="store_true", help="Also report the relative exposure of every residue, most buried first.")
+    sa.add_argument("--molecular", action="store_true", default=None, help="Molecular surface instead of solvent-accessible area.")
+    sa.add_argument("--per-residue", action="store_true", default=None, help="Also report the relative exposure of every residue, most buried first.")
     sa.add_argument("--buried-by", metavar="SELECTION", help="Also report how much of the area is buried by these neighbouring atoms.")
-    sa.add_argument("--limit", type=int, default=200, help="Residues to return (default: 200).")
+    sa.add_argument("--limit", type=int, help="Residues to return (default: 200).")
 
     al = sub.add_parser("align", help="Superpose the mobile object onto the target and report RMSD.")
     al.add_argument("mobile", help="Object that moves.")
     al.add_argument("target", help="Object that stays in place.")
-    al.add_argument("--method", choices=("align", "super", "cealign"), default="align",
+    al.add_argument("--method", choices=("align", "super", "cealign"),
                     help="align above 30 percent sequence identity, super below it, cealign for remote homologs (default: align).")
-    al.add_argument("--selection", default="polymer", help="Atoms of both objects that take part (default: polymer).")
-    al.add_argument("--rmsd-only", action="store_true", help="Measure the RMSD without moving anything." + READ_ONLY)
-    al.add_argument("--per-residue", action="store_true", help="After the fit, rank residues by deviation.")
-    al.add_argument("--b-factor", action="store_true", help="Store the per-residue deviation in the B-factor of the mobile object.")
-    al.add_argument("--limit", type=int, default=30, help="Residues to rank (default: 30).")
+    al.add_argument("--selection", help="Atoms of both objects that take part (default: polymer).")
+    al.add_argument("--rmsd-only", action="store_true", default=None, help="Measure the RMSD without moving anything." + READ_ONLY)
+    al.add_argument("--per-residue", action="store_true", default=None, help="After the fit, rank residues by deviation.")
+    al.add_argument("--b-factor", action="store_true", default=None, help="Store the per-residue deviation in the B-factor of the mobile object.")
+    al.add_argument("--limit", type=int, help="Residues to rank (default: 30).")
 
     el = sub.add_parser("electrostatics", help="Show the vacuum electrostatic surface of an object on a charged copy of it.")
     el.add_argument("object", help="Protein object.")
-    el.add_argument("--range", type=float, default=3.0, help="Range of the color ramp in kT/e, positive and negative (default: 3).")
+    el.add_argument("--range", type=float, help="Range of the color ramp in kT/e, positive and negative (default: 3).")
 
     sy = sub.add_parser("symmetry", help="Create the crystal symmetry mates of an object.")
     sy.add_argument("object", help="Object with crystal symmetry.")
-    sy.add_argument("--cutoff", type=float, default=5.0, help="Create mates with atoms within this distance in Å (default: 5).")
+    sy.add_argument("--cutoff", type=float, help="Create mates with atoms within this distance in Å (default: 5).")
     sy.add_argument("--around", help="Only mates near these atoms.")
-    sy.add_argument("--cell", action="store_true", help="Also draw the unit cell.")
+    sy.add_argument("--cell", action="store_true", default=None, help="Also draw the unit cell.")
 
     mp = sub.add_parser("map", help="Work with density or potential maps: mesh, surface, level, color, info, delete.")
     mp.add_argument("action", choices=MAP_ACTIONS,
@@ -873,10 +858,10 @@ def build_parser() -> argparse.ArgumentParser:
     mp.add_argument("args", nargs="*", help="Arguments of the action.")
     mp.add_argument("--name", help="Name of the new mesh, surface or ramp.")
     mp.add_argument("--level", type=float, help="Contour level (default: 1).")
-    mp.add_argument("--buffer", type=float, default=5.0, help="Å around the selection to draw (default: 5).")
-    mp.add_argument("--carve", type=float, default=1.6, help="Å around the selection to keep (default: 1.6).")
-    mp.add_argument("--min", dest="minimum", type=float, default=-3.0, help="Lower end of a color ramp (default: -3).")
-    mp.add_argument("--max", dest="maximum", type=float, default=3.0, help="Upper end of a color ramp (default: 3).")
+    mp.add_argument("--buffer", type=float, help="Å around the selection to draw (default: 5).")
+    mp.add_argument("--carve", type=float, help="Å around the selection to keep (default: 1.6).")
+    mp.add_argument("--min", dest="minimum", type=float, help="Lower end of a color ramp (default: -3).")
+    mp.add_argument("--max", dest="maximum", type=float, help="Upper end of a color ramp (default: 3).")
 
     cam = sub.add_parser("camera", help="Adjust or query the camera.")
     cam.add_argument("action", choices=("get", "set", "orient", "zoom", "center", "turn", "move", "clip", "face", "reset"),
@@ -892,27 +877,27 @@ def build_parser() -> argparse.ArgumentParser:
 
     ren = sub.add_parser("render", help="Render the current view to PNG." + READ_ONLY)
     ren.add_argument("out", help="Output PNG file.")
-    ren.add_argument("--layout", choices=LAYOUTS, default="hd", help="Pixel size preset (default: hd).")
+    ren.add_argument("--layout", choices=LAYOUTS, help="Pixel size preset (default: hd).")
     ren.add_argument("--width", type=int, help="Width in pixels (default: from the layout).")
     ren.add_argument("--height", type=int, help="Height in pixels (default: from the layout).")
     ren.add_argument("--dpi", type=int, help="Resolution (default: from the layout).")
     ren.add_argument("--transparent", action="store_true", default=None, help="Transparent background.")
-    ren.add_argument("--draft", action="store_true", help="960 px wide at 150 dpi, for a quick look.")
+    ren.add_argument("--draft", action="store_true", default=None, help="960 px wide at 150 dpi, for a quick look.")
     ren.add_argument("--mode", choices=RAY_MODES, help="plain, outline, mono for black outlines on white, or cartoon.")
     ren.add_argument("--shadows", dest="shadows", action="store_true", default=None, help="Draw shadows.")
-    ren.add_argument("--no-shadows", dest="shadows", action="store_false", help="Draw no shadows.")
-    ren.add_argument("--views", type=int, default=1, help="Render this many views turned about the vertical axis.")
+    ren.add_argument("--no-shadows", dest="shadows", action="store_false", default=None, help="Draw no shadows.")
+    ren.add_argument("--views", type=int, help="Render this many views turned about the vertical axis.")
     ren.add_argument("--state", type=int, help="Render this state, then return to the current one.")
 
     mv = sub.add_parser("movie", help="Render the frames of a spinning or rocking turntable." + READ_ONLY)
-    mv.add_argument("--motion", choices=("spin", "rock"), default="spin", help="A full turn, or a rocking swing (default: spin).")
-    mv.add_argument("--frames", type=int, default=60, help="Frames to render (default: 60).")
-    mv.add_argument("--degrees", type=float, default=360.0, help="Degrees of the turn, or of the swing for rock (default: 360).")
+    mv.add_argument("--motion", choices=("spin", "rock"), help="A full turn, or a rocking swing (default: spin).")
+    mv.add_argument("--frames", type=int, help="Frames to render (default: 60).")
+    mv.add_argument("--degrees", type=float, help="Degrees of the turn, or of the swing for rock (default: 360).")
     mv.add_argument("--out-dir", default="frames", help="Directory for the frames (default: frames).")
     mv.add_argument("--width", type=int, help="Width in pixels (default: 960, or 1920 without --draft).")
     mv.add_argument("--height", type=int, help="Height in pixels.")
-    mv.add_argument("--full", dest="draft", action="store_false", default=True, help="Render at full size and 300 dpi.")
-    mv.add_argument("--fps", type=int, default=30, help="Frames per second of the video (default: 30).")
+    mv.add_argument("--full", dest="draft", action="store_false", default=None, help="Render at full size and 300 dpi.")
+    mv.add_argument("--fps", type=int, help="Frames per second of the video (default: 30).")
     mv.add_argument("--encode", help="MP4 file to encode with ffmpeg after the frames are rendered.")
 
     c = sub.add_parser("cmd", help="Run one or more PyMOL commands in the session. Python belongs in 'py'.")
@@ -929,7 +914,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    session_file = _session_path(args.session)
+    session_file = resolve_state_file(args.session)
     try:
         if args.op == "doctor":
             return cmd_doctor(args)

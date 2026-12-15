@@ -22,36 +22,29 @@ _MATTE = {
     "ray_shadows": 0, "ambient": 0.62, "direct": 0.36, "specular": 0.0, "shininess": 60, "light_count": 4,
     "ambient_occlusion_mode": 2, "ambient_occlusion_scale": 3,
 }
+_SETTINGS = {**_CAMERA, **_RIBBON, **_MATERIAL, **_MATTE}
+_PAPER = {"background": "white", "label_color": "0x1F2933", "outline": "white", "leader": None,
+          "label_size": 15, "screen_label_size": 22}
 
 SERIES: dict[str, dict[str, Any]] = {
     "baker": {
-        "palette": "baker", "background": "white", "label": "0x1F2933", "outline": "white", "veil": 0.35, "leader": None,
-        "label_size": 15, "screen_label_size": 22,
-        "settings": {**_CAMERA, **_RIBBON, **_MATERIAL, **_MATTE, "ray_trace_mode": 0},
+        **_PAPER, "palette": "baker", "context_transparency": 0.35,
+        "settings": {**_SETTINGS, "ray_trace_mode": 0},
     },
     "journal": {
-        "palette": "npg", "background": "white", "label": "0x1F2933", "outline": "white", "veil": 0.35, "leader": None,
-        "label_size": 15, "screen_label_size": 22,
-        "settings": {
-            **_CAMERA, **_RIBBON, **_MATERIAL, **_MATTE,
-            "ray_trace_mode": 1, "ray_trace_color": "0x3D434C", "ray_trace_gain": 0.04,
-        },
+        **_PAPER, "palette": "npg", "context_transparency": 0.35,
+        "settings": {**_SETTINGS, "ray_trace_mode": 1, "ray_trace_color": "0x3D434C", "ray_trace_gain": 0.04},
     },
     "slides": {
-        "palette": "tableau", "background": "0x14181D", "label": "0x14181D", "outline": "white", "veil": 0.55,
-        "leader": "0xE6EBF2", "label_size": 18, "screen_label_size": 26,
-        "settings": {**_CAMERA, **_RIBBON, **_MATERIAL, **_MATTE, "ray_trace_mode": 0},
+        "palette": "tableau", "background": "0x14181D", "label_color": "0x14181D", "outline": "white",
+        "leader": "0xE6EBF2", "label_size": 18, "screen_label_size": 26, "context_transparency": 0.55,
+        "settings": {**_SETTINGS, "ray_trace_mode": 0},
     },
     "mono": {
-        "palette": "mono", "background": "white", "label": "0x1F2933", "outline": "white", "veil": 0.3, "leader": None,
-        "label_size": 15, "screen_label_size": 22,
-        "settings": {
-            **_CAMERA, **_RIBBON, **_MATERIAL, **_MATTE,
-            "ray_trace_mode": 1, "ray_trace_color": "0x14181D", "ray_trace_gain": 0.08,
-        },
+        **_PAPER, "palette": "mono", "context_transparency": 0.3,
+        "settings": {**_SETTINGS, "ray_trace_mode": 1, "ray_trace_color": "0x14181D", "ray_trace_gain": 0.08},
     },
 }
-
 
 ACTIVE: WeakKeyDictionary = WeakKeyDictionary()
 
@@ -62,29 +55,30 @@ def series(name: str) -> dict[str, Any]:
     return SERIES[name]
 
 
-def _look(name: str, palette: str | None, transparent: bool) -> dict[str, Any]:
+def look(name: str, palette: str | None = None, transparent: bool = False) -> dict[str, Any]:
     chosen = series(name)
-    return {"series": name, "palette": palette or chosen["palette"], "transparent": transparent, "veil": chosen["veil"],
-            "label_size": chosen["label_size"], "screen_label_size": chosen["screen_label_size"],
-            "outline": chosen["outline"], "leader": chosen["leader"] or f"{palette or chosen['palette']}_contact",
-            "colors": palette or chosen["palette"]}
+    colors = palette or chosen["palette"]
+    return {
+        "series": name, "palette": colors, "transparent": transparent,
+        "context_transparency": chosen["context_transparency"], "label_color": chosen["label_color"],
+        "outline": chosen["outline"], "leader": chosen["leader"] or f"{colors}_contact",
+        "label_size": chosen["label_size"], "screen_label_size": chosen["screen_label_size"],
+    }
 
 
 def active(cmd: Any) -> dict[str, Any]:
-    return ACTIVE.get(cmd, _look(DEFAULT_SERIES, None, False))
+    return ACTIVE.get(cmd) or look(DEFAULT_SERIES)
 
 
 def apply_series(cmd: Any, name: str, *, palette: str | None = None, transparent: bool = False) -> dict[str, Any]:
     chosen = series(name)
-    colors = register_palette(cmd, palette or chosen["palette"])
+    register_palette(cmd, palette or chosen["palette"])
     cmd.bg_color(chosen["background"])
     for setting, value in chosen["settings"].items():
         cmd.set(setting, value)
     cmd.set("ray_opaque_background", 0 if transparent else 1)
-    cmd.set("label_color", chosen["label"])
+    cmd.set("label_color", chosen["label_color"])
     cmd.unset("label_outline_color")
     cmd.set("label_size", chosen["screen_label_size"])
-    look = _look(name, palette, transparent)
-    look["colors"] = colors
-    ACTIVE[cmd] = look
-    return look
+    ACTIVE[cmd] = applied = look(name, palette, transparent)
+    return applied

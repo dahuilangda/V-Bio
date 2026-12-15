@@ -7,7 +7,13 @@ from typing import Any
 
 STATE_FILE_ENV = "PYMOL_CTL_STATE_FILE"
 SCRIPTS_ENV = "PYMOL_CTL_SCRIPTS"
+TOKEN_ENV = "PYMOL_CTL_TOKEN"
+PORT_ENV = "PYMOL_CTL_PORT"
+IDLE_TIMEOUT_ENV = "PYMOL_CTL_IDLE_TIMEOUT"
+HEADLESS_IDLE_TIMEOUT = 1800
 DEFAULT_STATE_FILE = Path(".pymol-session") / "state.json"
+RESIDUE_LABEL = '"%s%s" % (resn.capitalize(), resi)'
+BLANK_CHAIN = "_"
 CHAIN_SELECTION = "byres (polymer or (neighbor polymer))"
 MOLECULE = "object:molecule"
 PDB_ID = re.compile(r"[0-9A-Za-z]{4}")
@@ -109,20 +115,6 @@ def selection_names(cmd: Any) -> list[str]:
     return sorted(name for name in cmd.get_names("public") if cmd.get_type(name) == "selection")
 
 
-def atom_lookup(cmd: Any, selection: str) -> dict[tuple[str, int], dict[str, Any]]:
-    lookup: dict[tuple[str, int], dict[str, Any]] = {}
-    for obj in cmd.get_object_list(f"({selection})"):
-        for atom in cmd.get_model(f"({obj}) and ({selection})").atom:
-            lookup[(obj, int(atom.index))] = {
-                "object": obj,
-                "chain": str(atom.chain or ""),
-                "resn": str(atom.resn or ""),
-                "resi": residue_number(atom),
-                "name": str(atom.name or ""),
-                "elem": str(atom.symbol or ""),
-                "coord": tuple(float(c) for c in atom.coord),
-            }
-    return lookup
 
 
 def atom_rows(cmd: Any, selection: str) -> list[dict[str, Any]]:
@@ -139,9 +131,13 @@ def atom_rows(cmd: Any, selection: str) -> list[dict[str, Any]]:
                 "elem": str(atom.symbol or ""),
                 "b": round(float(atom.b), 2),
                 "q": round(float(atom.q), 2),
-                "coord": [round(float(c), 3) for c in atom.coord],
+                "coord": [float(c) for c in atom.coord],
             })
     return rows
+
+
+def atom_lookup(cmd: Any, selection: str) -> dict[tuple[str, int], dict[str, Any]]:
+    return {(row["object"], row["index"]): {**row, "coord": tuple(row["coord"])} for row in atom_rows(cmd, selection)}
 
 
 def residue_keys(rows: list[dict[str, Any]]) -> list[tuple[str, str, str, str]]:

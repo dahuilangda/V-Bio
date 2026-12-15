@@ -7,6 +7,7 @@ from unittest import mock
 
 from pymol_support import FakeCmd, atom
 from pymol_ops import viewing
+from pymol_ops.common import RESIDUE_LABEL
 from pymol_ops.viewing import color, get_setting, hide, label, set_setting, setting, show, spectrum, unset_setting
 
 CA_ATOMS = [atom(index=1, chain="A", resn="GLY", resi="16", name="CA"), atom(index=2, chain="B", resn="LIG", resi="1", name="C1", symbol="C")]
@@ -84,7 +85,7 @@ class LabelTests(unittest.TestCase):
     def test_residues_are_labelled_on_ca_by_default_and_atoms_on_request(self) -> None:
         cmd = FakeCmd(atoms={"pocket": CA_ATOMS}, counts={"(pocket) and name CA": 1, "(ligand) and name CA": 0})
         result = label(cmd, "pocket")
-        self.assertEqual((result["per_residue"], cmd.named("label")), (True, [("(pocket) and name CA", viewing.DEFAULT_LABEL)]))
+        self.assertEqual((result["per_residue"], cmd.named("label")), (True, [("(pocket) and name CA", RESIDUE_LABEL)]))
         result = label(cmd, "pocket", text="name", every_atom=True)
         self.assertEqual((result["per_residue"], cmd.named("label")[-1]), (False, ("pocket", "name")))
         label(cmd, "ligand", text="name")

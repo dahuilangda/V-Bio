@@ -4,7 +4,7 @@ import csv
 from pathlib import Path
 from typing import Any
 
-from .common import atom_rows, object_names, require_atoms
+from .common import RESIDUE_LABEL, atom_rows, object_names, require_atoms
 from .palettes import DEFAULT_PALETTE, ELEMENTS, register_palette
 from .styling import color_elements
 
@@ -14,7 +14,6 @@ REPRESENTATIONS = (
 )
 SPECTRUM_EXPRESSIONS = ("b", "q", "count", "pc")
 SETTING_TYPES = {1: "boolean", 2: "integer", 3: "float", 4: "float3", 5: "color", 6: "string"}
-DEFAULT_LABEL = '"%s%s" % (resn.capitalize(), resi)'
 MAX_SETTINGS = 200
 
 
@@ -100,7 +99,7 @@ def label(cmd: Any, selection: str, text: str | None = None, size: float | None 
         return {"selection": selection, "cleared": True}
     per_residue = not every_atom and int(cmd.count_atoms(f"({selection}) and name CA")) > 0
     target = f"({selection}) and name CA" if per_residue else selection
-    expression = text or (DEFAULT_LABEL if per_residue else "name")
+    expression = text or (RESIDUE_LABEL if per_residue else "name")
     try:
         cmd.label(target, expression)
     except (NameError, SyntaxError) as exc:

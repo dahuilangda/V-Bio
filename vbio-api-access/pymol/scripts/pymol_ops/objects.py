@@ -38,6 +38,8 @@ def atoms(cmd: Any, selection: str, limit: int = MAX_ROWS, offset: int = 0) -> d
     total = require_atoms(cmd, selection)
     rows = atom_rows(cmd, selection)
     window = rows[offset:] if limit == 0 else rows[offset:offset + limit]
+    for row in window:
+        row["coord"] = [round(value, 3) for value in row["coord"]]
     return {
         "selection": selection, "total": total, "offset": offset, "count": len(window),
         "has_more": offset + len(window) < total, "atoms": window,

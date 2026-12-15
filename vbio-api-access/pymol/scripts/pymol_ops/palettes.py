@@ -119,11 +119,11 @@ DEFAULT_PALETTE = "baker"
 ROLES = ("ligand", "binder", "receptor", "pocket", "surface", "non_natural", "contact", "hotspot")
 ELEMENTS = {"N": "406EC5", "O": "C1514D", "S": "DDB961", "F": "67B896", "Cl": "519160", "P": "CE884F"}
 CONFIDENCE = [(0.0, "FF7D45"), (50.0, "FFDB13"), (70.0, "65CBF3"), (90.0, "0053D6")]
+YRB_CARBON = "0xF2D16B"
 
 
 def rgb(code: str) -> list[float]:
-    raw = code[2:] if code.startswith("0x") else code.lstrip("#")
-    return [round(int(raw[index:index + 2], 16) / 255.0, 4) for index in (0, 2, 4)]
+    return [round(int(code[index:index + 2], 16) / 255.0, 4) for index in (0, 2, 4)]
 
 
 def palette(name: str) -> dict[str, Any]:

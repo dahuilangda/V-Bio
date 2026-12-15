@@ -59,7 +59,7 @@ python3 <skill>/scripts/pymol_ctl.py style align <mobile> --target <target> --al
 Rules the motifs follow:
 
 - A ligand is every non-polymer, non-ion residue. Name it with `--ligand` when the file holds more than one.
-- `interface` takes the shortest chain as the binder and the chains it touches as the receptor. Give both when the complex has more chains.
+- `interface` takes the shortest chain as the binder and the chains it touches as the receptor. Give both when the complex has more chains. `inspect` reports a blank chain ID as `_`, and `--receptor _` names it.
 - `--hotspot` colors the receptor surface within 4 Å of the binder. `--side-chains` adds the side chains of the binder at the interface; they are left out by default so the surface stays clean.
 - `--cavity` cuts the receptor surface open just in front of the ligand, in place of the cartoon. `--surface t` sets the transparency of that surface.
 - `--labels` labels the residues around the ligand or at the binder interface, those with the most contacts first, up to `--label-limit`, with a leader line to each. The labels are solid in the window and outlined in the file. `render` lays them out again for its own width and height, so they stay apart in a square, a wide or a slide image.

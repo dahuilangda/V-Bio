@@ -76,7 +76,6 @@ def invoke(method: str, cmd: Any, params: dict[str, Any]) -> Any:
             arguments[name] = value
         elif parameter.default is inspect.Parameter.empty:
             raise ValueError(f"'{method}' needs the parameter '{name}'.")
-    try:
-        return function(cmd, **arguments)
-    finally:
-        settle_labels(cmd)
+    result = function(cmd, **arguments)
+    settle_labels(cmd)
+    return result

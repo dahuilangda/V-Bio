@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 from pymol_support import Bridge, BridgeCase, FakeCmd
+from pymol_ops.common import IDLE_TIMEOUT_ENV, PORT_ENV, STATE_FILE_ENV, TOKEN_ENV
 import pymol_ctl
 import pymol_ops
 import pymol_server
@@ -246,7 +247,9 @@ class StartCommandTests(unittest.TestCase):
     def test_start_opens_a_window_and_leaves_the_idle_timeout_off(self) -> None:
         self.start()
         self.assertEqual(self.command, ["/env/bin/pymol", "-r", str(pymol_ctl.WINDOW_SCRIPT)])
-        self.assertEqual(self.env["PYMOL_CTL_IDLE_TIMEOUT"], "0")
+        self.assertEqual(self.env[STATE_FILE_ENV], str(self.state_file))
+        self.assertTrue({TOKEN_ENV, PORT_ENV, IDLE_TIMEOUT_ENV, pymol_ctl.SCRIPTS_ENV} <= set(self.env))
+        self.assertEqual(self.env[IDLE_TIMEOUT_ENV], "0")
         self.assertEqual(self.env[pymol_ctl.SCRIPTS_ENV], str(pymol_ctl.SCRIPT_DIR))
         self.assertNotIn("QT_QPA_PLATFORM", self.env)
 
@@ -254,10 +257,10 @@ class StartCommandTests(unittest.TestCase):
         self.start("--headless")
         self.assertTrue(self.headless)
         self.assertEqual(self.command, ["/env/bin/python", str(pymol_ctl.SERVER_SCRIPT)])
-        self.assertEqual((self.env["QT_QPA_PLATFORM"], self.env["PYMOL_CTL_IDLE_TIMEOUT"]), ("offscreen", "1800"))
+        self.assertEqual((self.env["QT_QPA_PLATFORM"], self.env[IDLE_TIMEOUT_ENV]), ("offscreen", "1800"))
         self.state_file.unlink()
         self.start("--headless", "--idle-timeout", "60")
-        self.assertEqual(self.env["PYMOL_CTL_IDLE_TIMEOUT"], "60")
+        self.assertEqual(self.env[IDLE_TIMEOUT_ENV], "60")
 
     def test_without_a_desktop_the_window_is_refused_and_nothing_starts(self) -> None:
         args = pymol_ctl.build_parser().parse_args(["--session", str(self.state_file), "start"])

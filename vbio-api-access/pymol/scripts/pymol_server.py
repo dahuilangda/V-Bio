@@ -22,11 +22,14 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import pymol_ops
-from pymol_ops.common import object_names, resolve_state_file
+from pymol_ops.common import (
+    HEADLESS_IDLE_TIMEOUT, IDLE_TIMEOUT_ENV, PORT_ENV, TOKEN_ENV, object_names, resolve_state_file,
+)
 from pymol_ops.labels import settle_labels
 
 EXPECTED_ERRORS = (ValueError, RuntimeError, OSError)
 MAIN_THREAD_OPERATIONS = frozenset({"load"})
+WATCH_INTERVAL = 150
 
 
 def _run(job: tuple) -> None:
@@ -108,6 +111,7 @@ class SessionRuntime:
         self.history: list[dict[str, Any]] = []
         self.extract_root = state_file.parent / "files"
         self.executor = executor if executor is not None else QueuedThread()
+        self.view_watcher: Any = None
         self.on_stop = on_stop if on_stop is not None else self.stop_event.set
 
     def dispatch(self, method: str, params: dict[str, Any]) -> Any:
@@ -261,9 +265,9 @@ def start_bridge_server(
 def _session_settings() -> tuple[Path, int, str | None, int]:
     return (
         resolve_state_file(),
-        int(os.environ.get("PYMOL_CTL_PORT", "0")),
-        os.environ.get("PYMOL_CTL_TOKEN") or None,
-        int(os.environ.get("PYMOL_CTL_IDLE_TIMEOUT", "1800")),
+        int(os.environ.get(PORT_ENV, "0")),
+        os.environ.get(TOKEN_ENV) or None,
+        int(os.environ.get(IDLE_TIMEOUT_ENV, str(HEADLESS_IDLE_TIMEOUT))),
     )
 
 
@@ -294,16 +298,14 @@ def run_headless() -> None:
         serve(server, runtime)
 
 
-WATCHERS: list[Any] = []
-WATCH_INTERVAL = 150
-
-
-def _watch_labels(cmd: Any) -> None:
+def _watch_labels(cmd: Any, busy: Any) -> Any:
     from pymol.Qt import QtCore
 
     timer = QtCore.QTimer()
 
     def tick() -> None:
+        if busy():
+            return
         try:
             settle_labels(cmd)
         except Exception:
@@ -312,7 +314,7 @@ def _watch_labels(cmd: Any) -> None:
 
     timer.timeout.connect(tick)
     timer.start(WATCH_INTERVAL)
-    WATCHERS.append(timer)
+    return timer
 
 
 def run_window(cmd: Any) -> None:
@@ -326,7 +328,7 @@ def run_window(cmd: Any) -> None:
         cmd, mode="window", state_file=state_file, port=port, token=token,
         idle_timeout=idle_timeout, executor=executor, on_stop=_stop,
     )
-    _watch_labels(cmd)
+    runtime.view_watcher = _watch_labels(cmd, lambda: runtime.busy)
     atexit.register(_release_state, state_file)
     return server, runtime
 

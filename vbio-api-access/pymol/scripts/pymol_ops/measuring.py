@@ -6,6 +6,7 @@ import math
 from typing import Any
 
 from .common import CHAIN_SELECTION, atom_lookup, atom_rows, natural_residue_key, object_names, require_atoms
+from .series import active
 
 POLAR_ELEMENTS = frozenset({"N", "O"})
 MAX_CONTACTS = 200
@@ -103,7 +104,7 @@ def align_structures(cmd: Any, mobile: str, target: str, method: str = "align", 
 
 
 def find_contacts(cmd: Any, sel1: str, sel2: str, cutoff: float = 3.5, polar_only: bool = True, show_name: str | None = None,
-                  color: str = "0x36495E", limit: int = MAX_CONTACTS) -> dict[str, Any]:
+                  color: str | None = None, limit: int = MAX_CONTACTS) -> dict[str, Any]:
     require_atoms(cmd, sel1)
     require_atoms(cmd, sel2)
     pairs = cmd.find_pairs(sel1, sel2, cutoff=float(cutoff))
@@ -134,11 +135,7 @@ def find_contacts(cmd: Any, sel1: str, sel2: str, cutoff: float = 3.5, polar_onl
             cmd.distance(show_name, f"({sel1}) and elem N+O", f"({sel2}) and elem N+O", cutoff=float(cutoff))
         else:
             cmd.distance(show_name, sel1, sel2, cutoff=float(cutoff))
-        cmd.color(color, show_name)
-        cmd.set("dash_radius", 0.055, show_name)
-        cmd.set("dash_gap", 0.32, show_name)
-        cmd.set("dash_length", 0.22, show_name)
-        cmd.set("dash_round_ends", 1, show_name)
+        cmd.color(color or active(cmd)["leader"], show_name)
         cmd.hide("labels", show_name)
     return {
         "cutoff": float(cutoff),
