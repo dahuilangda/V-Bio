@@ -1,6 +1,6 @@
 import { useMemo, useRef } from 'react';
 import type { Project, ProjectTask } from '../../types/models';
-import { loadProjectInputConfig } from '../../utils/projectInputs';
+import { loadProjectInputConfig, normalizeAffinityMode } from '../../utils/projectInputs';
 import { readPeptidePreviewFromProperties } from '../../utils/peptideTaskPreview';
 import { canEditTask } from '../../utils/accessControl';
 import { getWorkflowDefinition } from '../../utils/workflows';
@@ -96,9 +96,7 @@ function readTaskModeValue(task: ProjectTask, workflowKey: string): string {
       ? (inputOptions as Record<string, unknown>)
       : {};
   const raw = String(options[option] || properties[summary] || '').trim().toLowerCase();
-  if (workflowKey === 'prediction') return raw;
-  if (raw === 'pose' || raw === 'refine' || raw === 'interface' || raw === 'dock') return raw;
-  return raw === 'score' ? 'score' : '';
+  return workflowKey === 'affinity' && normalizeAffinityMode(raw) !== raw ? '' : raw;
 }
 
 export function useProjectTasksWorkspaceContext({
