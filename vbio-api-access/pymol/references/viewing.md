@@ -29,16 +29,16 @@ Ligands, ions and waters are not polymers, so a cartoon of `polymer` does not sh
 
 ```bash
 python3 <skill>/scripts/pymol_ctl.py color marine "pred and chain A"
-python3 <skill>/scripts/pymol_ctl.py color by-chain pred --palette nature
+python3 <skill>/scripts/pymol_ctl.py color by-chain <object> --palette npg
 python3 <skill>/scripts/pymol_ctl.py color by-ss "pred and polymer"
 python3 <skill>/scripts/pymol_ctl.py color by-element ligand --carbon palegreen
-python3 <skill>/scripts/pymol_ctl.py color 0xE64B35 ligand
+python3 <skill>/scripts/pymol_ctl.py color baker_ligand "<object>_lig"
 ```
 
 | Scheme | Result |
 | --- | --- |
 | A color name or `0xRRGGBB` | One color. Names are PyMOL's, for example `marine`, `palegreen`, `gray80`, `deepsalmon`. |
-| `by-chain` | Every chain in a palette color, in alphabetical chain order. |
+| `by-chain` | Every chain in a palette color, in alphabetical chain order. Identical sequences do not share a color here; `style complex` colors by entity. |
 | `by-ss` | Helices red, sheets yellow, loops green. Recompute secondary structure first with `edit recompute-ss` when the file has none. |
 | `by-element` | Nitrogen blue, oxygen red, sulfur yellow, fluorine green, chlorine dark green, phosphorus orange. Carbons keep their color, or take `--carbon`. |
 
@@ -61,7 +61,7 @@ python3 <skill>/scripts/pymol_ctl.py label "pred and resi 45+102" --text '"%s-%s
 python3 <skill>/scripts/pymol_ctl.py label pocket --clear
 ```
 
-Residues are labelled on their CA by default with residue name and number. `--every-atom` labels every atom. `--text` is a Python expression over the atom: `resn`, `resi`, `chain`, `name`, `b`. A negative `--size` is in ångström and scales with zoom; a positive one is in points. Labels overlap easily: label few residues, or move them with `--position x y z`.
+Residues are labelled on their CA by default with residue name and number. `--every-atom` labels every atom. `--text` is a Python expression over the atom: `resn`, `resi`, `chain`, `name`, `b`. A negative `--size` is in ångström and scales with zoom; a positive one is in points. These labels sit on their atoms and overlap easily: label few residues, or move them with `--position x y z`. For residue names laid out around a pocket or an interface, with leader lines, use `style pocket --labels` or `style interface --labels`.
 
 ## Settings
 
@@ -85,7 +85,7 @@ python3 <skill>/scripts/pymol_ctl.py unset cartoon_transparency "pred and polyme
 | `label_size`, `label_color`, `label_outline_color`, `label_font_id` | Labels. |
 | `ray_trace_mode`, `ray_trace_color`, `ray_trace_gain`, `ray_shadow`, `antialias`, `orthoscopic`, `depth_cue` | The ray-traced look. `render --mode` and `--no-shadows` cover the common cases. |
 | `surface_quality`, `transparency_mode`, `two_sided_lighting` | Surfaces. |
-| `bg_rgb`, `ray_opaque_background` | Background. `style` and `render --transparent` cover the common cases. |
+| `bg_rgb`, `ray_opaque_background` | Background. `style --series` and `render --transparent` cover the common cases. |
 | `cartoon_nucleic_acid_mode`, `cartoon_ring_mode` | Nucleic acid and ring display. |
 | `grid_mode`, `grid_slot` | Several objects side by side in one view. |
 

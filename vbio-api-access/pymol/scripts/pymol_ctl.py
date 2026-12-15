@@ -27,8 +27,10 @@ from pymol_ops.common import FETCH_TYPES, SCRIPTS_ENV
 from pymol_ops.maps import MAP_ACTIONS
 from pymol_ops.measuring import MEASUREMENTS
 from pymol_ops.objects import EDIT_ACTIONS, OBJECT_ACTIONS
-from pymol_ops.rendering import RAY_MODES
-from pymol_ops.styling import LAYOUTS, PALETTES
+from pymol_ops.palettes import DEFAULT_PALETTE, PALETTES
+from pymol_ops.rendering import LAYOUTS, RAY_MODES
+from pymol_ops.series import DEFAULT_SERIES, SERIES
+from pymol_ops.styling import COLORINGS, STYLES
 from pymol_ops.viewing import REPRESENTATIONS, SPECTRUM_EXPRESSIONS
 
 STATE_FILE_ENV = "PYMOL_CTL_STATE_FILE"
@@ -597,6 +599,10 @@ def _camera_request(args: argparse.Namespace) -> dict[str, Any]:
     try:
         if action == "set":
             params["view"] = [float(value) for value in " ".join(given).replace(",", " ").split()]
+        elif action == "face":
+            if not given:
+                raise ValueError("camera face takes <selection> [<context>].")
+            params["selection"], params["context"] = given[0], given[1] if len(given) > 1 else None
         elif action in ("orient", "zoom", "center"):
             params["selection"] = given[0] if given else "all"
             if action == "zoom" and len(given) >= 2:
@@ -733,7 +739,8 @@ def build_parser() -> argparse.ArgumentParser:
     co.add_argument("color", help="A PyMOL color name, 0xRRGGBB, or by-chain, by-ss, by-element.")
     co.add_argument("selection", nargs="?", default="all", help="Atoms to color (default: all).")
     co.add_argument("--carbon", help="Carbon color for by-element.")
-    co.add_argument("--palette", choices=PALETTES, default="nature", help="Palette for by-chain and by-element (default: nature).")
+    co.add_argument("--palette", choices=PALETTES, default=DEFAULT_PALETTE,
+                    help=f"Palette for by-chain and by-element (default: {DEFAULT_PALETTE}).")
 
     sp = sub.add_parser("spectrum", help="Color a selection by a gradient of B-factor, occupancy or chain position.")
     sp.add_argument("expression", nargs="?", default="b", choices=SPECTRUM_EXPRESSIONS, help="Property to map (default: b).")
@@ -772,26 +779,34 @@ def build_parser() -> argparse.ArgumentParser:
     de.add_argument("--prefix", help="List the settings whose name starts with this text.")
     de.add_argument("--limit", type=int, default=200, help="Rows to return (default: 200).")
 
-    sty = sub.add_parser("style", help="Apply publication lighting and a representation to an object.")
-    sty.add_argument("style", choices=("studio", "complex", "pocket", "plddt", "peptide", "align", "surface", "silhouette"),
-                     help="Style to apply.")
+    sty = sub.add_parser("style", help="Apply a figure series and a representation to an object.")
+    sty.add_argument("style", choices=STYLES,
+                     help="studio applies the series look only; align takes the mobile object and --target.")
     sty.add_argument("object", nargs="?", help="Object to style; the mobile object when style is align.")
     sty.add_argument("--target", help="Target object when style is align.")
     sty.add_argument("--align-method", choices=("align", "super", "cealign"), default="align", help="Alignment method (default: align).")
-    sty.add_argument("--palette", choices=PALETTES, default="nature", help="Color palette (default: nature).")
-    sty.add_argument("--studio-mode", choices=("standard", "surface", "silhouette"), default="standard",
-                     help="Lighting preset when style is studio (default: standard).")
+    sty.add_argument("--series", choices=SERIES, default=DEFAULT_SERIES, help=f"Figure series (default: {DEFAULT_SERIES}).")
+    sty.add_argument("--palette", choices=PALETTES, help="Palette; the series palette by default.")
     sty.add_argument("--transparent", action="store_true", help="Transparent background.")
-    sty.add_argument("--surface", type=float, help="Show the surface at this transparency, 0 to 1.")
-    sty.add_argument("--cavity", action="store_true", help="Show the pocket cavity surface (style pocket).")
+    sty.add_argument("--surface", type=float,
+                    help="Surface transparency from 0 to 1: the cavity with pocket --cavity, the receptor with interface, "
+                         "the chain-colored surface with complex.")
+    sty.add_argument("--cavity", action="store_true",
+                    help="Cut the receptor surface open in front of the ligand, instead of the cartoon (style pocket).")
+    sty.add_argument("--side-chains", action="store_true",
+                     help="Show the side chains of the binder at the interface (style interface).")
+    sty.add_argument("--hotspot", action="store_true",
+                    help="Color the receptor surface within 4 Å of the binder in the hotspot color (style interface).")
     sty.add_argument("--ligand", help="Ligand residue name or selection (default: detected).")
-    sty.add_argument("--receptor", help="Receptor chain IDs joined by + (style peptide).")
-    sty.add_argument("--binder", help="Binder chain IDs joined by + (style peptide).")
+    sty.add_argument("--receptor", help="Receptor chain IDs joined by + (style interface).")
+    sty.add_argument("--binder", help="Binder chain IDs joined by + (style interface).")
     sty.add_argument("--cutoff", type=float, default=4.5, help="Distance cutoff in Å (default: 4.5).")
-    sty.add_argument("--labels", action="store_true", help="Label pocket or interface residues.")
+    sty.add_argument("--labels", action="store_true",
+                    help="Label the residues around the ligand or at the binder interface, most contacts first.")
+    sty.add_argument("--label-limit", type=int, default=8, help="Residues to label, most contacts first (default: 8).")
     sty.add_argument("--scale", dest="plddt_scale", choices=("auto", "0-1", "0-100"), default="auto",
-                     help="Scale of the B-factor column when style is plddt (default: auto).")
-    sty.add_argument("--color-by", choices=("chain", "yrb"), default="chain", help="Surface coloring (default: chain).")
+                     help="Scale of the B-factor column when style is confidence (default: auto).")
+    sty.add_argument("--color-by", choices=COLORINGS, default="chain", help="Surface coloring (default: chain).")
 
     me = sub.add_parser("measure", help="Measure a distance, angle or dihedral, or a center, extent or overlap." + READ_ONLY)
     me.add_argument("kind", choices=MEASUREMENTS,
@@ -864,8 +879,9 @@ def build_parser() -> argparse.ArgumentParser:
     mp.add_argument("--max", dest="maximum", type=float, default=3.0, help="Upper end of a color ramp (default: 3).")
 
     cam = sub.add_parser("camera", help="Adjust or query the camera.")
-    cam.add_argument("action", choices=("get", "set", "orient", "zoom", "center", "turn", "move", "clip", "reset"),
-                     help="Camera action. get and reset are read-only in effect.")
+    cam.add_argument("action", choices=("get", "set", "orient", "zoom", "center", "turn", "move", "clip", "face", "reset"),
+                     help="Camera action. face <selection> [<context>] turns the scene to see the selection from outside the context. "
+                          "get and reset are read-only in effect.")
     cam.add_argument("args", nargs="*", help="A selection, 18 view values, axis and amount, or clip mode and distance.")
 
     scn = sub.add_parser("scene", help="Store, recall and list scenes. A scene keeps the view, the representations and the colors.")

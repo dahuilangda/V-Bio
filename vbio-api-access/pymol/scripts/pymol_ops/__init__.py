@@ -4,11 +4,13 @@ import inspect
 from typing import Any, Callable
 
 from .commands import run_command, run_python
+from .labels import settle_labels
 from .loading import inspect_session, load, save, sequence
 from .maps import electrostatics, map_object, symmetry
 from .measuring import align_structures, analyze_interface, analyze_pocket, compute_sasa, find_contacts, measure
 from .objects import atoms, edit, object_action, select, states
 from .rendering import camera_action, movie, render, scene
+from .series import DEFAULT_SERIES, apply_series
 from .styling import style_object
 from .viewing import color, get_setting, hide, label, set_setting, setting, show, spectrum, unset_setting
 
@@ -55,6 +57,10 @@ PARAMETERS = {
 }
 
 
+def session_look(cmd: Any) -> dict[str, Any]:
+    return apply_series(cmd, DEFAULT_SERIES)
+
+
 def invoke(method: str, cmd: Any, params: dict[str, Any]) -> Any:
     function = OPERATIONS.get(method)
     if function is None:
@@ -70,4 +76,7 @@ def invoke(method: str, cmd: Any, params: dict[str, Any]) -> Any:
             arguments[name] = value
         elif parameter.default is inspect.Parameter.empty:
             raise ValueError(f"'{method}' needs the parameter '{name}'.")
-    return function(cmd, **arguments)
+    try:
+        return function(cmd, **arguments)
+    finally:
+        settle_labels(cmd)

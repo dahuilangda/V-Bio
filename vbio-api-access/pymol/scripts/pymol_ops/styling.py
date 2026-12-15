@@ -2,463 +2,358 @@ from __future__ import annotations
 
 from typing import Any
 
-from .common import CHAIN_SELECTION, SOLVENT_RESN, require_object, validate_chain_spec
-from .loading import inspect_object
+from .common import CHAIN_SELECTION, SOLVENT_RESN, STANDARD_AA, object_names, require_object, validate_chain_spec
+from .framing import cut_in_front, face, frame
+from .inspection import inspect_object
+from .labels import forget_labels, place_labels
 from .measuring import align_structures, find_contacts
+from .palettes import PALETTES, register_palette
+from .series import DEFAULT_SERIES, active, apply_series
 
-LAYOUTS: dict[str, tuple[int, int, int]] = {
-    "single": (1051, 840, 300),
-    "one-half": (1417, 1063, 300),
-    "wide": (2161, 1440, 300),
-    "square": (1800, 1800, 300),
-    "tall": (1440, 2000, 300),
-    "hd": (2400, 1800, 300),
-}
-
-PALETTES: dict[str, dict[str, Any]] = {
-    "nature": {
-        "receptor_muted": "0xC7D0D8",
-        "pocket_carbon": "0x7F8F9F",
-        "ligand_carbon": "0xE64B35",
-        "peptide_accent": "0x00A087",
-        "non_natural": "0xF39B7F",
-        "hbond": "0x36495E",
-        "chains": [
-            "0x3C5488", "0x00A087", "0xE64B35", "0x4DBBD5",
-            "0xF39B7F", "0x8491B4", "0x91D1C2", "0xB09C85",
-        ],
-    },
-    "cell": {
-        "receptor_muted": "0xCBD2D9",
-        "pocket_carbon": "0x85909B",
-        "ligand_carbon": "0xD96B52",
-        "peptide_accent": "0x5B8DB8",
-        "non_natural": "0xE0B05C",
-        "hbond": "0x3B4B59",
-        "chains": [
-            "0x5B8DB8", "0xD96B52", "0x6BA38B", "0xE0B05C",
-            "0x9B7BB5", "0x7FA6C9", "0xC98D7A", "0x92A89C",
-        ],
-    },
-    "science": {
-        "receptor_muted": "0xC8D1D9",
-        "pocket_carbon": "0x7B8894",
-        "ligand_carbon": "0xE07A38",
-        "peptide_accent": "0x2E6B9E",
-        "non_natural": "0xD9AE38",
-        "hbond": "0x2F4154",
-        "chains": [
-            "0x2E6B9E", "0xE07A38", "0x3D8B68", "0x8C5383",
-            "0xD9AE38", "0x5E9AC2", "0xC45B4D", "0x70A88C",
-        ],
-    },
-    "okabe-ito": {
-        "receptor_muted": "0xCED4DA",
-        "pocket_carbon": "0x7C8792",
-        "ligand_carbon": "0xD55E00",
-        "peptide_accent": "0x0072B2",
-        "non_natural": "0xE69F00",
-        "hbond": "0x344454",
-        "chains": [
-            "0x0072B2", "0xE69F00", "0x009E73", "0xD55E00",
-            "0x56B4E9", "0xCC79A7", "0xF0E442", "0x7F8C8D",
-        ],
-    },
-    "monochrome": {
-        "receptor_muted": "0xD0D7DE",
-        "pocket_carbon": "0x8C96A0",
-        "ligand_carbon": "0x1F6E6C",
-        "peptide_accent": "0xC84B31",
-        "non_natural": "0xD99A2B",
-        "hbond": "0x2F3E4E",
-        "chains": [
-            "0xC8D1D9", "0x1F6E6C", "0xC84B31", "0x6E8296",
-            "0x94A3B3", "0xB3BEC9",
-        ],
-    },
-}
+STYLES = ("studio", "complex", "pocket", "interface", "confidence", "surface", "align")
+COLORINGS = ("chain", "yrb")
+_NON_NATURAL = f"byres (({CHAIN_SELECTION}) and name CA and not resn {'+'.join(sorted(STANDARD_AA))})"
 
 
-def _hex_rgb(code: str) -> list[float]:
-    raw = code[2:] if code.startswith("0x") else code.lstrip("#")
-    return [round(int(raw[i:i + 2], 16) / 255.0, 4) for i in (0, 2, 4)]
-
-
-def register_palette(cmd: Any, palette_name: str) -> dict[str, Any]:
-    if palette_name not in PALETTES:
-        raise ValueError(f"Unknown palette '{palette_name}'. Available: {', '.join(PALETTES)}.")
-    pal = PALETTES[palette_name]
-    for key in ("receptor_muted", "pocket_carbon", "ligand_carbon", "peptide_accent", "non_natural", "hbond"):
-        cmd.set_color(f"pub_{key}", _hex_rgb(pal[key]))
-    for idx, code in enumerate(pal["chains"], start=1):
-        cmd.set_color(f"pub_chain_{idx}", _hex_rgb(code))
-    cmd.set_color("plddt_vhigh", [0.000, 0.325, 0.839])
-    cmd.set_color("plddt_conf", [0.396, 0.796, 0.953])
-    cmd.set_color("plddt_low", [1.000, 0.859, 0.075])
-    cmd.set_color("plddt_vlow", [1.000, 0.490, 0.271])
-    cmd.set_color("pub_ref_gray", [0.745, 0.780, 0.816])
-    cmd.set_color("pub_elem_n", [0.188, 0.357, 0.780])
-    cmd.set_color("pub_elem_o", [0.839, 0.271, 0.271])
-    cmd.set_color("pub_elem_s", [0.851, 0.702, 0.220])
-    cmd.set_color("pub_elem_f", [0.400, 0.761, 0.647])
-    cmd.set_color("pub_elem_cl", [0.180, 0.620, 0.357])
-    cmd.set_color("pub_elem_p", [0.902, 0.541, 0.180])
-    return pal
+def _polymer(obj: str) -> str:
+    return f"({obj}) and ({CHAIN_SELECTION})"
 
 
 def color_elements(cmd: Any, selection: str, carbon_color: str | None = None) -> None:
     if carbon_color:
         cmd.color(carbon_color, f"({selection}) and elem C")
-    cmd.color("pub_elem_n", f"({selection}) and elem N")
-    cmd.color("pub_elem_o", f"({selection}) and elem O")
-    cmd.color("pub_elem_s", f"({selection}) and elem S")
-    cmd.color("pub_elem_f", f"({selection}) and elem F")
-    cmd.color("pub_elem_cl", f"({selection}) and elem Cl")
-    cmd.color("pub_elem_p", f"({selection}) and elem P")
+    for symbol in ("N", "O", "S", "F", "Cl", "P"):
+        cmd.color(f"element_{symbol.lower()}", f"({selection}) and elem {symbol}")
 
 
-def _chain_scope(obj: str) -> str:
-    return f"({obj}) and ({CHAIN_SELECTION})"
-
-
-def apply_studio(cmd: Any, mode: str = "standard", transparent: bool = False) -> dict[str, Any]:
-    cmd.bg_color("white")
-    cmd.set("ray_opaque_background", 0 if transparent else 1)
-    cmd.set("orthoscopic", 1)
-    cmd.set("depth_cue", 0)
-    cmd.set("antialias", 2)
-    cmd.set("cartoon_fancy_helices", 1)
-    cmd.set("cartoon_smooth_loops", 1)
-    cmd.set("cartoon_discrete_colors", 1)
-    cmd.set("cartoon_sampling", 14)
-    cmd.set("cartoon_loop_radius", 0.22)
-    cmd.set("cartoon_oval_width", 0.22)
-    cmd.set("cartoon_highlight_color", "0xE3E7ED")
-    cmd.set("cartoon_side_chain_helper", 1)
-    cmd.set("stick_radius", 0.16)
-    cmd.set("stick_h_scale", 1.0)
-    cmd.set("valence", 1)
-    cmd.set("surface_quality", 2)
-    cmd.set("transparency_mode", 2)
-    cmd.set("label_font_id", 7)
-    cmd.set("label_size", 15)
-    cmd.set("label_color", "0x1F2933")
-    cmd.set("label_outline_color", "white")
-    cmd.set("label_shadow_mode", 0)
-
-    if mode == "silhouette":
-        cmd.set("ray_trace_mode", 1)
-        cmd.set("ray_trace_color", "0x2B2F36")
-        cmd.set("ray_trace_gain", 0.12)
-        cmd.set("ray_shadow", 0)
-        cmd.set("ambient", 0.58)
-        cmd.set("direct", 0.45)
-        cmd.set("specular", 0.05)
-        cmd.set("light_count", 4)
-    elif mode == "surface":
-        cmd.set("ray_trace_mode", 1)
-        cmd.set("ray_trace_color", "0x45505C")
-        cmd.set("ray_trace_gain", 0.08)
-        cmd.set("ray_shadow", 1)
-        cmd.set("ray_shadow_decay_factor", 0.10)
-        cmd.set("ray_shadow_decay_range", 2.0)
-        cmd.set("ambient", 0.44)
-        cmd.set("direct", 0.55)
-        cmd.set("specular", 0.15)
-        cmd.set("shininess", 12)
-        cmd.set("light_count", 6)
-    elif mode == "standard":
-        cmd.set("ray_trace_mode", 1)
-        cmd.set("ray_trace_color", "0x333B44")
-        cmd.set("ray_trace_gain", 0.10)
-        cmd.set("ray_shadow", 1)
-        cmd.set("ray_shadow_decay_factor", 0.12)
-        cmd.set("ray_shadow_decay_range", 2.0)
-        cmd.set("ambient", 0.38)
-        cmd.set("direct", 0.60)
-        cmd.set("specular", 0.22)
-        cmd.set("shininess", 15)
-        cmd.set("light_count", 4)
-    else:
-        raise ValueError(f"Unknown studio mode '{mode}'. Use standard, surface, or silhouette.")
-    return {"style": "studio", "mode": mode, "transparent": transparent}
-
-
-def _resolve_ligand_sel(info: dict[str, Any], obj: str, explicit: str | None) -> str:
+def _ligand_selection(info: dict[str, Any], obj: str, explicit: str | None) -> str:
     if explicit:
         text = explicit.strip()
-        if " " not in text:
-            return f"({obj}) and resn {text}"
-        return f"({obj}) and ({text})"
+        return f"({obj}) and resn {text}" if " " not in text else f"({obj}) and ({text})"
     if info["ligands"]:
         resns = "+".join(sorted({item["resn"] for item in info["ligands"]}))
         return f"({obj}) and resn {resns} and not polymer"
     return f"({obj}) and organic and not resn " + "+".join(sorted(SOLVENT_RESN))
 
 
-def _resolve_receptor_binder(info: dict[str, Any], receptor: str | None, binder: str | None) -> tuple[str | None, str | None]:
-    poly = info["chains"]
+def _sides(info: dict[str, Any], receptor: str | None, binder: str | None) -> tuple[str | None, str | None]:
+    polymers = info["chains"]
     rec = validate_chain_spec(receptor) if receptor else None
     bnd = validate_chain_spec(binder) if binder else None
     if rec and bnd:
         if set(rec.split("+")) & set(bnd.split("+")):
             raise ValueError(f"Receptor ({rec}) and binder ({bnd}) share a chain.")
         return rec, bnd
-    if len(poly) >= 2:
-        if rec and not bnd:
-            others = [c["chain"] for c in poly if c["chain"] not in set(rec.split("+"))]
+    if len(polymers) >= 2:
+        if rec or bnd:
+            known = set((rec or bnd).split("+"))
+            others = [chain["chain"] for chain in polymers if chain["chain"] not in known]
             if not others:
-                raise ValueError(f"No remaining chain left for binder after receptor '{rec}'.")
-            return rec, "+".join(others)
-        if bnd and not rec:
-            others = [c["chain"] for c in poly if c["chain"] not in set(bnd.split("+"))]
-            if not others:
-                raise ValueError(f"No remaining chain left for receptor after binder '{bnd}'.")
-            return "+".join(others), bnd
-        by_len = sorted(poly, key=lambda c: c["residue_count"])
-        chosen_bnd = by_len[0]["chain"]
-        chosen_rec = "+".join(c["chain"] for c in poly if c["chain"] != chosen_bnd)
-        return chosen_rec, chosen_bnd
-    if len(poly) == 1:
-        return rec or poly[0]["chain"], bnd
+                raise ValueError(f"No chain left in '{info['object']}' besides {(rec or bnd)}.")
+            return (rec, "+".join(others)) if rec else ("+".join(others), bnd)
+        shortest = min(polymers, key=lambda chain: chain["residue_count"])["chain"]
+        return "+".join(chain["chain"] for chain in polymers if chain["chain"] != shortest), shortest
+    if len(polymers) == 1:
+        return rec or polymers[0]["chain"], bnd
     return rec, bnd
 
 
-def apply_style(
-    cmd: Any,
-    style: str,
-    obj: str,
-    *,
-    palette: str = "nature",
-    transparent: bool = False,
-    surface: float | None = None,
-    cavity: bool = False,
-    ligand: str | None = None,
-    receptor: str | None = None,
-    binder: str | None = None,
-    cutoff: float = 4.5,
-    labels: bool = False,
-    plddt_scale: str = "auto",
-    color_by: str = "chain",
-) -> dict[str, Any]:
-    require_object(cmd, obj)
-    pal = register_palette(cmd, palette)
-    studio_mode = "silhouette" if style == "silhouette" else "surface" if style == "surface" else "standard"
-    apply_studio(cmd, mode=studio_mode, transparent=transparent)
-    cmd.dss(obj)
-    info = inspect_object(cmd, obj)
-    lig_sel = _resolve_ligand_sel(info, obj, ligand)
-    chain_count = len(pal["chains"])
-    chain = _chain_scope(obj)
-    lig_name, pocket_name, surf_name = f"{obj}_lig", f"{obj}_pocket", f"{obj}_surf"
-
-    cmd.hide("everything", obj)
-
-    if not info["chains"] and info["ligands"]:
-        cmd.show("sticks", f"({obj}) and not solvent")
-        cmd.set("stick_radius", 0.20, obj)
-        color_elements(cmd, f"({obj}) and not solvent", "pub_ligand_carbon")
-        cmd.orient(lig_sel)
-        cmd.zoom(lig_sel, 3)
-        return {"style": style, "object": obj, "mode": "ligand_only"}
-
-    if style in ("complex", "silhouette"):
-        cmd.show("cartoon", chain)
-        for idx, ch in enumerate(info["chains"]):
-            cmd.color(f"pub_chain_{(idx % chain_count) + 1}", f"{chain} and chain {ch['chain']}")
-        if surface is not None:
-            cmd.show("surface", chain)
-            cmd.set("transparency", float(surface), chain)
-        if cmd.count_atoms(lig_sel) > 0:
-            cmd.show("sticks", lig_sel)
-            cmd.set("stick_radius", 0.20, lig_sel)
-            color_elements(cmd, lig_sel, "pub_ligand_carbon")
-        metal_sel = f"({obj}) and metals"
-        if cmd.count_atoms(metal_sel) > 0:
-            cmd.show("spheres", metal_sel)
-            cmd.set("sphere_scale", 0.45, metal_sel)
-        cmd.orient(obj)
-        cmd.zoom(obj, 4)
-
-    elif style == "pocket":
-        if cmd.count_atoms(lig_sel) == 0:
-            raise ValueError(f"Pocket style requires a ligand in '{obj}', but '{lig_sel}' matched 0 atoms. Name it with --ligand.")
-        cmd.select(lig_name, lig_sel)
-        cmd.select(pocket_name, f"byres ({chain} within {float(cutoff):.2f} of {lig_name})")
-        cmd.show("cartoon", chain)
-        cmd.color("pub_receptor_muted", chain)
-        cmd.set("cartoon_transparency", 0.62, chain)
-        cmd.show("sticks", lig_name)
-        cmd.set("stick_radius", 0.20, lig_name)
-        color_elements(cmd, lig_name, "pub_ligand_carbon")
-        cmd.show("sticks", pocket_name)
-        cmd.set("stick_radius", 0.15, pocket_name)
-        color_elements(cmd, pocket_name, "pub_pocket_carbon")
-        contacts = find_contacts(cmd, lig_name, pocket_name, cutoff=3.5, polar_only=True, show_name=f"{obj}_hbonds", color=pal["hbond"])
-        if cavity:
-            cmd.create(surf_name, chain)
-            cmd.hide("everything", surf_name)
-            cmd.show("surface", surf_name)
-            cmd.set("surface_cavity_mode", 2, surf_name)
-            cmd.color("pub_receptor_muted", surf_name)
-            cmd.set("transparency", float(surface if surface is not None else 0.72), surf_name)
-        if labels:
-            cmd.label(f"({pocket_name}) and name CA", '"%s%s" % (resn.capitalize(), resi)')
-            cmd.set("label_position", [0, 0, 1.8])
-        cmd.orient(lig_name)
-        cmd.zoom(f"{lig_name} or {pocket_name}", 3)
-        _hide_nonpolar_hydrogens(cmd, obj)
-        return {
-            "style": style, "object": obj, "polar_contacts": contacts["count"],
-            "selections": {"ligand": lig_name, "pocket": pocket_name},
-        }
-
-    elif style == "plddt":
-        b_min, b_max = info["bfactor_range"]
-        if b_min is None or b_max is None or (b_min == 0.0 and b_max == 0.0):
-            raise ValueError(f"Object '{obj}' has no non-zero B-factor / pLDDT values to color.")
-        if plddt_scale == "0-1":
-            t90, t70, t50 = 0.90, 0.70, 0.50
-        elif plddt_scale == "0-100":
-            t90, t70, t50 = 90.0, 70.0, 50.0
-        elif plddt_scale == "auto":
-            if b_min < 0.0 or b_max > 100.5:
-                raise ValueError(
-                    f"B-factor range [{b_min}, {b_max}] is outside pLDDT bounds. Pass --scale 0-100 or 0-1 explicitly if intended."
-                )
-            t90, t70, t50 = (0.90, 0.70, 0.50) if b_max <= 1.05 else (90.0, 70.0, 50.0)
-        else:
-            raise ValueError(f"Unsupported plddt_scale '{plddt_scale}'. Use auto, 0-1, or 0-100.")
-        cmd.show("cartoon", chain)
-        cmd.color("plddt_vlow", chain)
-        cmd.color("plddt_low", f"{chain} and b > {t50}")
-        cmd.color("plddt_conf", f"{chain} and b > {t70}")
-        cmd.color("plddt_vhigh", f"{chain} and b > {t90}")
-        if cmd.count_atoms(lig_sel) > 0:
-            cmd.show("sticks", lig_sel)
-            cmd.set("stick_radius", 0.20, lig_sel)
-        cmd.orient(obj)
-        cmd.zoom(obj, 4)
-        return {"style": style, "object": obj, "thresholds": [t50, t70, t90], "bfactor_range": [b_min, b_max]}
-
-    elif style == "peptide":
-        rec, bnd = _resolve_receptor_binder(info, receptor, binder)
-        cmd.show("cartoon", chain)
-        names: dict[str, str] = {}
-        if rec:
-            names["receptor"] = f"{obj}_receptor"
-            cmd.select(names["receptor"], f"{chain} and chain {rec}")
-            cmd.color("pub_receptor_muted", names["receptor"])
-            cmd.show("surface", names["receptor"])
-            cmd.set("transparency", float(surface if surface is not None else 0.65), names["receptor"])
-        if bnd:
-            names["peptide"] = f"{obj}_peptide"
-            cmd.select(names["peptide"], f"{chain} and chain {bnd}")
-            cmd.color("pub_peptide_accent", names["peptide"])
-            cmd.set("cartoon_tube_radius", 0.32, names["peptide"])
-            cmd.show("sticks", f"{names['peptide']} and not (name C+O+N and not resn PRO)")
-            cmd.set("stick_radius", 0.14, names["peptide"])
-            color_elements(cmd, names["peptide"], "pub_peptide_accent")
-            bnd_set = set(bnd.split("+"))
-            non_nat = sorted({rn for c in info["chains"] if c["chain"] in bnd_set for rn in c["non_natural"]})
-            if non_nat:
-                names["non_natural"] = f"{obj}_non_natural"
-                cmd.select(names["non_natural"], f"{names['peptide']} and resn {'+'.join(non_nat)}")
-                cmd.show("sticks", names["non_natural"])
-                cmd.set("stick_radius", 0.20, names["non_natural"])
-                color_elements(cmd, names["non_natural"], "pub_non_natural")
-            if rec:
-                names["interface"] = f"{obj}_interface"
-                cmd.select(names["interface"], f"byres ({names['receptor']} within {float(cutoff):.2f} of {names['peptide']})")
-                cmd.show("sticks", names["interface"])
-                cmd.set("stick_radius", 0.14, names["interface"])
-                color_elements(cmd, names["interface"], "pub_pocket_carbon")
-                find_contacts(cmd, names["peptide"], names["interface"], cutoff=3.5, polar_only=True,
-                              show_name=f"{obj}_hbonds", color=pal["hbond"])
-                if labels:
-                    cmd.label(f"({names['interface']} or {names['peptide']}) and name CA", '"%s%s" % (resn.capitalize(), resi)')
-            cmd.orient(names["peptide"])
-            cmd.zoom(names["peptide"], 6)
-        else:
-            cmd.color("pub_peptide_accent", chain)
-            cmd.orient(obj)
-            cmd.zoom(obj, 4)
-
-    elif style == "surface":
-        cmd.show("surface", chain)
-        if color_by == "yrb":
-            cmd.color("white", chain)
-            cmd.color("0xF2D16B", f"{chain} and elem C and not (neighbor (elem N+O))")
-            cmd.color("pub_elem_o", f"{chain} and ((resn ASP and name OD1+OD2) or (resn GLU and name OE1+OE2))")
-            cmd.color("pub_elem_n", f"{chain} and ((resn ARG and name NH1+NH2+NE) or (resn LYS and name NZ))")
-        else:
-            for idx, ch in enumerate(info["chains"]):
-                cmd.color(f"pub_chain_{(idx % chain_count) + 1}", f"{chain} and chain {ch['chain']}")
-        if surface is not None:
-            cmd.set("transparency", float(surface), chain)
-        if cmd.count_atoms(lig_sel) > 0:
-            cmd.show("sticks", lig_sel)
-            cmd.set("stick_radius", 0.20, lig_sel)
-            color_elements(cmd, lig_sel, "pub_ligand_carbon")
-        cmd.orient(obj)
-        cmd.zoom(obj, 4)
-    else:
-        raise ValueError(f"Unknown style '{style}'. Use complex, pocket, plddt, peptide, surface, or silhouette.")
-
-    _hide_nonpolar_hydrogens(cmd, obj)
-    return {"style": style, "object": obj, "palette": palette}
+def _show_ligand(cmd: Any, selection: str, palette: str, radius: float = 0.18) -> None:
+    cmd.show("sticks", selection)
+    cmd.set("stick_radius", radius, selection)
+    color_elements(cmd, selection, f"{palette}_ligand")
 
 
-def _hide_nonpolar_hydrogens(cmd: Any, obj: str) -> None:
+def _show_metals(cmd: Any, obj: str, palette: str) -> None:
+    metals = f"({obj}) and metals"
+    if cmd.count_atoms(metals) > 0:
+        cmd.show("spheres", metals)
+        cmd.color(f"{palette}_pocket", metals)
+
+
+def _hide_solvent(cmd: Any, obj: str) -> None:
+    cmd.hide("everything", f"({obj}) and resn {'+'.join(sorted(SOLVENT_RESN))}")
     cmd.hide("everything", f"({obj}) and hydro and (elem C extend 1)")
 
 
-def style_alignment(
-    cmd: Any,
-    mobile: str,
-    target: str,
-    *,
-    method: str = "align",
-    palette: str = "nature",
-    transparent: bool = False,
-) -> dict[str, Any]:
+def _chain_color(palette: str, index: int) -> str:
+    return f"{palette}_chain_{index % len(PALETTES[palette]['chains']) + 1}"
+
+
+def _sequences(cmd: Any, obj: str) -> dict[str, str]:
+    sequences: dict[str, str] = {}
+    chain = None
+    for line in cmd.get_fastastr(_polymer(obj)).splitlines():
+        if line.startswith(">"):
+            chain = line[len(obj) + 2:]
+            sequences.setdefault(chain, "")
+        elif chain is not None:
+            sequences[chain] += line.strip()
+    return sequences
+
+
+def _chain_scope(target: str, chain: str, named: str) -> str:
+    if chain:
+        return f"{target} and chain {chain}"
+    return f"{target} and not chain {named}" if named else target
+
+
+def _color_chains(cmd: Any, obj: str, palette: str, selection: str | None = None) -> None:
+    sequences = _sequences(cmd, obj)
+    entities: dict[str, int] = {}
+    target = selection or _polymer(obj)
+    named = "+".join(chain for chain in sequences if chain)
+    for chain, sequence in sequences.items():
+        entities.setdefault(sequence, len(entities))
+        cmd.color(_chain_color(palette, entities[sequence]), _chain_scope(target, chain, named))
+
+
+def session_palette(cmd: Any) -> str:
+    return active(cmd)["palette"]
+
+
+def present(cmd: Any, obj: str) -> dict[str, Any]:
+    require_object(cmd, obj)
+    palette = session_palette(cmd)
     register_palette(cmd, palette)
-    apply_studio(cmd, mode="standard", transparent=transparent)
+    cmd.dss(obj)
+    info = inspect_object(cmd, obj)
+    cmd.hide("everything", obj)
+    if info["chains"]:
+        cmd.show("cartoon", _polymer(obj))
+        _color_chains(cmd, obj, palette)
+        non_natural = f"({obj}) and ({_NON_NATURAL})"
+        if cmd.count_atoms(non_natural) > 0:
+            cmd.show("sticks", non_natural)
+            color_elements(cmd, non_natural, f"{palette}_non_natural")
+    ligand = _ligand_selection(info, obj, None)
+    if cmd.count_atoms(ligand) > 0:
+        _show_ligand(cmd, ligand, palette)
+    _show_metals(cmd, obj, palette)
+    _hide_solvent(cmd, obj)
+    cmd.orient(obj)
+    cmd.zoom(obj, 4)
+    return {"style": "complex", "object": obj, "chains": len(info["chains"]), "ligands": len(info["ligands"])}
+
+
+def _reset(cmd: Any, obj: str) -> None:
+    forget_labels(cmd, f"{obj}_labels")
+    for name in (f"{obj}_receptor_surface", f"{obj}_labels_leaders", f"{obj}_hbonds"):
+        if name in object_names(cmd):
+            cmd.delete(name)
+
+
+def _surface_object(cmd: Any, name: str, selection: str, palette: str, transparency: float | None = None) -> None:
+    cmd.create(name, selection, zoom=0)
+    cmd.show("surface", name)
+    cmd.color(f"{palette}_surface", name)
+    if transparency is not None:
+        cmd.set("transparency", float(transparency), name)
+
+
+def _pocket(cmd: Any, obj: str, look: dict[str, Any], ligand: str | None, cutoff: float, cavity: bool, surface: float | None,
+            labels: bool, label_limit: int) -> dict[str, Any]:
+    palette = look["palette"]
+    lig_name, pocket_name, surface_name = f"{obj}_lig", f"{obj}_pocket", f"{obj}_receptor_surface"
+    cmd.select(lig_name, _ligand_selection(inspect_object(cmd, obj), obj, ligand))
+    if cmd.count_atoms(lig_name) == 0:
+        raise ValueError(f"Pocket style needs a ligand in '{obj}', but the ligand selection matched 0 atoms. Name it with --ligand.")
+    cmd.select(pocket_name, f"byres ({_polymer(obj)} within {float(cutoff):.2f} of {lig_name})")
+    cmd.hide("everything", obj)
+    if cavity:
+        _surface_object(cmd, surface_name, _polymer(obj), palette, surface)
+    else:
+        cmd.show("cartoon", _polymer(obj))
+        cmd.color(f"{palette}_receptor", _polymer(obj))
+        cmd.set("cartoon_transparency", look["veil"], _polymer(obj))
+    _show_ligand(cmd, lig_name, palette, 0.2)
+    cmd.show("sticks", f"{pocket_name} and not (name C+N+O)")
+    cmd.set("stick_radius", 0.12, pocket_name)
+    color_elements(cmd, pocket_name, f"{palette}_pocket")
+    contacts = find_contacts(cmd, lig_name, pocket_name, cutoff=3.5, polar_only=True, show_name=f"{obj}_hbonds",
+                             color=f"{palette}_contact")
+    face(cmd, lig_name, pocket_name)
+    frame(cmd, f"{lig_name} or {pocket_name}", 0.25 if labels else 0.08)
+    selections = {"ligand": lig_name, "pocket": pocket_name}
+    if cavity:
+        selections["surface"] = surface_name
+    result: dict[str, Any] = {"style": "pocket", "object": obj, "polar_contacts": contacts["count"], "cutaway": cavity,
+                              "selections": selections}
+    if labels:
+        result["labels"] = place_labels(cmd, pocket_name, partner=lig_name, avoid=f"{lig_name} or {pocket_name}",
+                                        limit=label_limit, name=f"{obj}_labels", color=look["leader"],
+                                        cut=lig_name if cavity else None)
+    elif cavity:
+        cut_in_front(cmd, lig_name)
+    return result
+
+
+def _interface(cmd: Any, obj: str, look: dict[str, Any], receptor: str | None, binder: str | None, cutoff: float,
+               surface: float | None, labels: bool, label_limit: int, hotspot: bool, side_chains: bool) -> dict[str, Any]:
+    palette = look["palette"]
+    info = inspect_object(cmd, obj)
+    rec, bnd = _sides(info, receptor, binder)
+    binder_selection = f"{_polymer(obj)} and chain {bnd}" if bnd else _ligand_selection(info, obj, None)
+    if not rec or cmd.count_atoms(binder_selection) == 0:
+        raise ValueError(
+            f"Interface style needs a receptor chain and a binder chain or ligand in '{obj}'. "
+            "Name them with --receptor and --binder."
+        )
+    receptor_name, binder_name = f"{obj}_receptor", f"{obj}_binder"
+    interface_rec, interface_bnd = f"{obj}_interface", f"{obj}_binder_interface"
+    surface_name = f"{obj}_receptor_surface"
+    cmd.hide("everything", obj)
+    cmd.select(binder_name, binder_selection)
+    chains = rec.split("+")
+    if receptor is None:
+        near = float(cutoff) + 2.0
+        touching = [chain for chain in chains
+                    if cmd.count_atoms(f"(({_polymer(obj)}) and chain {chain}) within {near:.2f} of ({binder_name})") > 0]
+        chains = touching or chains
+    receptor_selection = " or ".join(f"({_polymer(obj)} and chain {chain})" for chain in chains)
+    cmd.select(receptor_name, receptor_selection)
+    cmd.select(interface_rec, f"byres ({receptor_name} within {float(cutoff):.2f} of {binder_name})")
+    _surface_object(cmd, surface_name, receptor_name, palette, surface)
+    if hotspot:
+        cmd.color(f"{palette}_hotspot", f"{surface_name} within 4.0 of {binder_name}")
+    selections: dict[str, Any] = {"receptor": receptor_name, "binder": binder_name, "interface": interface_rec,
+                                  "surface": surface_name}
+    polymer_binder = cmd.count_atoms(f"{binder_name} and ({CHAIN_SELECTION})") > 0
+    if polymer_binder:
+        cmd.show("cartoon", binder_name)
+        cmd.color(f"{palette}_binder", binder_name)
+        cmd.select(interface_bnd, f"byres ({binder_name} within 3.8 of {interface_rec})")
+        if cmd.count_atoms(interface_bnd) > 0:
+            if side_chains:
+                cmd.show("sticks", f"{interface_bnd} and not (name C+N+O)")
+                cmd.set("stick_radius", 0.11, interface_bnd)
+                color_elements(cmd, interface_bnd, f"{palette}_binder")
+            selections["binder_interface"] = interface_bnd
+    else:
+        _show_ligand(cmd, binder_name, palette, 0.2)
+    contacts = find_contacts(cmd, binder_name, interface_rec, cutoff=3.5, polar_only=True,
+                             show_name=f"{obj}_hbonds", color=f"{palette}_contact")["count"]
+    face(cmd, binder_name, interface_rec)
+    frame(cmd, f"{binder_name} or {interface_rec}", 0.25 if labels else 0.08)
+    result: dict[str, Any] = {"style": "interface", "object": obj, "polar_contacts": contacts, "selections": selections}
+    if labels and polymer_binder and cmd.count_atoms(interface_bnd) > 0:
+        result["labels"] = place_labels(cmd, interface_bnd, partner=interface_rec, avoid=f"{binder_name} or {interface_rec}",
+                                        limit=label_limit, name=f"{obj}_labels", color=look["leader"])
+    return result
+
+
+def _confidence(cmd: Any, obj: str, palette: str, scale: str) -> dict[str, Any]:
+    info = inspect_object(cmd, obj)
+    low, high = info["bfactor_range"]
+    if low is None or high is None or (low == 0.0 and high == 0.0):
+        raise ValueError(f"Object '{obj}' has no non-zero B-factor / pLDDT values to color.")
+    if scale == "0-1":
+        t90, t70, t50 = 0.90, 0.70, 0.50
+    elif scale == "0-100":
+        t90, t70, t50 = 90.0, 70.0, 50.0
+    elif scale == "auto":
+        if low < 0.0 or high > 100.5:
+            raise ValueError(
+                f"B-factor range [{low}, {high}] is outside pLDDT bounds. Pass --scale 0-100 or 0-1 explicitly if intended."
+            )
+        t90, t70, t50 = (0.90, 0.70, 0.50) if high <= 1.05 else (90.0, 70.0, 50.0)
+    else:
+        raise ValueError(f"Unsupported scale '{scale}'. Use auto, 0-1, or 0-100.")
+    cmd.hide("everything", obj)
+    cmd.show("cartoon", _polymer(obj))
+    cmd.color("confidence_0", _polymer(obj))
+    for threshold, band in ((t50, "50"), (t70, "70"), (t90, "90")):
+        cmd.color(f"confidence_{band}", f"{_polymer(obj)} and b > {threshold}")
+    ligand = _ligand_selection(info, obj, None)
+    if cmd.count_atoms(ligand) > 0:
+        _show_ligand(cmd, ligand, palette)
+    _show_metals(cmd, obj, palette)
+    cmd.orient(obj)
+    cmd.zoom(obj, 4)
+    return {"style": "confidence", "object": obj, "thresholds": [t50, t70, t90], "bfactor_range": [low, high]}
+
+
+def _surface(cmd: Any, obj: str, palette: str, transparency: float | None, color_by: str) -> dict[str, Any]:
+    info = inspect_object(cmd, obj)
+    cmd.hide("everything", obj)
+    cmd.show("surface", _polymer(obj))
+    if color_by == "yrb":
+        cmd.color("white", _polymer(obj))
+        cmd.color("0xF2D16B", f"{_polymer(obj)} and elem C and not (neighbor (elem N+O))")
+        cmd.color("element_o", f"{_polymer(obj)} and ((resn ASP and name OD1+OD2) or (resn GLU and name OE1+OE2))")
+        cmd.color("element_n", f"{_polymer(obj)} and ((resn ARG and name NH1+NH2+NE) or (resn LYS and name NZ))")
+    else:
+        _color_chains(cmd, obj, palette)
+    if transparency is not None:
+        cmd.set("transparency", float(transparency), _polymer(obj))
+    ligand = _ligand_selection(info, obj, None)
+    if cmd.count_atoms(ligand) > 0:
+        _show_ligand(cmd, ligand, palette)
+    _show_metals(cmd, obj, palette)
+    cmd.orient(obj)
+    cmd.zoom(obj, 4)
+    return {"style": "surface", "object": obj, "color_by": color_by}
+
+
+def _align(cmd: Any, mobile: str, target: str, look: dict[str, Any], method: str) -> dict[str, Any]:
+    palette = look["palette"]
     for obj in (mobile, target):
         cmd.dss(obj)
         cmd.hide("everything", obj)
-    cmd.show("cartoon", _chain_scope(target))
-    cmd.color("pub_ref_gray", _chain_scope(target))
-    cmd.set("cartoon_transparency", 0.35, _chain_scope(target))
-    cmd.show("cartoon", _chain_scope(mobile))
-    cmd.color("pub_chain_1", _chain_scope(mobile))
-    info = inspect_object(cmd, mobile)
-    lig_sel = _resolve_ligand_sel(info, mobile, None)
-    if cmd.count_atoms(lig_sel) > 0:
-        cmd.show("sticks", lig_sel)
-        cmd.set("stick_radius", 0.20, lig_sel)
-        color_elements(cmd, lig_sel, "pub_ligand_carbon")
+        _hide_solvent(cmd, obj)
+    cmd.show("cartoon", _polymer(target))
+    cmd.color(f"{palette}_pocket", _polymer(target))
+    cmd.set("cartoon_transparency", look["veil"], _polymer(target))
+    cmd.show("cartoon", _polymer(mobile))
+    _color_chains(cmd, mobile, palette)
+    ligand = _ligand_selection(inspect_object(cmd, mobile), mobile, None)
+    if cmd.count_atoms(ligand) > 0:
+        _show_ligand(cmd, ligand, palette)
     stats = align_structures(cmd, mobile, target, method=method)
     cmd.orient(f"({mobile}) or ({target})")
     cmd.zoom(f"({mobile}) or ({target})", 4)
-    for obj in (mobile, target):
-        _hide_nonpolar_hydrogens(cmd, obj)
     return stats
 
 
 def style_object(cmd: Any, style: str, object: str | None = None, target: str | None = None, align_method: str = "align",
-                 palette: str = "nature", studio_mode: str = "standard", transparent: bool = False, surface: float | None = None,
-                 cavity: bool = False, ligand: str | None = None, receptor: str | None = None, binder: str | None = None,
-                 cutoff: float = 4.5, labels: bool = False, plddt_scale: str = "auto", color_by: str = "chain") -> dict[str, Any]:
+                 series: str = DEFAULT_SERIES, palette: str | None = None, transparent: bool = False,
+                 surface: float | None = None, cavity: bool = False, ligand: str | None = None, receptor: str | None = None,
+                 binder: str | None = None, cutoff: float = 4.5, labels: bool = False, label_limit: int = 8,
+                 plddt_scale: str = "auto", color_by: str = "chain", hotspot: bool = False,
+                 side_chains: bool = False) -> dict[str, Any]:
+    if style not in STYLES:
+        raise ValueError(f"Unknown style '{style}'. Choose one of: {', '.join(STYLES)}.")
+    if color_by not in COLORINGS:
+        raise ValueError(f"Unknown surface coloring '{color_by}'. Choose one of: {', '.join(COLORINGS)}.")
+    look = apply_series(cmd, series, palette=palette, transparent=transparent)
     if style == "studio":
-        return apply_studio(cmd, mode=studio_mode, transparent=transparent)
+        return look
     if style == "align":
         if not object or not target:
             raise ValueError("style align requires a mobile object and --target.")
-        return style_alignment(cmd, object, target, method=align_method, palette=palette, transparent=transparent)
-    if not object:
-        raise ValueError(f"style {style} requires an object name.")
-    return apply_style(
-        cmd, style, object, palette=palette, transparent=transparent, surface=surface, cavity=cavity, ligand=ligand,
-        receptor=receptor, binder=binder, cutoff=cutoff, labels=labels, plddt_scale=plddt_scale, color_by=color_by,
-    )
+        require_object(cmd, object)
+        require_object(cmd, target)
+        _reset(cmd, object)
+        _reset(cmd, target)
+        result = _align(cmd, object, target, look, align_method)
+    else:
+        if not object:
+            raise ValueError(f"style {style} requires an object name.")
+        require_object(cmd, object)
+        _reset(cmd, object)
+        cmd.dss(object)
+        if style == "complex":
+            result = present(cmd, object)
+            if surface is not None:
+                cmd.show("surface", _polymer(object))
+                cmd.set("transparency", float(surface), _polymer(object))
+        elif style == "pocket":
+            result = _pocket(cmd, object, look, ligand, cutoff, cavity, surface, labels, label_limit)
+        elif style == "interface":
+            result = _interface(cmd, object, look, receptor, binder, cutoff, surface, labels, label_limit, hotspot, side_chains)
+        elif style == "confidence":
+            result = _confidence(cmd, object, look["palette"], plddt_scale)
+        else:
+            result = _surface(cmd, object, look["palette"], surface, color_by)
+    result.update(series=series, palette=look["palette"])
+    return result

@@ -7,8 +7,9 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 
-import pymol_ctl
 from pymol_support import SKILL_DIR, parser_commands
+
+import pymol_ctl
 
 SKILL_ROOT = SKILL_DIR.parent
 REFERENCES = ["analysis.md", "figures.md", "palettes.md", "selections.md", "troubleshooting.md", "viewing.md", "workflows.md"]

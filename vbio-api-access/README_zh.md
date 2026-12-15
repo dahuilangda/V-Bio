@@ -96,7 +96,7 @@ python3 <skill>/scripts/vbio.py import task.vbio
 
 ## PyMOL 技能
 
-一个供 AI 助手使用的技能：助手在用户机器上打开 PyMOL 窗口并操作它，用户实时可见每一步。用户用自然语言说出需求，助手加载结构、查看内容、选择、上色、标注，测量接触、口袋、界面和表面积，叠合模型，应用出版级样式并渲染图片，每一步都是一条命令。
+一个供 AI 助手使用的技能：助手在用户机器上打开 PyMOL 窗口并操作它，用户实时可见每一步。用户用自然语言说出需求，助手加载结构、查看内容、选择、上色、标注，测量接触、口袋、界面和表面积，叠合模型，套用作图系列并渲染图片，每一步都是一条命令。
 
 ### 环境要求
 
@@ -120,7 +120,7 @@ python3 pymol/scripts/pymol_ctl.py doctor
 python3 pymol/scripts/pymol_ctl.py start
 python3 pymol/scripts/pymol_ctl.py load model.cif --name complex
 python3 pymol/scripts/pymol_ctl.py inspect
-python3 pymol/scripts/pymol_ctl.py pocket "complex and resn BEN" --select pocket
+python3 pymol/scripts/pymol_ctl.py pocket "<配体选择>" --select pocket
 python3 pymol/scripts/pymol_ctl.py style pocket complex --cavity
 python3 pymol/scripts/pymol_ctl.py render draft.png --draft
 python3 pymol/scripts/pymol_ctl.py stop
@@ -133,7 +133,7 @@ python3 pymol/scripts/pymol_ctl.py stop
 | 选择与对象 | `select`、`atoms`、`object`、`states` |
 | 编辑 | `edit` 处理氢原子、水、链名、残基编号、二级结构 |
 | 视图 | `show`、`hide`、`color`、`spectrum`、`label`、`set`、`get`、`unset`、`setting` |
-| 样式 | `style` 的 studio、complex、pocket、plddt、peptide、surface、silhouette、align |
+| 样式 | `style` 的 studio、complex、pocket、interface、confidence、surface、align，系列有 `baker`、`journal`、`slides`、`mono` |
 | 分析 | `measure`、`contacts`、`pocket`、`interface`、`sasa`、`align` |
 | 图与场 | `map`、`electrostatics`、`symmetry` |
 | 成图 | `camera`、`scene`、`render`、`movie` |

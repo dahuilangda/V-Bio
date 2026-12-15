@@ -5,8 +5,8 @@ Selections use PyMOL syntax. Every command that takes a selection also takes a n
 ## Name the parts
 
 ```bash
-python3 <skill>/scripts/pymol_ctl.py select ligand "pred and resn BEN"
-python3 <skill>/scripts/pymol_ctl.py select pocket "byres (pred and polymer within 4.5 of ligand)"
+python3 <skill>/scripts/pymol_ctl.py select ligand "<ligand selection>"
+python3 <skill>/scripts/pymol_ctl.py select pocket "byres (<object> and polymer within 4.5 of ligand)"
 python3 <skill>/scripts/pymol_ctl.py select
 python3 <skill>/scripts/pymol_ctl.py select pocket --delete
 ```

@@ -1,61 +1,60 @@
 # Palettes
 
-Five palettes ship with `style --palette` and `color by-chain --palette`. Each defines muted receptor and pocket colors, an accent for the ligand and the peptide, a non-natural residue accent, a contact color, and a chain cycle.
+Ten palettes ship with `style --palette` and `color by-chain --palette`. Each has a chain cycle and eight role colors. A motif takes its receptor, binder, ligand, pocket, surface, non-natural, contact and hotspot colors from the roles, so a motif stays balanced with every palette. The chain colors of each palette share one lightness and one chroma, so no chain stands out above the others.
 
-## nature
+## Catalog
 
-| Role | Hex |
+| Palette | Chain cycle | Binder | Ligand | Hotspot | Non-natural | Receptor | Pocket | Surface | Contact |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `baker` | `#85A6D7` `#D79B80` `#97BD97` `#D79EB8` `#8BBFDE` `#D5BB7D` `#C0A4D7` `#77B9B4` `#DAA09B` `#B1A9A1` | `#85A6D7` | `#3B9696` | `#DB9666` | `#D096BC` | `#DDE1E8` | `#7E8796` | `#E8E0D3` | `#4C5666` |
+| `npg` | `#3C5488` `#00A087` `#E64B35` `#4DBBD5` `#F39B7F` `#8491B4` `#91D1C2` `#7E6148` | `#00A087` | `#F39B7F` | `#E64B35` | `#7E6148` | `#C7D0D8` | `#7F8F9F` | `#DDE3EA` | `#36495E` |
+| `lancet` | `#00468B` `#ED0000` `#42B540` `#0099B4` `#925E9F` `#FDAF91` `#AD002A` `#ADB6B6` | `#0099B4` | `#FDAF91` | `#ED0000` | `#925E9F` | `#CBD5DF` | `#7D8FA3` | `#DCE4EC` | `#2C3E50` |
+| `nejm` | `#BC3C29` `#0072B5` `#E18727` `#20854E` `#7876B1` `#6F99AD` `#FFDC91` `#EE4C97` | `#0072B5` | `#E18727` | `#BC3C29` | `#EE4C97` | `#CBD3DB` | `#8494A6` | `#DDE3EA` | `#34495E` |
+| `jama` | `#374E55` `#DF8F44` `#00A1D5` `#B24745` `#79AF97` `#6A6599` `#80796B` | `#00A1D5` | `#DF8F44` | `#B24745` | `#B24745` | `#C9D1D8` | `#7C8A96` | `#DAE0E6` | `#2F3E4E` |
+| `aaas` | `#3B4992` `#EE0000` `#008B45` `#631879` `#008280` `#BB0021` `#5F559B` `#A20056` | `#008B45` | `#008280` | `#EE0000` | `#631879` | `#C8D0DA` | `#7A8899` | `#D9E0E8` | `#2B3648` |
+| `okabe-ito` | `#0072B2` `#E69F00` `#009E73` `#D55E00` `#56B4E9` `#CC79A7` `#F0E442` `#000000` | `#0072B2` | `#E69F00` | `#D55E00` | `#CC79A7` | `#CED4DA` | `#7C8792` | `#DEE3E8` | `#344454` |
+| `tableau` | `#4E79A7` `#F28E2B` `#E15759` `#76B7B2` `#59A14F` `#EDC948` `#B07AA1` `#FF9DA7` `#9C755F` `#BAB0AC` | `#76B7B2` | `#F28E2B` | `#E15759` | `#B07AA1` | `#C9D2DC` | `#7F8C9C` | `#DCE2E9` | `#33475B` |
+| `tol-muted` | `#332288` `#88CCEE` `#44AA99` `#117733` `#999933` `#DDCC77` `#CC6677` `#882255` `#AA4499` | `#44AA99` | `#AA4499` | `#CC6677` | `#CC6677` | `#CCD4DB` | `#7D8996` | `#DCE2E8` | `#2F3E4E` |
+| `mono` | `#8C97A5` `#1F6E6C` `#C84B31` `#5F6B7A` `#AEB8C2` `#3D4A5A` | `#C84B31` | `#1F6E6C` | `#C84B31` | `#C84B31` | `#C8D1D9` | `#8C96A0` | `#D8DEE4` | `#2F3E4E` |
+
+Chains take the cycle in order: one color per entity, so copies of the same chain share a color.
+
+| Family | Palettes | Character |
+| --- | --- | --- |
+| Design | `baker` | Muted pastel chains on white, a warm gray surface, apricot for what matters. Low saturation throughout, made for binder and pocket figures. |
+| Journals | `npg`, `lancet`, `nejm`, `jama`, `aaas` | The color schemes of Nature, The Lancet, NEJM, JAMA and Science. Saturated, distinct in print. |
+| Color-blind safe | `okabe-ito`, `tol-muted` | Safe for deuteranopia and protanopia. `okabe-ito` for few chains, `tol-muted` for up to nine. |
+| Data and slides | `tableau` | Medium saturation that holds on a dark background. Default of the `slides` series. |
+| Print | `mono` | Gray context with teal and rust. Survives grayscale conversion. |
+
+## How to choose
+
+| The figure | Palette |
 | --- | --- |
-| Chain 1, slate blue | `#3C5488` |
-| Chain 2, teal | `#00A087` |
-| Chain 3, coral | `#E64B35` |
-| Chain 4, sky | `#4DBBD5` |
-| Chain 5, apricot | `#F39B7F` |
-| Ligand carbon | `#E64B35` |
-| Peptide | `#00A087` |
-| Non-natural residue | `#F39B7F` |
-| Receptor | `#C7D0D8` |
-| Pocket side chain | `#7F8F9F` |
-| Contacts | `#36495E` |
+| Default, no destination named | `baker` |
+| For a named journal | The palette of that journal |
+| Chain colors carry meaning, or a reader may be color-blind | `okabe-ito` or `tol-muted` |
+| Dark background | `tableau`, or any palette with the `slides` series |
+| A series of panels where only the ligand changes | `mono`, or one palette for all panels |
+| Many chains, up to ten | `baker` or `tableau` |
 
-## cell
-
-Mist blue `#5B8DB8`, terracotta `#D96B52`, sage `#6BA38B`, ochre `#E0B05C`, lilac `#9B7BB5`. Warmer, for multi-subunit complexes.
-
-## science
-
-Cobalt `#2E6B9E`, amber `#E07A38`, forest `#3D8B68`, plum `#8C5383`, gold `#D9AE38`. Higher contrast for small panels.
-
-## okabe-ito
-
-Blue `#0072B2`, orange `#E69F00`, bluish green `#009E73`, vermilion `#D55E00`, sky `#56B4E9`, reddish purple `#CC79A7`. Safe for deuteranopia and protanopia. Use it when a figure encodes meaning in chain colors.
-
-## monochrome
-
-Gray context `#C8D1D9`, teal `#1F6E6C`, rust `#C84B31`. For SAR series where only the ligand changes.
+Role colors are chosen to stay apart from the element colors: the ligand is never red or blue, so it does not merge into oxygen or nitrogen.
 
 ## Element colors
 
-All palettes share softened CPK colors: N `#305BC7`, O `#D64545`, S `#D9B338`, F `#66C2A5`, Cl `#2E9E5B`, P `#E68A2E`. Carbon takes the role color. `color by-element` applies them.
+All palettes share softened CPK colors: N `#406EC5`, O `#C1514D`, S `#DDB961`, F `#67B896`, Cl `#519160`, P `#CE884F`. Carbon takes the role color. `color by-element` applies them.
 
 ## Confidence
 
-The pLDDT bands match the AlphaFold Database: above 90 `#0053D6`, 70 to 90 `#65CBF3`, 50 to 70 `#FFDB13`, 50 and below `#FF7D45`. V-Bio predictions store pLDDT on a 0 to 100 scale. `style plddt --scale 0-1` switches for files that use 0 to 1.
-
-## Pairings
-
-| System | Context | Focus | Accent |
-| --- | --- | --- | --- |
-| Protein and small molecule | Muted receptor, 62 percent transparent | Ligand in coral | Pocket carbons gray-blue |
-| Receptor and designed peptide | Muted receptor surface, 65 percent transparent | Peptide in teal | Non-natural residues apricot |
-| Antibody and antigen | Antigen slate | Heavy chain teal, light chain sky | CDR loops coral |
-| Prediction against template | Template gray, 35 percent transparent | Model slate | Ligand coral |
-| Protein and nucleic acid | Protein muted or slate | Nucleic chain coral | Binding side chains teal |
+The pLDDT bands match the AlphaFold Database: above 90 `#0053D6`, 70 to 90 `#65CBF3`, 50 to 70 `#FFDB13`, 50 and below `#FF7D45`. V-Bio predictions store pLDDT on a 0 to 100 scale. `style confidence --scale 0-1` switches for files that use 0 to 1.
 
 ## Custom colors
 
 ```bash
 python3 <skill>/scripts/pymol_ctl.py cmd "set_color lab_teal, [0.1, 0.55, 0.5]"
-python3 <skill>/scripts/pymol_ctl.py color lab_teal "pred and chain B"
-python3 <skill>/scripts/pymol_ctl.py color 0x1F6E6C "pred and chain B"
+python3 <skill>/scripts/pymol_ctl.py color lab_teal "<object> and chain <chain>"
+python3 <skill>/scripts/pymol_ctl.py color 0x1F6E6C "<object> and chain <chain>"
+python3 <skill>/scripts/pymol_ctl.py color baker_hotspot "<object>_interface"
 ```
+
+Colors registered by a palette are named `<palette>_<role>` and `<palette>_chain_<n>`. They stay available after the `style` that registered them, so a custom selection can reuse a role color.

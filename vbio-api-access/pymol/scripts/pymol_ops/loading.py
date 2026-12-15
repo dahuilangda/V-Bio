@@ -6,10 +6,11 @@ from pathlib import Path
 from typing import Any
 
 from .common import (
-    CHAIN_SELECTION, CRYSTALLIZATION_ADDITIVES, FETCH_TYPES, MAP_EXTS, MOLECULE, NUCLEIC_RESN, PDB_ID, SOLVENT_RESN,
-    STANDARD_AA, STRUCTURE_EXTS, new_object_name, object_names, require_atoms, resolve_state_file, sanitize_object_name,
-    selection_names,
+    FETCH_TYPES, MAP_EXTS, MOLECULE, PDB_ID, STRUCTURE_EXTS, new_object_name, object_names, require_atoms,
+    resolve_state_file, sanitize_object_name, selection_names,
 )
+from .inspection import inspect_object
+from .styling import present
 
 _NON_STRUCTURE_TOKENS = (
     "custom_residue", "custom_ccd", "components.cif", "ccd", "residue_def", "topology", "constraint",
@@ -119,7 +120,7 @@ def load(cmd: Any, path: str | None = None, fetch: str | None = None, name: str 
         raise ValueError("Give a file path or a PDB entry ID to load.")
     if type is not None and type not in FETCH_TYPES:
         raise ValueError(f"Unknown type '{type}'. Choose one of: {', '.join(FETCH_TYPES)}.")
-    files = extract_root or resolve_state_file().parent / "files"
+    files = Path(extract_root) if extract_root else resolve_state_file().parent / "files"
     if fetch:
         if not PDB_ID.fullmatch(fetch.strip()):
             raise ValueError(f"'{fetch}' is not a PDB entry ID. Give four characters, for example 3PTB, or a file path.")
@@ -187,6 +188,8 @@ def _load_file(cmd: Any, source: Path, name: str | None, member: str | None, wit
     }
     if split_states:
         report["objects"] = [obj for obj in object_names(cmd) if obj == obj_name or obj.startswith(f"{obj_name}_")]
+    for loaded in [entry["object"] for entry in loaded_templates] + (report.get("objects") or [obj_name]):
+        present(cmd, loaded)
     return _describe(cmd, report)
 
 
@@ -208,87 +211,6 @@ def save(cmd: Any, out: str, selection: str = "all", state: str | None = None) -
     if not dest.is_file():
         raise RuntimeError(f"PyMOL did not save file: {dest}")
     return {"path": str(dest), "bytes": dest.stat().st_size}
-
-
-def inspect_object(cmd: Any, obj: str) -> dict[str, Any]:
-    model = cmd.get_model(obj)
-    chain_res: dict[str, dict[tuple[str, str], str]] = {}
-    ligands_map: dict[tuple[str, str, str], int] = {}
-    metals: set[str] = set()
-    additives: set[str] = set()
-    solvent_atoms = 0
-    bfactors: list[float] = []
-    chain_indices: set[int] = set()
-    metal_indices: set[int] = set()
-    cmd.iterate(f"({obj}) and ({CHAIN_SELECTION})", "ids.add(index)", space={"ids": chain_indices})
-    cmd.iterate(f"({obj}) and metals", "ids.add(index)", space={"ids": metal_indices})
-
-    for atom in model.atom:
-        bfactors.append(float(atom.b))
-        resn = str(atom.resn or "").strip().upper()
-        chain = str(atom.chain or "").strip() or "_"
-        resi = f"{atom.resi}{getattr(atom, 'ins_code', '') or ''}"
-        if resn in SOLVENT_RESN:
-            solvent_atoms += 1
-        elif atom.index in chain_indices:
-            chain_res.setdefault(chain, {})[(resi, resn)] = resn
-        elif atom.index in metal_indices:
-            metals.add(resn)
-        elif resn in CRYSTALLIZATION_ADDITIVES:
-            additives.add(resn)
-        else:
-            ligands_map[(chain, resi, resn)] = ligands_map.get((chain, resi, resn), 0) + 1
-
-    chains: list[dict[str, Any]] = []
-    for chain_id in sorted(chain_res):
-        residues = chain_res[chain_id]
-        resn_values = list(residues.values())
-        aa_count = sum(1 for rn in resn_values if rn in STANDARD_AA)
-        na_count = sum(1 for rn in resn_values if rn in NUCLEIC_RESN)
-        non_std = sorted({rn for rn in resn_values if rn not in STANDARD_AA and rn not in NUCLEIC_RESN})
-        if na_count > aa_count:
-            kind = "nucleic"
-        elif len(residues) <= 35:
-            kind = "peptide"
-        else:
-            kind = "protein"
-        chains.append({
-            "chain": chain_id,
-            "kind": kind,
-            "residue_count": len(residues),
-            "non_natural": non_std,
-        })
-
-    ligands = [
-        {"chain": chain, "resi": resi, "resn": resn, "atoms": count}
-        for (chain, resi, resn), count in sorted(ligands_map.items())
-    ]
-
-    b_min = round(min(bfactors), 3) if bfactors else None
-    b_max = round(max(bfactors), 3) if bfactors else None
-    if b_min is None or b_max is None or (b_min == 0.0 and b_max == 0.0):
-        bfactor_hint = "none"
-    elif 0.0 <= b_min and b_max <= 1.05:
-        bfactor_hint = "0-1 (consistent with normalized pLDDT or low B-factors)"
-    elif 0.0 <= b_min and b_max <= 100.5:
-        bfactor_hint = "0-100 (consistent with pLDDT or crystallographic B-factors)"
-    else:
-        bfactor_hint = "bfactor"
-
-    return {
-        "object": obj,
-        "atom_count": len(model.atom),
-        "states": int(cmd.count_states(obj)),
-        "hydrogens": int(cmd.count_atoms(f"({obj}) and hydro")),
-        "altlocs": int(cmd.count_atoms(f"({obj}) and not alt ''")),
-        "chains": chains,
-        "ligands": ligands,
-        "metals": sorted(metals),
-        "additives": sorted(additives),
-        "solvent_atoms": solvent_atoms,
-        "bfactor_range": [b_min, b_max],
-        "bfactor_hint": bfactor_hint,
-    }
 
 
 def inspect_session(cmd: Any, object: str | None = None) -> dict[str, Any]:

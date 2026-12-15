@@ -29,7 +29,7 @@ For salt bridges, restrict the selections: `contacts "lig and elem N" "pocket an
 ## Pocket
 
 ```bash
-python3 <skill>/scripts/pymol_ctl.py pocket "pred and resn BEN" --object pred --cutoff 4.5 --select pocket
+python3 <skill>/scripts/pymol_ctl.py pocket "<ligand selection>" --object <object> --cutoff 4.5 --select pocket
 ```
 
 Lists chain residues with any atom within the cutoff of the ligand, sorted by closest atom. `--select` keeps the selection for later commands. Take the ligand name from `inspect`. A chain that binds as a peptide is a selection such as `pred and chain B`.
@@ -81,7 +81,7 @@ Distance, angle and dihedral need single atoms: add `and name CA` or `and name O
 
 ## Confidence and flexibility
 
-`b` holds pLDDT in predicted structures. `style plddt` colors it in four bands. `spectrum b --min 0 --max 100` gives a continuous scale, and `spectrum b --putty` thickens flexible regions in a crystal structure. Select low-confidence residues with `b < 50`.
+`b` holds pLDDT in predicted structures. `style confidence` colors it in four bands. `spectrum b --min 0 --max 100` gives a continuous scale, and `spectrum b --putty` thickens flexible regions in a crystal structure. Select low-confidence residues with `b < 50`.
 
 ## Maps
 
@@ -95,12 +95,12 @@ python3 <skill>/scripts/pymol_ctl.py map color density "receptor" --min -3 --max
 python3 <skill>/scripts/pymol_ctl.py map delete density_mesh
 ```
 
-Maps load from `.ccp4`, `.mrc`, `.dx` and `.xplor` files, or from a PDB entry with `load 3PTB --type 2fofc`. `info` reports the minimum, maximum, mean and sigma, so a level of 1.0 is one sigma. `mesh` and `surface` contour the map around a selection within `--buffer` ångström and keep `--carve` ångström around the atoms. `color` shows a surface colored by the map between `--min` and `--max`.
+Maps load from `.ccp4`, `.mrc`, `.dx` and `.xplor` files, or from a PDB entry with `load <entry> --type 2fofc`. `info` reports the minimum, maximum, mean and sigma, so a level of 1.0 is one sigma. `mesh` and `surface` contour the map around a selection within `--buffer` ångström and keep `--carve` ångström around the atoms. `color` shows a surface colored by the map between `--min` and `--max`.
 
 ## Electrostatics
 
 ```bash
-python3 <skill>/scripts/pymol_ctl.py electrostatics receptor
+python3 <skill>/scripts/pymol_ctl.py electrostatics <object>
 ```
 
 Creates a charged copy `receptor_esp` with hydrogens and a vacuum Coulomb potential map, and shows its surface from red at −3 to blue at +3 kT/e. This is a quick look, not Poisson-Boltzmann: residues PyMOL does not recognize are removed from the copy. Run APBS outside for publication.
@@ -108,8 +108,8 @@ Creates a charged copy `receptor_esp` with hydrogens and a vacuum Coulomb potent
 ## Symmetry
 
 ```bash
-python3 <skill>/scripts/pymol_ctl.py load 3VJ8 --assembly 1
-python3 <skill>/scripts/pymol_ctl.py symmetry trypsin --cutoff 5 --cell
+python3 <skill>/scripts/pymol_ctl.py load <entry> --assembly 1
+python3 <skill>/scripts/pymol_ctl.py symmetry <object> --cutoff 5 --cell
 ```
 
 `load --assembly N` builds a biological assembly from a mmCIF entry. `symmetry` creates the crystal mates of an object within the cutoff, named `<object>_sym…`, and `--cell` draws the unit cell.

@@ -72,7 +72,7 @@ Not available, and reported as errors or missing commands when tried:
 | Mistake | Result | Instead |
 | --- | --- | --- |
 | Objects and selections confused | Styling a selection works until the object changes | Use selections for viewing, `object create` or `object extract` for independent copies. |
-| `show` on `polymer` for a ligand | The ligand disappears | Ligands are not polymers. Show them by name: `show sticks "pred and resn BEN"`. |
+| `show` on `polymer` for a ligand | The ligand disappears | Ligands are not polymers. Show them by name: `show sticks "<ligand selection>"`. |
 | `byres A or B` | Everything gets selected | Parenthesize: `byres (A or B)`. |
 | `within 5 of ligand` | The ligand is included | Add `and not ligand`. |
 | Aligning without a copy | The mobile object moved | `object copy backup mobile` first, or `align --rmsd-only`. |

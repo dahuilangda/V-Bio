@@ -23,6 +23,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import pymol_ops
 from pymol_ops.common import object_names, resolve_state_file
+from pymol_ops.labels import settle_labels
 
 EXPECTED_ERRORS = (ValueError, RuntimeError, OSError)
 MAIN_THREAD_OPERATIONS = frozenset({"load"})
@@ -239,6 +240,7 @@ def start_bridge_server(
         cmd, mode=mode, state_file=state_file, token=tok, idle_timeout=idle_timeout,
         executor=executor, on_stop=on_stop,
     )
+    pymol_ops.session_look(cmd)
     server = ThreadingHTTPServer(("127.0.0.1", port), _make_handler(runtime))
     _write_state(
         state_file,
@@ -292,6 +294,27 @@ def run_headless() -> None:
         serve(server, runtime)
 
 
+WATCHERS: list[Any] = []
+WATCH_INTERVAL = 150
+
+
+def _watch_labels(cmd: Any) -> None:
+    from pymol.Qt import QtCore
+
+    timer = QtCore.QTimer()
+
+    def tick() -> None:
+        try:
+            settle_labels(cmd)
+        except Exception:
+            traceback.print_exc()
+            timer.stop()
+
+    timer.timeout.connect(tick)
+    timer.start(WATCH_INTERVAL)
+    WATCHERS.append(timer)
+
+
 def run_window(cmd: Any) -> None:
     state_file, port, token, idle_timeout = _session_settings()
     executor = WindowThread()
@@ -303,6 +326,7 @@ def run_window(cmd: Any) -> None:
         cmd, mode="window", state_file=state_file, port=port, token=token,
         idle_timeout=idle_timeout, executor=executor, on_stop=_stop,
     )
+    _watch_labels(cmd)
     atexit.register(_release_state, state_file)
     return server, runtime
 

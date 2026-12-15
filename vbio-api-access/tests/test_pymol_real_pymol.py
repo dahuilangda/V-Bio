@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zlib
 from array import array
 from pathlib import Path
 
@@ -26,6 +27,50 @@ def write_map(path: Path, grid: int = 16, spacing: float = 5.0) -> None:
     with path.open("wb") as handle:
         handle.write(header)
         values.tofile(handle)
+
+
+def ink_bounds(path: Path, match) -> tuple[int, int, int, int] | None:
+    data = path.read_bytes()
+    position, chunks = 8, []
+    while position < len(data):
+        length, kind = struct.unpack(">I4s", data[position:position + 8])
+        body = data[position + 8:position + 8 + length]
+        if kind == b"IHDR":
+            width, height, _, color, _, _, _ = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            chunks.append(body)
+        position += 12 + length
+    channels = {2: 3, 6: 4}[color]
+    raw = zlib.decompress(b"".join(chunks))
+    stride = width * channels
+    found = []
+    previous = bytearray(stride)
+    for offset in range(0, len(raw), stride + 1):
+        filter_kind = raw[offset]
+        line = bytearray(raw[offset + 1:offset + 1 + stride])
+        for index in range(stride):
+            left = line[index - channels] if index >= channels else 0
+            up = previous[index]
+            corner = previous[index - channels] if index >= channels else 0
+            if filter_kind == 1:
+                line[index] = (line[index] + left) & 255
+            elif filter_kind == 2:
+                line[index] = (line[index] + up) & 255
+            elif filter_kind == 3:
+                line[index] = (line[index] + (left + up) // 2) & 255
+            elif filter_kind == 4:
+                pa, pb, pc = abs(left + up - 2 * corner - left), abs(left + up - 2 * corner - up), abs(corner - up)
+                line[index] = (line[index] + (left if pa <= pb and pa <= pc else up if pb <= pc else corner)) & 255
+        y = offset // (stride + 1)
+        found += [(x, y) for x in range(width) if match(line[x * channels:x * channels + 3])]
+        previous = line
+    if not found:
+        return None
+    return (min(x for x, _ in found), max(x for x, _ in found) + 1, min(y for _, y in found), max(y for _, y in found) + 1, len(found))
+
+
+def blue(pixel) -> bool:
+    return pixel[2] > 200 and pixel[0] < 80 and pixel[1] < 80
 
 
 @unittest.skipUnless(pymol_runtime(), "set PYMOL_SKILL_TEST_PYTHON to the python of a pymol env")
@@ -320,7 +365,7 @@ class ViewTests(SessionCase):
 
     def test_color_schemes_and_gradients(self) -> None:
         self.assertEqual(self.ask("color", "marine", self.HEAVY)["atoms"], self.count(self.HEAVY))
-        self.assertEqual(self.ask("color", "by-chain", "pred and polymer")["colors"], {"A": "0x3C5488"})
+        self.assertEqual(self.ask("color", "by-chain", "pred and polymer")["colors"], {"A": "0x85A6D7"})
         self.assertEqual(self.ask("color", "by-ss", self.HEAVY)["colors"]["helix"], "red")
         self.assertEqual(self.ask("color", "by-element", "pred and resn LIG", "--carbon", "palegreen")["colors"]["carbon"], "palegreen")
         self.assertIn("Unknown color", self.fails("color", "no_such_color", "pred"))
@@ -464,20 +509,59 @@ class SceneTests(SessionCase):
         self.usage("movie", "--motion", "spin and jump")
 
     def test_styles_keep_the_atoms_and_name_their_selections(self) -> None:
-        pocket = self.ask("style", "pocket", "pred", "--ligand", "LIG", "--cavity", "--labels")
-        self.assertEqual((pocket["selections"], pocket["polar_contacts"]), ({"ligand": "pred_lig", "pocket": "pred_pocket"}, 0))
+        pocket = self.ask("style", "pocket", "pred", "--ligand", "LIG")
+        self.assertEqual((pocket["selections"], pocket["polar_contacts"], pocket["cutaway"]), ({"ligand": "pred_lig", "pocket": "pred_pocket"}, 0, False))
+        self.assertEqual((pocket["series"], pocket["palette"]), ("baker", "baker"))
         self.assertEqual(self.count("pred and resn HOH"), 1)
         self.assertEqual(self.count("pred_pocket"), 1)
+        cavity = self.ask("style", "pocket", "pred", "--ligand", "LIG", "--cavity", "--surface", "0.5")
+        self.assertEqual((cavity["cutaway"], cavity["selections"]["surface"]), (True, "pred_receptor_surface"))
+        self.ask("py", "cmd.fab('ACDEFGHIKLMNPQRSTVWY', 'host'); cmd.create('lig', 'pred and resn LIG'); cmd.translate([-5, 0, 0], 'lig'); "
+                        "cmd.create('complex', 'host or lig')")
+        labelled = self.ask("style", "pocket", "complex", "--ligand", "LIG", "--labels")
+        self.assertGreaterEqual(len(labelled["labels"]["labeled"]), 1)
+        self.assertEqual((labelled["labels"]["leaders"], labelled["series"]), ("complex_labels_leaders", "baker"))
         self.assertEqual(self.ask("style", "complex", "receptor", "--surface", "0.5")["style"], "complex")
-        self.assertEqual(self.ask("style", "plddt", "pred", "--scale", "0-1")["thresholds"], [0.5, 0.7, 0.9])
-        self.assertEqual(self.ask("style", "peptide", "receptor", "--labels")["style"], "peptide")
+        self.assertEqual(self.ask("style", "confidence", "pred", "--scale", "0-1")["thresholds"], [0.5, 0.7, 0.9])
+        interface = self.ask("style", "interface", "pred", "--hotspot", "--side-chains", "--series", "journal", "--palette", "npg")
+        self.assertEqual((interface["style"], interface["series"], interface["palette"], interface["selections"]["surface"]),
+                         ("interface", "journal", "npg", "pred_receptor_surface"))
+        self.assertEqual([entry["type"] for entry in self.ask("object", "list")["objects"] if entry["name"] == "pred_receptor_surface"], ["molecule"])
         self.assertEqual(self.ask("style", "surface", "receptor", "--color-by", "yrb")["style"], "surface")
-        self.assertEqual(self.ask("style", "studio", "--studio-mode", "silhouette")["mode"], "silhouette")
+        self.assertEqual(self.ask("style", "studio", "--series", "mono")["series"], "mono")
         self.ask("object", "copy", "mobile", "pred")
         styled = self.ask("style", "align", "mobile", "--target", "pred")
         self.assertEqual((styled["moved"], styled["mobile"], styled["target"]), (True, "mobile", "pred"))
         self.assertIn("requires an object", self.fails("style", "complex"))
         self.assertIn("matched 0 atoms", self.fails("style", "pocket", "receptor", "--ligand", "ZZZ"))
+
+
+class LabelScaleTests(SessionCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.ask("py", "cmd.pseudoatom('p', pos=[0, 0, 0]); cmd.hide('everything', 'p'); cmd.zoom('p', 8); cmd.set('label_color', "
+                        "'0x0000FF'); cmd.unset('label_outline_color'); cmd.set('label_size', 18); cmd.set('label_position', [4.0, 0.0, "
+                        "0.0], 'p'); cmd.label('p', '\"Ser195\"')")
+
+    def ink(self, name: str, width: int, height: int) -> tuple[float, float, int]:
+        self.ask("render", self.work / f"{name}.png", "--draft", "--width", str(width), "--height", str(height))
+        found = ink_bounds(self.work / f"{name}.png", blue)
+        return (found[0] - width / 2, found[1] - found[0], found[4]) if found else (0.0, 0.0, 0)
+
+    def test_a_label_moves_by_viewport_pixels_while_its_text_scales_with_the_output(self) -> None:
+        small = self.ink("small", 480, 360)
+        large = self.ink("large", 960, 720)
+        self.assertTrue(85 < small[0] < 100 and 85 < large[0] < 105, (small, large))
+        self.assertAlmostEqual(large[1] / small[1], 2.0, delta=0.25)
+        self.assertGreater(min(small[2], large[2]), 50)
+
+    def test_a_label_depth_is_in_angstrom_and_does_not_scale_with_the_output(self) -> None:
+        self.ask("cmd", "clip near, 60")
+        self.ask("py", "cmd.show('spheres', 'p'); cmd.set('sphere_scale', 12.0, 'p'); cmd.color('gray50', 'p')")
+        self.ask("py", "cmd.set('label_position', [0.0, 0.0, 25.0], 'p')")
+        self.assertGreater(self.ink("far", 960, 720)[2], 50)
+        self.ask("py", "cmd.set('label_position', [0.0, 0.0, 11.0], 'p')")
+        self.assertEqual(self.ink("near", 960, 720)[2], 0)
 
 
 class MapTests(SessionCase):

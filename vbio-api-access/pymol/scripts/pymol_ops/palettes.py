@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+from typing import Any
+
+PALETTES: dict[str, dict[str, Any]] = {
+    "baker": {
+        "chains": ["85A6D7", "D79B80", "97BD97", "D79EB8", "8BBFDE", "D5BB7D", "C0A4D7", "77B9B4", "DAA09B", "B1A9A1"],
+        "ligand": "3B9696",
+        "binder": "85A6D7",
+        "receptor": "DDE1E8",
+        "pocket": "7E8796",
+        "surface": "E8E0D3",
+        "non_natural": "D096BC",
+        "contact": "4C5666",
+        "hotspot": "DB9666",
+    },
+    "npg": {
+        "chains": ["3C5488", "00A087", "E64B35", "4DBBD5", "F39B7F", "8491B4", "91D1C2", "7E6148"],
+        "ligand": "F39B7F",
+        "binder": "00A087",
+        "receptor": "C7D0D8",
+        "pocket": "7F8F9F",
+        "surface": "DDE3EA",
+        "non_natural": "7E6148",
+        "contact": "36495E",
+        "hotspot": "E64B35",
+    },
+    "lancet": {
+        "chains": ["00468B", "ED0000", "42B540", "0099B4", "925E9F", "FDAF91", "AD002A", "ADB6B6"],
+        "ligand": "FDAF91",
+        "binder": "0099B4",
+        "receptor": "CBD5DF",
+        "pocket": "7D8FA3",
+        "surface": "DCE4EC",
+        "non_natural": "925E9F",
+        "contact": "2C3E50",
+        "hotspot": "ED0000",
+    },
+    "nejm": {
+        "chains": ["BC3C29", "0072B5", "E18727", "20854E", "7876B1", "6F99AD", "FFDC91", "EE4C97"],
+        "ligand": "E18727",
+        "binder": "0072B5",
+        "receptor": "CBD3DB",
+        "pocket": "8494A6",
+        "surface": "DDE3EA",
+        "non_natural": "EE4C97",
+        "contact": "34495E",
+        "hotspot": "BC3C29",
+    },
+    "jama": {
+        "chains": ["374E55", "DF8F44", "00A1D5", "B24745", "79AF97", "6A6599", "80796B"],
+        "ligand": "DF8F44",
+        "binder": "00A1D5",
+        "receptor": "C9D1D8",
+        "pocket": "7C8A96",
+        "surface": "DAE0E6",
+        "non_natural": "B24745",
+        "contact": "2F3E4E",
+        "hotspot": "B24745",
+    },
+    "aaas": {
+        "chains": ["3B4992", "EE0000", "008B45", "631879", "008280", "BB0021", "5F559B", "A20056"],
+        "ligand": "008280",
+        "binder": "008B45",
+        "receptor": "C8D0DA",
+        "pocket": "7A8899",
+        "surface": "D9E0E8",
+        "non_natural": "631879",
+        "contact": "2B3648",
+        "hotspot": "EE0000",
+    },
+    "okabe-ito": {
+        "chains": ["0072B2", "E69F00", "009E73", "D55E00", "56B4E9", "CC79A7", "F0E442", "000000"],
+        "ligand": "E69F00",
+        "binder": "0072B2",
+        "receptor": "CED4DA",
+        "pocket": "7C8792",
+        "surface": "DEE3E8",
+        "non_natural": "CC79A7",
+        "contact": "344454",
+        "hotspot": "D55E00",
+    },
+    "tableau": {
+        "chains": ["4E79A7", "F28E2B", "E15759", "76B7B2", "59A14F", "EDC948", "B07AA1", "FF9DA7", "9C755F", "BAB0AC"],
+        "ligand": "F28E2B",
+        "binder": "76B7B2",
+        "receptor": "C9D2DC",
+        "pocket": "7F8C9C",
+        "surface": "DCE2E9",
+        "non_natural": "B07AA1",
+        "contact": "33475B",
+        "hotspot": "E15759",
+    },
+    "tol-muted": {
+        "chains": ["332288", "88CCEE", "44AA99", "117733", "999933", "DDCC77", "CC6677", "882255", "AA4499"],
+        "ligand": "AA4499",
+        "binder": "44AA99",
+        "receptor": "CCD4DB",
+        "pocket": "7D8996",
+        "surface": "DCE2E8",
+        "non_natural": "CC6677",
+        "contact": "2F3E4E",
+        "hotspot": "CC6677",
+    },
+    "mono": {
+        "chains": ["8C97A5", "1F6E6C", "C84B31", "5F6B7A", "AEB8C2", "3D4A5A"],
+        "ligand": "1F6E6C",
+        "binder": "C84B31",
+        "receptor": "C8D1D9",
+        "pocket": "8C96A0",
+        "surface": "D8DEE4",
+        "non_natural": "C84B31",
+        "contact": "2F3E4E",
+        "hotspot": "C84B31",
+    },
+}
+
+DEFAULT_PALETTE = "baker"
+ROLES = ("ligand", "binder", "receptor", "pocket", "surface", "non_natural", "contact", "hotspot")
+ELEMENTS = {"N": "406EC5", "O": "C1514D", "S": "DDB961", "F": "67B896", "Cl": "519160", "P": "CE884F"}
+CONFIDENCE = [(0.0, "FF7D45"), (50.0, "FFDB13"), (70.0, "65CBF3"), (90.0, "0053D6")]
+
+
+def rgb(code: str) -> list[float]:
+    raw = code[2:] if code.startswith("0x") else code.lstrip("#")
+    return [round(int(raw[index:index + 2], 16) / 255.0, 4) for index in (0, 2, 4)]
+
+
+def palette(name: str) -> dict[str, Any]:
+    if name not in PALETTES:
+        raise ValueError(f"Unknown palette '{name}'. Choose one of: {', '.join(PALETTES)}.")
+    return PALETTES[name]
+
+
+def register_palette(cmd: Any, name: str) -> dict[str, Any]:
+    colors = palette(name)
+    for role in ROLES:
+        cmd.set_color(f"{name}_{role}", rgb(colors[role]))
+    for index, code in enumerate(colors["chains"], start=1):
+        cmd.set_color(f"{name}_chain_{index}", rgb(code))
+    for low, code in CONFIDENCE:
+        cmd.set_color(f"confidence_{int(low)}", rgb(code))
+    for element, code in ELEMENTS.items():
+        cmd.set_color(f"element_{element.lower()}", rgb(code))
+    return colors

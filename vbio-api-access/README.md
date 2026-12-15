@@ -96,7 +96,7 @@ Exit codes: `0` success, `1` error, `3` the task ended in `FAILURE` or `REVOKED`
 
 ## PyMOL skill
 
-An agent skill that opens PyMOL in a window on the user's machine and lets an assistant operate it, so the user watches every change. The user says what they want in plain words; the assistant loads a structure, inspects it, selects, colors and labels, measures contacts, pockets, interfaces and surface areas, aligns models, applies publication styles and renders figures, one command at a time.
+An agent skill that opens PyMOL in a window on the user's machine and lets an assistant operate it, so the user watches every change. The user says what they want in plain words; the assistant loads a structure, inspects it, selects, colors and labels, measures contacts, pockets, interfaces and surface areas, aligns models, applies figure series and renders figures, one command at a time.
 
 ### Requirements
 
@@ -120,7 +120,7 @@ python3 pymol/scripts/pymol_ctl.py doctor
 python3 pymol/scripts/pymol_ctl.py start
 python3 pymol/scripts/pymol_ctl.py load model.cif --name complex
 python3 pymol/scripts/pymol_ctl.py inspect
-python3 pymol/scripts/pymol_ctl.py pocket "complex and resn BEN" --select pocket
+python3 pymol/scripts/pymol_ctl.py pocket "<ligand selection>" --select pocket
 python3 pymol/scripts/pymol_ctl.py style pocket complex --cavity
 python3 pymol/scripts/pymol_ctl.py render draft.png --draft
 python3 pymol/scripts/pymol_ctl.py stop
@@ -133,7 +133,7 @@ python3 pymol/scripts/pymol_ctl.py stop
 | Selections and objects | `select`, `atoms`, `object`, `states` |
 | Editing | `edit` hydrogens, waters, chain IDs, residue numbers, secondary structure |
 | View | `show`, `hide`, `color`, `spectrum`, `label`, `set`, `get`, `unset`, `setting` |
-| Style | `style` studio, complex, pocket, plddt, peptide, surface, silhouette, align |
+| Style | `style` studio, complex, pocket, interface, confidence, surface, align, in the figure series `baker`, `journal`, `slides` or `mono` |
 | Analysis | `measure`, `contacts`, `pocket`, `interface`, `sasa`, `align` |
 | Maps and fields | `map`, `electrostatics`, `symmetry` |
 | Figures | `camera`, `scene`, `render`, `movie` |

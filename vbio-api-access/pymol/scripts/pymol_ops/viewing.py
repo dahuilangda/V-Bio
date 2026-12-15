@@ -5,7 +5,8 @@ from pathlib import Path
 from typing import Any
 
 from .common import atom_rows, object_names, require_atoms
-from .styling import color_elements, register_palette
+from .palettes import DEFAULT_PALETTE, ELEMENTS, register_palette
+from .styling import color_elements
 
 REPRESENTATIONS = (
     "lines", "spheres", "sticks", "ribbon", "cartoon", "dots", "surface", "mesh", "labels", "nonbonded", "nb_spheres",
@@ -50,14 +51,14 @@ def _color_name(cmd: Any, color: str) -> str:
     return name
 
 
-def color(cmd: Any, color: str, selection: str = "all", carbon: str | None = None, palette: str = "nature") -> dict[str, Any]:
+def color(cmd: Any, color: str, selection: str = "all", carbon: str | None = None, palette: str = DEFAULT_PALETTE) -> dict[str, Any]:
     count = require_atoms(cmd, selection)
     colors: dict[str, str] = {}
     if color == "by-chain":
         chains = register_palette(cmd, palette)["chains"]
         for index, chain in enumerate(sorted({row["chain"] for row in atom_rows(cmd, selection)})):
-            hex_code = chains[index % len(chains)]
-            cmd.color(f"pub_chain_{index % len(chains) + 1}", f"({selection}) and chain '{chain}'")
+            hex_code = f"0x{chains[index % len(chains)]}"
+            cmd.color(f"{palette}_chain_{index % len(chains) + 1}", f"({selection}) and chain '{chain}'")
             colors[chain] = hex_code
     elif color == "by-ss":
         cmd.color("red", f"({selection}) and ss H")
@@ -67,7 +68,7 @@ def color(cmd: Any, color: str, selection: str = "all", carbon: str | None = Non
     elif color == "by-element":
         register_palette(cmd, palette)
         color_elements(cmd, selection, _color_name(cmd, carbon) if carbon else None)
-        colors = {"N": "blue", "O": "red", "S": "yellow", "carbon": carbon or "unchanged"}
+        colors = {**{element: f"0x{code}" for element, code in ELEMENTS.items()}, "carbon": carbon or "unchanged"}
     else:
         cmd.color(_color_name(cmd, color), selection)
     return {"color": color, "selection": selection, "atoms": count, "colors": colors}

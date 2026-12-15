@@ -50,16 +50,17 @@ class ColorTests(unittest.TestCase):
         self.assertEqual(len(colors_of(self.cmd)), 2)
 
     def test_by_chain_uses_the_palette_in_chain_order(self) -> None:
-        result = color(self.cmd, "by-chain", "polymer", palette="nature")
+        result = color(self.cmd, "by-chain", "polymer", palette="npg")
         self.assertEqual(result["colors"], {"A": "0x3C5488", "B": "0x00A087"})
-        self.assertEqual(colors_of(self.cmd), [("pub_chain_1", "(polymer) and chain 'A'"), ("pub_chain_2", "(polymer) and chain 'B'")])
-        self.assertIn(("pub_chain_1", [round(0x3C / 255, 4), round(0x54 / 255, 4), round(0x88 / 255, 4)]), self.cmd.named("set_color"))
+        self.assertEqual(colors_of(self.cmd), [("npg_chain_1", "(polymer) and chain 'A'"), ("npg_chain_2", "(polymer) and chain 'B'")])
+        self.assertIn(("npg_chain_1", [round(0x3C / 255, 4), round(0x54 / 255, 4), round(0x88 / 255, 4)]), self.cmd.named("set_color"))
+        self.assertEqual(color(self.cmd, "by-chain", "polymer")["colors"], {"A": "0x85A6D7", "B": "0xD79B80"})
 
     def test_by_secondary_structure_and_by_element(self) -> None:
         self.assertEqual(color(self.cmd, "by-ss", "polymer")["colors"], {"helix": "red", "sheet": "yellow", "loop": "green"})
         self.assertEqual([args[1] for args in colors_of(self.cmd)], ["(polymer) and ss H", "(polymer) and ss S", "(polymer) and ss L"])
         self.assertEqual(color(self.cmd, "by-element", "polymer", carbon="marine")["colors"]["carbon"], "marine")
-        self.assertEqual(colors_of(self.cmd)[3:5], [("marine", "(polymer) and elem C"), ("pub_elem_n", "(polymer) and elem N")])
+        self.assertEqual(colors_of(self.cmd)[3:5], [("marine", "(polymer) and elem C"), ("element_n", "(polymer) and elem N")])
 
 
 class SpectrumTests(unittest.TestCase):

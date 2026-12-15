@@ -77,7 +77,10 @@ class LoadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             structure = Path(tmp) / "model.cif"
             structure.write_text(PEPTIDE_CIF, encoding="utf-8")
-            cmd = FakeCmd(atoms={"pred": side_atoms("lig", 1)}, returns={"count_states": 1, "get_type": lambda cmd, name: "object:molecule"})
+            cmd = FakeCmd(atoms={"pred": side_atoms("lig", 1)}, returns={
+                "count_states": 1, "get_type": lambda cmd, name: "object:molecule",
+                "load": lambda cmd, *args, **kwargs: cmd.types.update(pred="object:molecule"),
+            })
             result = loading.load(cmd, path=str(structure), name="pred", extract_root=Path(tmp) / "files")
             self.assertEqual((result["object"], result["kind"], result["atom_count"], result["states"]), ("pred", "molecule", 3, 1))
             self.assertEqual(cmd.named("load"), [(str(structure), "pred")])

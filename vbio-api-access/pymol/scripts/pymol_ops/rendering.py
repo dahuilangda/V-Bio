@@ -8,8 +8,19 @@ from pathlib import Path
 from typing import Any
 
 from .common import require_atoms
-from .styling import LAYOUTS
+from .framing import face
+from .labels import has_labels, print_labels, reflow_labels, screen_labels
+from .series import active
 
+LAYOUTS: dict[str, tuple[int, int, int]] = {
+    "single": (1051, 840, 300),
+    "one-half": (1417, 1063, 300),
+    "wide": (2161, 1440, 300),
+    "square": (1800, 1800, 300),
+    "tall": (1440, 2000, 300),
+    "hd": (2400, 1800, 300),
+    "slide": (2400, 1350, 150),
+}
 RAY_MODES = {"plain": 0, "outline": 1, "mono": 2, "cartoon": 3}
 CLIP_MODES = ("near", "far", "move", "slab", "atoms")
 FRAME_PATTERN = "frame_{index:04d}.png"
@@ -24,7 +35,7 @@ def _view(cmd: Any) -> list[float]:
 
 def camera_action(cmd: Any, action: str, selection: str | None = None, buffer: float = 4.0, axis: str | None = None,
                   angle: float = 0.0, distance: float = 0.0, mode: str | None = None,
-                  view: list[float] | None = None) -> dict[str, Any]:
+                  view: list[float] | None = None, context: str | None = None) -> dict[str, Any]:
     if action == "get":
         return {"action": action, "view": _view(cmd)}
     if action == "set":
@@ -52,13 +63,16 @@ def camera_action(cmd: Any, action: str, selection: str | None = None, buffer: f
         if mode not in CLIP_MODES:
             raise ValueError(f"Clip mode must be one of: {', '.join(CLIP_MODES)}.")
         cmd.clip(mode, float(distance))
+    elif action == "face":
+        require_atoms(cmd, selection or "all")
+        face(cmd, selection or "all", context or f"(visible) and not ({selection or 'all'})")
     elif action == "reset":
         cmd.set_view(IDENTITY_VIEW)
         cmd.origin(position=[0.0, 0.0, 0.0])
         cmd.zoom("all", 5.0)
     else:
         raise ValueError(f"Unknown camera action '{action}'.")
-    return {"action": action, "selection": selection, "view": _view(cmd)}
+    return {"action": action, "selection": selection, "context": context, "view": _view(cmd)}
 
 
 def scene(cmd: Any, action: str, name: str | None = None, new_name: str | None = None,
@@ -102,11 +116,15 @@ def render(cmd: Any, out: str, layout: str = "hd", width: int | None = None, hei
     first = Path(out).expanduser().resolve()
     first.parent.mkdir(parents=True, exist_ok=True)
     targets = [first] if views == 1 else [first.with_name(f"{first.stem}_{index:02d}{first.suffix}") for index in range(1, views + 1)]
+    look = active(cmd)
+    labeled = has_labels(cmd)
     previous = {name: cmd.get(name) for name in RENDER_SETTINGS}
     frame = int(cmd.get_setting_int("state"))
     view = cmd.get_view()
     try:
         cmd.set("max_threads", RENDER_THREADS)
+        if labeled:
+            print_labels(cmd, w, h, look["label_size"], look["outline"])
         if transparent is not None:
             cmd.set("ray_opaque_background", 0 if transparent else 1)
         if draft:
@@ -126,6 +144,8 @@ def render(cmd: Any, out: str, layout: str = "hd", width: int | None = None, hei
                 cmd.turn("y", 360.0 / views)
     finally:
         cmd.set_view(view)
+        if labeled:
+            screen_labels(cmd, look["screen_label_size"])
         for name, value in previous.items():
             cmd.set(name, value)
         if state is not None:
@@ -167,17 +187,25 @@ def movie(cmd: Any, motion: str = "spin", frames: int = 60, degrees: float = 360
     d = 150 if draft else 300
     view = cmd.get_view()
     threads = cmd.get("max_threads")
+    look = active(cmd)
+    labeled = has_labels(cmd)
     try:
         cmd.set("max_threads", RENDER_THREADS)
+        if labeled:
+            scale = print_labels(cmd, w, h, look["label_size"], look["outline"])
         for index, angle in enumerate(_frame_angles(motion, frames, float(degrees))):
             cmd.set_view(view)
             cmd.turn("y", angle)
+            if labeled:
+                reflow_labels(cmd, w / h, scale)
             target = directory / FRAME_PATTERN.format(index=index + 1)
             if target.exists():
                 target.unlink()
             cmd.png(str(target), width=w, height=h, dpi=d, ray=1, quiet=1)
     finally:
         cmd.set_view(view)
+        if labeled:
+            screen_labels(cmd, look["screen_label_size"])
         cmd.set("max_threads", threads)
     first = directory / FRAME_PATTERN.format(index=1)
     if not first.is_file():
