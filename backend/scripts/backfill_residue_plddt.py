@@ -15,8 +15,7 @@ from backend.services.result_archive import ResultArchiveService
 DB_URL = monitor_database_url()
 
 logging.basicConfig(level=logging.CRITICAL)
-svc = ResultArchiveService.__new__(ResultArchiveService)
-svc.logger = logging.getLogger('backfill')
+svc = ResultArchiveService.standalone()
 
 METRIC_KEYS = ('residue_plddt_by_chain', 'chain_mean_plddt')
 BACKENDS = ('boltz', 'alphafold3', 'protenix', 'mol1', 'esmfold2')

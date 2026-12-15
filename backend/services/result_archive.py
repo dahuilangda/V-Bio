@@ -109,6 +109,15 @@ class ResultArchiveService:
         self._archive_cache: Dict[str, tuple] = {}
         self.ARCHIVE_CACHE_TTL_SECONDS = 5.0
 
+    @classmethod
+    def standalone(cls) -> ResultArchiveService:
+        """A service that reads result archives outside the web app."""
+        service = cls.__new__(cls)
+        service.logger = logging.getLogger(__name__)
+        service._compact_metrics_lock = threading.Lock()
+        service._compact_metrics_cache = {}
+        return service
+
     def find_result_archive(self, task_id: str) -> Optional[str]:
         base_dir = self.app.config.get('UPLOAD_FOLDER')
         if not base_dir or not os.path.isdir(base_dir):

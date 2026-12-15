@@ -16,10 +16,7 @@ from backend.services.result_archive import ResultArchiveService, binding_record
 DB_URL = monitor_database_url()
 
 logging.basicConfig(level=logging.CRITICAL)
-svc = ResultArchiveService.__new__(ResultArchiveService)
-svc._compact_metrics_cache = {}
-svc._compact_metrics_lock = threading.Lock()
-svc.logger = logging.getLogger('backfill')
+svc = ResultArchiveService.standalone()
 
 PAIR_KEYS = ('pair_ipsae', 'ipsae_protein_to_ligand', 'ipsae_ligand_to_protein', 'ipsae_official_max')
 LEGACY_KEYS = {

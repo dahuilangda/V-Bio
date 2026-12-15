@@ -1,5 +1,5 @@
 """One-shot: fast-contract backfill for structure-prediction task rows."""
-import json, os, sys, threading, time
+import json, os, sys
 
 sys.path.insert(0, '/data/V-Bio')
 import psycopg2
@@ -8,10 +8,7 @@ from backend.monitoring.database_url import monitor_database_url
 
 from backend.services.result_archive import ResultArchiveService
 
-svc = ResultArchiveService.__new__(ResultArchiveService)
-svc._compact_metrics_cache = {}
-svc._compact_metrics_lock = threading.Lock()
-svc.logger = __import__('logging').getLogger('backfill')
+svc = ResultArchiveService.standalone()
 
 conn = psycopg2.connect(monitor_database_url(), application_name='vbio-contract-backfill')
 conn.autocommit = True

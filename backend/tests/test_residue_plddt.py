@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import json
-import logging
-import threading
 import zipfile
 
 from backend.services.result_archive import MOLECULE_RESIDUES_MEMBER, ResultArchiveService
@@ -33,10 +31,7 @@ def _cif(residues, entities=()) -> str:
 
 
 def _service() -> ResultArchiveService:
-    service = ResultArchiveService.__new__(ResultArchiveService)
-    service.logger = logging.getLogger('test')
-    service._compact_metrics_cache = {}
-    service._compact_metrics_lock = threading.Lock()
+    service = ResultArchiveService.standalone()
     service._extract_pair_ipsae = lambda *_args, **_kwargs: None
     service._extract_interface_sc = lambda *_args, **_kwargs: None
     return service

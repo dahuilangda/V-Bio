@@ -10,10 +10,7 @@ from backend.services.result_archive import ResultArchiveService
 DB_URL = monitor_database_url()
 
 logging.basicConfig(level=logging.CRITICAL)
-svc = ResultArchiveService.__new__(ResultArchiveService)
-svc._compact_metrics_cache = {}
-svc._compact_metrics_lock = threading.Lock()
-svc.logger = logging.getLogger('backfill')
+svc = ResultArchiveService.standalone()
 svc._extract_pair_ipsae = lambda _zip: None
 
 local = threading.local()

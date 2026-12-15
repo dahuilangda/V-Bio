@@ -1,5 +1,5 @@
 """One-shot: merge compact metrics (with PAE matrix) into verify task rows."""
-import json, os, sys
+import os, sys
 
 sys.path.insert(0, '/data/V-Bio')
 import psycopg2
@@ -9,10 +9,7 @@ from psycopg2.extras import Json
 
 from backend.services.result_archive import ResultArchiveService
 
-svc = ResultArchiveService.__new__(ResultArchiveService)
-svc._compact_metrics_cache = {}
-svc._compact_metrics_lock = __import__('threading').Lock()
-svc.logger = __import__('logging').getLogger('backfill')
+svc = ResultArchiveService.standalone()
 
 BATCH = int(sys.argv[1]) if len(sys.argv) > 1 else 500
 OFFSET = int(sys.argv[2]) if len(sys.argv) > 2 else 0

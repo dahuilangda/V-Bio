@@ -1,5 +1,5 @@
 """Slow pass: add pair_ipsae to rows that have PAE but not ipSAE."""
-import sys, threading, logging
+import sys
 sys.path.insert(0, '/data/V-Bio')
 import json
 import psycopg2
@@ -7,10 +7,7 @@ import psycopg2
 from backend.monitoring.database_url import monitor_database_url
 from backend.services.result_archive import ResultArchiveService
 
-svc = ResultArchiveService.__new__(ResultArchiveService)
-svc._compact_metrics_cache = {}
-svc._compact_metrics_lock = threading.Lock()
-svc.logger = __import__('logging').getLogger('backfill')
+svc = ResultArchiveService.standalone()
 
 conn = psycopg2.connect(monitor_database_url(), application_name='vbio-ipsae-backfill')
 conn.autocommit = True
