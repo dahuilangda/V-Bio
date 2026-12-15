@@ -962,7 +962,8 @@ def main():
                     )
                 else:
                     worker_engine = structure_backend(worker_backend)
-                    worker_predict_args["seed"] = worker_seed = worker_engine.resolve_seed(worker_seed)
+                    worker_seed = worker_engine.resolve_seed(worker_seed)
+                    worker_predict_args["seed"] = worker_seed
                     worker_alignments = None
                     if worker_engine.msa_mode is not DeliveryMode.NONE:
                         worker_work_root = _resolve_backend_work_root(
@@ -1057,12 +1058,12 @@ def main():
                 _resolve_backend_results_root(backend, runtime_task_id, temp_dir)))
             if template_inputs or (yaml.safe_load(yaml_content) or {}).get("templates"):
                 processed_yaml, templates = build_templates(yaml_content, template_inputs, work_root)
-            engine = None if workflow == "peptide_design" or backend == "nesso" else structure_backend(backend)
-            if workflow != "peptide_design":
-                seed = structure_backend(backend).resolve_seed(seed)
-            if engine is not None and engine.msa_mode is not DeliveryMode.NONE:
-                alignments = build_alignments(
-                    processed_yaml, work_root, str(predict_args.get("msa_mode") or "auto"))
+            engine = None if workflow == "peptide_design" else structure_backend(backend)
+            if engine is not None:
+                seed = engine.resolve_seed(seed)
+                if engine.msa_mode is not DeliveryMode.NONE:
+                    alignments = build_alignments(
+                        processed_yaml, work_root, str(predict_args.get("msa_mode") or "auto"))
             if workflow == "peptide_design":
                 if templates:
                     processed_yaml = remap_constraints_by_template_alignment(processed_yaml, templates.payloads)
