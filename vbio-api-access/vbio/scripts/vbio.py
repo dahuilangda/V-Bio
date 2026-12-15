@@ -16,6 +16,7 @@ import tempfile
 import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from typing import NamedTuple
 from urllib.parse import quote, urlencode, urlsplit
 import zipfile
 
@@ -48,6 +49,7 @@ ARCHIVE_LIMIT = 512 * 1024 * 1024
 STATUS_BATCH_SIZE = 200
 BLIND_DOCKING_BACKENDS = {"protenix", "protenix2dock", "p2d"}
 EXIT_ERROR, EXIT_TASK_FAILED, EXIT_WAIT_ENDED, EXIT_USAGE, EXIT_INTERRUPTED = 1, 3, 4, 64, 130
+UNCONFIRMED_SUBMISSION = "Read the task again with status before retrying to avoid a duplicate submission."
 CURL_CAUSES = {
     5: "proxy resolution failed", 6: "host not found", 7: "connection refused",
     28: "timed out", 35: "TLS handshake failed", 52: "empty reply", 56: "connection reset",
@@ -72,6 +74,14 @@ class Parser(argparse.ArgumentParser):
     def error(self, message):
         self.print_usage(sys.stderr)
         self.exit(EXIT_USAGE, f"{self.prog}: error: {message}\n")
+
+
+class Connection(NamedTuple):
+    history: TaskHistory
+    base: str
+    project: str
+    token: str
+    missing: list
 
 
 def number(fields, name):
@@ -276,6 +286,11 @@ def read_json(url, token, form=(), timeout=300):
             raise ValueError("Gateway response is not JSON. Check the Command Builder API base.") from None
 
 
+def post_json(url, token, payload, timeout=300):
+    return read_json(url, token, ["--header", "Content-Type: application/json", "--data-binary", json.dumps(payload)],
+                     timeout=timeout)
+
+
 def project_query(project):
     return urlencode({"project_id": project})
 
@@ -309,7 +324,7 @@ def validate_workspace_archive(path, *, for_import=False):
     return manifest
 
 
-def archive_format(output, flag):
+def chosen_format(output, flag):
     suffix = output.suffix.lower() if output is not None else ""
     if flag is None:
         if output is not None and suffix not in (".zip", ".vbio"):
@@ -346,16 +361,16 @@ def save_result(url, token, task_id, output, timeout=300, *, archive_format="zip
     return str(destination)
 
 
-def upload_workspace(base, project, token, archive_path, timeout=300):
+def upload_workspace(conn, archive_path, timeout=300):
     source = archive_path.expanduser().resolve()
     if not source.is_file():
         raise ValueError(f"Workspace archive does not exist: {source}")
     validate_workspace_archive(source, for_import=True)
     form = [
-        "--form-string", f"project_id={project}",
+        "--form-string", f"project_id={conn.project}",
         "--form", f"file={curl_upload(source)}",
     ]
-    return read_json(f"{base}/workspaces/import", token, form, timeout=timeout)
+    return read_json(f"{conn.base}/workspaces/import", conn.token, form, timeout=timeout)
 
 
 def read_compact_metrics(url, token, timeout=300):
@@ -493,50 +508,57 @@ def render_stats(records):
     return "\n".join(lines)
 
 
-def read_statuses(base, project, token, task_ids, timeout=300):
-    payload = json.dumps({"task_ids": list(task_ids)})
-    response = read_json(f"{base}/status/batch?{project_query(project)}", token,
-                         ["--header", "Content-Type: application/json", "--data-binary", payload], timeout=timeout)
+def task_key(conn, task_id):
+    return (conn.base, conn.project, task_id)
+
+
+def read_statuses(conn, task_ids, timeout=300):
+    response = post_json(f"{conn.base}/status/batch?{project_query(conn.project)}", conn.token,
+                         {"task_ids": list(task_ids)}, timeout)
     statuses = response.get("statuses") if isinstance(response, dict) else None
     if not isinstance(statuses, list):
         raise ValueError("The gateway returned no status list.")
     return {str(entry.get("task_id")): entry for entry in statuses if isinstance(entry, dict)}
 
 
-def record_statuses(history, base, project, token, task_ids):
-    statuses = read_statuses(base, project, token, task_ids, timeout=120)
+def record_statuses(conn, keys):
+    statuses = read_statuses(conn, [key[2] for key in keys], timeout=120)
     receipts = []
-    for task_id in task_ids:
-        if task_id not in statuses:
-            raise ValueError(f"The gateway returned no status for {task_id}.")
-        receipts.append(remember(history, (base, project, task_id), token,
-                                 status_checked_at=now(), **summarize_status(statuses[task_id], task_id, token)))
+    for key in keys:
+        if key[2] not in statuses:
+            raise ValueError(f"The gateway returned no status for {key[2]}.")
+        receipts.append(remember(conn, key, status_checked_at=now(),
+                                 **summarize_status(statuses[key[2]], key[2], conn.token)))
     return receipts
 
 
-def refresh_group(history, base, project, token, task_ids):
+def refresh_group(conn, keys):
     try:
-        return len(record_statuses(history, base, project, token, task_ids)), []
+        return len(record_statuses(conn, keys)), []
     except (GatewayError, NetworkError, ValueError):
         checked, failures = 0, []
-        for task_id in task_ids:
+        for key in keys:
             try:
-                status_for(history, (base, project, task_id), token, timeout=60)
+                status_for(conn, key, timeout=60)
                 checked += 1
             except (GatewayError, NetworkError, ValueError) as error:
-                failures.append(f"{task_id}: {error}")
+                failures.append(f"{key[2]}: {error}")
         return checked, failures
 
 
-def refresh_workspace(history, base, token):
-    active = [r for r in history.records() if str(r.get("state") or "").upper() not in TERMINAL_STATES]
-    current = [r for r in active if r.get("api_base") == base]
+def refresh_workspace(conn):
+    active = [record for record in conn.history.records()
+              if str(record.get("state") or "").upper() not in TERMINAL_STATES]
+    current = [record for record in active if record.get("api_base") == conn.base]
     checked, failures = 0, []
-    projects = sorted({str(record.get("project_id") or "") for record in current})
-    for project in projects:
-        ids = [str(record.get("task_id") or "") for record in current if str(record.get("project_id") or "") == project]
-        for start in range(0, len(ids), STATUS_BATCH_SIZE):
-            done, failed = refresh_group(history, base, project, token, ids[start:start + STATUS_BATCH_SIZE])
+    by_project = {}
+    for record in current:
+        project = str(record.get("project_id") or "")
+        by_project.setdefault(project, []).append(task_key(conn, str(record.get("task_id") or "")))
+    for project in sorted(by_project):
+        keys = by_project[project]
+        for start in range(0, len(keys), STATUS_BATCH_SIZE):
+            done, failed = refresh_group(conn._replace(project=project), keys[start:start + STATUS_BATCH_SIZE])
             checked += done
             failures.extend(failed)
     print(f"Refreshed {checked}/{len(current)} active task(s) recorded for the configured gateway.", file=sys.stderr)
@@ -548,24 +570,22 @@ def refresh_workspace(history, base, token):
             "read them with their original connection.", file=sys.stderr)
 
 
-def remember(history, key, token, **fields):
-    fields = {name: redact(value, token) if isinstance(value, str) else value for name, value in fields.items()}
+def remember(conn, key, **fields):
+    fields = {name: redact(value, conn.token) if isinstance(value, str) else value for name, value in fields.items()}
     try:
-        return history.save(*key, **fields)
+        return conn.history.save(*key, **fields)
     except (OSError, sqlite3.Error, ValueError) as error:
         print(f"V-Bio: Could not save the local task record: {error}", file=sys.stderr)
-        base, project, task_id = key
-        return {"api_base": base, "project_id": project, "task_id": task_id, **fields}
+        return {"api_base": key[0], "project_id": key[1], "task_id": key[2], **fields}
 
 
-def status_for(history, key, token, timeout=300):
-    response = read_json(task_url(*key, "status"), token, timeout=timeout)
-    summary = summarize_status(response, key[2], token)
-    receipt = remember(history, key, token, status_checked_at=now(), **summary)
+def status_for(conn, key, timeout=300):
+    response = read_json(task_url(*key, "status"), conn.token, timeout=timeout)
+    receipt = remember(conn, key, status_checked_at=now(), **summarize_status(response, key[2], conn.token))
     return response, receipt
 
 
-def wait_for_result(history, key, token, output, interval, wait_seconds, *, archive_format="zip"):
+def wait_for_result(conn, key, output, interval, wait_seconds, *, archive_format="zip"):
     deadline = time.monotonic() + wait_seconds
     last_state = None
     last_update = None
@@ -574,31 +594,31 @@ def wait_for_result(history, key, token, output, interval, wait_seconds, *, arch
     while (remaining := deadline - time.monotonic()) > 0:
         try:
             if last_state != "SUCCESS":
-                _, receipt = status_for(history, key, token, timeout=min(300, remaining))
+                receipt = status_for(conn, key, timeout=min(300, remaining))[1]
                 last_state = receipt["state"]
                 update = tuple(receipt.get(field) for field in (
                     "state", "status_message", "progress_percent", "estimated_remaining_seconds",
                 ))
                 if update != last_update:
-                    emit(receipt, token)
+                    emit(receipt, conn.token)
                     last_update = update
                 if last_state in TERMINAL_STATES and last_state != "SUCCESS":
                     return EXIT_TASK_FAILED
             if last_state == "SUCCESS" and (remaining := deadline - time.monotonic()) > 0:
                 saved = receipt.get(path_field)
                 if output is None and saved and zipfile.is_zipfile(saved):
-                    emit(receipt, token)
+                    emit(receipt, conn.token)
                     return 0
                 path = save_result(
                     task_url(*key, kind),
-                    token,
+                    conn.token,
                     key[2],
                     output,
                     min(300, remaining),
                     archive_format=archive_format,
                 )
-                result = remember(history, key, token, **{path_field: path, "downloaded_at": now()})
-                emit(result, token)
+                result = remember(conn, key, **{path_field: path, "downloaded_at": now()})
+                emit(result, conn.token)
                 return 0
             last_error = None
         except GatewayError as error:
@@ -617,7 +637,7 @@ def wait_for_result(history, key, token, output, interval, wait_seconds, *, arch
         outcome["download"] = "archive_unavailable"
     if last_error:
         outcome["last_read_error"] = last_error
-    emit(outcome, token)
+    emit(outcome, conn.token)
     return EXIT_WAIT_ENDED
 
 
@@ -692,9 +712,174 @@ def build_parser():
     return parser
 
 
+def connect(history, from_stdin):
+    settings = read_connection(from_stdin)
+    token = settings["VBIO_API_TOKEN"]
+    if token.startswith("<") and token.endswith(">"):
+        token = settings["VBIO_API_TOKEN"] = ""
+    return Connection(
+        history, settings["VBIO_API_BASE"].rstrip("/"), settings["VBIO_PROJECT_ID"], token,
+        [key for key, value in settings.items() if not value],
+    )
+
+
+def require_connection(conn):
+    if conn.missing:
+        raise ValueError("Set these Command Builder environment variables: " + ", ".join(conn.missing) + ".")
+    validate_api_base(conn.base)
+    if not conn.token or not conn.token.isascii() or any(not 33 <= ord(char) <= 126 for char in conn.token):
+        raise ValueError("Set a valid VBIO_API_TOKEN in the environment of the assistant.")
+
+
+def command_submit(conn, args):
+    route, form, preview = load_submission(args.manifest, conn.project or None)
+    if args.approved_preview and args.approved_preview != preview_id(preview, conn.base):
+        raise ValueError("The approved preview is stale. Preview the current plan and confirm it again.")
+    try:
+        response = read_json(conn.base + route, conn.token, form)
+    except GatewayError as error:
+        if error.status.startswith(("3", "4")) and error.status != "408":
+            raise
+        raise ValueError(f"{error} {UNCONFIRMED_SUBMISSION}") from error
+    except (OSError, ValueError) as error:
+        raise ValueError(f"{error} {UNCONFIRMED_SUBMISSION}") from error
+    task_id = response.get("task_id") if isinstance(response, dict) else None
+    if not isinstance(task_id, str) or not task_id.strip():
+        raise ValueError(f"Submission response lacks task_id. {UNCONFIRMED_SUBMISSION}")
+    fields = preview["fields"]
+    remember(conn, task_key(conn, task_id.strip()), state="ACCEPTED", submitted_at=now(),
+             workflow=fields.get("workflow", "affinity"), backend=fields["backend"],
+             task_name=str(fields.get("task_name", "")))
+    emit(response, conn.token)
+
+
+def preview_submission(conn, args):
+    _, _, preview = load_submission(args.manifest, conn.project or None)
+    preview["preview_id"] = preview_id(preview, conn.base)
+    preview["missing_environment"] = conn.missing
+    emit(preview, conn.token, 2)
+
+
+def command_project(conn, args):
+    emit(read_json(f"{conn.base}/project?{project_query(conn.project)}", conn.token), conn.token)
+
+
+def command_capabilities(conn, args):
+    emit(read_json(f"{conn.base}/capabilities?{project_query(conn.project)}", conn.token), conn.token)
+
+
+def command_residues(conn, args):
+    payload = {"backend": args.backend,
+               "molecules": json.loads(args.molecules.read_text(encoding="utf-8"))}
+    emit(post_json(f"{conn.base}/ccd/resolve?{project_query(conn.project)}", conn.token, payload), conn.token)
+
+
+def command_import(conn, args):
+    response = upload_workspace(conn, args.archive)
+    task_id = response.get("task_id") if isinstance(response, dict) else None
+    if isinstance(task_id, str) and task_id.strip():
+        remember(
+            conn,
+            task_key(conn, task_id.strip()),
+            state=str(response.get("state") or "SUCCESS").upper(),
+            workflow=str(response.get("workflow") or ""),
+            backend=str(response.get("backend") or ""),
+            task_name=str(response.get("name") or ""),
+            workspace_path=str(args.archive.expanduser().resolve()),
+            imported_at=now(),
+        )
+    emit(response, conn.token)
+
+
+def command_stats(conn, args):
+    refresh_workspace(conn)
+    print(render_stats(conn.history.records()))
+
+
+def requested_keys(conn, args):
+    given = args.task_id if isinstance(args.task_id, list) else [args.task_id]
+    if any(not task_id.strip() for task_id in given):
+        raise ValueError("Pass the task ID from the submission receipt.")
+    return list(dict.fromkeys(task_key(conn, task_id.strip()) for task_id in given))
+
+
+def command_status(conn, args):
+    for receipt in record_statuses(conn, requested_keys(conn, args)):
+        emit(receipt, conn.token)
+
+
+def remove_task(conn, args, key):
+    if not args.yes:
+        raise ValueError(f"Pass --yes once the user has confirmed the {args.operation} of {key[2]}.")
+    query = urlencode({"project_id": conn.project, "operation_mode": args.operation})
+    read_json(f"{conn.base}/tasks/{quote(key[2], safe='')}?{query}", conn.token, ["--request", "DELETE"])
+
+
+def command_cancel(conn, args):
+    key = requested_keys(conn, args)[0]
+    remove_task(conn, args, key)
+    emit(status_for(conn, key, timeout=60)[1], conn.token)
+
+
+def command_delete(conn, args):
+    key = requested_keys(conn, args)[0]
+    remove_task(conn, args, key)
+    emit(remember(conn, key, state="DELETED", deleted_at=now()), conn.token)
+
+
+def command_wait(conn, args):
+    if args.interval < 1 or args.timeout < 1:
+        raise ValueError("Wait interval and timeout must be positive seconds.")
+    key = requested_keys(conn, args)[0]
+    return wait_for_result(conn, key, args.output, args.interval, args.timeout,
+                           archive_format=chosen_format(args.output, args.format))
+
+
+def command_metrics(conn, args):
+    emit({"metrics": read_compact_metrics(task_url(*requested_keys(conn, args)[0], "view"), conn.token)}, conn.token)
+
+
+def download(conn, key, output, archive_format):
+    kind, path_field = download_spec(archive_format)
+    path = save_result(task_url(*key, kind), conn.token, key[2], output, archive_format=archive_format)
+    remember(conn, key, **{path_field: path, "downloaded_at": now()})
+    print(path)
+
+
+def command_results(conn, args):
+    key = requested_keys(conn, args)[0]
+    download(conn, key, args.output, chosen_format(args.output, args.format))
+
+
+def command_workspace(conn, args):
+    key = requested_keys(conn, args)[0]
+    download(conn, key, args.output, chosen_format(args.output, "vbio"))
+
+
+def command_screening(conn, args):
+    emit(read_json(task_url(*requested_keys(conn, args)[0], "screening"), conn.token), conn.token)
+
+
+COMMANDS = {
+    "submit": command_submit,
+    "project": command_project,
+    "capabilities": command_capabilities,
+    "residues": command_residues,
+    "stats": command_stats,
+    "import": command_import,
+    "status": command_status,
+    "cancel": command_cancel,
+    "delete": command_delete,
+    "wait": command_wait,
+    "metrics": command_metrics,
+    "results": command_results,
+    "workspace": command_workspace,
+    "screening": command_screening,
+}
+
+
 def main():
     args = build_parser().parse_args()
-    may_have_submitted = False
     try:
         history = TaskHistory(Path.cwd())
         if args.operation == "tasks":
@@ -703,131 +888,17 @@ def main():
         if args.operation == "stats" and not args.refresh:
             print(render_stats(history.records()))
             return 0
-        settings = read_connection(args.connection_stdin)
-        token = settings["VBIO_API_TOKEN"]
-        if token.startswith("<") and token.endswith(">"):
-            token = settings["VBIO_API_TOKEN"] = ""
-        missing_settings = [key for key, value in settings.items() if not value]
-        project = settings["VBIO_PROJECT_ID"]
-        base = settings["VBIO_API_BASE"].rstrip("/")
-        if args.operation == "submit":
-            route, form, preview = load_submission(args.manifest, project or None)
-            if args.dry_run:
-                preview["preview_id"] = preview_id(preview, base)
-                preview["missing_environment"] = missing_settings
-                emit(preview, token, 2)
-                return 0
-        if missing_settings:
-            raise ValueError("Set these Command Builder environment variables: " + ", ".join(missing_settings) + ".")
-        validate_api_base(base)
-        if not token or not token.isascii() or any(not 33 <= ord(char) <= 126 for char in token):
-            raise ValueError("Set a valid VBIO_API_TOKEN in the environment of the assistant.")
-        if args.operation == "project":
-            emit(read_json(f"{base}/project?{project_query(project)}", token), token)
+        conn = connect(history, args.connection_stdin)
+        if args.operation == "submit" and args.dry_run:
+            preview_submission(conn, args)
             return 0
-        if args.operation == "capabilities":
-            emit(read_json(f"{base}/capabilities?{project_query(project)}", token), token)
-            return 0
-        if args.operation == "residues":
-            payload = {"backend": args.backend,
-                       "molecules": json.loads(args.molecules.read_text(encoding="utf-8"))}
-            resolved = read_json(f"{base}/ccd/resolve?{project_query(project)}", token,
-                                 ["--header", "Content-Type: application/json", "--data-binary", json.dumps(payload)])
-            emit(resolved, token)
-            return 0
-        if args.operation == "stats":
-            refresh_workspace(history, base, token)
-            print(render_stats(history.records()))
-            return 0
-        if args.operation == "submit" and args.approved_preview:
-            if args.approved_preview != preview_id(preview, base):
-                raise ValueError("The approved preview is stale. Preview the current plan and confirm it again.")
-        if args.operation == "import":
-            response = upload_workspace(base, project, token, args.archive)
-            task_id = response.get("task_id") if isinstance(response, dict) else None
-            if isinstance(task_id, str) and task_id.strip():
-                remember(
-                    history,
-                    (base, project, task_id.strip()),
-                    token,
-                    state=str(response.get("state") or "SUCCESS").upper(),
-                    workflow=str(response.get("workflow") or ""),
-                    backend=str(response.get("backend") or ""),
-                    task_name=str(response.get("name") or ""),
-                    workspace_path=str(args.archive.expanduser().resolve()),
-                    imported_at=now(),
-                )
-            emit(response, token)
-            return 0
-        if args.operation == "submit":
-            may_have_submitted = True
-            try:
-                response = read_json(base + route, token, form)
-            except GatewayError as error:
-                if error.status.startswith(("3", "4")) and error.status != "408":
-                    may_have_submitted = False
-                raise
-            task_id = response.get("task_id") if isinstance(response, dict) else None
-            if not isinstance(task_id, str) or not task_id.strip():
-                raise ValueError("Submission response lacks task_id.")
-            may_have_submitted = False
-            fields = preview["fields"]
-            remember(history, (base, project, task_id.strip()), token, state="ACCEPTED", submitted_at=now(),
-                     workflow=fields.get("workflow", "affinity"), backend=fields["backend"],
-                     task_name=str(fields.get("task_name", "")))
-            emit(response, token)
-        else:
-            given = args.task_id if args.operation == "status" else [args.task_id]
-            if any(not str(task_id or "").strip() for task_id in given):
-                raise ValueError("Pass the task ID from the submission receipt.")
-            task_ids = list(dict.fromkeys(task_id.strip() for task_id in given))
-            key = (base, project, task_ids[0])
-            if args.operation in ("cancel", "delete"):
-                if not args.yes:
-                    raise ValueError(f"Pass --yes once the user has confirmed the {args.operation} of {key[2]}.")
-                query = urlencode({"project_id": project, "operation_mode": args.operation})
-                read_json(f"{base}/tasks/{quote(key[2], safe='')}?{query}", token, ["--request", "DELETE"])
-                if args.operation == "cancel":
-                    _, receipt = status_for(history, key, token, timeout=60)
-                else:
-                    receipt = remember(history, key, token, state="DELETED", deleted_at=now())
-                emit(receipt, token)
-            elif args.operation == "status":
-                for receipt in record_statuses(history, base, project, token, task_ids):
-                    emit(receipt, token)
-            elif args.operation == "wait":
-                if args.interval < 1 or args.timeout < 1:
-                    raise ValueError("Wait interval and timeout must be positive seconds.")
-                return wait_for_result(
-                    history, key, token, args.output, args.interval, args.timeout,
-                    archive_format=archive_format(args.output, args.format),
-                )
-            if args.operation == "metrics":
-                metrics = read_compact_metrics(task_url(*key, "view"), token)
-                emit({"metrics": metrics}, token)
-            elif args.operation == "workspace":
-                archive_format(args.output, "vbio")
-                path = save_result(
-                    task_url(*key, "workspace"), token, key[2], args.output, archive_format="vbio"
-                )
-                remember(history, key, token, workspace_path=path, downloaded_at=now())
-                print(path)
-            elif args.operation == "results":
-                archive = archive_format(args.output, args.format)
-                kind, path_field = download_spec(archive)
-                path = save_result(task_url(*key, kind), token, key[2], args.output, archive_format=archive)
-                remember(history, key, token, **{path_field: path, "downloaded_at": now()})
-                print(path)
-            elif args.operation == "screening":
-                emit(read_json(task_url(*key, "screening"), token), token)
-        return 0
+        require_connection(conn)
+        return COMMANDS[args.operation](conn, args) or 0
     except KeyboardInterrupt:
         print("V-Bio: Stopped waiting locally. Check the task again using the same ID.", file=sys.stderr)
         return EXIT_INTERRUPTED
     except (OSError, sqlite3.Error, ValueError) as error:
         print(f"V-Bio: {error}", file=sys.stderr)
-        if may_have_submitted:
-            print("Read the task again with status before retrying to avoid a duplicate submission.", file=sys.stderr)
         return EXIT_ERROR
 
 
