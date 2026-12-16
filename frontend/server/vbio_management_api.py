@@ -1153,15 +1153,14 @@ def copilot_stream() -> Response:
     username = str(payload.get("username") or "").strip()
     content = str(payload.get("content") or "").strip()
 
-    turn_key = str(payload.get("turn_key") or "").strip()
-    if turn_key:
-        register_steering(registry_key_for(user_id, turn_key))
-        register_steering(f"{registry_key_for(user_id, turn_key)}::followup")
-
     try:
         attachments, images = _copilot_turn_attachments(user_id, payload)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
+    turn_key = str(payload.get("turn_key") or "").strip()
+    if turn_key:
+        register_steering(registry_key_for(user_id, turn_key))
+        register_steering(f"{registry_key_for(user_id, turn_key)}::followup")
     if attachments:
         context_payload = {**context_payload, "copilot_attachments": attachments}
 
