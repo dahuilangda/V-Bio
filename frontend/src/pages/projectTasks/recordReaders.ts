@@ -1,3 +1,7 @@
+import { readFiniteNumber, readObjectPath } from '../../utils/recordReaders';
+
+export { readFiniteNumber, readObjectPath };
+
 export function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
@@ -14,24 +18,6 @@ export function hasObjectContent(value: unknown): boolean {
 export function readText(value: unknown): string {
   if (value === null || value === undefined) return '';
   return String(value).trim();
-}
-
-export function readObjectPath(data: Record<string, unknown>, path: string): unknown {
-  let current: unknown = data;
-  for (const key of path.split('.')) {
-    if (!current || typeof current !== 'object' || Array.isArray(current)) return undefined;
-    current = (current as Record<string, unknown>)[key];
-  }
-  return current;
-}
-
-export function readFiniteNumber(value: unknown): number | null {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'string') {
-    const parsed = Number(value.trim());
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return null;
 }
 
 export function readFiniteNumberArray(value: unknown): number[] {
@@ -69,4 +55,21 @@ export function asString(value: unknown): string {
 export function toFiniteNumber(value: unknown): number | null {
   if (typeof value !== 'number' || !Number.isFinite(value)) return null;
   return value;
+}
+
+export function readFirstFiniteMetric(data: Record<string, unknown>, paths: string[]): number | null {
+  for (const path of paths) {
+    const value = readObjectPath(data, path);
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return null;
+}
+
+export function readFirstNonEmptyStringMetric(data: Record<string, unknown> | null, paths: string[]): string {
+  if (!data) return '';
+  for (const path of paths) {
+    const value = readObjectPath(data, path);
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
 }

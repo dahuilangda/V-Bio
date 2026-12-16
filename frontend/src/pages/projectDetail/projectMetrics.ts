@@ -7,6 +7,9 @@ import {
 
 import { toneForIptm, toneForPlddt, toneForProbability, type MetricTone } from '../../utils/metricTone';
 
+import { readFirstFiniteMetric, readFirstNonEmptyStringMetric, readObjectPath } from '../projectTasks/recordReaders';
+
+export { readFirstFiniteMetric, readFirstNonEmptyStringMetric, readObjectPath };
 export { normalizeChainToken, readChainMeanPlddtForChain, readPairIptmForChains };
 export { toneForIptm, toneForPlddt, toneForProbability };
 export type { MetricTone };
@@ -63,36 +66,6 @@ export function findProgressPercent(data: unknown): number | null {
   }
 
   return null;
-}
-
-export function readObjectPath(data: Record<string, unknown>, path: string): unknown {
-  let current: unknown = data;
-  for (const segment of path.split('.')) {
-    if (!current || typeof current !== 'object') return undefined;
-    current = (current as Record<string, unknown>)[segment];
-  }
-  return current;
-}
-
-export function readFirstFiniteMetric(data: Record<string, unknown>, paths: string[]): number | null {
-  for (const path of paths) {
-    const value = readObjectPath(data, path);
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      return value;
-    }
-  }
-  return null;
-}
-
-export function readFirstNonEmptyStringMetric(data: Record<string, unknown> | null, paths: string[]): string {
-  if (!data) return '';
-  for (const path of paths) {
-    const value = readObjectPath(data, path);
-    if (typeof value === 'string' && value.trim()) {
-      return value.trim();
-    }
-  }
-  return '';
 }
 
 export function readStringListMetric(data: Record<string, unknown> | null, paths: string[]): string[] {

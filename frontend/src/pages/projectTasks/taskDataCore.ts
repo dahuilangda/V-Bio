@@ -1,3 +1,8 @@
+import {
+  readFirstFiniteMetric,
+  readFirstNonEmptyStringMetric,
+  readObjectPath
+} from './recordReaders';
 import type { InputComponent, Project, ProjectTask } from '../../types/models';
 import { assignChainIdsForComponents } from '../../utils/chainAssignments';
 import { normalizeComponentSequence, normalizeInputComponents } from '../../utils/projectInputs';
@@ -184,36 +189,6 @@ function sanitizeTaskRows(rows: Array<ProjectTask | null | undefined>): ProjectT
 
 function isProjectRow(value: Project | null | undefined): value is Project {
   return Boolean(value && typeof value === 'object' && typeof value.id === 'string' && value.id.trim());
-}
-
-function readObjectPath(data: Record<string, unknown>, path: string): unknown {
-  let current: unknown = data;
-  for (const key of path.split('.')) {
-    if (!current || typeof current !== 'object') return undefined;
-    current = (current as Record<string, unknown>)[key];
-  }
-  return current;
-}
-
-function readFirstFiniteMetric(data: Record<string, unknown>, paths: string[]): number | null {
-  for (const path of paths) {
-    const value = readObjectPath(data, path);
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      return value;
-    }
-  }
-  return null;
-}
-
-function readFirstNonEmptyStringMetric(data: Record<string, unknown> | null, paths: string[]): string {
-  if (!data) return '';
-  for (const path of paths) {
-    const value = readObjectPath(data, path);
-    if (typeof value === 'string' && value.trim()) {
-      return value.trim();
-    }
-  }
-  return '';
 }
 
 function readStringListMetric(data: Record<string, unknown> | null, paths: string[]): string[] {
