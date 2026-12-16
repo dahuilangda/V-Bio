@@ -527,7 +527,8 @@ class OnlineDatabaseSkills:
                     response = self._session.post(url, headers=headers, data=data, timeout=timeout, proxies=self._proxies)
             except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as exc:
                 if attempt + 1 == self._RETRY_MAX_ATTEMPTS:
-                    raise RuntimeError(f"online source unreachable: {self._redact_url(url)} ({exc})") from exc
+                    raise RuntimeError(
+                        f"online source unreachable: {self._redact_url(url)} ({type(exc).__name__})") from exc
                 self._sleep_backoff(backoff)
                 backoff = min(backoff * self._RETRY_BACKOFF_FACTOR, self._RETRY_BACKOFF_CAP_SECONDS)
                 continue
