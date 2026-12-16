@@ -13,6 +13,7 @@ import {
   resolveTaskSelectionContext
 } from './taskDataCore';
 import { toFiniteNumber } from './recordReaders';
+import { readFiniteNumberSeries } from '../../utils/recordReaders';
 import {
   isNumericChainToken as isNumericToken,
   readChainMeanPlddtForChain,
@@ -112,88 +113,6 @@ function readTaskConfidenceMetrics(task: ProjectTask, context?: TaskMetricContex
   };
 }
 
-function toFiniteNumberArray(value: unknown): number[] {
-  const normalizeItems = (items: unknown[]): number[] =>
-    items
-      .map((item) => {
-        if (typeof item === 'number') return Number.isFinite(item) ? item : null;
-        if (typeof item === 'string') {
-          const parsed = Number(item.trim());
-          return Number.isFinite(parsed) ? parsed : null;
-        }
-        return null;
-      })
-      .filter((item): item is number => item !== null);
-
-  if (Array.isArray(value)) {
-    return normalizeItems(value);
-  }
-  if (value && typeof value === 'object') {
-    const obj = value as Record<string, unknown>;
-    const scalarEntries = Object.entries(obj)
-      .map(([key, item]) => ({
-        key,
-        keyNumber: Number(key),
-        value:
-          typeof item === 'number'
-            ? (Number.isFinite(item) ? item : null)
-            : typeof item === 'string'
-              ? (() => {
-                  const parsed = Number(item.trim());
-                  return Number.isFinite(parsed) ? parsed : null;
-                })()
-              : null
-      }))
-      .filter((entry) => entry.value !== null);
-    const numericKeyEntries = scalarEntries.filter((entry) => Number.isFinite(entry.keyNumber));
-    if (numericKeyEntries.length >= 3 && numericKeyEntries.length >= Math.floor(scalarEntries.length * 0.6)) {
-      numericKeyEntries.sort((a, b) => a.keyNumber - b.keyNumber);
-      return numericKeyEntries.map((entry) => entry.value as number);
-    }
-    const nestedCandidates: unknown[] = [
-      obj.values,
-      obj.value,
-      obj.plddt,
-      obj.plddts,
-      obj.residue_plddt,
-      obj.residue_plddts,
-      obj.per_residue_plddt,
-      obj.per_residue_confidence,
-      obj.binder_residue_plddt,
-      obj.binder_residue_plddts,
-      obj.binder_plddt_per_residue,
-      obj.plddt_per_residue,
-      obj.plddt_by_residue,
-      obj.aa_plddt,
-      obj.aa_plddts,
-      obj.ligand_residue_plddt,
-      obj.ligand_residue_plddts,
-      obj.token_plddt,
-      obj.token_plddts,
-      obj.scores
-    ];
-    for (const candidate of nestedCandidates) {
-      if (Array.isArray(candidate)) {
-        const parsed = normalizeItems(candidate);
-        if (parsed.length > 0) return parsed;
-      }
-    }
-  }
-  if (typeof value === 'string') {
-    try {
-      const parsed = JSON.parse(value) as unknown;
-      if (Array.isArray(parsed)) {
-        return normalizeItems(parsed);
-      }
-      if (parsed && typeof parsed === 'object') {
-        return toFiniteNumberArray(parsed);
-      }
-    } catch {
-      return [];
-    }
-  }
-  return [];
-}
 
 function normalizeAtomPlddts(values: number[]): number[] {
   const normalized = values
@@ -220,7 +139,7 @@ function readTaskLigandAtomPlddtsFromChainMap(
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const parsedEntries = Object.entries(value as Record<string, unknown>)
     .map(([key, chainValues]) => {
-      const parsed = normalizeAtomPlddts(toFiniteNumberArray(chainValues));
+      const parsed = normalizeAtomPlddts(readFiniteNumberSeries(chainValues));
       if (parsed.length === 0) return null;
       return {
         chainId: normalizeChainKey(key),
@@ -266,7 +185,7 @@ function readTaskResiduePlddtsFromChainMap(
     for (const [key, chainValues] of entries) {
       const matched = Array.from(preferredChainKeys).some((preferred) => chainKeysMatch(key, preferred));
       if (!matched) continue;
-      const parsed = normalizeAtomPlddts(toFiniteNumberArray(chainValues));
+      const parsed = normalizeAtomPlddts(readFiniteNumberSeries(chainValues));
       if (parsed.length > 0) return parsed;
     }
   }
@@ -313,7 +232,7 @@ function readTaskTokenPlddtsForChain(
 
   if (preferredChainKeys.size === 0) return null;
   for (const plddtCandidate of tokenPlddtCandidates) {
-    const tokenPlddts = normalizeAtomPlddts(toFiniteNumberArray(plddtCandidate));
+    const tokenPlddts = normalizeAtomPlddts(readFiniteNumberSeries(plddtCandidate));
     if (tokenPlddts.length === 0) continue;
 
     for (const chainCandidate of tokenChainCandidates) {
@@ -397,7 +316,7 @@ function readTaskLigandAtomPlddts(
     readObjectPath(confidence, 'ligand_confidence.atom_plddts')
   ];
   for (const candidate of candidates) {
-    const parsed = normalizeAtomPlddts(toFiniteNumberArray(candidate));
+    const parsed = normalizeAtomPlddts(readFiniteNumberSeries(candidate));
     if (parsed.length > 0) {
       return parsed;
     }
@@ -469,7 +388,7 @@ export {
   readInterfaceIpsaeMetric,
   resolvePreferredInterfaceMetric,
   readTaskConfidenceMetrics,
-  toFiniteNumberArray,
+  readFiniteNumberSeries,
   normalizeAtomPlddts,
   mean,
   readTaskLigandAtomPlddtsFromChainMap,

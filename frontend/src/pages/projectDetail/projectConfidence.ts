@@ -1,4 +1,5 @@
 import { normalizePlddtValue, readFirstNonEmptyStringMetric, readObjectPath } from './projectMetrics';
+import { readFiniteNumberArray } from '../projectTasks/recordReaders';
 
 export function normalizeChainKey(value: string): string {
   return value.trim().toUpperCase();
@@ -40,19 +41,6 @@ function readLigandCoverageChainKeys(confidence: Record<string, unknown> | null)
   return keys;
 }
 
-function toFiniteNumberArray(value: unknown): number[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .map((item) => {
-      if (typeof item === 'number') return Number.isFinite(item) ? item : null;
-      if (typeof item === 'string') {
-        const parsed = Number(item.trim());
-        return Number.isFinite(parsed) ? parsed : null;
-      }
-      return null;
-    })
-    .filter((item): item is number => item !== null);
-}
 
 export function chainKeysMatch(candidate: string, preferred: string): boolean {
   const normalizedCandidate = normalizeChainKey(candidate);
@@ -98,7 +86,7 @@ function readResiduePlddtsFromChainMap(value: unknown, preferredChainKeys: Set<s
   for (const [key, chainValues] of entries) {
     const matched = Array.from(preferredChainKeys).some((preferred) => chainKeysMatch(key, preferred));
     if (!matched) continue;
-    const parsed = toFiniteNumberArray(chainValues).map((item) => normalizePlddtValue(item));
+    const parsed = readFiniteNumberArray(chainValues).map((item) => normalizePlddtValue(item));
     if (parsed.length > 0) return parsed;
   }
   return null;
@@ -125,7 +113,7 @@ function readTokenPlddtsForChain(
   ];
 
   for (const plddtCandidate of tokenPlddtCandidates) {
-    const tokenPlddts = toFiniteNumberArray(plddtCandidate).map((item) => normalizePlddtValue(item));
+    const tokenPlddts = readFiniteNumberArray(plddtCandidate).map((item) => normalizePlddtValue(item));
     if (tokenPlddts.length === 0) continue;
     for (const chainCandidate of tokenChainCandidates) {
       if (!Array.isArray(chainCandidate) || chainCandidate.length !== tokenPlddts.length) continue;

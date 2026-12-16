@@ -5,7 +5,8 @@ import {
   readFiniteNumber
 } from './recordReaders';
 import { readObjectPath, normalizeProbability, chainKeysMatch } from './taskDataCore';
-import { toFiniteNumberArray, normalizeAtomPlddts } from './taskDataConfidence';
+import { readFiniteNumberSeries } from '../../utils/recordReaders';
+import { normalizeAtomPlddts } from './taskDataConfidence';
 
 interface PeptideTaskSummary {
   designMode: 'linear' | 'cyclic' | 'bicyclic' | null;
@@ -511,7 +512,7 @@ function readResidueSeriesByChain(
   const preferred = String(preferredChainId || '').trim();
   let best: { values: number[]; score: number } | null = null;
   for (const [chainId, raw] of Object.entries(record)) {
-    const values = normalizeAtomPlddts(toFiniteNumberArray(raw));
+    const values = normalizeAtomPlddts(readFiniteNumberSeries(raw));
     if (values.length === 0) continue;
     let score = 0;
     if (preferred && chainKeysMatch(chainId, preferred)) score += 48;
@@ -565,7 +566,7 @@ function readCandidateResiduePlddts(
     'scores.per_residue_plddt'
   ];
   for (const path of directCandidates) {
-    const direct = alignResidueSeriesToSequence(toFiniteNumberArray(readObjectPath(row, path)), sequenceLength);
+    const direct = alignResidueSeriesToSequence(readFiniteNumberSeries(readObjectPath(row, path)), sequenceLength);
     if (direct.length >= Math.min(sequenceLength, 4)) return direct;
   }
 
