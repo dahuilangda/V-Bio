@@ -231,8 +231,12 @@ export async function submitPrediction(input: PredictionSubmitInput): Promise<Pr
   }
 
   if (!res.ok) {
-    await res.text();
-    throw new Error(`Could not submit the prediction (HTTP ${res.status}).`);
+    const reason = (await res.json().catch(() => null)) as { error?: unknown } | null;
+    throw new Error(
+      typeof reason?.error === 'string' && reason.error
+        ? `Could not submit the prediction: ${reason.error}`
+        : `Could not submit the prediction (HTTP ${res.status}).`
+    );
   }
 
   const data = (await res.json()) as { task_id?: string; seed?: number | null; msa_mode?: string | null };
