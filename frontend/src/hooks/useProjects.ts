@@ -342,7 +342,7 @@ async function stopProjectRuntimeTasks(taskRows: ProjectTaskRuntimeRow[]): Promi
         () => ({} as Record<string, TaskStatusResponse>)
       );
       const statusPayload = currentStatus[taskId];
-      const currentState = statusPayload ? inferTaskStateFromStatusPayload(statusPayload, 'QUEUED') : 'REVOKED';
+      const currentState = statusPayload ? inferTaskStateFromStatusPayload(statusPayload, 'QUEUED') : 'QUEUED';
       if (isRuntimePendingState(currentState)) {
         throw new Error(`Task ${taskId} is still active.`);
       }
@@ -358,7 +358,7 @@ async function stopProjectRuntimeTasks(taskRows: ProjectTaskRuntimeRow[]): Promi
     );
     remainingTaskIds = remainingTaskIds.filter((taskId) => {
       const statusPayload = currentStatus[taskId];
-      if (!statusPayload) return false;
+      if (!statusPayload) return true;
       return isRuntimePendingState(inferTaskStateFromStatusPayload(statusPayload, 'QUEUED'));
     });
   }
