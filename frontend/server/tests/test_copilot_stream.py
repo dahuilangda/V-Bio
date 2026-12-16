@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import vbio_management_api
 from management_api.copilot_stream import copilot_event_stream, sse_frame
+import vbio_management_api
 from vbio_management_api import app
 
 
@@ -229,3 +230,17 @@ class ConfirmationFooterTests(unittest.TestCase):
         self.assertIn("确认后才会执行", CONFIRMATION_PENDING_FOOTER)
         self.assertIn("after you confirm", CONFIRMATION_PENDING_FOOTER)
         self.assertIn("⚠️", CONFIRMATION_PENDING_FOOTER)
+
+
+class CopilotBodyLengthTests(unittest.TestCase):
+    def test_a_copilot_body_without_a_declared_length_is_refused(self) -> None:
+        cap = vbio_management_api.COPILOT_MAX_REQUEST_BYTES
+        with app.test_request_context(
+            "/vbio-api/copilot/turn", method="POST", data=b"{}", content_type="application/json",
+            environ_overrides={"CONTENT_LENGTH": None},
+        ):
+            self.assertEqual(vbio_management_api._copilot_body_cap()[1], 411)
+        with app.test_request_context("/vbio-api/copilot/turn", method="POST", data=b"x" * (cap + 1)):
+            self.assertEqual(vbio_management_api._copilot_body_cap()[1], 413)
+        with app.test_request_context("/vbio-api/copilot/settings", method="GET"):
+            self.assertIsNone(vbio_management_api._copilot_body_cap())

@@ -182,15 +182,12 @@ app = Flask(__name__)
 
 @app.before_request
 def _copilot_body_cap():
-    if request.path.startswith("/vbio-api/copilot/"):
+    if request.path.startswith("/vbio-api/copilot/") and request.method in ("POST", "PUT", "PATCH"):
         declared = request.content_length
-        if declared is None or declared > COPILOT_MAX_REQUEST_BYTES:
-            if declared is None:
-                data = request.get_data(cache=True)
-                if len(data) > COPILOT_MAX_REQUEST_BYTES:
-                    return jsonify({"error": "Copilot request is too large."}), 413
-            else:
-                return jsonify({"error": "Copilot request is too large."}), 413
+        if declared is None:
+            return jsonify({"error": "Copilot requests must declare their body length."}), 411
+        if declared > COPILOT_MAX_REQUEST_BYTES:
+            return jsonify({"error": "Copilot request is too large."}), 413
     return None
 
 runtime_http = create_pooled_session(
