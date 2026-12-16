@@ -102,29 +102,6 @@ class TaskMonitor:
             raise RuntimeError(f"docker {' '.join(args)} failed ({result.returncode}): {stderr}")
         return (result.stdout or '').strip()
 
-    def _inspect_container(self, container_id: str) -> Optional[Dict]:
-        try:
-            raw = self._run_docker_command(['inspect', container_id], timeout=self.docker_cmd_timeout_seconds)
-            payload = json.loads(raw)
-            if not payload:
-                return None
-            entry = payload[0]
-            state = entry.get('State') or {}
-            labels = ((entry.get('Config') or {}).get('Labels') or {})
-            mounts = entry.get('Mounts') or []
-            return {
-                'id': str(entry.get('Id') or container_id),
-                'name': str(entry.get('Name') or '').lstrip('/'),
-                'running': bool(state.get('Running')),
-                'status': str(state.get('Status') or ''),
-                'labels': labels if isinstance(labels, dict) else {},
-                'mount_sources': [str(item.get('Source') or '') for item in mounts if isinstance(item, dict)],
-            }
-        except Exception as exc:
-            if 'No such container' not in str(exc):
-                self.logger.warning('docker inspect failed for %s: %s', container_id, exc)
-            return None
-
     def _discover_task_containers(self, task_id: str) -> Dict:
         result = {'docker_available': self._docker_available(), 'containers': [], 'errors': []}
         if not result['docker_available']:
