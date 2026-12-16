@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import time
+from pathlib import Path
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
@@ -18,7 +19,10 @@ try:
 except ImportError:
     fcntl = None  # type: ignore[assignment]
 
-SETTINGS_FILE = os.environ.get("VBIO_COPILOT_SETTINGS_FILE", "frontend/.run/copilot_settings.json").strip()
+SETTINGS_FILE = os.environ.get(
+    "VBIO_COPILOT_SETTINGS_FILE",
+    str(Path(__file__).resolve().parents[3] / "frontend" / ".run" / "copilot_settings.json"),
+).strip()
 
 _UNIPROT_PROBE_URL = "https://rest.uniprot.org/uniprotkb/P12345.json"
 _TEST_TIMEOUT_SECONDS = 15.0
