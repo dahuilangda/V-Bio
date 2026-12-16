@@ -243,10 +243,11 @@ def register_affinity_routes(
         if train_args['timeout_seconds'] < 0:
             return jsonify({'error': 'timeout_seconds must be non-negative.'}), 400
 
+        training_root = os.path.abspath(config.AFFINITY_TRAINING_DATA_ROOT)
         for path_key in ('work_dir', 'index_csv', 'val_csv', 'resume_ckpt'):
             value = train_args.get(path_key)
-            if value and not os.path.abspath(value).startswith('/data/affinity_training/'):
-                return jsonify({'error': f'{path_key} must live under /data/affinity_training/.'}), 400
+            if value and not os.path.abspath(value).startswith(training_root + os.sep):
+                return jsonify({'error': f'{path_key} must live under {training_root}.'}), 400
         priority = (payload.get('priority') or 'default').lower()
         if priority not in ('high', 'default'):
             priority = 'default'
