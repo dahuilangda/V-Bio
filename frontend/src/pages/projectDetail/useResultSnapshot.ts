@@ -625,7 +625,7 @@ export function useResultSnapshot(params: UseResultSnapshotParams): UseResultSna
       const length = (component.sequence || '').replace(/\s+/g, '').length;
       return length >= 8 && length <= 45;
     }) || null;
-  }, [resultOverviewActiveComponents, selectedResultTargetChainId]);
+  }, [resultOverviewActiveComponents, resultChainInfoById, selectedResultTargetChainId]);
 
   const designedBinderChainId = useMemo(() => {
     if (!designedBinderComponent) return null;
