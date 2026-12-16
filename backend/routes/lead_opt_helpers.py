@@ -1,4 +1,5 @@
 """Pure RDKit helpers for the lead-optimization fragment/reference preview APIs."""
+import logging
 from pathlib import Path
 from typing import Any, List, Optional
 
@@ -120,8 +121,8 @@ def derive_attachment_query_from_atom_indices(query_mol: Any, atom_indices: List
                         parent,
                         sanitizeOps=Chem.SanitizeFlags.SANITIZE_ALL ^ Chem.SanitizeFlags.SANITIZE_KEKULIZE,
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logging.getLogger(__name__).warning('query SMILES %r could not be sanitized: %s', query_text, exc)
     if parent is None:
         return ""
     atom_set = {

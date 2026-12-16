@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import base64
 import copy
 import hashlib
@@ -1324,8 +1325,8 @@ def _prefetch_generation_binder_msas(
             if callable(on_progress):
                 try:
                     on_progress(done_count, len(unique))
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as exc:
+                    logging.getLogger(__name__).debug('progress callback failed: %s', exc)
     print(
         f"binder MSA 预取完成: {len(assignments)}/{len(unique)} 就绪（{time.time() - t0:.1f}s）",
         file=sys.stderr,
@@ -2620,8 +2621,8 @@ def _celery_revoke_quiet(async_result: Any, *, terminate: bool = True) -> float:
         from backend.core.celery_app import celery_app as _celery
 
         _celery.control.revoke(async_result.id, terminate=terminate)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning('candidate subtask could not be revoked: %s', exc)
 
 
 def _chain_mean_plddt_from_structure(path: Path) -> Dict[str, float]:
@@ -3352,8 +3353,8 @@ def _build_esm3_strategy(
         try:
             with open(log_path, "a", encoding="utf-8") as handle:
                 handle.write(f"{time.strftime('%H:%M:%S')} {message}\n")
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.getLogger(__name__).warning('design log %s could not be written: %s', log_path, exc)
 
     sys_path = str(CAPABILITIES_DIR / "peptide_lm")
     sys.path.insert(0, sys_path)
@@ -4018,8 +4019,8 @@ def run_peptide_design_backend(
                     f"[d-peptide] prior pre-rank: {_before} -> "
                     f"{len(_screened)} (ESM3 likelihood top half)",
                     file=sys.stderr)
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.getLogger(__name__).warning('prior screening failed and kept the unfiltered pool: %s', exc)
         _n_killed = len(generation_candidates) - len(_screened)
         if _n_killed > 0:
             print(

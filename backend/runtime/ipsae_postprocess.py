@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import json
 import math
 import os
@@ -926,8 +927,8 @@ def find_ligand_chain_and_resname_in_structure(path: Path) -> Optional[Tuple[str
                     if not resname or resname in solvent_names or resname in polymer_like_names:
                         continue
                     return (chain_id, residue.name.strip())
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning('chain identifiers of %s could not be read: %s', path, exc)
 
     is_cif = path.suffix.lower() in (".cif", ".mmcif")
     try:

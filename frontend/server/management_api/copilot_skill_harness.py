@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import json
 import re
 import time
@@ -2085,8 +2086,8 @@ class CopilotSkillHarness:
                 try:
                     if re.search(pattern, value) is None:
                         errors.append(f"{path} does not match the declared pattern")
-                except re.error:
-                    pass
+                except re.error as exc:
+                    logging.getLogger(__name__).warning('schema pattern %s is not a valid expression: %s', pattern, exc)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             try:
                 if schema.get("minimum") is not None and value < schema["minimum"]:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import json
 import os
 import re
@@ -470,8 +471,8 @@ def run_boltz2score_affinity_postprocess(
                 f"Log tail:\n{read_log_tail(score_log, 120)}\n",
                 encoding="utf-8",
             )
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.getLogger(__name__).warning('affinity_error.txt could not be written: %s', exc)
         return []
 
     affinity_result_path = find_first_existing(sorted(output_dir.rglob("affinity_*.json")))
@@ -482,8 +483,8 @@ def run_boltz2score_affinity_postprocess(
                 "Boltz2Score affinity finished but produced no affinity JSON.\n",
                 encoding="utf-8",
             )
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.getLogger(__name__).warning('affinity_error.txt could not be written: %s', exc)
         return []
 
     try:

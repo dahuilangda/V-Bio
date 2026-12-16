@@ -249,8 +249,8 @@ def task_schedule_info(task) -> tuple[str, str]:
         parsed = parse_capability_queue(routing_key)
         if parsed:
             return parsed[0], (parsed[1] or "default")
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug('routing key of the task could not be read: %s', exc)
     return "", "default"
 
 

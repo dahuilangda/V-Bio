@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import hashlib
 import tempfile
 import threading
@@ -194,8 +195,8 @@ class LeadOptOverlayService:
             try:
                 overlay.spacegroup_hm = structure.spacegroup_hm
                 overlay.cell = structure.cell
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.getLogger(__name__).warning('crystal information was not carried to the overlay: %s', exc)
             model = gemmi.Model("1")
 
             for chain in source_model:

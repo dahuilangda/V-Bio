@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import hashlib
 import io
 import json
@@ -136,8 +137,8 @@ def _merge_a3m_texts(first: str, second: str) -> str:
 def _cancel_msa_ticket(ticket_id: str) -> None:
     try:
         requests.delete(f"{MSA_SERVER_URL}/ticket/{ticket_id}", timeout=15)
-    except requests.RequestException:
-        pass
+    except requests.RequestException as exc:
+        logging.getLogger(__name__).warning('MSA ticket %s could not be cancelled: %s', ticket_id, exc)
 
 
 def msa_search_concurrency() -> int:
@@ -172,8 +173,8 @@ def _release_active_msa_ticket(ticket_id: str) -> None:
         if client is None:
             return
         client.srem(f"msa_tickets:{task_id}", str(ticket_id))
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning('MSA ticket %s could not be released: %s', ticket_id, exc)
 
 
 def resolve_msa_mode(sequence: str, msa_mode: str) -> str:
@@ -485,8 +486,8 @@ def generate_msa_for_sequences(yaml_content: str, temp_dir: str, msa_mode: str =
                                 if os.path.exists(tmp_cache_path):
                                     try:
                                         os.remove(tmp_cache_path)
-                                    except OSError:
-                                        pass
+                                    except OSError as exc:
+                                        logging.getLogger(__name__).debug('temporary MSA cache %s could not be removed: %s', tmp_cache_path, exc)
                             ensure_nonempty_a3m_file(
                                 cached_msa_path,
                                 sequence,
@@ -601,5 +602,3 @@ def is_sequence_match(protein_sequence: str, query_sequence: str) -> bool:
     clean_protein = protein_sequence.replace('-', '').replace(' ', '').upper()
     clean_query = query_sequence.replace('-', '').replace(' ', '').upper()
     return clean_protein == clean_query
-
-

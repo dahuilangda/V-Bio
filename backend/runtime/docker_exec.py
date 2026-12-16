@@ -1,13 +1,14 @@
 """Docker 容器流式执行与清理的共享实现（runtime 各 backend 复用）。"""
 from __future__ import annotations
 
+import logging
 import subprocess
 import sys
 from typing import List, Tuple
 
 
 def remove_container(name: Optional[str], timeout: int = 30) -> None:
-    """`docker rm -f` 预清理同名残留容器；静默容错。"""
+    """`docker rm -f` 预清理同名残留容器，失败只记日志。"""
     if not name:
         return
     try:
@@ -18,8 +19,8 @@ def remove_container(name: Optional[str], timeout: int = 30) -> None:
             check=False,
             timeout=timeout,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning('container %s could not be removed: %s', name, exc)
 
 
 def run_docker_streaming(command: list, log_path: str, *,

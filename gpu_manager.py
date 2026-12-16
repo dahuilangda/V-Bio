@@ -254,8 +254,8 @@ def register_priority_waiter(client: Any, task_id: str) -> None:
 def unregister_priority_waiter(client: Any, task_id: str) -> None:
     try:
         client.zrem(config.GPU_PRIORITY_WAITING_ZSET_KEY, str(task_id))
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning('高优等待注销失败 task=%s: %s', task_id, exc)
 
 
 def count_live_priority_waiters(client: Any) -> int:
@@ -393,8 +393,8 @@ def _release_reconcile_lock(client: Any, task_id: str) -> None:
             "if redis.call('get',KEYS[1])==ARGV[1] then return redis.call('del',KEYS[1]) else return 0 end",
             1, RECONCILE_LOCK_KEY, task_id,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning('对账锁释放失败 task=%s: %s', task_id, exc)
 
 
 def _run_throttled_reconcile(client: Any, task_id: str, last_reconcile: float) -> float:

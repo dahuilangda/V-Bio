@@ -597,8 +597,8 @@ class ProjectTaskStore:
                             payload,
                             shared_expires_at,
                         )
-                    except OSError:
-                        pass
+                    except OSError as exc:
+                        logging.getLogger(__name__).warning('shared admin statistics cache could not be written: %s', exc)
             except OSError:
                 payload = self._build_admin_statistics(
                     hours=hours,

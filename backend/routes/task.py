@@ -273,8 +273,8 @@ def register_task_routes(
         if len(_archive_snapshot_cache) >= _archive_snapshot_cache_max:
             try:
                 _archive_snapshot_cache.pop(next(iter(_archive_snapshot_cache)), None)
-            except RuntimeError:
-                pass
+            except RuntimeError as exc:
+                logger.debug('archive snapshot cache eviction skipped: %s', exc)
         _archive_snapshot_cache[key] = snapshot
         return snapshot
 
@@ -842,16 +842,16 @@ def register_task_routes(
             try:
                 if temp_save_path and os.path.exists(temp_save_path):
                     os.remove(temp_save_path)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug('temporary upload %s could not be removed: %s', temp_save_path, exc)
             logger.exception("Failed to save uploaded file '%s' for task %s: %s", filename, task_id, exc)
             return jsonify(error_payload('Failed to save file.', details=exc)), 500
         except Exception as exc:
             try:
                 if temp_save_path and os.path.exists(temp_save_path):
                     os.remove(temp_save_path)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug('temporary upload %s could not be removed: %s', temp_save_path, exc)
             logger.exception('An unexpected error occurred during file upload for task %s: %s', task_id, exc)
             return jsonify(error_payload('An unexpected error occurred.', details=exc)), 500
 

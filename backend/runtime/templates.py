@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import base64
 import json
 import re
@@ -75,8 +76,8 @@ def _remove_loops_with_prefix(block: gemmi.cif.Block, prefixes: Tuple[str, ...])
             if any(tag.startswith(prefix.lower()) for tag in tags):
                 try:
                     item.erase()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logging.getLogger(__name__).debug('template loop could not be removed: %s', exc)
                 break
 
 
@@ -487,8 +488,8 @@ def _build_single_chain_structure(
 
     try:
         structure.assign_label_seq_id()
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).debug('label_seq_id of the template could not be assigned: %s', exc)
 
     return structure, selected_chain
 
@@ -519,8 +520,8 @@ def convert_structure_to_single_chain_mmcif(
     try:
         block = doc.sole_block()
         _ensure_release_date(block, release_date)
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning('template release date could not be recorded: %s', exc)
     cif_text = doc.as_string()
     cif_text = _ensure_af3_required_fields(cif_text)
     cif_text = _sanitize_release_date_text_with_gemmi(

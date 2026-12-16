@@ -147,8 +147,8 @@ class MonitorNotificationBroker:
                 if connection is not None:
                     try:
                         connection.close()
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        LOGGER.debug('monitor connection could not be closed: %s', exc)
 
 
 def sse_frames(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import json
 import os
 import shutil
@@ -260,8 +261,8 @@ class Mol1Backend(StructureBackend):
             if conf_files:
                 try:
                     payload.update(json.loads(conf_files[0].read_text()))
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logging.getLogger(__name__).warning('confidence file %s could not be read: %s', conf_files[0], exc)
                 stem = conf_files[0].name.split("_summary_confidence_")[0]
                 (conf_files[0].parent /
                  f"ipsae_{stem}_sample_{sample_idx}.json").write_text(
@@ -284,8 +285,8 @@ class Mol1Backend(StructureBackend):
                 jobs = json.loads(Path(input_json_path).read_text())
                 if jobs:
                     input_name = str(jobs[0].get("name") or input_name)
-            except Exception:
-                pass
+            except Exception as exc:
+                logging.getLogger(__name__).warning('input list %s could not be read: %s', input_json_path, exc)
         try:
             with zipfile.ZipFile(output_archive_path, "w", zipfile.ZIP_DEFLATED) as zipf:
                 if os.path.exists(input_json_path):

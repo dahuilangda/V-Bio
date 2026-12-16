@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import fcntl
 import json
 import os
@@ -167,8 +168,8 @@ class JwtClientStore:
             os.replace(tmp_name, self.path)
             try:
                 os.chmod(self.path, 0o600)
-            except OSError:
-                pass
+            except OSError as exc:
+                logging.getLogger(__name__).warning('JWT client file permissions could not be restricted: %s', exc)
         finally:
             if os.path.exists(tmp_name):
                 os.unlink(tmp_name)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import json
 import math
 import os
@@ -691,8 +692,8 @@ def run_nesso_backend(
             check=False,
             timeout=30,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning('container %s could not be removed: %s', container_name, exc)
 
     command = ["docker", "run", "--rm", *task_labels(runtime_task_id, "nesso")]
     if not _docker_args_has_flag(extra_args, "--runtime"):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,8 +42,8 @@ def _write_temp_text(content: str, suffix: str, base_dir: Path) -> Path:
     except Exception:
         try:
             Path(path).unlink(missing_ok=True)
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).debug('temporary file %s could not be removed: %s', path, exc)
         raise
     return Path(path)
 
@@ -348,12 +349,12 @@ def _build_chain_subset_structure(structure: Any, chain_ids: Iterable[str]) -> A
     subset = gemmi.Structure()
     try:
         subset.spacegroup_hm = structure.spacegroup_hm
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning('unit cell of the source structure was not carried to the subset: %s', exc)
     try:
         subset.cell = structure.cell
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning('space group of the source structure was not carried to the subset: %s', exc)
 
     model = gemmi.Model("1")
     added = 0
@@ -381,12 +382,12 @@ def _build_polymer_only_structure(structure: Any) -> Any:
     subset = gemmi.Structure()
     try:
         subset.spacegroup_hm = structure.spacegroup_hm
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning('unit cell of the source structure was not carried to the subset: %s', exc)
     try:
         subset.cell = structure.cell
-    except Exception:
-        pass
+    except Exception as exc:
+        logging.getLogger(__name__).warning('space group of the source structure was not carried to the subset: %s', exc)
 
     model = gemmi.Model("1")
     added_chains = 0

@@ -258,8 +258,8 @@ class TaskMonitor:
                 result['failed'].append(f"{subtask_id}:{exc}")
         try:
             self.redis_client.delete(key)
-        except Exception:
-            pass
+        except Exception as exc:
+            self.logger.warning('MSA ticket registry %s could not be cleared: %s', key, exc)
         return result
 
     def _cancel_active_msa_tickets(self, task_id: str) -> List[str]:
@@ -291,8 +291,8 @@ class TaskMonitor:
                 for ticket_id in cancelled:
                     pipe.srem(key, ticket_id)
                 pipe.execute()
-        except Exception:
-            pass
+        except Exception as exc:
+            self.logger.warning('MSA ticket cancellation for task %s stopped early: %s', task_id, exc)
         return cancelled
 
     def terminate_task_runtime(self, task_id: str, force: bool = False) -> Dict:

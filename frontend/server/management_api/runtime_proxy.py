@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import threading
 import time
 import uuid
@@ -40,8 +41,8 @@ def read_upload_text(upload: Any) -> str:
         try:
             if stream is not None:
                 stream.seek(0)
-        except Exception:
-            pass
+        except Exception as exc:
+            logging.getLogger(__name__).debug('upload stream could not be rewound: %s', exc)
 
 
 def infer_use_msa_server_from_yaml_text(yaml_text: str) -> bool:

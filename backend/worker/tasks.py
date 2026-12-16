@@ -592,8 +592,8 @@ def _write_smiles_to_sdf(smiles: str, out_path: str) -> None:
     except Exception:
         try:
             AllChem.UFFOptimizeMolecule(mol, maxIters=500)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning('ligand force field optimisation failed, the embedded conformer is kept: %s', exc)
 
     mol.SetProp("_Name", "LIG")
     writer = Chem.SDWriter(out_path)
@@ -1125,13 +1125,13 @@ def peptide_candidate_worker_task(self, worker_payload: dict):
         if process is not None:
             try:
                 terminate_task_containers_by_task_id(task_id)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning('task containers of %s could not be terminated: %s', task_id, exc)
         if candidate_lock_held:
             try:
                 get_redis_client().delete(f"vbio:cand-lock:{task_id}")
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning('candidate lock of %s could not be released: %s', task_id, exc)
 
     if process.returncode != 0:
         raise RuntimeError(format_subprocess_failure("peptide candidate task", task_id, process.returncode, stderr, stdout))

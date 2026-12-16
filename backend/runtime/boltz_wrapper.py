@@ -1,3 +1,4 @@
+import logging
 import multiprocessing
 import os
 import pickle
@@ -152,8 +153,8 @@ def _download_with_fallback(
                 try:
                     if destination.exists():
                         destination.unlink()
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as exc:
+                    logging.getLogger(__name__).debug('existing checkpoint link %s could not be removed: %s', destination, exc)
                 if attempt < retries:
                     time.sleep(min(30, 2 ** attempt))
                 continue

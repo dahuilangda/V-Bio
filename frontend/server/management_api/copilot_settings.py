@@ -1,6 +1,7 @@
 """Runtime settings persistence and live-apply for the Copilot."""
 from __future__ import annotations
 
+import logging
 import json
 import os
 import sys
@@ -61,8 +62,8 @@ def save_settings(data: Dict[str, Any]) -> None:
     except Exception:
         try:
             os.unlink(tmp_path)
-        except OSError:
-            pass
+        except OSError as exc:
+            logging.getLogger(__name__).warning('temporary settings file could not be removed: %s', exc)
         raise
 
 
@@ -174,8 +175,8 @@ def mark_settings_reloaded() -> None:
     global _settings_last_mtime
     try:
         _settings_last_mtime = os.path.getmtime(SETTINGS_FILE)
-    except OSError:
-        pass
+    except OSError as exc:
+        logging.getLogger(__name__).debug('settings file modification time could not be read: %s', exc)
 
 
 def apply_runtime_overrides(assistant: Any, completer: Any, settings: Dict[str, Any]) -> None:
