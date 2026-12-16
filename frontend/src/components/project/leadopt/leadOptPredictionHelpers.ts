@@ -21,6 +21,7 @@ interface LeadOptPredictionRenderPayload {
 
 type PredictionState = 'QUEUED' | 'RUNNING' | 'SUCCESS' | 'FAILURE';
 const LEADOPT_PREDICTION_RECORD_KEY_SEPARATOR = '::';
+const PAE_SCALARS = ['pair_pae', 'pairPae', 'pair_pde', 'pair_gpde', 'complex_pde', 'gpde', 'complex_pae', 'pae'];
 
 export interface LeadOptPredictionRecord {
   taskId: string;
@@ -243,16 +244,7 @@ function extractPredictionMetricsFromStatusInfo(
   const pairPae =
     findPairPae(confidence, targetChain, ligandChain) ??
     findPairPae(affinity, targetChain, ligandChain) ??
-    normalizePae(
-      compact.pair_pae ??
-        compact.pairPae ??
-        compact.pair_pde ??
-        compact.pair_gpde ??
-        compact.complex_pde ??
-        compact.complex_pae ??
-        compact.gpde ??
-        compact.pae
-    );
+    normalizePae(readFirstFiniteMetric(compact, PAE_SCALARS));
   const confidenceLigandAtomPlddts = findLigandAtomPlddts(confidence, ligandChain);
   const compactLigandAtomPlddts = normalizePlddtArray(compact.ligand_atom_plddts ?? compact.ligandAtomPlddts);
   const ligandAtomPlddts = confidenceLigandAtomPlddts.length > 0 ? confidenceLigandAtomPlddts : compactLigandAtomPlddts;
@@ -430,9 +422,9 @@ function normalizeIptm(value: unknown): number | null {
 }
 
 function normalizePae(value: unknown): number | null {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
   const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return null;
-  if (numeric < 0) return null;
+  if (!Number.isFinite(numeric) || numeric < 0) return null;
   return numeric;
 }
 
@@ -569,9 +561,7 @@ function readPairPaeForChains(
     if (m1 !== null || m2 !== null) return Math.min(m1 ?? Number.POSITIVE_INFINITY, m2 ?? Number.POSITIVE_INFINITY);
   }
 
-  const scalar = readFirstFiniteMetric(confidence, ['complex_pde', 'gpde', 'complex_pae', 'pae']);
-  if (scalar !== null) return normalizePae(scalar);
-  return null;
+  return normalizePae(readFirstFiniteMetric(confidence, PAE_SCALARS));
 }
 
 function findPairIptm(confidence: Record<string, unknown>, targetChain: string, ligandChain: string): number | null {
@@ -654,8 +644,7 @@ function findPairPae(confidence: Record<string, unknown>, targetChain: string, l
       }
     }
   }
-  const scalar = readFirstFiniteMetric(confidence, ['pair_pae', 'complex_pde', 'complex_pae', 'gpde', 'pae']);
-  return scalar !== null ? normalizePae(scalar) : null;
+  return null;
 }
 
 function extractPredictionResultPayload(
