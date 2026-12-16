@@ -390,11 +390,8 @@ def register_lead_opt_routes(
                         residue_name = str(residue.name).strip()
                         residue_number = int(residue.seqid.num)
                         for atom in residue:
-                            try:
-                                if atom.element.is_hydrogen():
-                                    continue
-                            except Exception:
-                                pass
+                            if atom.element.is_hydrogen:
+                                continue
                             ligand_positions.append(atom.pos)
                             atom_name = str(atom.name).strip()
                             decoded_atom_index = decode_smiles_atom_index_from_name(atom_name)
