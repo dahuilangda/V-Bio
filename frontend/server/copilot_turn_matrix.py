@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import time
@@ -40,10 +41,10 @@ def build_assistant() -> CopilotAssistant:
         chat_model=ENV.get("VBIO_COPILOT_MODEL", ""),
         timeout_seconds=90.0,
         session=session,
-        logger=__import__("logging").getLogger("copilot_turn_matrix"),
+        logger=logging.getLogger("copilot_turn_matrix"),
     )
-    proxy = "http://172.16.34.31:2080"
-    assistant.update_runtime_overrides(proxies={"http": proxy, "https": proxy})
+    proxy = ENV.get("VBIO_COPILOT_PROXY", "")
+    assistant.update_runtime_overrides(proxies={"http": proxy, "https": proxy} if proxy else {})
     return assistant
 
 
