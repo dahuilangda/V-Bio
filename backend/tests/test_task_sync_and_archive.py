@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import io
 import json
 import logging
 import zipfile
 from types import SimpleNamespace
 
 from flask import Flask
+from werkzeug.datastructures import FileStorage
 
 from backend.routes import task as task_routes
 from backend.services.result_archive import ResultArchiveService
@@ -204,3 +206,39 @@ def test_runtime_index_unwraps_scheduled_requests():
     data = resp.get_json()
     assert data["scheduled_task_ids"] == ["sch-1"]
     assert "res-1" in data["reserved_task_ids"]
+
+
+def _task_app(tmp_path):
+    app = Flask(__name__)
+    app.config["UPLOAD_FOLDER"] = str(tmp_path)
+    task_routes.register_task_routes(
+        app,
+        require_api_token=lambda handler: handler,
+        celery_app=SimpleNamespace(),
+        task_monitor=SimpleNamespace(),
+        predict_task=SimpleNamespace(),
+        logger=logging.getLogger("test"),
+        find_result_archive=lambda task_id: None,
+        resolve_result_archive_path=lambda task_id: (str(tmp_path / f"{task_id}_results.zip"), "results"),
+        build_or_get_view_archive=lambda *args, **kwargs: "",
+        get_tracker_status=lambda task_id: (None, None),
+        fail_task_if_worker_lost=lambda task_id, state: None,
+        get_compact_prediction_metrics=lambda *args, **kwargs: None,
+        list_known_queues=lambda: [],
+        get_worker_capability_snapshot=lambda: {},
+    )
+    return app
+
+
+def test_a_failed_upload_is_reported_even_when_its_temporary_file_stays_behind(tmp_path, monkeypatch):
+    def refuse_save(self, destination, *args, **kwargs):
+        raise IOError("disk full")
+
+    def refuse_removal(path):
+        raise OSError("busy")
+
+    monkeypatch.setattr(FileStorage, "save", refuse_save)
+    monkeypatch.setattr(task_routes.os, "remove", refuse_removal)
+    response = _task_app(tmp_path).test_client().post(
+        "/upload_result/t1", data={"file": (io.BytesIO(b"zip"), "t1_results.zip")}, content_type="multipart/form-data")
+    assert (response.status_code, response.get_json()["error"]) == (500, "Failed to save file.")
