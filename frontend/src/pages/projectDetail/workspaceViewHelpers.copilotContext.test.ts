@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  readPatchNumber,
   summarizeCopilotOptions,
   summarizeCopilotTask,
   summarizeCopilotTaskProperties
@@ -175,5 +176,18 @@ describe('summarizeCopilotOptions', () => {
     expect(summary.seed).toBe(42);
     expect(JSON.stringify(summary).length).toBeLessThan(400);
     expect(summarizeCopilotOptions(undefined)).toEqual({});
+  });
+});
+
+describe('readPatchNumber', () => {
+  it('reads numbers and numeric strings only', () => {
+    expect([
+      readPatchNumber(7),
+      readPatchNumber(' 7.5 '),
+      readPatchNumber(null),
+      readPatchNumber(''),
+      readPatchNumber(true),
+      readPatchNumber([3])
+    ]).toEqual([7, 7.5, null, null, null, null]);
   });
 });

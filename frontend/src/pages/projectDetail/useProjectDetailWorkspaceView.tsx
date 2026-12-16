@@ -76,7 +76,7 @@ import {
   summarizeCopilotTask,
   normalizeCopilotPrefillComponents,
   applyCopilotComponentPatchOperations,
-  readFiniteNumber,
+  readPatchNumber,
   hasPersistedIpsaeMetric,
   pickPreferredLeadOptTask
 } from './workspaceViewHelpers';
@@ -679,7 +679,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     const backendPatchAllowed = isVirtualScreeningWorkflow
       ? backendPatch === 'nesso'
       : COPILOT_APPLYABLE_BACKENDS.has(backendPatch);
-    const seedPatch = readFiniteNumber(parameterPatch.seed);
+    const seedPatch = readPatchNumber(parameterPatch.seed);
     const hasPatch =
       replacementComponents.length > 0 ||
       addedComponents.length > 0 ||
@@ -1642,7 +1642,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       await patchTask(taskRow.id, payload);
     };
     const applyPatch = () => {
-      const seed = readFiniteNumber(patch.seed);
+      const seed = readPatchNumber(patch.seed);
       if (seed !== null) handleRuntimeSeedChange(Math.floor(seed));
       const backendPatch = readText(patch.backend).trim().toLowerCase();
       const backendPatchAllowed = isVirtualScreeningWorkflow
@@ -1689,15 +1689,15 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       if (peptideDesignMode === 'linear' || peptideDesignMode === 'cyclic' || peptideDesignMode === 'bicyclic') {
         handleRuntimePeptideDesignModeChange(peptideDesignMode);
       }
-      const peptideBinderLength = readFiniteNumber(patch.peptideBinderLength);
+      const peptideBinderLength = readPatchNumber(patch.peptideBinderLength);
       if (peptideBinderLength !== null) {
         handleRuntimePeptideBinderLengthChange(Math.max(1, Math.floor(peptideBinderLength)));
       }
-      const peptideIterations = readFiniteNumber(patch.peptideIterations);
+      const peptideIterations = readPatchNumber(patch.peptideIterations);
       if (peptideIterations !== null) handleRuntimePeptideIterationsChange(Math.max(1, Math.floor(peptideIterations)));
-      const peptidePopulationSize = readFiniteNumber(patch.peptidePopulationSize);
+      const peptidePopulationSize = readPatchNumber(patch.peptidePopulationSize);
       if (peptidePopulationSize !== null) handleRuntimePeptidePopulationSizeChange(Math.max(1, Math.floor(peptidePopulationSize)));
-      const peptideEliteSize = readFiniteNumber(patch.peptideEliteSize);
+      const peptideEliteSize = readPatchNumber(patch.peptideEliteSize);
       if (peptideEliteSize !== null) handleRuntimePeptideEliteSizeChange(Math.max(1, Math.floor(peptideEliteSize)));
       if (typeof patch.peptideUseInitialSequence === 'boolean') {
         handleRuntimePeptideUseInitialSequenceChange(patch.peptideUseInitialSequence);
@@ -1736,11 +1736,11 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       if (typeof patch.peptideBicyclicIncludeExtraCys === 'boolean') {
         handleRuntimePeptideBicyclicIncludeExtraCysChange(patch.peptideBicyclicIncludeExtraCys);
       }
-      const peptideBicyclicCys1Pos = readFiniteNumber(patch.peptideBicyclicCys1Pos);
+      const peptideBicyclicCys1Pos = readPatchNumber(patch.peptideBicyclicCys1Pos);
       if (peptideBicyclicCys1Pos !== null) handleRuntimePeptideBicyclicCys1PosChange(Math.max(1, Math.floor(peptideBicyclicCys1Pos)));
-      const peptideBicyclicCys2Pos = readFiniteNumber(patch.peptideBicyclicCys2Pos);
+      const peptideBicyclicCys2Pos = readPatchNumber(patch.peptideBicyclicCys2Pos);
       if (peptideBicyclicCys2Pos !== null) handleRuntimePeptideBicyclicCys2PosChange(Math.max(1, Math.floor(peptideBicyclicCys2Pos)));
-      const peptideBicyclicCys3Pos = readFiniteNumber(patch.peptideBicyclicCys3Pos);
+      const peptideBicyclicCys3Pos = readPatchNumber(patch.peptideBicyclicCys3Pos);
       if (peptideBicyclicCys3Pos !== null) handleRuntimePeptideBicyclicCys3PosChange(Math.max(1, Math.floor(peptideBicyclicCys3Pos)));
       const componentsReplacement = asRecord(patch.componentsReplacement);
       const replacementComponentsRaw = componentsReplacement.components;
