@@ -67,6 +67,15 @@ def _pick_structure_name_from_archive(zip_path: str) -> str:
     return (best_ranked or (None, first_sample or first_any or ""))[1]
 
 
+def _celery_completed_at(meta: Dict[str, Any]) -> Optional[str]:
+    """Completion time of a finished task in the same ISO form as the other sources."""
+    done = meta.get('date_done')
+    if isinstance(done, datetime):
+        done = done.replace(tzinfo=timezone.utc) if done.tzinfo is None else done.astimezone(timezone.utc)
+        return done.isoformat()
+    return done if isinstance(done, str) and done.strip() else None
+
+
 def _monitor_store_configured() -> bool:
     return bool(os.environ.get("VBIO_MONITOR_DATABASE_URL", "").strip())
 
@@ -394,7 +403,7 @@ def register_task_routes(
         if state == 'SUCCESS' and info.get('result_file'):
             completed_at = _archive_completed_at(info['result_file'])
         elif (meta := celery_app.backend.get_task_meta(task_id, cache=False)).get('status') == state:
-            completed_at = meta['date_done']
+            completed_at = _celery_completed_at(meta)
         else:
             completed_at = _tracker_completed_at(info.get('tracker'))
         if completed_at:

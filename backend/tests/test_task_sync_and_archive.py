@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+from datetime import datetime, timezone
 import json
 import logging
 import zipfile
@@ -242,3 +243,12 @@ def test_a_failed_upload_is_reported_even_when_its_temporary_file_stays_behind(t
     response = _task_app(tmp_path).test_client().post(
         "/upload_result/t1", data={"file": (io.BytesIO(b"zip"), "t1_results.zip")}, content_type="multipart/form-data")
     assert (response.status_code, response.get_json()["error"]) == (500, "Failed to save file.")
+
+
+def test_the_celery_completion_time_takes_the_same_iso_form_as_the_other_sources():
+    aware = task_routes._celery_completed_at({"date_done": datetime(2026, 12, 16, 1, 2, 3, tzinfo=timezone.utc)})
+    naive = task_routes._celery_completed_at({"date_done": datetime(2026, 12, 16, 1, 2, 3)})
+    assert aware == naive == "2026-12-16T01:02:03+00:00"
+    assert task_routes._celery_completed_at({"date_done": "2026-12-16T01:02:03Z"}) == "2026-12-16T01:02:03Z"
+    assert task_routes._celery_completed_at({"date_done": None}) is None
+    assert task_routes._celery_completed_at({}) is None
