@@ -2081,7 +2081,7 @@ class ResultArchiveService:
                         self.logger.warning('on-disk summary msa stats skipped: %s', exc)
                 return merged or None
         except Exception as exc:
-            self.logger.debug('Failed to extract compact prediction metrics from %s: %s', source_zip_path, exc)
+            self.logger.warning('Failed to extract compact prediction metrics from %s: %s', source_zip_path, exc)
             return None
 
     def get_compact_prediction_metrics(
