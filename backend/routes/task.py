@@ -19,7 +19,7 @@ from flask import jsonify, request, send_file, send_from_directory
 from werkzeug.utils import secure_filename
 
 from backend.runtime import peptide_archive_layout
-from backend.services.common_utils import error_payload
+from backend.services.common_utils import error_payload, is_uuid_text
 
 _STATUS_BATCH_POOL = ThreadPoolExecutor(max_workers=16, thread_name_prefix="status-batch")
 _STUB_SNAPSHOT_LOCK = threading.Lock()
@@ -938,6 +938,8 @@ def register_task_routes(
     @app.route('/tasks/<task_id>', methods=['DELETE'])
     @require_api_token
     def terminate_task(task_id):
+        if not is_uuid_text(task_id):
+            return jsonify({'error': 'task_id must be the id of a submitted task.'}), 400
         logger.info('Received request to terminate task ID: %s', task_id)
         try:
             termination = task_monitor.terminate_task_runtime(task_id, force=True)

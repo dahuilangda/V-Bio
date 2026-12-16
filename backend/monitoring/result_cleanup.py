@@ -19,6 +19,7 @@ from backend.core.config import (
     RESULTS_RETENTION_DAYS,
 )
 from backend.runtime.storage import ResultsArea, ScratchArea, task_storage
+from backend.services.common_utils import is_uuid_text
 
 LOGGER = logging.getLogger(__name__)
 
@@ -45,14 +46,6 @@ _TASK_ID_FRAGMENT_RE = re.compile(
 )
 
 
-def _is_uuid_text(name: str) -> bool:
-    """目录名/zip 前缀是否为规范小写 UUID（4 个连字符、长度 36）。"""
-    if len(name) != 36 or name.count("-") != 4:
-        return False
-    try:
-        return str(_UUID_RE(name)) == name
-    except ValueError:
-        return False
 
 
 def _looks_like_task_id(name: str) -> Optional[str]:
@@ -71,7 +64,7 @@ def _task_id_from_result_zip(filename: str) -> Optional[str]:
     if not filename.lower().endswith(".zip"):
         return None
     prefix = filename.split("_", 1)[0]
-    return prefix if _is_uuid_text(prefix) else None
+    return prefix if is_uuid_text(prefix) else None
 
 
 @dataclass
@@ -122,7 +115,7 @@ def _path_collector(results_base: Path, scratch: Path, min_mtime: float, active:
                         continue
                     if not entry.is_dir(follow_symlinks=False) or name in reserved:
                         continue
-                    if _is_uuid_text(name):
+                    if is_uuid_text(name):
                         try:
                             if entry.stat().st_mtime <= min_mtime and name not in active:
                                 yield Path(entry.path), True, name
@@ -132,7 +125,7 @@ def _path_collector(results_base: Path, scratch: Path, min_mtime: float, active:
                     try:
                         with os.scandir(entry.path) as sub:
                             for sub_entry in sub:
-                                if not sub_entry.is_dir(follow_symlinks=False) or not _is_uuid_text(sub_entry.name):
+                                if not sub_entry.is_dir(follow_symlinks=False) or not is_uuid_text(sub_entry.name):
                                     continue
                                 try:
                                     if sub_entry.stat().st_mtime <= min_mtime and sub_entry.name not in active:

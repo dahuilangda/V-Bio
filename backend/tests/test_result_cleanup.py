@@ -10,11 +10,11 @@ import uuid
 from pathlib import Path
 
 from backend.monitoring.result_cleanup import (
-    _is_uuid_text,
     _looks_like_task_id,
     purge_stale_msa_cache,
     purge_stale_task_results,
 )
+from backend.services.common_utils import is_uuid_text
 
 
 def _make_task_uuid() -> str:
@@ -247,11 +247,11 @@ class ResultCleanupTest(unittest.TestCase):
 
 
 class UuidHelpersTest(unittest.TestCase):
-    def test_is_uuid_text(self) -> None:
-        self.assertTrue(_is_uuid_text(str(uuid.uuid4())))
-        self.assertFalse(_is_uuid_text("not-a-uuid"))
-        self.assertFalse(_is_uuid_text(""))
-        self.assertFalse(_is_uuid_text(f"{uuid.uuid4()}extra"))
+    def testis_uuid_text(self) -> None:
+        self.assertTrue(is_uuid_text(str(uuid.uuid4())))
+        self.assertFalse(is_uuid_text("not-a-uuid"))
+        self.assertFalse(is_uuid_text(""))
+        self.assertFalse(is_uuid_text(f"{uuid.uuid4()}extra"))
 
     def test_looks_like_task_id(self) -> None:
         mid = str(uuid.uuid4())

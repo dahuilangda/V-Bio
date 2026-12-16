@@ -4,6 +4,7 @@ import ast
 import json
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -11,6 +12,13 @@ from typing import Any, Dict, Optional, Tuple
 
 import yaml
 import math
+
+
+def is_uuid_text(value: object) -> bool:
+    try:
+        return str(uuid.UUID(str(value))) == value
+    except (ValueError, TypeError):
+        return False
 
 
 def parse_bool(value: Optional[str], default: bool = False) -> bool:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from datetime import datetime
@@ -13,6 +14,13 @@ from backend.core import config
 from backend.core.celery_app import celery_app
 from backend.runtime import candidate_pool
 from gpu_manager import get_gpu_status, get_redis_client, release_gpu
+
+
+
+def _carries_task_id(text: str, task_id: str) -> bool:
+    """命令行或容器名是否把任务号当作完整字段携带。"""
+    return re.search(rf"(?<![0-9A-Za-z-]){re.escape(task_id)}(?![0-9A-Za-z-])", text) is not None
+
 
 TASK_CANCELLED_KEY_PREFIX = 'task_cancelled:'
 TASK_CANCELLED_TTL_SECONDS = 14 * 24 * 3600
@@ -36,7 +44,7 @@ class TaskMonitor:
                 try:
                     cmd_tokens = proc.info['cmdline'] or []
                     cmdline = ' '.join(cmd_tokens)
-                    if task_id in cmdline or f"boltz_task_{task_id}" in cmdline:
+                    if _carries_task_id(cmdline, task_id):
                         pid = proc.info['pid']
                         if pid in seen_pids:
                             continue
@@ -137,7 +145,7 @@ class TaskMonitor:
             if len(parts) != 4:
                 continue
             container_id, name, state, label_task_id = (part.strip() for part in parts)
-            if label_task_id == task_id or task_id in name:
+            if label_task_id == task_id or _carries_task_id(name, task_id):
                 result['containers'].append({
                     'id': container_id,
                     'name': name.lstrip('/'),
