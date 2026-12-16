@@ -1560,9 +1560,11 @@ export function ProjectCopilotModal({
       const detailMessage = await executeAction(action);
       armPlanContinuation(true);
       try {
-        await persistActionResolutions([action], 'applied', detailMessage);
+        await persistActionResolutions([action], 'applied', detailMessage).catch(
+          () => persistActionResolutions([action], 'applied', detailMessage)
+        );
       } catch (persistErr) {
-        setError(persistErr instanceof Error ? persistErr.message : "Applied, but the confirmation wasn't saved. Click Apply again to record it.");
+        setError(persistErr instanceof Error ? persistErr.message : 'Applied, but the confirmation could not be recorded.');
         return false;
       }
       return true;
