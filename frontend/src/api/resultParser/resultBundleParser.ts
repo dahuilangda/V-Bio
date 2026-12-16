@@ -2025,13 +2025,12 @@ export async function parseResultBundle(blob: Blob, options?: ParseResultBundleO
       const compactName = names.find((n) => getBaseName(n).toLowerCase() === 'compact_metrics.json');
       const compactMetrics = compactName ? await readZipJson(zip, compactName) : null;
       if (compactMetrics && typeof compactMetrics === 'object' && !Array.isArray(compactMetrics)) {
-        confidence = { ...confidence, ...(compactMetrics as Record<string, unknown>) };
+        const paeScalar = toFiniteNumber(compactMetrics.pae) ?? toFiniteNumber(compactMetrics.complex_pae);
+        if (paeScalar !== null) {
+          confidence = { ...confidence, complex_pae: paeScalar, pae: paeScalar };
+        }
       }
       const raw = confidence as Record<string, unknown>;
-      const paeScalar = toFiniteNumber(raw.pae) ?? toFiniteNumber(raw.complex_pae);
-      if (paeScalar !== null) {
-        confidence = { ...confidence, complex_pae: paeScalar, pae: paeScalar };
-      }
       const chainPairGpde = raw.chain_pair_gpde;
       if (Array.isArray(chainPairGpde) && !Array.isArray(raw.chain_pair_pae)) {
         confidence = {
