@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import torch
 
-from peplm.vocab import Vocab
+
 
 
 def load_prior(path: str, device: str = "cpu"):

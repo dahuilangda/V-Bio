@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import urllib.request
-from pathlib import Path
 
 from peplm.data.mine_pdb_binders import parse_pdb_seqres
 from peplm.paths import default_run_dir

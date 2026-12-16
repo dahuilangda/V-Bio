@@ -1,7 +1,7 @@
 """Covalent geometry reference tables (PDB CCD / Engh & Huber)."""
 from __future__ import annotations
 
-import math
+
 
 import numpy as np
 

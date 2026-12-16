@@ -1,7 +1,6 @@
 """Protenix oracle for the ESM3 design loop."""
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import uuid

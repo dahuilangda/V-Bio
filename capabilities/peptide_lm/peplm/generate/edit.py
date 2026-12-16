@@ -5,7 +5,6 @@ from __future__ import annotations
 import random
 
 from peplm.candidate import Candidate
-from peplm.shared import placement_allows
 from peplm.residues import NCAA_TOKENS, placement_of
 from peplm.vocab import is_residue_token
 

@@ -512,7 +512,6 @@ def test_best_sample_prefers_clean_tier(tmp_path, monkeypatch):
     m_dirty = InterfaceMetrics(); m_dirty.mean_interface_pae = 3.6
     m_clean = InterfaceMetrics(); m_clean.mean_interface_pae = 6.0
     fake_files = [P("x_full_data_sample_0"), P("x_full_data_sample_1")]
-    import numpy as _np
     fake_metrics = {0: m_dirty, 1: m_clean}
     fake_geo = {0: {"min_clash_dist": 0.99, "pairs_deep": 142,
                     "nonlocal_contacts": 24, "caca_min": 1.9},

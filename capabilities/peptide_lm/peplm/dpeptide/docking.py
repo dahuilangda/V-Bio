@@ -5,9 +5,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 from types import MethodType
-from typing import Optional
 
-import numpy as np
 import torch
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]

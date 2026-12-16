@@ -2,14 +2,12 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import time
 from pathlib import Path
 from typing import Any
 
-import math
-from itertools import combinations
+
 
 import numpy as np
 from rdkit import Chem
@@ -337,10 +335,7 @@ def build_peptide_complex_input(
 
 from core.alignment import (  # noqa: F401
     align_init_coords,
-    align_complex_init_coords,
 )
 from core.constraints import (  # noqa: F401
     compute_free_chain_tfg_constraints,
-    compute_steric_constraints,
-    compute_vdw_shell_constraints,
 )

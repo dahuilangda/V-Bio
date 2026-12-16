@@ -18,7 +18,7 @@ from peplm.loop.engine import PeptideLoop
 from peplm.models.llama_prior import ModernPrior
 from peplm.vocab import PlacementMask
 from peplm.oracle.peptide_boltz import MockPeptideOracle, build_complex_yaml
-from peplm.props.descriptors import compute_props, dev_tag_for
+from peplm.props.descriptors import compute_props
 from peplm.score.production import production_composite
 from peplm.score.reward import PeptideReward
 from peplm.vocab import (

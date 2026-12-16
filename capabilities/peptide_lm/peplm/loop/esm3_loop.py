@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
+
 
 from peplm.generate.masked_grpo import MaskedGRPOUpdater, Rollout
 from peplm.models.esm3_policy import ESM3Policy

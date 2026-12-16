@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 import json
-import os
 import random
 import time
 import urllib.error
 import urllib.request
-from typing import Any
 
 from backend.core.config import (
     ESM3_SERVER_URL, ESM3_TIMEOUT_SECONDS,

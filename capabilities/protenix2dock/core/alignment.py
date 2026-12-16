@@ -98,13 +98,7 @@ def align_init_coords(
     }
 
 
-from core.geometry_tables import (
-    STD_AA_BONDS as _STD_AA_BONDS,
-    ideal_bond_length as _ideal_bond_length,
-    ideal_bond_length_residue as _ideal_bond_length_residue,
-    ideal_bond_angle as _ideal_bond_angle,
-    RESIDUE_BOND as _RESIDUE_BOND,
-)
+
 
 AMIDE = 1.33
 

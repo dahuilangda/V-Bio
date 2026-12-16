@@ -1,7 +1,6 @@
 """Per-step GRPO for masked-LM policies: per-step ratios on the recorded trajectory"""
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
 from typing import Optional
 

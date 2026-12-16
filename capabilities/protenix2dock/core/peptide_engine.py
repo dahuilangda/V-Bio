@@ -24,7 +24,6 @@ from core.constraints import (
 )
 from core.geometry_tables import ideal_bond_length
 from core.input_prep import build_peptide_complex_input, resolve_msa
-from core.runner import run_protenix
 from core.scaffold import predict_scaffold
 from core.structure import parse_protein_chains
 from core.topology import free_atom_bonds
