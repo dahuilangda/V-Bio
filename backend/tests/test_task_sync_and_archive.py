@@ -11,50 +11,114 @@ from backend.routes import task as task_routes
 from backend.services.result_archive import ResultArchiveService
 
 
-def test_terminal_sync_writes_nonempty_structure_name_and_closes_conn(tmp_path, monkeypatch):
-    zip_path = tmp_path / "t1_results.zip"
-    with zipfile.ZipFile(zip_path, "w") as zf:
-        zf.writestr("model_0.cif", "data_m\n")
+class FakeStore:
+    def __init__(self, row=None, rowcount=1):
+        self.executed = []
+        self.row = row
+        self.rowcount = rowcount
+        self.closed = False
 
-    executed = []
-    closed = {"flag": False}
+    def connect(self, *_args, **_kwargs):
+        return self
 
-    class FakeCursor:
-        rowcount = 1
+    def close(self):
+        self.closed = True
 
-        def __enter__(self):
-            return self
+    def __enter__(self):
+        return self
 
-        def __exit__(self, *args):
-            return False
+    def __exit__(self, *_args):
+        return False
 
-        def execute(self, sql, params=None):
-            executed.append((sql, params))
+    def cursor(self):
+        return self
 
-        def fetchone(self):
-            return ("2026-01-01T00:00:00+00:00",)
+    def execute(self, sql, params=None):
+        self.executed.append((sql, params))
 
-    class FakeConn:
-        def __enter__(self):
-            return self
+    def fetchone(self):
+        return self.row
 
-        def __exit__(self, *args):
-            return False
+    def statements(self):
+        return [sql for sql, _ in self.executed]
 
-        def cursor(self):
-            return FakeCursor()
 
-        def close(self):
-            closed["flag"] = True
-
+def _store(monkeypatch, row=None):
+    store = FakeStore(row=row)
     monkeypatch.setenv("VBIO_MONITOR_DATABASE_URL", "postgres://fake")
-    monkeypatch.setattr("psycopg2.connect", lambda *a, **k: FakeConn())
+    monkeypatch.setattr("psycopg2.connect", store.connect)
+    return store
 
-    task_routes._sync_project_task_terminal_state("t1", str(zip_path), logging.getLogger("test"))
 
-    assert closed["flag"] is True
-    update_sql = next(sql for sql, _ in executed if "UPDATE project_tasks SET" in sql)
+def _archive(path, members):
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, text in members.items():
+            zf.writestr(name, text)
+    return str(path)
+
+
+def test_terminal_sync_writes_nonempty_structure_name_and_closes_conn(tmp_path, monkeypatch):
+    zip_path = _archive(tmp_path / "t1_results.zip", {"model_0.cif": "data_m\n"})
+    store = _store(monkeypatch, row=("2026-01-01T00:00:00+00:00",))
+
+    task_routes._sync_project_task_terminal_state(
+        "t1", zip_path, logging.getLogger("test"), compact_metrics={"iptm": 0.8})
+
+    assert store.closed is True
+    assert store.statements()[0] == "set local role service_role"
+    update_sql = next(sql for sql in store.statements() if "task_state = 'SUCCESS'" in sql)
     assert "CASE WHEN %s <> '' THEN %s ELSE structure_name END" in update_sql
+    merge_sql, merge_params = store.executed[-1]
+    assert "confidence = COALESCE(confidence, '{}'::jsonb) || %s::jsonb" in merge_sql
+    assert (json.loads(merge_params[0]), merge_params[1]) == ({"iptm": 0.8}, "t1")
+
+
+def test_worker_lost_sync_marks_the_row_failed_under_the_writing_role(monkeypatch):
+    store = _store(monkeypatch)
+
+    task_routes._sync_project_task_worker_lost("t1", "Worker exited before the task finished.", logging.getLogger("test"))
+
+    assert store.statements()[0] == "set local role service_role"
+    assert "task_state = 'FAILURE'" in store.statements()[1]
+    assert store.executed[1][1] == ("Worker exited before the task finished.", "t1")
+    assert store.closed is True
+
+
+def test_design_candidates_merge_into_the_existing_peptide_design_block(tmp_path, monkeypatch):
+    candidates = [{"sequence": "ACDE"}]
+    zip_path = _archive(tmp_path / "t2_results.zip", {"run/design_results.json": json.dumps({"candidates": candidates})})
+    store = _store(monkeypatch)
+
+    task_routes._sync_project_task_design_candidates("t2", zip_path, logging.getLogger("test"))
+
+    assert store.statements()[:1] == ["set local role service_role"]
+    sql, params = store.executed[-1]
+    assert "jsonb_typeof(confidence->'peptide_design') = 'object'" in sql
+    assert "confidence->'peptide_design' || jsonb_build_object('candidates', %s::jsonb)" in sql
+    assert [json.loads(params[0]), json.loads(params[1]), params[2]] == [candidates, candidates, "t2"]
+
+
+def test_an_archive_without_design_results_leaves_the_store_alone(tmp_path, monkeypatch):
+    zip_path = _archive(tmp_path / "t3_results.zip", {"model_0.cif": "data_m\n"})
+    store = _store(monkeypatch)
+
+    task_routes._sync_project_task_design_candidates("t3", zip_path, logging.getLogger("test"))
+
+    assert store.executed == []
+
+
+def test_syncs_stay_off_without_a_monitor_store(tmp_path, monkeypatch):
+    zip_path = _archive(tmp_path / "t4_results.zip", {"design_results.json": "[]"})
+    monkeypatch.delenv("VBIO_MONITOR_DATABASE_URL", raising=False)
+    logger = logging.getLogger("test")
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("no connection expected")
+
+    monkeypatch.setattr("psycopg2.connect", refuse)
+    task_routes._sync_project_task_terminal_state("t4", zip_path, logger)
+    task_routes._sync_project_task_worker_lost("t4", "lost", logger)
+    task_routes._sync_project_task_design_candidates("t4", zip_path, logger)
 
 
 def test_result_archive_preserves_zero_and_rejects_bool_and_nan(tmp_path):

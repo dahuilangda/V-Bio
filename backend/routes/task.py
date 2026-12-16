@@ -67,54 +67,65 @@ def _pick_structure_name_from_archive(zip_path: str) -> str:
     return (best_ranked or (None, first_sample or first_any or ""))[1]
 
 
+def _monitor_store_configured() -> bool:
+    return bool(os.environ.get("VBIO_MONITOR_DATABASE_URL", "").strip())
+
+
+@contextlib.contextmanager
+def _task_rows(application_name: str):
+    """One transaction on the project task rows, under the role that may write them."""
+    import psycopg2
+
+    url = os.environ.get("VBIO_MONITOR_DATABASE_URL", "").strip()
+    with contextlib.closing(
+        psycopg2.connect(url, connect_timeout=5, application_name=application_name)
+    ) as conn, conn:
+        with conn.cursor() as cur:
+            cur.execute("set local role service_role")
+            yield cur
+
+
 def _sync_project_task_terminal_state(task_id: str, zip_path: str, logger_,
                                       compact_metrics: Optional[Dict[str, Any]] = None) -> None:
     """Mirror terminal state into project_tasks when the row exists."""
-    database_url = os.environ.get("VBIO_MONITOR_DATABASE_URL", "").strip()
-    if not database_url:
+    if not _monitor_store_configured():
         return
     try:
-        import psycopg2
-
         structure_name = _pick_structure_name_from_archive(zip_path)
-        with contextlib.closing(
-            psycopg2.connect(database_url, connect_timeout=5, application_name="vbio-upload-result")
-        ) as conn, conn:
-            with conn.cursor() as cur:
-                cur.execute("SET ROLE anon")
-                cur.execute(
-                    "SELECT submitted_at FROM project_tasks "
-                    "WHERE task_id = %s AND task_id <> ''",
-                    (task_id,),
-                )
-                row = cur.fetchone()
-                if row is None:
-                    logger_.warning(
-                        "no project_tasks row for task_id=%s; terminal sync skipped", task_id)
-                    return
-                submitted_at = row[0]
+        with _task_rows("vbio-upload-result") as cur:
+            cur.execute(
+                "SELECT submitted_at FROM project_tasks "
+                "WHERE task_id = %s AND task_id <> ''",
+                (task_id,),
+            )
+            row = cur.fetchone()
+            if row is None:
+                logger_.warning(
+                    "no project_tasks row for task_id=%s; terminal sync skipped", task_id)
+                return
+            submitted_at = row[0]
+            cur.execute(
+                "UPDATE project_tasks SET "
+                "task_state = 'SUCCESS', "
+                "status_text = 'Task completed successfully.', "
+                "completed_at = NOW(), "
+                "duration_seconds = CASE WHEN %s::timestamptz IS NULL THEN NULL "
+                "ELSE EXTRACT(EPOCH FROM (NOW() - %s::timestamptz)) END, "
+                "structure_name = CASE WHEN %s <> '' THEN %s ELSE structure_name END, "
+                "updated_at = NOW() "
+                "WHERE task_id = %s AND task_id <> '' "
+                "AND task_state NOT IN ('SUCCESS', 'FAILURE', 'REVOKED')",
+                (submitted_at, submitted_at, structure_name, structure_name, task_id),
+            )
+            updated = cur.rowcount
+            if isinstance(compact_metrics, dict) and compact_metrics:
                 cur.execute(
                     "UPDATE project_tasks SET "
-                    "task_state = 'SUCCESS', "
-                    "status_text = 'Task completed successfully.', "
-                    "completed_at = NOW(), "
-                    "duration_seconds = CASE WHEN %s::timestamptz IS NULL THEN NULL "
-                    "ELSE EXTRACT(EPOCH FROM (NOW() - %s::timestamptz)) END, "
-                    "structure_name = CASE WHEN %s <> '' THEN %s ELSE structure_name END, "
+                    "confidence = COALESCE(confidence, '{}'::jsonb) || %s::jsonb, "
                     "updated_at = NOW() "
-                    "WHERE task_id = %s AND task_id <> '' "
-                    "AND task_state NOT IN ('SUCCESS', 'FAILURE', 'REVOKED')",
-                    (submitted_at, submitted_at, structure_name, structure_name, task_id),
+                    "WHERE task_id = %s AND task_id <> ''",
+                    (json.dumps(compact_metrics), task_id),
                 )
-                updated = cur.rowcount
-                if isinstance(compact_metrics, dict) and compact_metrics:
-                    cur.execute(
-                        "UPDATE project_tasks SET "
-                        "confidence = COALESCE(confidence, '{}'::jsonb) || %s::jsonb, "
-                        "updated_at = NOW() "
-                        "WHERE task_id = %s AND task_id <> ''",
-                        (json.dumps(compact_metrics), task_id),
-                    )
         if updated == 0:
             logger_.info(
                 "terminal sync updated 0 rows (row already terminal), task %s skipped", task_id)
@@ -130,29 +141,22 @@ def _sync_project_task_terminal_state(task_id: str, zip_path: str, logger_,
 
 
 def _sync_project_task_worker_lost(task_id: str, message: str, logger_) -> None:
-    database_url = os.environ.get("VBIO_MONITOR_DATABASE_URL", "").strip()
-    if not database_url:
+    if not _monitor_store_configured():
         return
     try:
-        import psycopg2
-
-        with contextlib.closing(
-            psycopg2.connect(database_url, connect_timeout=5, application_name="vbio-worker-lost")
-        ) as conn, conn:
-            with conn.cursor() as cur:
-                cur.execute("SET ROLE anon")
-                cur.execute(
-                    "UPDATE project_tasks SET "
-                    "task_state = 'FAILURE', "
-                    "status_text = 'Task failed', "
-                    "error_text = %s, "
-                    "completed_at = NOW(), "
-                    "updated_at = NOW() "
-                    "WHERE task_id = %s AND task_id <> '' "
-                    "AND task_state NOT IN ('SUCCESS', 'FAILURE', 'REVOKED')",
-                    (message, task_id),
-                )
-                updated = cur.rowcount
+        with _task_rows("vbio-worker-lost") as cur:
+            cur.execute(
+                "UPDATE project_tasks SET "
+                "task_state = 'FAILURE', "
+                "status_text = 'Task failed', "
+                "error_text = %s, "
+                "completed_at = NOW(), "
+                "updated_at = NOW() "
+                "WHERE task_id = %s AND task_id <> '' "
+                "AND task_state NOT IN ('SUCCESS', 'FAILURE', 'REVOKED')",
+                (message, task_id),
+            )
+            updated = cur.rowcount
         if updated:
             logger_.info("Synced project_tasks worker-lost state for task %s.", task_id)
     except Exception as exc:
@@ -161,67 +165,47 @@ def _sync_project_task_worker_lost(task_id: str, message: str, logger_) -> None:
         )
 
 
+def _design_candidates_from_archive(zip_path: str) -> Optional[list]:
+    with zipfile.ZipFile(zip_path) as zf:
+        member = next((name for name in zf.namelist() if os.path.basename(name) == "design_results.json"), None)
+        if member is None:
+            return None
+        payload = json.loads(zf.read(member))
+    if isinstance(payload, list) and payload:
+        return payload
+    if isinstance(payload, dict):
+        for key in ("candidates", "results"):
+            value = payload.get(key)
+            if isinstance(value, list) and value:
+                return value
+    return None
+
+
 def _sync_project_task_design_candidates(task_id: str, zip_path: str, logger_) -> None:
     """Store peptide-design candidates into project_tasks.confidence so the results workspace renders them without a browser session."""
-    database_url = os.environ.get("VBIO_MONITOR_DATABASE_URL", "").strip()
-    if not database_url:
+    if not _monitor_store_configured():
         return
     try:
-        import psycopg2
-        from psycopg2.extras import Json
-
-        candidates = None
-        with zipfile.ZipFile(zip_path) as zf:
-            for member in zf.namelist():
-                if os.path.basename(member) != "design_results.json":
-                    continue
-                payload = json.loads(zf.read(member))
-                if isinstance(payload, list) and payload:
-                    candidates = payload
-                elif isinstance(payload, dict):
-                    for key in ("candidates", "results"):
-                        value = payload.get(key)
-                        if isinstance(value, list) and value:
-                            candidates = value
-                            break
-                break
+        candidates = _design_candidates_from_archive(zip_path)
         if not candidates:
             return
-        with contextlib.closing(
-            psycopg2.connect(database_url, connect_timeout=5, application_name="vbio-upload-result")
-        ) as conn, conn:
-            with conn.cursor() as cur:
-                cur.execute("SET ROLE anon")
-                cur.execute(
-                    "SELECT COALESCE(confidence::text, '') FROM project_tasks "
-                    "WHERE task_id = %s AND task_id <> ''",
-                    (task_id,),
-                )
-                row = cur.fetchone()
-                if row is None:
-                    return
-                current = (row[0] or "").strip()
-                if current not in ("", "{}", "null"):
-                    cur.execute(
-                        "UPDATE project_tasks SET confidence = COALESCE(confidence, '{}'::jsonb) "
-                        "|| jsonb_build_object('peptide_design', jsonb_build_object("
-                        "'candidates', %s::jsonb)), updated_at = NOW() "
-                        "WHERE task_id = %s AND task_id <> ''",
-                        (Json(candidates), task_id),
-                    )
-                    logger_.info(
-                        "Merged %d design candidates into existing confidence for task %s.",
-                        len(candidates), task_id)
-                    return
-                cur.execute(
-                    "UPDATE project_tasks SET confidence = %s, updated_at = NOW() "
-                    "WHERE task_id = %s AND task_id <> ''",
-                    (Json({"peptide_design": {"candidates": candidates}}), task_id),
-                )
-        logger_.info(
-            "Stored %d design candidates into project_tasks.confidence for task %s.",
-            len(candidates), task_id,
-        )
+        with _task_rows("vbio-upload-result") as cur:
+            cur.execute(
+                "UPDATE project_tasks SET confidence = COALESCE(confidence, '{}'::jsonb) "
+                "|| jsonb_build_object('peptide_design', CASE "
+                "WHEN jsonb_typeof(confidence->'peptide_design') = 'object' "
+                "THEN confidence->'peptide_design' || jsonb_build_object('candidates', %s::jsonb) "
+                "ELSE jsonb_build_object('candidates', %s::jsonb) END), "
+                "updated_at = NOW() "
+                "WHERE task_id = %s AND task_id <> ''",
+                (json.dumps(candidates), json.dumps(candidates), task_id),
+            )
+            stored = cur.rowcount
+        if stored:
+            logger_.info(
+                "Stored %d design candidates into project_tasks.confidence for task %s.",
+                len(candidates), task_id,
+            )
     except Exception as exc:
         logger_.warning(
             "project_tasks candidate sync skipped for task %s: %s", task_id, exc,
