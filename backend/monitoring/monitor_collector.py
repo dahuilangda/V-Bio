@@ -117,7 +117,8 @@ def normalize_celery_event(event: Mapping[str, Any]) -> dict[str, Any] | None:
 
 
 class MonitorCollector:
-    MAX_MESSAGE_ATTEMPTS = 5
+    RETRY_WAIT_SECONDS = 2.0
+    RETRY_LOG_EVERY_ATTEMPTS = 5
 
     def __init__(self, store: MonitorStore, redis_client: Any) -> None:
         self.store = store
@@ -206,6 +207,27 @@ class MonitorCollector:
         payload["event_key"] = f"redis:{stream_id}"
         payload.setdefault("source", "worker_stream")
         return stream_id, payload
+
+    def _drain_retries(self) -> bool:
+        """Applies every queued stream entry once and reports whether any of them stays queued."""
+        failed = False
+        for message_id, fields, attempts in list(self._retry):
+            self._retry.popleft()
+            stream_id = message_id.decode() if isinstance(message_id, bytes) else str(message_id)
+            try:
+                self._apply_stream_message(message_id, fields)
+            except ValueError:
+                LOGGER.error("Dropping undecodable monitor stream entry %s", stream_id)
+                try:
+                    self.redis.xack(self.stream_key, self.group, stream_id)
+                except Exception:
+                    LOGGER.exception("Failed to ack dropped stream entry %s", stream_id)
+            except Exception as exc:
+                self._retry.append((message_id, fields, attempts + 1))
+                failed = True
+                if attempts % self.RETRY_LOG_EVERY_ATTEMPTS == 0:
+                    LOGGER.warning("Monitor stream entry %s failed and stays queued: %s", stream_id, exc)
+        return failed
 
     def _apply_stream_message(self, message_id: Any, fields: Mapping[Any, Any]) -> None:
         stream_id, event = self._decode_stream_message(message_id, fields)
@@ -316,27 +338,8 @@ class MonitorCollector:
         next_msa_sweep = time.monotonic()
         while not self._stop.is_set():
             try:
-                for _ in range(len(self._retry)):
-                    message_id, fields, attempts = self._retry[0]
-                    try:
-                        self._apply_stream_message(message_id, fields)
-                    except Exception:
-                        if attempts + 1 >= self.MAX_MESSAGE_ATTEMPTS:
-                            stream_id = message_id.decode() if isinstance(message_id, bytes) else str(message_id)
-                            LOGGER.error(
-                                "Dropping undecodable monitor stream entry %s after %d attempts",
-                                stream_id, self.MAX_MESSAGE_ATTEMPTS,
-                            )
-                            try:
-                                self.redis.xack(self.stream_key, self.group, stream_id)
-                            except Exception:
-                                LOGGER.exception("Failed to ack dropped stream entry %s", stream_id)
-                            self._retry.popleft()
-                            continue
-                        self._retry.popleft()
-                        self._retry.append((message_id, fields, attempts + 1))
-                        continue
-                    self._retry.popleft()
+                if self._drain_retries():
+                    self._stop.wait(self.RETRY_WAIT_SECONDS)
                 for _index in range(100):
                     try:
                         event = self._events.get_nowait()
