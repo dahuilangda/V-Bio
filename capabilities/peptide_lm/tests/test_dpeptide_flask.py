@@ -68,7 +68,7 @@ class TestPredictRouteRealApp:
         with flask_app.test_client() as c:
             resp = _post_predict(c, api_token, backend="protenix2dock", workflow="prediction")
         assert resp.status_code == 400
-        assert "上传受体模板结构，或用 pocket 约束指定 binder 链" in resp.get_json()["error"]
+        assert "需要一条带结构模板的受体蛋白链和一条 binder 链" in resp.get_json()["error"]
 
     def test_missing_yaml_file_part(self, flask_app, api_token):
         with flask_app.test_client() as c:
