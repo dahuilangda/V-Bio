@@ -12,7 +12,6 @@ from copilot_real_stack import (
     has_choice_question,
     msg_contains,
     obs_source,
-    question_options_match,
 )
 
 TASK_LIST_VS = {

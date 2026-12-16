@@ -5,16 +5,13 @@ import tempfile
 import shutil
 import traceback
 import yaml
-import glob
 import zipfile
 import shlex
-import time
 import tarfile
 import re
-import copy
 import pickle
 from pathlib import Path
-from typing import Optional, List, Tuple, Dict, Any, Iterable, Callable
+from typing import Optional, List, Tuple, Dict, Any, Iterable
 import subprocess
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -151,7 +148,7 @@ from backend.runtime import bicyclic_linkers
 from backend.runtime.af3_adapter import AF3Preparation, safe_filename
 from backend.runtime.protenix_adapter import ProtenixPreparation
 from rdkit import Chem
-from backend.runtime.custom_ccd_builder import boltz_custom_ccd_aliases, build_custom_ccd_bundle, build_custom_ccd_mol, normalize_custom_ccd_molecules
+from backend.runtime.custom_ccd_builder import boltz_custom_ccd_aliases, build_custom_ccd_bundle
 from backend.runtime.ccd_contract import validate_ccd_additions
 
 from backend.runtime.msa_pipeline import MSA_CACHE_CONFIG

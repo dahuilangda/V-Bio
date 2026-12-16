@@ -6,7 +6,7 @@ from typing import Any, Dict, List
 
 import pytest
 
-from backend.runtime import candidate_pool, peptide_design_backend
+from backend.runtime import candidate_pool
 from backend.runtime.run_single_prediction import _run_dpeptide_refine_stage
 
 

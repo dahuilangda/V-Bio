@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib
 import math
-import os
 import sys
 from pathlib import Path
 
@@ -20,7 +19,7 @@ PEPLM_ROOT = REPO_ROOT / "capabilities" / "peptide_lm"
 if str(PEPLM_ROOT) not in sys.path:
     sys.path.insert(0, str(PEPLM_ROOT))
 
-from peplm.dpeptide import chirality_report, mirror_structure  # noqa: E402
+from peplm.dpeptide import chirality_report  # noqa: E402
 from peplm.dpeptide.pipeline import flip_product  # noqa: E402
 
 rsp = importlib.import_module("backend.runtime.run_single_prediction")

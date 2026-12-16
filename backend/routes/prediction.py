@@ -21,7 +21,6 @@ from backend.runtime.backends import (
 )
 from backend.runtime.design_strategy import rfd4_score_backend
 from backend.runtime.custom_ccd_builder import normalize_backbone_override
-from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.nesso_backend import normalize_nesso_screening_input_yaml
 from backend.runtime.screening_library import merge_screening_compounds_file_into_yaml
 from backend.services.common_utils import error_payload

@@ -1,7 +1,6 @@
 import unittest
 
 from backend.runtime.backends import structure_backend
-from backend.runtime.backends.base import BackendRunContext
 from backend.runtime.backends.request import PredictionRequest
 
 YAML_LINEAR_BOND = """

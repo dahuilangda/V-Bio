@@ -964,7 +964,6 @@ class GracefulPressureExitTests(unittest.TestCase):
         self.assertIn(result["state"], ("failed", "complete"))
 
     def test_pressure_exit_returns_accumulated_actions(self):
-        from management_api.copilot import _no_convergence_failure_message
         self.assertIn("budget", "turn exhausted its 12-round budget")
         self.assertIn("budget", "turn exceeded its 170s wall-clock budget")
 

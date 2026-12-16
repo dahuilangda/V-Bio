@@ -7,7 +7,6 @@ import sys
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
-from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:

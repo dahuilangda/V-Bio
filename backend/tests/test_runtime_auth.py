@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from flask import Flask
+
 
 from backend.core.auth import token_is_valid
 

@@ -5,10 +5,8 @@ from __future__ import annotations
 import unittest
 from typing import Any, Dict
 
-from management_api.copilot_capabilities import (
-    build_task_detail_skill_definitions,
-    infer_workflow_key,
-)
+from management_api.copilot_capabilities import build_task_detail_skill_definitions
+from management_api.copilot_skills.workflows import infer_workflow_key
 
 
 class TestTaskDetailParameterPatchSchema(unittest.TestCase):

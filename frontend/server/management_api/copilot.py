@@ -14,7 +14,6 @@ from management_api.copilot_capabilities import (
     WORKFLOW_INPUT_CONTRACT,
     build_cross_context_skill_definitions,
     build_registered_capability_catalog,
-    infer_workflow_key,
 )
 from management_api.copilot_skill_harness import (
     CopilotSkillHarness,
@@ -25,6 +24,7 @@ from management_api.copilot_skills.compute_skills import register_compute_skills
 from management_api.copilot_prompts import build_system_prompt as build_planner_system_prompt, select_guidance_section_ids as select_planner_guidance_ids
 from management_api.copilot_skills.translation import register_translation_skills
 from management_api.copilot_skills.online_databases import OnlineDatabaseSkills, OnlineSkillDefinition
+from management_api.copilot_skills.workflows import infer_workflow_key
 from management_api.copilot_model import PLANNER_TOOL, ModelChannel, ModelServiceError
 from management_api.copilot_trace import (
     TRACE_WRITES_MATERIALIZED,

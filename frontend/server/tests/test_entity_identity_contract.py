@@ -9,9 +9,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from management_api.copilot import CopilotAssistant, _no_convergence_failure_message
+from management_api.copilot import _no_convergence_failure_message
 from management_api.copilot_skills.online_databases import OnlineDatabaseSkills, OnlineSkillDefinition
-from tests.helpers import NullLogger
 from tests.test_copilot_workflow_environment import (
     SequenceModelSession,
     _read_op,

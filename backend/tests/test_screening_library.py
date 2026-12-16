@@ -326,7 +326,6 @@ class ScreeningResultsRouteTests(unittest.TestCase):
         self.assertIn("virtual-screening", response.get_json()["error"])
 
     def test_oversized_screening_member_returns_500(self) -> None:
-        import sys as _sys
         from backend.routes.task import SCREENING_JSON_MAX_BYTES
 
         big = {"compounds": [{"name": "pad", "blob": "x" * (SCREENING_JSON_MAX_BYTES + 1)}]}

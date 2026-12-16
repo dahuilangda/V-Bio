@@ -22,7 +22,7 @@ P2D_ROOT = REPO_ROOT / "capabilities" / "protenix2dock"
 if str(P2D_ROOT) not in sys.path:
     sys.path.insert(0, str(P2D_ROOT))
 
-from peplm.dpeptide import chirality_violations, mirror_structure  # noqa: E402
+from peplm.dpeptide import chirality_violations  # noqa: E402
 from peplm.dpeptide.pipeline import flip_product  # noqa: E402
 
 rsp = importlib.import_module("backend.runtime.run_single_prediction")

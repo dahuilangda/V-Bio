@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pathlib import Path
+
 
 from backend.worker import docker_cmd
 

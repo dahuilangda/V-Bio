@@ -15,7 +15,6 @@ import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from management_api import gateway_data
 from management_api.postgrest_client import PostgrestClient, _sign_jwt_hs256
 from tests.test_gateway_session_access import FORMER_FRONTEND_TOKEN, PROJECT_TOKEN, GatewayHarness
 

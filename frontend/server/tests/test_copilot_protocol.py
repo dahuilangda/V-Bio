@@ -101,7 +101,7 @@ class CopilotHarnessContractTests(unittest.TestCase):
 
     def test_builtin_skill_descriptions_carry_no_qa_examples(self) -> None:
         from management_api.copilot_skills.online_databases import OnlineDatabaseSkills
-        from tests.helpers import FakeResponse, NullLogger
+        from tests.helpers import FakeResponse
 
         class _Session:
             def post(self, *args: Any, **kwargs: Any) -> Any:

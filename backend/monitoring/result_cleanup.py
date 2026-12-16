@@ -18,7 +18,7 @@ from backend.core.config import (
     MSA_CACHE_RETENTION_DAYS,
     RESULTS_RETENTION_DAYS,
 )
-from backend.runtime.storage import ResultsArea, ScratchArea, StateArea, task_storage
+from backend.runtime.storage import ResultsArea, ScratchArea, task_storage
 
 LOGGER = logging.getLogger(__name__)
 

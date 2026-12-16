@@ -16,7 +16,6 @@ from backend.runtime.backends.base import (
     BackendRunContext,
     CyclicMode,
     DeliveryMode,
-    StructureBackend,
 )
 from backend.runtime.backends.protenix import ProtenixEngineBackend
 from backend.runtime.backends.request import PredictionRequest

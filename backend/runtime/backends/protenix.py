@@ -6,7 +6,7 @@ import shlex
 import shutil
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 
 import yaml
 from contextlib import ExitStack
@@ -154,7 +154,6 @@ class ProtenixBackend(ProtenixEngineBackend):
             PROTENIX_INFER_EXTRA_ARGS,
             PROTENIX_MODEL_DIR,
             PROTENIX_MODEL_NAME,
-            PROTENIX_PYTHON_BIN,
             PROTENIX_SOURCE_DIR,
             PROTENIX_USE_HOST_USER,
         )

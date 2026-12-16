@@ -13,7 +13,6 @@ from backend.core.errors import UserInputError
 from backend.runtime.backends.request import (
     PredictionRequest,
     cyclic_proteins,
-    head_to_tail_bond,
     with_cyclic_bonds,
 )
 from backend.runtime.ccd import CcdCatalog, normalize_ccd_code

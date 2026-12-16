@@ -1,7 +1,6 @@
 """Integration test: design_utils ligand-ipSAE fallback from full_data + CIF."""
 
 import json
-import math
 import sys
 import tempfile
 import unittest

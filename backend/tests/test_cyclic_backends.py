@@ -10,13 +10,13 @@ from pathlib import Path
 import yaml
 
 from backend.core.errors import UserInputError
-from backend.runtime.backends import structure_backend, validate_prediction_input
+from backend.runtime.backends import structure_backend
 from backend.runtime.backends.base import CyclicMode
 from backend.runtime.backends.request import PredictionRequest, with_cyclic_bonds
 from backend.runtime.af3_adapter import load_unpaired_msa, parse_yaml_for_af3
 from backend.runtime.cyclic_peptide import build_cyclic_peptide
 from backend.services.common_utils import ProteinMsaMode
-from backend.tests.test_ccd_plan import _post, _register_predict_app
+from backend.tests.test_ccd_plan import _register_predict_app
 
 ROOT = Path(__file__).resolve().parents[2]
 

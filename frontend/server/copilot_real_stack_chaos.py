@@ -15,7 +15,6 @@ from copilot_real_stack import (
     msg_contains,
     no_actions,
     obs_source,
-    question_options_match,
 )
 
 RETRACT_CREATE = [{

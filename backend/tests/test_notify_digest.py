@@ -1,11 +1,9 @@
 """Digest-batching behavior for task notification emails (mailer)."""
 from __future__ import annotations
 
-import json
 import sys
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]

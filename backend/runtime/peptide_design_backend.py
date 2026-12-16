@@ -36,12 +36,10 @@ from backend.runtime.linker_measurement import (
     cyclic_headtail_bond_report,
     dpeptide_linker_bond_report,
     rebuild_single_atom_linker_anchor,
-    structure_linker_anchor_map,
 )
 from backend.runtime.msa_pipeline import (
     ensure_nonempty_a3m_file,
     msa_search_concurrency,
-    sanitize_a3m_content,
 )
 
 
@@ -69,52 +67,13 @@ from backend.runtime.design_constants import (  # noqa: E402
     REFINE_PACKING_BAND_A,
     plddt_gate_for_chirality,
 )
-from backend.core.config import (
-    BOLTZ2SCORE_SCRIPT,
-    MSA_SERVER_URL,
-    MSA_SERVER_TIMEOUT_SECONDS,
-    COLABFOLD_JOBS_DIR,
-    BOLTZ2_DOCKER_IMAGE,
-    BOLTZ2_DOCKER_EXTRA_ARGS,
-    BOLTZ2_DOCKER_SHM_SIZE,
-    BOLTZ2_HOST_CACHE_DIR,
-    BOLTZ2_CONTAINER_CACHE_DIR,
-    ALPHAFOLD3_DOCKER_IMAGE,
-    ALPHAFOLD3_MODEL_DIR,
-    ALPHAFOLD3_DATABASE_DIR,
-    ALPHAFOLD3_DOCKER_EXTRA_ARGS,
-    PROTENIX_DOCKER_IMAGE,
-    PROTENIX_MODEL_DIR,
-    PROTENIX_MODEL_NAME,
-    PROTENIX_SOURCE_DIR,
-    PROTENIX_DOCKER_EXTRA_ARGS,
-    PROTENIX_INFER_EXTRA_ARGS,
-    PROTENIX_PYTHON_BIN,
-    MOL1_DOCKER_IMAGE,
-    RFD4_DOCKER_IMAGE,
-    RFD4_DATA_DIR,
-    RFD4_NUM_DESIGNS,
-    RFD4_CONTIG,
-    PROTENIX_USE_HOST_USER,
-    PROTENIX_CONTAINER_APP_DIR,
-    PROTENIX_CONTAINER_MODEL_DIR,
-    PROTENIX_CONTAINER_CHECKPOINT_PATH,
-    PROTENIX_COMMON_CACHE_DIR,
-    PEPTIDE_GPU_ACQUIRE_TIMEOUT_SECONDS,
-    VBIO_API_TOKEN,
-    VBIO_GATEWAY_URL,
-)
+
 from backend.core.engine_capabilities import get_engine
 from backend.runtime.storage import task_storage
 from backend.scheduling.capability_router import build_capability_queue
 from backend.services.common_utils import (
     normalize_chain_id_list,
     normalize_peptide_design_mode,
-    ProteinMsaMode,
-    coerce_bool,
-    extract_protein_msa_policies,
-    infer_use_msa_server_from_yaml_text,
-    is_msa_disabled,
 )
 from backend.runtime.linker_measurement import (
     BICYCLIC_LINKER_ATOM_MAP,
@@ -134,7 +93,6 @@ from backend.runtime.design_strategy import (
 )
 from backend.runtime.backends import is_structure_backend, resolve_ccd_before_gpu
 from backend.runtime.backends.support import normalize_gpu_ids
-from backend.runtime.backends.base import BackendRunContext
 from backend.runtime.msa_pipeline import (
     request_msa_from_server,
     save_msa_result_to_file,
@@ -148,8 +106,6 @@ from backend.runtime.custom_ccd_builder import normalize_custom_ccd_molecules
 from backend.runtime.msa_pipeline import MSA_CACHE_CONFIG, msa_cache_path
 from backend.runtime.constraints_pipeline import (
     build_template_residue_maps,
-    build_alignment_indices,
-    build_chain_sequence_map,
 )
 
 IPSAE_PAE_CUTOFF = 12.0

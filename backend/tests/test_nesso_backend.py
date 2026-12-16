@@ -555,7 +555,6 @@ class NessoBackendTests(unittest.TestCase):
 
     def test_the_engine_rejects_what_the_matrix_says_it_cannot_take(self):
         from backend.runtime.backends.request import PredictionRequest
-        from backend.core.errors import UserInputError
         from backend.runtime.backends import structure_backend
 
         ligand = "  - ligand:\n      id: B\n      smiles: CCO\n"

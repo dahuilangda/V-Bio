@@ -10,7 +10,6 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from management_api.copilot import CAPABILITY_CATALOG_SKILL, CopilotAssistant
-from management_api.copilot_capabilities import build_registered_capability_catalog
 from management_api.copilot_skill_harness import CopilotSkillDefinition, CopilotSkillHarness
 from management_api.copilot_skills.context_actions import build_context_skill_definitions
 from management_api.copilot_skills.online_databases import OnlineDatabaseSkills, OnlineSkillDefinition

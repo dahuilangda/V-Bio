@@ -11,7 +11,6 @@ from typing import Any, Callable, Dict, List, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from management_api.copilot import CopilotAssistant, _observation_ledger
-from management_api.copilot_skill_harness import CopilotSkillHarness
 from management_api.copilot_skills.compute_skills import convert_units, sequence_stats
 from management_api.copilot_skills.online_databases import OnlineSkillDefinition
 from tests.helpers import FakeResponse, NullLogger

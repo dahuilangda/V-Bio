@@ -6,7 +6,6 @@ from backend.core.engine_capabilities import active_engine_ids
 from management_api.copilot_skill_harness import CopilotSkillDefinition
 from management_api.copilot_skills.context_actions import build_context_skill_definitions
 from management_api.copilot_skills.workflows import (
-    infer_workflow_key,
     normalize_workflow_key,
     workflow_backend_values,
 )

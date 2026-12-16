@@ -18,7 +18,6 @@ from backend.runtime.backends.base import BackendRunContext
 from backend.runtime.backends.protenix import ProtenixBackend
 from backend.runtime.backends.protenix2dock import Protenix2DockBackend
 from backend.runtime.backends.request import PredictionRequest
-from backend.runtime.docker_exec import remove_container
 from backend.runtime.msa_pipeline import AlignmentBundle
 from backend.runtime.templates import build_templates
 from backend.services.common_utils import (
