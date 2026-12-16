@@ -112,10 +112,12 @@ class MonitorStore:
                 yield cursor
             connection.commit()
         except Exception:
-            connection.rollback()
+            healthy = not connection.closed
+            if healthy:
+                connection.rollback()
+            self._pool.putconn(connection, close=not healthy)
             raise
-        finally:
-            self._pool.putconn(connection)
+        self._pool.putconn(connection)
 
     def close(self) -> None:
         self._pool.closeall()
