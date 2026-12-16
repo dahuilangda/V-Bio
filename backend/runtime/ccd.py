@@ -119,6 +119,7 @@ class MmcifCcdCatalog(CcdCatalog):
 
 
 _MARKER = "__VBIO_CCD_CODES__"
+IMAGE_READ_TIMEOUT_SECONDS = 300
 _IMAGE_READER = """import sys
 {reader}
 codes = sorted(set(str(code).strip().upper() for code in codes if str(code).strip()))
@@ -148,9 +149,14 @@ class ImageCcdCatalog(CcdCatalog):
             command += ["--volume", f"{host_path}:{container_path}:ro"]
         for key, value in self.env.items():
             command += ["--env", f"{key}={value}"]
-        completed = subprocess.run(
-            command + [self.image, "-c", self.script],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+        try:
+            completed = subprocess.run(
+                command + [self.image, "-c", self.script],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False,
+                timeout=IMAGE_READ_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"{self.name} CCD 字典读取超过 {IMAGE_READ_TIMEOUT_SECONDS}s 未返回") from exc
         if completed.returncode != 0:
             raise RuntimeError(
                 f"{self.name} CCD 字典读取失败 (exit {completed.returncode}): "
