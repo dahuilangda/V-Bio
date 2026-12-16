@@ -217,6 +217,29 @@ class AuthEndpointsSecurityTests(unittest.TestCase):
         self.assertIn("sessions_valid_after", patch)
         self.assertIs(patch["is_admin"], False)
 
+    def test_admin_deactivation_invalidates_sessions_and_revokes_api_tokens(self) -> None:
+        def handler(method, table, kwargs):
+            if method == "PATCH" and table == "app_users":
+                return [{"id": self.other_id, "username": "bob", **kwargs["payload"]}]
+            return []
+
+        gateway, postgrest = self._gateway(handler)
+        with self.app.test_request_context(
+            f"/vbio-api/admin/users/{self.other_id}", method="PATCH", json={"deleted_at": "2026-02-03T04:05:06Z"}
+        ):
+            with mock.patch.object(auth_endpoints, "_server_helpers", return_value=self.helpers):
+                _resp, status = auth_endpoints.handle_admin_update_user(gateway, self.other_id)
+
+        self.assertEqual(status, 200)
+        users, tokens = postgrest.calls[0], postgrest.calls[1]
+        self.assertEqual(users[:2], ("PATCH", "app_users"))
+        self.assertIn("sessions_valid_after", users[2]["payload"])
+        self.assertEqual(tokens[:2], ("PATCH", "api_tokens"))
+        self.assertEqual((tokens[2]["payload"], tokens[2]["query"]), (
+            {"is_active": False, "revoked_at": "2026-02-03T04:05:06Z"},
+            {"user_id": f"eq.{self.other_id}", "revoked_at": "is.null"},
+        ))
+
 
 class CcdDownloadSecurityTests(unittest.TestCase):
     def setUp(self) -> None:

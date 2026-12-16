@@ -914,7 +914,9 @@ def _require_jwt_admin() -> Tuple[Response, int] | None:
     except Exception:
         logger.exception("Administrator session verification failed")
         return jsonify({"error": "Unable to verify administrator session"}), 503
-    if user and _session_stale_for_user(claims, user):
+    if not user or user.get("deleted_at"):
+        return jsonify({"error": "Management user is no longer active"}), 403
+    if _session_stale_for_user(claims, user):
         return jsonify({"error": "Session expired by a password change; sign in again"}), 401
     return None
 

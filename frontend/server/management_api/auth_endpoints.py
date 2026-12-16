@@ -23,7 +23,7 @@ SAFE_USER_FIELDS = ("id", "username", "name", "email", "avatar_url", "is_admin",
 
 
 def _reject_stale_session(user: Dict[str, Any], claims: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    if _server_helpers()._session_stale_for_user(claims, user):
+    if user.get("deleted_at") or _server_helpers()._session_stale_for_user(claims, user):
         return None
     return user
 
@@ -315,6 +315,8 @@ def handle_admin_update_user(gateway, user_id: str) -> Tuple[Any, int]:
     if "deleted_at" in payload:
         value = payload.get("deleted_at")
         patch["deleted_at"] = str(value).strip() if value else None
+    if patch.get("deleted_at"):
+        patch["sessions_valid_after"] = time.time()
     new_password = str(payload.get("password") or "")
     if new_password:
         if len(new_password) < 8:
@@ -329,6 +331,15 @@ def handle_admin_update_user(gateway, user_id: str) -> Tuple[Any, int]:
     )
     if not updated:
         return jsonify({"error": "User not found."}), 404
+    if patch.get("deleted_at"):
+        gateway.auth_service.postgrest.request(
+            "PATCH",
+            "api_tokens",
+            payload={"is_active": False, "revoked_at": patch["deleted_at"]},
+            query={"user_id": f"eq.{user_id}", "revoked_at": "is.null"},
+            headers={"Prefer": "return=minimal"},
+            expect_json=False,
+        )
     return jsonify({"user": _safe(updated[0])}), 200
 
 
