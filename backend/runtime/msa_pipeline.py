@@ -596,9 +596,3 @@ def _drop_malformed_rows(a3m_text: str, protein_sequence: str) -> str:
     if dropped:
         print(f"    [MSA] 丢弃 {dropped} 行匹配列数异常的序列", file=sys.stderr)
     return "".join(f"{l}\n" for l in out)
-
-
-def is_sequence_match(protein_sequence: str, query_sequence: str) -> bool:
-    clean_protein = protein_sequence.replace('-', '').replace(' ', '').upper()
-    clean_query = query_sequence.replace('-', '').replace(' ', '').upper()
-    return clean_protein == clean_query
