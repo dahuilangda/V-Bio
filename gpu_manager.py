@@ -383,8 +383,9 @@ def _try_acquire_reconcile_lock(client: Any, task_id: str) -> bool:
     """NX 单写者守卫；返回 True 时由本调用方执行 reconcile。"""
     try:
         return bool(client.set(RECONCILE_LOCK_KEY, task_id, nx=True, ex=RECONCILE_LOCK_TTL_SECONDS))
-    except Exception:
-        return True
+    except Exception as exc:
+        logger.warning("对账锁获取失败 task=%s，本轮跳过对账: %s", task_id, exc)
+        return False
 
 
 def _release_reconcile_lock(client: Any, task_id: str) -> None:
