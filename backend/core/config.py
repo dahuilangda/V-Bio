@@ -267,10 +267,8 @@ NESSO_NUM_WORKERS = _parse_int_env("NESSO_NUM_WORKERS", 2, minimum=1)
 NESSO_PRECISION = os.environ.get("NESSO_PRECISION", "bf16-mixed")
 
 
-ESM3_SERVER_URL = os.environ.get(
-    "ESM3_SERVER_URL", "http://localhost:9333")
-ESM3_TIMEOUT_SECONDS = _parse_int_env("ESM3_TIMEOUT_SECONDS", 600, minimum=60)
-ESM3_GPU_ID = os.environ.get("ESM3_GPU_ID", "0")
+ESM3_TASK_TIMEOUT_SECONDS = _parse_int_env("ESM3_TASK_TIMEOUT_SECONDS", 600, minimum=60)
+ESM3_IDLE_RELEASE_SECONDS = _parse_int_env("ESM3_IDLE_RELEASE_SECONDS", 600, minimum=5)
 ESM3_SS_PROFILE = os.environ.get("ESM3_SS_PROFILE", "H")
 ESM3_PEPTIDE_FIRST = os.environ.get("ESM3_PEPTIDE_FIRST", "false").lower() in (
     "1", "true", "yes", "on")

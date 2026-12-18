@@ -30,32 +30,24 @@ x-gpu-worker-base: &gpu_worker_base
     bash -lc "cd ${VBIO_HOST_ROOT:-/data/V-Bio} && python -m backend.scripts.runtime_entrypoint gpu-worker"
 
 services:
-  esm3-service:
+  gpu-worker-esm3:
     <<: *gpu_worker_base
+    image: vbio-esm3-runtime:2.0.0
+    pull_policy: never
     profiles: ["esm3"]
-    container_name: vbio-esm3-service
-    ports:
-      - "9333:9333"
+    container_name: vbio-gpu-worker-esm3
     environment:
-      INFRA_PROVIDER: "1"
-      REDIS_URL: redis://host.docker.internal:6379/0
-      ESM3_IDLE_RELEASE_SECONDS: "600"
-      PYTHONPATH: /data/Boltz2Score/.venv/lib/python3.12/site-packages:/data/V-Bio
+      GPU_WORKER_CAPABILITIES: "esm3"
+      GPU_WORKER_POOL: "threads"
     volumes:
-      - /usr/bin/docker:/usr/bin/docker:ro
-      - /var/run/docker.sock:/var/run/docker.sock
       - ${VBIO_HOST_ROOT:-/data/V-Bio}:${VBIO_HOST_ROOT:-/data/V-Bio}
       - ${RESULTS_BASE_DIR:-/data/boltz_central_results}:${RESULTS_BASE_DIR:-/data/boltz_central_results}
-      - /usr/bin/python3.12:/usr/bin/python3.12:ro
-      - /usr/lib/python3.12:/usr/lib/python3.12:ro
-      - /data/Boltz2Score/.venv:/data/Boltz2Score/.venv
       - ${VBIO_ASSET_DIR:-/data/vbio_assets}:${VBIO_ASSET_DIR:-/data/vbio_assets}:ro
-    working_dir: ${VBIO_ASSET_DIR:-/data/vbio_assets}/peptide_lm/esm3_sdk
     build:
-      context: .
-      dockerfile: DOCKER_ESM3_RUNTIME.Dockerfile
-    command: >-
-      /usr/bin/python3.12 /data/V-Bio/capabilities/peptide_lm/peplm/integrate/_esm3_http_service.py 9333
+      context: ../..
+      dockerfile: deploy/docker/DOCKER_ESM3_RUNTIME.Dockerfile
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
 
   gpu-worker-boltz2:
     <<: *gpu_worker_base

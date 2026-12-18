@@ -1,19 +1,24 @@
-# ESM3 peptide-LM inference service runtime.
-#
-# The heavy Python environment (torch, esm SDK, peft - CPython 3.12 wheels
-# built against the host's glibc 2.38) is NOT installed into the image: the
-# compose file bind-mounts the host's /usr/bin/python3.12 + /usr/lib/python3.12
-# and the Boltz2Score venv, and runs the service with them. 24.04 base gives
-# the required glibc 2.39. CUDA userland ships inside the torch wheels; the
-# NVIDIA driver comes from the nvidia container runtime via `gpus: all`.
-FROM ubuntu:24.04
+FROM python:3.12.12-slim-bookworm
+
+ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cu130
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1
 
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends libexpat1 libgomp1 \
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
-WORKDIR /workspace
+WORKDIR /opt/runtime
+
+COPY requirements.txt /tmp/requirements.txt
+COPY capabilities/peptide_lm/requirements-esm3.txt /tmp/requirements-esm3.txt
+RUN pip install --index-url "${TORCH_INDEX_URL}" --no-deps "torch==2.11.0+cu130" \
+    && pip install --index-url "${PIP_INDEX_URL}" \
+        -r /tmp/requirements-esm3.txt -r /tmp/requirements.txt \
+    && rm -f /tmp/requirements.txt /tmp/requirements-esm3.txt
+
+CMD ["python", "--version"]

@@ -1,4 +1,4 @@
-"""GPU subprocess for the ESM3 HTTP service — owns the CUDA context."""
+"""GPU engine process of the ESM3 capability."""
 from __future__ import annotations
 
 import json
@@ -79,7 +79,7 @@ def _optimizer_for(key: str) -> torch.optim.AdamW:
 
 
 def _conditioning(req: dict) -> dict:
-    """Sampling-time conditioning shared by every mode so the policy family never shifts between propose and learn."""
+    """Sampling-time conditioning shared by every mode."""
     mode = req.get("structure_mode")
     return {
         "structure_mode": normalize_mode(mode) if mode else None,
@@ -214,7 +214,7 @@ def _perplexity(req: dict) -> dict:
 
 
 def _learn(req: dict) -> dict:
-    """Sequence-level GRPO-REINFORCE with safety rails."""
+    """Sequence-level GRPO update."""
     global _loaded_adapter_key, _adapter_dirty
     import random
 

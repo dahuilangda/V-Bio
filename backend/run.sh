@@ -66,7 +66,7 @@ Targets:
   central     central api + monitor
   redis       redis stack
   cpu         cpu worker
-  esm3        ESM3 peptide-LM inference service (host process, port 9333)
+  esm3        ESM3 peptide-LM GPU worker
   gpu         all GPU capability workers
   boltz2      boltz2 GPU worker
   boltz2score boltz2score GPU worker
@@ -231,7 +231,7 @@ gpu_service_name() {
     nesso) echo "gpu-worker-nesso" ;;
     esmfold2) echo "gpu-worker-esmfold2" ;;
     rfd4) echo "gpu-worker-rfd4" ;;
-    esm3) echo "esm3-service" ;;
+    esm3) echo "gpu-worker-esm3" ;;
     *) return 1 ;;
   esac
 }

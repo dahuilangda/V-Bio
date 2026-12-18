@@ -720,6 +720,15 @@ def register_prediction_routes(
                 predict_args['peptide_design_target_chain'] = peptide_target_chain
             subtask_selection = select_queue_for_capability(subtask_capability, 'default')
             predict_args['peptide_subtask_queue'] = str(subtask_selection.get('queue') or '').strip()
+            if proposer_backend_sel == 'esm3':
+                esm3_selection = select_queue_for_capability('esm3', priority)
+                if not bool(esm3_selection.get('online', False)):
+                    return jsonify({
+                        'error': 'No online workers available for the ESM3 proposal engine.',
+                        'capability': 'esm3',
+                        'queue_selection': esm3_selection,
+                    }), 503
+                predict_args['esm3_task_queue'] = str(esm3_selection.get('queue') or '').strip()
             if peptide_structure_input:
                 predict_args['peptide_structure_input'] = peptide_structure_input
         if template_inputs:

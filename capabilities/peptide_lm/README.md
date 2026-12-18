@@ -67,13 +67,14 @@ python scripts/run_esm3_loop.py --protein <SEQ> --peptide_len 15 --cyclic --roun
 | 内容 | 位置 |
 | --- | --- |
 | ESM3 权重 `esm3_sm_open_v1.pth`、ESM SDK 数据 `esm3_sdk/data/`、PepMLM-650M `pepmlm650/`、Tier-1 先验 `prior.pt` / `ss_track.pt`、SFT 配对 `binder_receptor_pairs.jsonl`、性质头 `pepgpt_props.pkl` 及训练集 `data_pepgpt/`、PDB binder 挖掘结果 `data_pdb/` | `<VBIO_ASSET_DIR>/peptide_lm`（默认 `/data/vbio_assets/peptide_lm`），清单见 `models/MANIFEST.json` |
-| GRPO 学习态 LoRA adapter | `<VBIO_STATE_DIR>/esm3_adapters/<project>/<key>/`（默认 `<RESULTS_BASE_DIR>/_runtime_state/...`），ESM3 服务读写，跨重启存活 |
+| GRPO 学习态 LoRA adapter | `<VBIO_STATE_DIR>/esm3_adapters/<project>/<key>/`（默认 `<RESULTS_BASE_DIR>/_runtime_state/...`），ESM3 worker 读写，跨重启存活 |
 | 语料、基准、闭环运行输出 | `<VBIO_RUNS_DIR>/peptide_lm`（默认 `/data/vbio_runs/peptide_lm`） |
 
 ## 生产接入（默认引擎）
 
-backend 肽设计路径通过 ESM3 HTTP 服务（`peplm/integrate/_esm3_http_service.py`，
-compose 服务 `esm3-service`）使用 `ESM3Proposer`（`peplm/integrate/esm3_proposer.py`）：
+backend 肽设计路径经 Celery 能力 `esm3`（`backend/worker/esm3_task.py`，compose
+服务 `gpu-worker-esm3`）使用 `ESM3Proposer`（`peplm/integrate/esm3_proposer.py`），
+调度规则见 `docs/scheduling.md`：
 ESM3-open-1.4B + LoRA + GRPO 在线强化学习（`peplm/loop/esm3_loop.py`，
 驱动 `scripts/run_esm3_loop.py`）：d2 逐步 PPO 比率、Dr.GRPO 优势、k3 KL 锚定
 adapter-disabled 基座。奖励为轮内相对 z-score（冷启动策略的全部候选都过不了任何

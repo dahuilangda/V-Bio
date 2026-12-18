@@ -1573,3 +1573,4 @@ from backend.worker.export_tasks_excel import export_tasks_excel_task  # noqa: E
 from backend.worker import protenix2dock_task  # noqa: E402,F401
 from backend.worker import affinity_train_task  # noqa: E402,F401
 from backend.worker import lead_opt_halo_task  # noqa: E402,F401
+from backend.worker import esm3_task  # noqa: E402,F401

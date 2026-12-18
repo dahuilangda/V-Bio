@@ -3404,6 +3404,9 @@ def _build_esm3_strategy(
         allowed_aas=list(allowed_aas) if allowed_aas else None,
         min_entropy=peptide_oral.MIN_ENTROPY if allowed_aas else None,
         seed=random_seed,
+        task_queue=str(predict_args.get("esm3_task_queue") or ""),
+        owner=os.environ.get("VBIO_TASK_OWNER", ""),
+        parent_task_id=os.environ.get("VBIO_TASK_ID", ""),
         log=log,
     )
     log(

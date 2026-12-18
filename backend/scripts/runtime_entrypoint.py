@@ -15,6 +15,7 @@ from gpu_manager import get_gpu_status
 
 
 LOGGER = logging.getLogger(__name__)
+GPU_WORKER_POOLS = ("prefork", "threads")
 
 
 def _configure_logging() -> None:
@@ -76,6 +77,13 @@ def _resolve_worker_queues(worker_type: str, raw_capabilities: str, include_high
     if not queues:
         raise RuntimeError(f"No queues resolved for worker_type={worker_type}, raw_capabilities={raw_capabilities!r}")
     return ",".join(queues)
+
+
+def _resolve_gpu_worker_pool() -> str:
+    pool = str(os.environ.get("GPU_WORKER_POOL") or "prefork").strip().lower()
+    if pool not in GPU_WORKER_POOLS:
+        raise RuntimeError(f"GPU_WORKER_POOL must be one of {GPU_WORKER_POOLS}, got {pool!r}")
+    return pool
 
 
 def run_api() -> None:
@@ -164,9 +172,11 @@ def run_gpu_worker() -> None:
         raise RuntimeError(
             "GPU pool has zero capacity (valid_count=0). Refusing to start worker without explicit GPU capacity."
         )
-    concurrency = valid_count
+    worker_pool = _resolve_gpu_worker_pool()
+    concurrency = 1 if worker_pool == "threads" else valid_count
     LOGGER.info(
-        "Resolved GPU worker concurrency=%s from pool capacity (valid=%s, available=%s, in_use=%s).",
+        "Resolved GPU worker pool=%s concurrency=%s (valid=%s, available=%s, in_use=%s).",
+        worker_pool,
         concurrency,
         valid_count,
         available_count,
@@ -178,27 +188,27 @@ def run_gpu_worker() -> None:
 
     env = os.environ.copy()
     env["CELERY_WORKER_NAME"] = f"gpu@{socket.gethostname()}"
-    _exec_or_die(
-        [
-            "celery",
-            "-A",
-            "backend.core.celery_app",
-            "worker",
-            "-n",
-            "gpu@%h",
-            "-l",
-            "info",
-            "--concurrency",
-            str(concurrency),
-            "-Q",
-            queue_list,
-            "--prefetch-multiplier",
-            "1",
-            "--max-tasks-per-child",
-            "50",
-        ],
-        env=env,
-    )
+    command = [
+        "celery",
+        "-A",
+        "backend.core.celery_app",
+        "worker",
+        "-n",
+        "gpu@%h",
+        "-l",
+        "info",
+        "--pool",
+        worker_pool,
+        "--concurrency",
+        str(concurrency),
+        "-Q",
+        queue_list,
+        "--prefetch-multiplier",
+        "1",
+    ]
+    if worker_pool == "prefork":
+        command += ["--max-tasks-per-child", "50"]
+    _exec_or_die(command, env=env)
 
 
 def run_cpu_worker(cli_concurrency: str | None) -> None:

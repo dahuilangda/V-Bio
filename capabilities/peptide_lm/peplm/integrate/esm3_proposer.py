@@ -1,23 +1,23 @@
-"""ESM3 proposal engine — HTTP client to the ESM3 inference service."""
+"""ESM3 proposal engine: each request is a Celery task on the ESM3 capability."""
 from __future__ import annotations
 
-import json
 import random
 import time
-import urllib.error
-import urllib.request
 
-from backend.core.config import (
-    ESM3_SERVER_URL, ESM3_TIMEOUT_SECONDS,
-    ESM3_SS_PROFILE, ESM3_PEPTIDE_FIRST,
-)
+from backend.core.config import ESM3_SS_PROFILE, ESM3_PEPTIDE_FIRST, ESM3_TASK_TIMEOUT_SECONDS
+from backend.scheduling.capability_router import build_capability_queue
+from backend.scheduling.dispatch import dispatch_task
+from backend.worker.task_support import mark_task_cancelled
+from backend.worker.esm3_task import ESM3_TASK_NAME
 
+from gpu_manager import get_redis_client
 from peplm import sequence_quality
 from peplm.integrate.ss_modes import normalize_mode
 from peplm.paths import esm3_adapter_dir
 
 _RETRY_ATTEMPTS = 2
 _RETRY_DELAY_S = 3
+_POLL_INTERVAL_SECONDS = 2.0
 
 
 def _weighted_sample(items: list, probs: list, k: int, rng: random.Random) -> list:
@@ -38,6 +38,21 @@ def _weighted_sample(items: list, probs: list, k: int, rng: random.Random) -> li
             chosen.append(items.pop())
             probs.pop()
     return chosen
+
+
+def await_result(result, *, timeout: float) -> dict:
+    """The payload of a finished task; RuntimeError when it failed, TimeoutError when it did not finish in time."""
+    deadline = time.monotonic() + timeout
+    while True:
+        state = str(result.state)
+        if state == "SUCCESS":
+            return result.result
+        if state in ("FAILURE", "REVOKED"):
+            raise RuntimeError(f"ESM3 task {result.id} ended as {state}: {result.result}")
+        if time.monotonic() >= deadline:
+            mark_task_cancelled(get_redis_client(), str(result.id))
+            raise TimeoutError(f"ESM3 task {result.id} did not finish within {int(timeout)}s")
+        time.sleep(_POLL_INTERVAL_SECONDS)
 
 
 def _sequence_identity(a: str, b: str) -> float:
@@ -109,6 +124,9 @@ class ESM3Proposer:
         fixed_suffix: str = "",
         allowed_aas: list[str] | None = None,
         min_entropy: float | None = None,
+        task_queue: str = "",
+        owner: str = "",
+        parent_task_id: str = "",
         log=print,
     ):
         self.receptor_sequence = receptor_sequence
@@ -128,7 +146,9 @@ class ESM3Proposer:
         self._log = log
         self._generation = 0
         self._rng = random.Random(seed)
-        self._endpoint = ESM3_SERVER_URL.rstrip("/")
+        self._task_queue = str(task_queue or "").strip() or build_capability_queue("esm3", "default")
+        self._owner = str(owner or "")
+        self._parent_task_id = str(parent_task_id or "")
         import hashlib
         chir = str(chirality or "l").strip().lower()
         self._chirality = chir
@@ -146,31 +166,27 @@ class ESM3Proposer:
             self._cond["ss_profile"] = ESM3_SS_PROFILE or None
 
     def _alphabet(self) -> dict:
-        """Request fields that restrict service-side sampling to a profile alphabet."""
+        """Request fields that restrict engine-side sampling to a profile alphabet."""
         if self._allowed_aas is None:
             return {}
         return {"allowed_aas": sorted(self._allowed_aas),
                 "min_entropy": 1.5 if self._min_entropy is None else self._min_entropy}
 
     def _post(self, payload: dict, retries: int = _RETRY_ATTEMPTS) -> dict:
-        data = json.dumps(payload).encode()
         last_exc: Exception | None = None
         for attempt in range(retries + 1):
+            result = dispatch_task(
+                ESM3_TASK_NAME,
+                args=[{**payload, "parent_task_id": self._parent_task_id}],
+                queue=self._task_queue, owner=self._owner, schedule_class="design")
             try:
-                req = urllib.request.Request(
-                    self._endpoint, data=data,
-                    headers={"Content-Type": "application/json"})
-                with urllib.request.urlopen(
-                        req, timeout=ESM3_TIMEOUT_SECONDS) as resp:
-                    return json.loads(resp.read())
-            except (urllib.error.URLError, urllib.error.HTTPError,
-                    ConnectionError, TimeoutError, json.JSONDecodeError) as exc:
+                return await_result(result, timeout=ESM3_TASK_TIMEOUT_SECONDS)
+            except (RuntimeError, TimeoutError) as exc:
                 last_exc = exc
                 if attempt < retries:
                     time.sleep(_RETRY_DELAY_S * (attempt + 1))
         raise ConnectionError(
-            f"ESM3 service unreachable at {self._endpoint} "
-            f"after {retries + 1} attempts: {last_exc}")
+            f"ESM3 task did not complete after {retries + 1} attempts: {last_exc}")
 
     def propose(
         self,

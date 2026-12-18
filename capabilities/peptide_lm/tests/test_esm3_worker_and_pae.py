@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import ast
-import importlib.util
+import importlib
 from pathlib import Path
 from types import SimpleNamespace
-from unittest import mock
 
 import numpy as np
+import pytest
 
 from peplm.integrate.esm3_proposer import ESM3Proposer
 from peplm.oracle import interchain_pae
@@ -28,38 +28,48 @@ def test_extract_boltz_pae_reads_interchain_block(tmp_path, monkeypatch):
     assert out.mean_ipae == 4.5
 
 
-def test_esm3_http_manager_releases_gpu_on_broken_pipe():
-    path = Path(__file__).resolve().parents[1] / "peplm" / "integrate" / "_esm3_http_service.py"
-    spec = importlib.util.spec_from_file_location("_esm3_http_service_test", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+def test_each_request_is_a_design_class_task_of_the_run_owner(monkeypatch):
+    sent = []
+    monkeypatch.setattr("peplm.integrate.esm3_proposer.dispatch_task", lambda *args, **kwargs: sent.append((args, kwargs)) or SimpleNamespace(id="esm3-7"))
+    monkeypatch.setattr("peplm.integrate.esm3_proposer.await_result", lambda result, timeout: {"ok": True, "sequence": "AAAAAAAAAA"})
+    proposer = ESM3Proposer(
+        receptor_sequence="M" * 30, seed=1, task_queue="cap.esm3.default", owner="user-a",
+        parent_task_id="parent-1", log=lambda *a, **k: None)
 
-    mgr = mod._GpuSubprocessManager()
-    released = []
-    fake_gpu_mgr = SimpleNamespace(release_gpu=lambda gpu_id, lease_id: released.append((gpu_id, lease_id)))
+    response = proposer._post({"mode": "refill", "parent_sequence": "CCCCCCCCCC"})
 
-    class DeadProc:
-        stdin = SimpleNamespace(write=mock.Mock(side_effect=BrokenPipeError("gone")), flush=mock.Mock())
-        stdout = SimpleNamespace(readline=mock.Mock(return_value=""))
+    assert response == {"ok": True, "sequence": "AAAAAAAAAA"}
+    ((name,), options), = sent
+    assert name == "backend.worker.tasks.esm3_task"
+    assert options["args"] == [{"mode": "refill", "parent_sequence": "CCCCCCCCCC", "parent_task_id": "parent-1"}]
+    assert (options["queue"], options["owner"], options["schedule_class"]) == ("cap.esm3.default", "user-a", "design")
 
-        def kill(self):
-            pass
 
-        def wait(self, timeout=None):
-            pass
+def test_a_request_that_times_out_marks_the_task_cancelled(monkeypatch):
+    from peplm.integrate import esm3_proposer
 
-    mgr._proc = DeadProc()
-    mgr._gpu_id = 3
-    mgr._pooled = True
+    marked = []
+    clock = iter([0.0, 1.0, 2.0, 601.0])
+    result = SimpleNamespace(id="esm3-8", state="PENDING")
+    monkeypatch.setattr(esm3_proposer.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(esm3_proposer.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(esm3_proposer, "get_redis_client", lambda: SimpleNamespace(
+        setex=lambda key, ttl, value: marked.append((key, value))))
 
-    with mock.patch.object(mod, "_import_gpu_manager", return_value=fake_gpu_mgr), \
-         mock.patch.object(mod.time, "sleep", lambda *_: None):
-        resp = mgr._roundtrip({"mode": "propose"})
+    with pytest.raises(TimeoutError):
+        esm3_proposer.await_result(result, timeout=600)
 
-    assert resp["ok"] is False
-    assert mgr._gpu_id is None
-    assert mgr._pooled is False
-    assert released == [(3, mod._LEASE_ID)]
+    assert marked == [("task_cancelled:esm3-8", "cancelled")]
+
+
+def test_a_finished_task_returns_its_payload_and_a_failed_one_its_error():
+    from peplm.integrate.esm3_proposer import await_result
+
+    done = SimpleNamespace(id="esm3-9", state="SUCCESS", result={"ok": True, "sequence": "AAAA"})
+    assert await_result(done, timeout=1) == {"ok": True, "sequence": "AAAA"}
+    failed = SimpleNamespace(id="esm3-10", state="FAILURE", result="cuda out of memory")
+    with pytest.raises(RuntimeError, match="cuda out of memory"):
+        await_result(failed, timeout=1)
 
 
 def test_mutate_from_elites_uses_score_key_when_composite_score_absent():
@@ -124,8 +134,6 @@ def test_mutations_outside_the_profile_alphabet_are_redrawn_from_it():
 
 
 def test_the_service_reads_the_request_alphabet_and_the_policy_maps_it_to_tokens():
-    import importlib
-
     worker = importlib.import_module("peplm.integrate._esm3_gpu_worker")
     from peplm.models.esm3_policy import ESM3Policy
     vocab = {"A": 5, "P": 7, "V": 9, "<pad>": 1}

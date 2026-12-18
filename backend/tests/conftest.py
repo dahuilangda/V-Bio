@@ -1,6 +1,3 @@
-import socket
-from urllib.parse import urlsplit
-
 import pytest
 
 
@@ -19,22 +16,6 @@ def isolate_brokers(monkeypatch):
     monkeypatch.setattr(celery_module.celery_app.control, "revoke", blocked)
     monkeypatch.setattr(Connection, "connect", blocked)
     monkeypatch.setattr(fair_queue, "get_redis_client", FakeRedis)
-
-
-@pytest.fixture(autouse=True)
-def isolate_esm3(monkeypatch):
-    from backend.core import config
-
-    endpoint = urlsplit(config.ESM3_SERVER_URL)
-    port = endpoint.port or (443 if endpoint.scheme == "https" else 80)
-    connect = socket.socket.connect
-
-    def guarded(self, address):
-        if isinstance(address, tuple) and address[1] == port:
-            raise RuntimeError("unit tests must not reach the ESM3 service")
-        return connect(self, address)
-
-    monkeypatch.setattr(socket.socket, "connect", guarded)
 
 
 @pytest.fixture(autouse=True)
