@@ -119,13 +119,13 @@ VBIO_MSA_HEALTH_SWEEP_SECONDS = ""
 GPU_DEVICE_IDS = ""
 # 池键命名空间（多套部署共用一个 Redis 时区分）
 GPU_POOL_NAMESPACE = ""
+# GPU worker 进程池：prefork 每张卡一个进程；threads 单线程常驻，供常驻模型的 worker 使用
+GPU_WORKER_POOL = "prefork"
 # 池维护周期秒；孤儿容器策略 report/kill 与最短运行秒
 GPU_MAINTENANCE_INTERVAL_SECONDS = 300
 GPU_ORPHAN_POLICY = "report"
 GPU_ORPHAN_MIN_AGE_SECONDS = 1800
 GPU_WAITER_STALE_SECONDS = 180
-# 高优等待让位开关
-GPU_PRIORITY_RESERVE_ENABLED = true
 # ESM3 提案器 GPU 与服务
 ESM3_GPU_ID = "0"
 ESM3_SERVER_URL = "http://localhost:9333"

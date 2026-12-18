@@ -94,7 +94,7 @@ python3 -m unittest discover -s vbio-api-access/tests
 ## 文档
 
 - [部署：单机](docs/deployment/quick-start.md)、[多节点](docs/deployment/multi-node.md)、[模型服务](docs/deployment/model-services.md)
-- [配置说明](docs/configuration/env.md)
+- [配置说明](docs/configuration/env.md)、[任务调度](docs/scheduling.md)
 - [工程规范](docs/engineering-standards.md)
 - [多肽设计](docs/peptide-design.md)、[dock 模式](docs/docking.md)
 - [worker 服务接口](docs/apis/worker-services.md)、[外部系统登录](docs/apis/external-system-login.md)

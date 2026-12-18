@@ -1,4 +1,4 @@
-"""Helpers shared by the Celery task modules: progress tracking, cancellation, GPU wait registration, runtime container cleanup"""
+"""Helpers shared by the Celery task modules: progress tracking, cancellation, GPU leasing, runtime container cleanup"""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import subprocess
 import threading
 import time
 import traceback
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -24,12 +25,13 @@ from backend.core.errors import DomainError
 from backend.monitoring.event_transport import publish_task_heartbeat, publish_task_status
 from backend.runtime.docker_exec import remove_container
 from backend.runtime.storage import task_storage
-from backend.scheduling.capability_router import parse_capability_queue
-from gpu_manager import (
-    acquire_gpu,
-    register_non_peptide_gpu_waiter,
-    unregister_non_peptide_gpu_waiter,
+from backend.scheduling.capability_router import (
+    capability_schedule_class,
+    normalize_schedule_class,
+    parse_capability_queue,
 )
+from backend.scheduling.dispatch import CLASS_HEADER, OWNER_HEADER
+from gpu_manager import acquire_gpu
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +43,7 @@ MAX_EXCEPTION_MESSAGE_CHARS = 20_000
 MAX_TRACEBACK_CHARS = 40_000
 MAX_STDIO_TAIL_CHARS = 12_000
 TASK_CANCELLED_KEY_PREFIX = "task_cancelled:"
+TASK_CANCELLED_TTL_SECONDS = 24 * 3600
 SUBPROCESS_TIMEOUT = int(getattr(config, "PREDICTION_SUBPROCESS_TIMEOUT_SECONDS", 10800) or 10800)
 RESULT_UPLOAD_ATTEMPTS = 3
 RESULT_UPLOAD_BACKOFF_SECONDS = 5.0
@@ -66,6 +69,10 @@ def raise_if_task_cancelled(redis_client: Any, task_id: str) -> None:
         return
     logger.info("Task %s: Cancellation marker found before execution; acking without GPU work.", task_id)
     raise Ignore()
+
+
+def mark_task_cancelled(redis_client: Any, task_id: str) -> None:
+    redis_client.setex(task_cancelled_key(str(task_id)), TASK_CANCELLED_TTL_SECONDS, "cancelled")
 
 
 def quarantine_result_archive(task_id: str, archive_path: str) -> str:
@@ -242,39 +249,42 @@ def terminate_task_containers_by_task_id(task_id: str) -> None:
         logger.debug("Task %s: Failed to cleanup runtime containers by label: %s", task_token, exc)
 
 
-def task_schedule_info(task) -> tuple[str, str]:
-    """Parse the Celery routing key into (capability, priority)."""
+@dataclass(frozen=True)
+class TaskSchedule:
+    """Where a running task was routed and how it ranks when a GPU is handed out."""
+    capability: str
+    priority: str
+    schedule_class: str
+    owner: str
+
+
+def task_schedule(task) -> TaskSchedule:
+    """Capability and lane from the routing key; scheduling class and owner from the task headers."""
+    capability, priority = "", "default"
     try:
-        routing_key = str(getattr(getattr(task, "request", None), "delivery_info", {}).get("routing_key") or "")
+        request = getattr(task, "request", None)
+        routing_key = str((getattr(request, "delivery_info", None) or {}).get("routing_key") or "")
         parsed = parse_capability_queue(routing_key)
         if parsed:
-            return parsed[0], (parsed[1] or "default")
+            capability, priority = parsed[0], (parsed[1] or "default")
     except Exception as exc:
         logger.debug('routing key of the task could not be read: %s', exc)
-    return "", "default"
+    headers = getattr(getattr(task, "request", None), "headers", None) or {}
+    schedule_class = headers.get(CLASS_HEADER) or capability_schedule_class(capability, priority)
+    return TaskSchedule(
+        capability=capability,
+        priority=priority,
+        schedule_class=normalize_schedule_class(schedule_class),
+        owner=str(headers.get(OWNER_HEADER) or ""),
+    )
 
 
-def acquire_gpu_with_non_peptide_wait_registration(
-    task_id: str, timeout: int = 3600, priority: str = "default", cancel_check=None
-) -> int:
-    """Register non-peptide waiting intent before blocking on GPU allocation,
-    so peptide subtask workers yield instead of starving regular tasks."""
-    wait_registered = False
-    try:
-        register_non_peptide_gpu_waiter(task_id)
-        wait_registered = True
-    except Exception as exc:
-        logger.warning("Task %s: Failed to register non-peptide GPU waiter: %s", task_id, exc)
-
-    try:
-        return acquire_gpu(
-            task_id=task_id, timeout=timeout, priority=priority, cancel_check=cancel_check)
-    finally:
-        if wait_registered:
-            try:
-                unregister_non_peptide_gpu_waiter(task_id)
-            except Exception as exc:
-                logger.warning("Task %s: Failed to unregister non-peptide GPU waiter: %s", task_id, exc)
+def acquire_gpu_for_task(task, *, task_id: str, timeout: int = 0, cancel_check=None) -> int:
+    """Lease a pooled GPU for a running task under its scheduling class and owner."""
+    schedule = task_schedule(task)
+    return acquire_gpu(
+        task_id=task_id, timeout=timeout, schedule_class=schedule.schedule_class,
+        owner=schedule.owner, cancel_check=cancel_check)
 
 
 class SubprocessHardTimeout(DomainError, RuntimeError):

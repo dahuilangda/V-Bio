@@ -9,7 +9,7 @@ import redis
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import gpu_manager
-from backend.tests.test_gpu_msa_reservation import _FakeRedis
+from backend.tests.fake_redis import FakeRedis
 
 
 def test_read_gpu_pool_state_ignores_corrupt_entries():
@@ -29,8 +29,8 @@ def test_read_gpu_pool_state_ignores_corrupt_entries():
     assert in_use == {}
 
 
-def test_peptide_acquire_retries_transient_redis_error(monkeypatch):
-    fake = _FakeRedis()
+def test_acquire_retries_transient_redis_error(monkeypatch):
+    fake = FakeRedis()
     fake.rpush(gpu_manager.config.GPU_POOL_KEY, 1)
     attempts = {"n": 0}
     real_blpop = fake.blpop
@@ -47,7 +47,7 @@ def test_peptide_acquire_retries_transient_redis_error(monkeypatch):
     monkeypatch.setattr(gpu_manager, "_gpu_admission_check", lambda *a, **k: (True, "ok"))
     monkeypatch.setattr(gpu_manager.time, "sleep", lambda *_: None)
 
-    gpu_id = gpu_manager.acquire_gpu_for_peptide_worker("pep-1", timeout=5)
+    gpu_id = gpu_manager.acquire_gpu("pep-1", timeout=5, schedule_class="design", owner="user-a")
     assert gpu_id == 1
     assert attempts["n"] == 2
 

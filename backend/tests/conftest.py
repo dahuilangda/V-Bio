@@ -12,9 +12,13 @@ def isolate_brokers(monkeypatch):
     from backend.core import celery_app as celery_module
     from redis.connection import Connection
 
+    from backend.scheduling import fair_queue
+    from backend.tests.fake_redis import FakeRedis
+
     monkeypatch.setattr(celery_module.celery_app, "send_task", blocked)
     monkeypatch.setattr(celery_module.celery_app.control, "revoke", blocked)
     monkeypatch.setattr(Connection, "connect", blocked)
+    monkeypatch.setattr(fair_queue, "get_redis_client", FakeRedis)
 
 
 @pytest.fixture(autouse=True)

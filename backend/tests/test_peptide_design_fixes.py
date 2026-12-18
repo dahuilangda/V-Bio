@@ -53,8 +53,8 @@ def test_execute_peptide_generation_jobs_forwards_pocket_sequence_contacts(monke
     dispatched = []
 
     class FakeApp:
-        def send_task(self, name, args, queue):
-            dispatched.append((name, args[0], queue))
+        def send_task(self, name, args=None, kwargs=None, task_id=None, queue=None, headers=None):
+            dispatched.append((name, args[0], queue, headers))
             return mock.Mock(id="sub-1")
 
     def fake_drain(items, submit, parent_id, collect, policy, **kwargs):
@@ -80,4 +80,7 @@ def test_execute_peptide_generation_jobs_forwards_pocket_sequence_contacts(monke
     }]
     pdb_mod._execute_peptide_generation_jobs(jobs, "cap.mol1.default", "parent-1")
     assert len(dispatched) == 1
-    assert dispatched[0][1]["pocket_sequence_contacts"] == contacts
+    name, payload, queue, headers = dispatched[0]
+    assert name == "tasks.peptide_candidate_worker_task" and queue == "cap.mol1.default"
+    assert payload["pocket_sequence_contacts"] == contacts
+    assert (headers["vbio_class"], headers["vbio_owner"]) == ("design", "")

@@ -10,6 +10,9 @@ from flask import jsonify, request
 from werkzeug.utils import secure_filename
 
 from backend.core import config
+from backend.core.auth import request_owner
+from backend.scheduling.capability_router import capability_schedule_class
+from backend.scheduling.dispatch import dispatch_task
 
 VALID_BOLTZ2SCORE_MODES = {"score", "pose", "refine", "interface", "dock"}
 DOCK_POCKET_FORM_FIELDS = (
@@ -260,7 +263,13 @@ def register_affinity_routes(
             }), 503
         target_queue = str(queue_selection.get('queue') or '').strip()
         try:
-            task = affinity_train_task.apply_async(args=[train_args], queue=target_queue)
+            owner = request_owner(request.headers)
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
+        try:
+            task = dispatch_task(
+                affinity_train_task, args=[train_args], queue=target_queue, owner=owner,
+                schedule_class=capability_schedule_class('protenix2dock', priority))
             logger.info('affinity-train task %s dispatched to %s.', task.id, target_queue)
         except Exception as exc:
             logger.exception('Failed to dispatch affinity-train task: %s', exc)
@@ -511,7 +520,13 @@ def register_affinity_routes(
             if not target_queue:
                 return jsonify({'error': 'Resolved queue is empty for protenix2dock.', 'queue_selection': queue_selection}), 500
             try:
-                task = protenix2dock_task.apply_async(args=[score_args], queue=target_queue)
+                owner = request_owner(request.headers)
+            except ValueError as exc:
+                return jsonify({'error': str(exc)}), 400
+            try:
+                task = dispatch_task(
+                    protenix2dock_task, args=[score_args], queue=target_queue, owner=owner,
+                    schedule_class=capability_schedule_class('protenix2dock', priority))
                 logger.info('protenix2dock task %s dispatched to queue: %s (mode=%s).', task.id, target_queue, requested_mode)
             except Exception as exc:
                 logger.exception('Failed to dispatch protenix2dock task from %s: %s', request.remote_addr, exc)
@@ -537,7 +552,13 @@ def register_affinity_routes(
         logger.info('Boltz2Score priority: %s, mode=%s, targeting queue: %s for client %s.', priority, requested_mode, target_queue, request.remote_addr)
 
         try:
-            task = boltz2score_task.apply_async(args=[score_args], queue=target_queue)
+            owner = request_owner(request.headers)
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
+        try:
+            task = dispatch_task(
+                boltz2score_task, args=[score_args], queue=target_queue, owner=owner,
+                schedule_class=capability_schedule_class('boltz2score', priority))
             logger.info('Boltz2Score task %s dispatched to queue: %s.', task.id, target_queue)
             if isinstance(score_args.get('ligand_smiles_map'), dict) and score_args['ligand_smiles_map']:
                 logger.info('Boltz2Score task %s received ligand_smiles_map keys: %s', task.id, sorted(score_args['ligand_smiles_map'].keys()))

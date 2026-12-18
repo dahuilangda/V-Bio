@@ -7,6 +7,10 @@ from typing import Callable
 
 from flask import jsonify, request
 
+from backend.core.auth import request_owner
+from backend.scheduling.capability_router import capability_schedule_class
+from backend.scheduling.dispatch import dispatch_task
+
 MODES = ("denovo", "fragment", "scaffold_hop")
 
 
@@ -164,7 +168,13 @@ def register_lead_opt_halo_routes(
                 return jsonify({'error': 'seed must be an integer.'}), 400
 
         try:
-            result = lead_optimization_halo_task.apply_async(args=[task_args], queue=queue_info['queue'])
+            owner = request_owner(request.headers)
+        except ValueError as exc:
+            return jsonify({'error': str(exc)}), 400
+        try:
+            result = dispatch_task(
+                lead_optimization_halo_task, args=[task_args], queue=queue_info['queue'], owner=owner,
+                schedule_class=capability_schedule_class('lead_opt', payload.get('priority')))
         except Exception as exc:
             logger.error('HALO optimize dispatch failed: %s', exc, exc_info=True)
             return jsonify({'error': 'Failed to queue HALO task. Check the broker and try again.'}), 500

@@ -6,6 +6,7 @@ from typing import Any, Callable, Dict, Iterable
 
 CAPABILITY_QUEUE_PREFIX = "cap"
 CAPABILITY_QUEUE_PRIORITIES = ("high", "default")
+SCHEDULE_CLASSES = ("high", "design", "prediction")
 
 KNOWN_CAPABILITIES: tuple[str, ...] = (
     "boltz2",
@@ -19,7 +20,10 @@ KNOWN_CAPABILITIES: tuple[str, ...] = (
     "rfd4",
     "export",
     "esmfold2",
+    "esm3",
 )
+
+DESIGN_CAPABILITIES = frozenset({"esm3", "rfd4", "lead_opt", "peptide_design"})
 
 GPU_CAPABILITIES = {
     "boltz2",
@@ -31,6 +35,7 @@ GPU_CAPABILITIES = {
     "nesso",
     "boltz2score",
     "esmfold2",
+    "esm3",
 }
 CPU_CAPABILITIES = {"lead_opt", "peptide_design", "export"}
 
@@ -48,6 +53,7 @@ _CAPABILITY_ALIASES = {
     "esmfold2": "esmfold2",
     "esm-fold2": "esmfold2",
     "esmfold-2": "esmfold2",
+    "esm3": "esm3",
     "rfd4": "rfd4",
     "nesso": "nesso",
     "nesso1": "nesso",
@@ -196,6 +202,19 @@ def _build_task_brief(task_item: dict[str, Any], *, state: str, fallback_capabil
 def normalize_priority(priority: str | None) -> str:
     token = str(priority or "").strip().lower()
     return "high" if token == "high" else "default"
+
+
+def normalize_schedule_class(value: str | None) -> str:
+    token = str(value or "").strip().lower()
+    return token if token in SCHEDULE_CLASSES else "prediction"
+
+
+def capability_schedule_class(capability: str | None, priority: str | None = None) -> str:
+    if normalize_priority(priority) == "high":
+        return "high"
+    if normalize_capability(capability) in DESIGN_CAPABILITIES:
+        return "design"
+    return "prediction"
 
 
 def normalize_capability(capability: str | None) -> str | None:

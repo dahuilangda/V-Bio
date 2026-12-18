@@ -33,7 +33,7 @@ from backend.worker.task_support import (
     TRANSIENT_ERRORS,
     SubprocessHardTimeout,
     TaskProgressTracker,
-    acquire_gpu_with_non_peptide_wait_registration,
+    acquire_gpu_for_task,
     build_failure_meta,
     discard_task_workspace,
     format_subprocess_failure,
@@ -41,7 +41,6 @@ from backend.worker.task_support import (
     notify_task_terminal,
     raise_if_task_cancelled,
     stream_process_output,
-    task_schedule_info,
     terminate_task_containers_by_task_id,
     truncate_text,
     upload_result_to_central_api,
@@ -248,10 +247,9 @@ def protenix2dock_task(self, score_args: dict):
 
     try:
         requested_mode, seed = _validated_request(score_args)
-        _capability, task_priority = task_schedule_info(self)
         tracker.update_status("waiting_gpu", "Waiting for GPU allocation", payload={"progress": {"progress_percent": 5.0}})
-        gpu_id = acquire_gpu_with_non_peptide_wait_registration(
-            task_id=task_id, timeout=0, priority=task_priority,
+        gpu_id = acquire_gpu_for_task(
+            self, task_id=task_id,
             cancel_check=lambda: raise_if_task_cancelled(redis_client, task_id))
         reported_gpu = gpu_id
         tracker.update_status("running", f"Acquired GPU {gpu_id}. Starting protenix2dock.", payload={"progress": {"progress_percent": 10.0}})

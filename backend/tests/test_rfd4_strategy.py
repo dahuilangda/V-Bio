@@ -176,7 +176,7 @@ def test_candidate_worker_runs_rfd4_generation_with_the_requested_budget(tmp_pat
         archive.write_bytes(b"PK")
 
     monkeypatch.setattr(run_single_prediction, "run_rfd4_backend", run_rfd4_backend)
-    monkeypatch.setattr("gpu_manager.acquire_gpu_for_peptide_worker", lambda **kwargs: 2)
+    monkeypatch.setattr("gpu_manager.acquire_gpu", lambda **kwargs: 2)
     monkeypatch.setattr("gpu_manager.release_gpu", lambda **kwargs: None)
     payload = {
         "__peptide_candidate_worker__": True,

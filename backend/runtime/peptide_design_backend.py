@@ -24,6 +24,7 @@ from rdkit import Chem
 import numpy as np
 
 from backend.core.errors import DpeptideStaleWorkerError
+from backend.scheduling.dispatch import dispatch_task
 
 from backend.runtime.design_constants import (
     BACKBONE_CA_CA_MIN_A,
@@ -1174,6 +1175,12 @@ def _write_peptide_progress(progress_path: Optional[str], payload: Dict[str, Any
         print(f"[WARN] Failed to write peptide progress file: {exc}", file=sys.stderr)
 
 
+def _dispatch_design_subtask(task: Any, **options: Any) -> Any:
+    """Queue one sub-task of a design run under the owner and the scheduling class of the run."""
+    return dispatch_task(
+        task, owner=os.environ.get("VBIO_TASK_OWNER", ""), schedule_class="design", **options)
+
+
 def _execute_peptide_generation_jobs(
     jobs: List[Dict[str, Any]],
     queue_name: str,
@@ -1184,8 +1191,6 @@ def _execute_peptide_generation_jobs(
         return []
 
     def _submit(job: Dict[str, Any]):
-        from backend.core.celery_app import celery_app
-
         payload = {
             "generation": int(job.get("generation") or 0),
             "candidate_index": int(job.get("candidate_index") or 0),
@@ -1200,7 +1205,7 @@ def _execute_peptide_generation_jobs(
             "worker_args_path": str(job.get("worker_args_path") or ""),
             "parent_task_id": str(parent_task_id or ""),
         }
-        return celery_app.send_task(
+        return _dispatch_design_subtask(
             "tasks.peptide_candidate_worker_task", args=[payload], queue=queue_name)
 
     def _collect(job: Dict[str, Any], worker_result, _state: str) -> None:
@@ -1366,8 +1371,6 @@ def _dpeptide_predict_target_structure(
     fasta = work_dir / "target.fasta"
     fasta.write_text(f">target\n{sequence}\n")
 
-    from backend.core.celery_app import celery_app as _celery
-
     yaml_min = (
         "sequences:\n"
         f"  - protein:\n"
@@ -1395,7 +1398,8 @@ def _dpeptide_predict_target_structure(
         print(f"[d-peptide] 受体 MSA 预取失败({_msa_exc}); "
               "子任务将自行重试", file=sys.stderr)
 
-    async_result = predict_task.apply_async(
+    async_result = _dispatch_design_subtask(
+        predict_task,
         kwargs={"predict_args": {
             "yaml_content": yaml_min,
             "backend": ("boltz" if str(backend).startswith("boltz") else "protenix"),
@@ -2398,8 +2402,6 @@ def _dpeptide_dispatch_refine(
     peptide_chain_letter: str = "B",
     receptor_chain_letters: str = "A",
 ) -> Any:
-    from backend.core.celery_app import celery_app as _celery
-
     bond_pairs = _staged_bicyclic_bond_pairs(staged_path)
     if cyclic_headtail and not bond_pairs:
         st_len = gemmi.read_structure(str(staged_path))
@@ -2436,7 +2438,7 @@ def _dpeptide_dispatch_refine(
             if letter and letter != peptide_chain_letter:
                 linker_letter = letter
                 break
-    return _celery.send_task(
+    return _dispatch_design_subtask(
         "backend.worker.tasks.protenix2dock_task",
         kwargs={"score_args": {
             "mode": "peptide",

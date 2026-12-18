@@ -12,109 +12,15 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import gpu_manager  # noqa: E402
+from backend.tests.fake_redis import FakeRedis as _FakeRedis  # noqa: E402
 
 
 CELERY_OWNER = "b3f1c9a2d4e5467fa0b8c3d2e1f0a9b8"
-ESM3_OWNER = "esm3-service-4242"
+ESM3_OWNER = "esm3@host-4242"
 
 
 def _msa_owner(age_seconds: float = 0.0) -> str:
     return f"colabfold_msa:179:{int(time.time() - age_seconds)}"
-
-
-class _FakeRedis:
-    """gpu_manager 所用 Redis 子集的内存实现。"""
-
-    def __init__(self) -> None:
-        self.lists: dict[str, list[str]] = {}
-        self.hashes: dict[str, dict[str, str]] = {}
-        self.zsets: dict[str, dict[str, float]] = {}
-        self.keys: dict[str, str] = {}
-
-    def exists(self, key: str) -> int:
-        return 1 if key in self.keys else 0
-
-    def lrange(self, key: str, start: int, end: int) -> list[str]:
-        return self.lists.get(key, [])[start : end + 1 if end >= 0 else None]
-
-    def rpush(self, key: str, *values) -> int:
-        self.lists.setdefault(key, []).extend(str(v) for v in values)
-        return len(self.lists[key])
-
-    def blpop(self, key: str, timeout: int = 0):
-        queue = self.lists.get(key)
-        if not queue:
-            return None
-        return (key, queue.pop(0))
-
-    def hgetall(self, key: str) -> dict[str, str]:
-        return dict(self.hashes.get(key, {}))
-
-    def hget(self, key: str, field: str):
-        return self.hashes.get(key, {}).get(str(field))
-
-    def hdel(self, key: str, field: str) -> int:
-        table = self.hashes.setdefault(key, {})
-        return 1 if table.pop(str(field), None) is not None else 0
-
-    def hset(self, key: str, field, value) -> int:
-        self.hashes.setdefault(key, {})[str(field)] = str(value)
-        return 1
-
-    def zadd(self, key: str, mapping: dict[str, float]) -> int:
-        table = self.zsets.setdefault(key, {})
-        for member, score in mapping.items():
-            table[member] = float(score)
-        return len(mapping)
-
-    def zcard(self, key: str) -> int:
-        return len(self.zsets.get(key, {}))
-
-    def zcount(self, key: str, low, high) -> int:
-        table = self.zsets.get(key, {})
-        cutoff = float(str(low).lstrip("("))
-        return sum(1 for score in table.values() if score > cutoff)
-
-    def zrem(self, key: str, *members) -> int:
-        table = self.zsets.get(key, {})
-        removed = 0
-        for member in members:
-            if table.pop(str(member), None) is not None:
-                removed += 1
-        return removed
-
-    def zremrangebyscore(self, key: str, low: str, high) -> int:
-        table = self.zsets.get(key)
-        if not table:
-            return 0
-        cutoff = float(str(high).lstrip("("))
-        stale = [member for member, score in table.items() if score <= cutoff]
-        for member in stale:
-            del table[member]
-        return len(stale)
-
-    def eval(self, script: str, numkeys: int, *args):
-        if "hget" in script and "hdel" in script:
-            if "rpush" in script and numkeys == 2:
-                in_use_key, pool_key, field, value = args[0], args[1], args[2], args[3]
-                if self.hashes.get(in_use_key, {}).get(str(field)) == str(value):
-                    self.hashes[in_use_key].pop(str(field))
-                    self.rpush(pool_key, field)
-                    return 1
-                return 0
-            key, field, value = args[0], args[1], args[2]
-            if self.hashes.get(key, {}).get(str(field)) == str(value):
-                self.hashes[key].pop(str(field))
-                return 1
-            return 0
-        if "HEXISTS" in script and "HSET" in script:
-            in_use_key, _pool_key, gpu_id, owner = args[:4]
-            table = self.hashes.setdefault(in_use_key, {})
-            if str(gpu_id) in table:
-                return 0
-            table[str(gpu_id)] = str(owner)
-            return 1
-        raise AssertionError(f"unexpected lua script in test: {script[:80]}")
 
 
 @pytest.fixture()

@@ -38,7 +38,7 @@ from backend.worker.task_support import (
     TRANSIENT_ERRORS,
     SubprocessHardTimeout,
     TaskProgressTracker,
-    acquire_gpu_with_non_peptide_wait_registration,
+    acquire_gpu_for_task,
     build_failure_meta,
     discard_task_workspace,
     format_subprocess_failure,
@@ -47,12 +47,17 @@ from backend.worker.task_support import (
     quarantine_result_archive,
     raise_if_task_cancelled,
     stream_process_output,
-    task_schedule_info,
+    task_schedule,
     truncate_text,
     terminate_task_containers_by_task_id,
     upload_result_to_central_api,
 )
-from gpu_manager import release_gpu, get_redis_client
+from gpu_manager import (
+    get_redis_client,
+    register_design_run,
+    release_gpu,
+    unregister_design_run,
+)
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 CAPABILITIES_DIR = BASE_DIR / "capabilities"
@@ -172,9 +177,8 @@ def _describe_gpu_wait(capability: str) -> str:
         status = get_gpu_status()
         total = int(status.get("valid_count") or 0)
         busy = int(status.get("in_use_count") or 0)
-        waiting = (int(status.get("priority_waiting_live") or 0)
-                   + int(status.get("msa_waiting_live") or 0)
-                   + int(status.get("waiting_non_peptide_count") or 0))
+        waiting = (int(status.get("waiting_live") or 0)
+                   + int(status.get("msa_waiting_live") or 0))
         parts = [f"{busy}/{total} GPUs busy", f"{waiting} waiting"]
         ewma = _read_gpu_runtime_ewma(capability)
         if ewma and total > 0:
@@ -696,7 +700,6 @@ def predict_task(self, predict_args: dict):
     """Launch an isolated prediction subprocess: GPU management, subprocess timeout control, progress tracking, and authenticated result upload."""
     gpu_id = -1
     gpu_acquired_at = 0.0
-    task_capability = ""
     allocated_gpu_ids: list[int] = []
     reported_gpu_id = -1
     reported_gpu_ids: list[int] = []
@@ -721,6 +724,7 @@ def predict_task(self, predict_args: dict):
             or peptide_options.get('peptide_proposer_backend') or 'esm3'
         ).strip().lower()
         is_peptide_design = normalized_workflow == 'peptide_design'
+        schedule = task_schedule(self)
         low_vram = coerce_bool(predict_args.get("low_vram"), False)
         if normalized_workflow == 'peptide_design':
             if proposer_backend == 'rfd4':
@@ -737,17 +741,17 @@ def predict_task(self, predict_args: dict):
                 meta={'status': 'Scheduling peptide candidate subtasks (GPU allocated per candidate)'}
             )
             tracker.update_status("preparing", "Scheduling peptide candidate subtasks")
+            register_design_run(task_id)
         else:
             tracker.update_status("preparing", "Resolving CCD codes")
             predict_args["ccd_resolution"] = resolve_ccd_before_gpu(
                 predict_args.get("backend"), predict_args.get("yaml_content"),
                 predict_args.get("custom_ccd_molecules"))
             logger.info(f"Task {task_id}: Attempting to acquire GPU.")
-            task_capability, task_priority = task_schedule_info(self)
-            tracker.update_status("acquiring_gpu", "Waiting for GPU allocation" + _describe_gpu_wait(task_capability))
+            tracker.update_status("acquiring_gpu", "Waiting for GPU allocation" + _describe_gpu_wait(schedule.capability))
             raise_if_task_cancelled(redis_client, task_id)
-            gpu_id = acquire_gpu_with_non_peptide_wait_registration(
-                task_id=task_id, timeout=0, priority=task_priority,
+            gpu_id = acquire_gpu_for_task(
+                self, task_id=task_id,
                 cancel_check=lambda: raise_if_task_cancelled(redis_client, task_id))
             gpu_acquired_at = time.time()
             raise_if_task_cancelled(redis_client, task_id)
@@ -779,6 +783,7 @@ def predict_task(self, predict_args: dict):
             proc_env["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
             proc_env["VBIO_ASSIGNED_GPU_ID"] = str(gpu_id)
         proc_env["VBIO_TASK_ID"] = task_id
+        proc_env["VBIO_TASK_OWNER"] = task_schedule(self).owner
         raise_if_task_cancelled(redis_client, task_id)
         
         command = [
@@ -918,7 +923,7 @@ def predict_task(self, predict_args: dict):
             allocated_gpu_ids = []
             gpu_id = -1
         if gpu_acquired_at:
-            _update_gpu_runtime_ewma(task_capability, time.time() - gpu_acquired_at)
+            _update_gpu_runtime_ewma(schedule.capability, time.time() - gpu_acquired_at)
             gpu_acquired_at = 0.0
 
         design_runtime_meta = {}
@@ -973,6 +978,8 @@ def predict_task(self, predict_args: dict):
 
     finally:
         terminate_task_containers_by_task_id(task_id)
+        if is_peptide_design:
+            unregister_design_run(task_id)
 
         if allocated_gpu_ids:
             released = set()
@@ -1097,6 +1104,7 @@ def peptide_candidate_worker_task(self, worker_payload: dict):
         proc_env = os.environ.copy()
         proc_env.pop("CUDA_VISIBLE_DEVICES", None)
         proc_env["VBIO_TASK_ID"] = str(task_id)
+        proc_env["VBIO_TASK_OWNER"] = task_schedule(self).owner
         proc_env["VBIO_PEPTIDE_WORKER_TASK_ID"] = str(task_id)
         if parent_task_id:
             proc_env["VBIO_PARENT_TASK_ID"] = str(parent_task_id)
@@ -1157,7 +1165,6 @@ def boltz2score_task(self, score_args: dict):
     gpu_id = -1
     reported_gpu_id = -1
     gpu_acquired_at = 0.0
-    task_capability = ""
     task_id = self.request.id
     task_temp_dir = None
     output_archive_path = ""
@@ -1174,11 +1181,11 @@ def boltz2score_task(self, score_args: dict):
 
         logger.info(f"Task {task_id}: Attempting to acquire GPU for Boltz2Score.")
         raise_if_task_cancelled(redis_client, task_id)
-        task_capability, task_priority = task_schedule_info(self)
-        tracker.update_status("acquiring_gpu", "Waiting for GPU allocation" + _describe_gpu_wait(task_capability))
+        schedule = task_schedule(self)
+        tracker.update_status("acquiring_gpu", "Waiting for GPU allocation" + _describe_gpu_wait(schedule.capability))
 
-        gpu_id = acquire_gpu_with_non_peptide_wait_registration(
-            task_id=task_id, timeout=0, priority=task_priority,
+        gpu_id = acquire_gpu_for_task(
+            self, task_id=task_id,
             cancel_check=lambda: raise_if_task_cancelled(redis_client, task_id))
         gpu_acquired_at = time.time()
         reported_gpu_id = gpu_id
@@ -1481,7 +1488,7 @@ def boltz2score_task(self, score_args: dict):
             logger.info(f"Task {task_id}: Released GPU {gpu_id} before result upload.")
             gpu_id = -1
         if gpu_acquired_at:
-            _update_gpu_runtime_ewma(task_capability, time.time() - gpu_acquired_at)
+            _update_gpu_runtime_ewma(schedule.capability, time.time() - gpu_acquired_at)
             gpu_acquired_at = 0.0
 
         output_archive_path = os.path.join(task_temp_dir, task_storage().results.archive_name(task_id))

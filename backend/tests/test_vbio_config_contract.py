@@ -14,6 +14,7 @@ GETENV_RE = re.compile(r"""os\.getenv\(\s*["']([A-Z_][A-Z_0-9]*)["']""")
 
 RUNTIME_INJECTED = {
     "VBIO_TASK_ID",
+    "VBIO_TASK_OWNER",
     "VBIO_PARENT_TASK_ID",
     "VBIO_PEPTIDE_WORKER_TASK_ID",
     "VBIO_ASSIGNED_GPU_ID",

@@ -26,13 +26,12 @@ from backend.worker.task_support import (
     MAX_STATUS_DETAILS_CHARS,
     SubprocessHardTimeout,
     TaskProgressTracker,
-    acquire_gpu_with_non_peptide_wait_registration,
+    acquire_gpu_for_task,
     build_failure_meta,
     discard_task_workspace,
     kill_process_group,
     raise_if_task_cancelled,
     stream_process_output,
-    task_schedule_info,
     terminate_task_containers_by_task_id,
     truncate_text,
     upload_result_to_central_api,
@@ -65,10 +64,9 @@ def affinity_train_task(self, train_args: dict):
 
     try:
         hard_timeout = int(train_args["timeout_seconds"])
-        _capability, task_priority = task_schedule_info(self)
         tracker.update_status("waiting_gpu", "Waiting for GPU allocation")
-        gpu_id = acquire_gpu_with_non_peptide_wait_registration(
-            task_id=task_id, timeout=0, priority=task_priority,
+        gpu_id = acquire_gpu_for_task(
+            self, task_id=task_id,
             cancel_check=lambda: raise_if_task_cancelled(redis_client, task_id))
         tracker.update_status("running", f"Acquired GPU {gpu_id}. Starting affinity training.")
         raise_if_task_cancelled(redis_client, task_id)

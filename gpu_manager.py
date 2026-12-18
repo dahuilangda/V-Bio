@@ -1,5 +1,7 @@
+import json
 import redis
 from backend.core import config
+from backend.scheduling.capability_router import SCHEDULE_CLASSES, normalize_schedule_class
 import logging
 import math
 import re
@@ -8,6 +10,7 @@ import time
 import os
 import shutil
 import subprocess
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -219,6 +222,17 @@ def _prune_stale_waiters(client: Any, key: str) -> None:
     client.zremrangebyscore(key, "-inf", cutoff)
 
 
+def _prune_stale_waiter_meta(client: Any) -> None:
+    """清理已不在等待集合中的等卡元数据。"""
+    try:
+        stale = [key for key in (client.hkeys(config.GPU_WAITING_META_KEY) or [])
+                 if client.zscore(config.GPU_WAITING_ZSET_KEY, key) is None]
+        if stale:
+            client.hdel(config.GPU_WAITING_META_KEY, *stale)
+    except Exception as exc:
+        logger.warning("等卡元数据清理失败: %s", exc)
+
+
 def count_live_msa_waiters(client: Any) -> int:
     """存活的 MSA 等待方数量（只读：score 晚于 staleness 阈值的成员数）。"""
     try:
@@ -243,39 +257,160 @@ def msa_reservation_blocks(client: Any, task_id: str) -> tuple[bool, str]:
     return True, f"msa_waiters={live_waiters} long_holders={holders} (limit={effective_limit})"
 
 
-def register_priority_waiter(client: Any, task_id: str) -> None:
-    """高优先级任务开始等卡时登记；score=epoch 供死亡自愈。"""
+@dataclass(frozen=True)
+class GpuWaiter:
+    """A task waiting for a lease: its scheduling class, the owner it serves and when it joined the line."""
+    task_id: str
+    schedule_class: str
+    owner: str
+    joined_at: float
+
+    @property
+    def rank(self) -> int:
+        try:
+            return SCHEDULE_CLASSES.index(self.schedule_class)
+        except ValueError:
+            return len(SCHEDULE_CLASSES) - 1
+
+
+def _parse_waiter(task_id: str, raw: Any) -> GpuWaiter | None:
     try:
-        client.zadd(config.GPU_PRIORITY_WAITING_ZSET_KEY, {str(task_id): time.time()})
-    except Exception as exc:
-        logger.warning("高优等待登记失败 task=%s: %s（default 任务将不再为其让位）", task_id, exc)
+        record = json.loads(raw) if isinstance(raw, (str, bytes)) else dict(raw or {})
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    return GpuWaiter(
+        task_id=str(task_id),
+        schedule_class=normalize_schedule_class(record.get("class")),
+        owner=str(record.get("owner") or ""),
+        joined_at=float(record.get("joined_at") or 0.0),
+    )
 
 
-def unregister_priority_waiter(client: Any, task_id: str) -> None:
+def register_gpu_waiter(client: Any, waiter: GpuWaiter) -> None:
+    """等卡任务登记并刷新存活时间；元数据记录调度类、归属用户与到队时刻。"""
     try:
-        client.zrem(config.GPU_PRIORITY_WAITING_ZSET_KEY, str(task_id))
+        client.zadd(config.GPU_WAITING_ZSET_KEY, {waiter.task_id: time.time()})
+        client.hset(config.GPU_WAITING_META_KEY, waiter.task_id, json.dumps({
+            "class": waiter.schedule_class, "owner": waiter.owner, "joined_at": waiter.joined_at}))
     except Exception as exc:
-        logger.warning('高优等待注销失败 task=%s: %s', task_id, exc)
+        logger.warning("等卡登记失败 task=%s: %s（其他等待方将无法为它排序）", waiter.task_id, exc)
 
 
-def count_live_priority_waiters(client: Any) -> int:
-    """存活的高优等待方数量（只读，语义同 count_live_msa_waiters）。"""
+def unregister_gpu_waiter(client: Any, task_id: str) -> None:
+    try:
+        client.zrem(config.GPU_WAITING_ZSET_KEY, str(task_id))
+        client.hdel(config.GPU_WAITING_META_KEY, str(task_id))
+    except Exception as exc:
+        logger.warning('等卡注销失败 task=%s: %s', task_id, exc)
+
+
+def count_live_gpu_waiters(client: Any) -> int:
+    """存活的等卡任务数量（只读，语义同 count_live_msa_waiters）。"""
     try:
         cutoff = time.time() - max(30, config.GPU_WAITER_STALE_SECONDS)
-        return int(client.zcount(config.GPU_PRIORITY_WAITING_ZSET_KEY, cutoff, "+inf") or 0)
+        return int(client.zcount(config.GPU_WAITING_ZSET_KEY, cutoff, "+inf") or 0)
     except Exception:
         return 0
 
 
-def _yield_reason(client: Any, task_id: str, priority: str) -> str:
-    """acquire 让位判定：返回让位原因，空串表示可取卡。"""
-    blocked, detail = msa_reservation_blocks(client, task_id)
+def _served_times(client: Any) -> dict[str, float]:
+    served: dict[str, float] = {}
+    for owner, raw in (client.hgetall(config.GPU_OWNER_SERVED_KEY) or {}).items():
+        try:
+            served[str(owner)] = float(raw)
+        except (TypeError, ValueError):
+            continue
+    return served
+
+
+def _waiter_ahead(client: Any, waiter: GpuWaiter) -> str:
+    """排在当前等待方之前、应先拿卡的任务 id；空串表示轮到当前任务。"""
+    cutoff = time.time() - max(30, config.GPU_WAITER_STALE_SECONDS)
+    live = [str(item) for item in client.zrangebyscore(config.GPU_WAITING_ZSET_KEY, cutoff, "+inf")]
+    others = [task_id for task_id in live if task_id != waiter.task_id]
+    if not others:
+        return ""
+    served = _served_times(client)
+    mine = served.get(waiter.owner, 0.0)
+    for task_id, raw in zip(others, client.hmget(config.GPU_WAITING_META_KEY, others)):
+        other = _parse_waiter(task_id, raw)
+        if other is None:
+            continue
+        if other.rank != waiter.rank:
+            if other.rank < waiter.rank:
+                return task_id
+            continue
+        theirs = served.get(other.owner, 0.0)
+        if theirs != mine:
+            if theirs < mine:
+                return task_id
+            continue
+        if other.joined_at < waiter.joined_at or (
+                other.joined_at == waiter.joined_at and other.task_id < waiter.task_id):
+            return task_id
+    return ""
+
+
+def _yield_reason(client: Any, waiter: GpuWaiter, free_after_take: int) -> str:
+    """acquire 让位判定：返回让位原因，空串表示可取卡；free_after_take 是取卡后池里还剩几张空卡。"""
+    blocked, detail = msa_reservation_blocks(client, waiter.task_id)
     if blocked:
         return f"msa_reserve: {detail}"
-    if priority != "high" and config.GPU_PRIORITY_RESERVE_ENABLED:
-        if count_live_priority_waiters(client) > 0:
-            return "priority_waiters>0"
+    ahead = _waiter_ahead(client, waiter)
+    if ahead:
+        return f"served_after={ahead}"
+    if _design_reserve_applies(client, waiter) and free_after_take < 1:
+        return "design_reserve"
     return ""
+
+
+def gpu_waiters_present(
+    client: Any = None, *, schedule_class: str | None = None, exclude: str = "",
+) -> bool:
+    """是否有任务正在等卡；可限定调度类，exclude 指向的等待方不计入。"""
+    client = client or get_redis_client()
+    cutoff = time.time() - max(30, config.GPU_WAITER_STALE_SECONDS)
+    live = [str(item) for item in client.zrangebyscore(config.GPU_WAITING_ZSET_KEY, cutoff, "+inf")]
+    others = [task_id for task_id in live if task_id != exclude]
+    if not others or schedule_class is None:
+        return bool(others)
+    wanted = normalize_schedule_class(schedule_class)
+    for raw in client.hmget(config.GPU_WAITING_META_KEY, others):
+        waiter = _parse_waiter("", raw)
+        if waiter is not None and waiter.schedule_class == wanted:
+            return True
+    return False
+
+
+def register_design_run(task_id: str) -> None:
+    """登记一个在跑的设计父任务；期间结构预测不占用最后一张空闲卡。"""
+    get_redis_client().sadd(config.GPU_DESIGN_RUNS_KEY, str(task_id))
+
+
+def unregister_design_run(task_id: str) -> None:
+    get_redis_client().srem(config.GPU_DESIGN_RUNS_KEY, str(task_id))
+
+
+def design_demand_active(client: Any) -> bool:
+    """是否有登记且心跳仍存活的设计父任务；心跳消失的登记随手清掉。"""
+    try:
+        for task_id in list(client.smembers(config.GPU_DESIGN_RUNS_KEY) or []):
+            if client.exists(f"task_heartbeat:{task_id}"):
+                return True
+            client.srem(config.GPU_DESIGN_RUNS_KEY, task_id)
+    except Exception as exc:
+        logger.warning("设计任务登记读取失败: %s", exc)
+    return False
+
+
+def _design_reserve_applies(client: Any, waiter: GpuWaiter) -> bool:
+    return (
+        waiter.schedule_class == "prediction"
+        and count_pool_gpus(client) > 1
+        and design_demand_active(client)
+    )
 
 
 def _rebuild_available_gpu_queue(client: redis.Redis, valid: set[int], in_use_raw: dict[str, str]) -> tuple[list[int], list[int]]:
@@ -547,7 +682,8 @@ def run_maintenance_loop() -> None:
         try:
             _check_disk_watermark()
             _prune_stale_waiters(client, config.GPU_MSA_WAITING_ZSET_KEY)
-            _prune_stale_waiters(client, config.GPU_PRIORITY_WAITING_ZSET_KEY)
+            _prune_stale_waiters(client, config.GPU_WAITING_ZSET_KEY)
+            _prune_stale_waiter_meta(client)
             result = run_maintenance_cycle(client)
             if not result.get("skipped"):
                 logger.info(
@@ -574,18 +710,24 @@ def initialize_gpu_pool(devices_to_use: list[int]):
     pipe = client.pipeline()
 
     logger.info(
-        "正在删除旧键: %s, %s, %s, %s, %s",
+        "正在删除旧键: %s, %s, %s, %s, %s, %s, %s, %s",
         config.GPU_POOL_KEY,
         config.GPU_VALID_SET_KEY,
         config.GPU_IN_USE_HASH_KEY,
-        config.GPU_WAITING_NON_PEPTIDE_SET_KEY,
+        config.GPU_WAITING_ZSET_KEY,
+        config.GPU_WAITING_META_KEY,
+        config.GPU_OWNER_SERVED_KEY,
+        config.GPU_DESIGN_RUNS_KEY,
         config.GPU_META_HASH_KEY,
     )
     pipe.delete(
         config.GPU_POOL_KEY,
         config.GPU_VALID_SET_KEY,
         config.GPU_IN_USE_HASH_KEY,
-        config.GPU_WAITING_NON_PEPTIDE_SET_KEY,
+        config.GPU_WAITING_ZSET_KEY,
+        config.GPU_WAITING_META_KEY,
+        config.GPU_OWNER_SERVED_KEY,
+        config.GPU_DESIGN_RUNS_KEY,
         config.GPU_META_HASH_KEY,
     )
     
@@ -709,24 +851,28 @@ def _return_claimed_gpu(client: redis.Redis, pool_key: str, gpu_id: int, task_id
 
 
 def acquire_gpu(
-    task_id: str, timeout: int = 0, priority: str = "default", cancel_check=None
+    task_id: str, timeout: int = 0, schedule_class: str = "prediction", owner: str = "",
+    cancel_check=None,
 ) -> int:
-    """从池中获取一个 GPU。"""
+    """从池中获取一个 GPU：调度类靠前的任务先拿，同类里最久未被服务的用户先拿。"""
     client = get_redis_client()
     pool_key = config.GPU_POOL_KEY
     deadline = None if int(timeout) <= 0 else (time.monotonic() + int(timeout))
     blpop_slice = 30
+    waiter = GpuWaiter(
+        task_id=str(task_id), schedule_class=normalize_schedule_class(schedule_class),
+        owner=str(owner or ""), joined_at=time.time())
 
     logger.info(
-        f"任务 {task_id}: 正在尝试获取 GPU (等待上限 {'无限' if deadline is None else f'{int(timeout)}s'}, priority={priority})...")
+        f"任务 {task_id}: 正在尝试获取 GPU (等待上限 {'无限' if deadline is None else f'{int(timeout)}s'}, "
+        f"class={waiter.schedule_class}, owner={waiter.owner or '-'})...")
 
     last_reconcile = 0.0
     rejected_gpu_ids: set[int] = set()
-    last_reserve_log = 0.0
+    last_yield_log = 0.0
     try:
         while True:
-            if priority == "high":
-                register_priority_waiter(client, task_id)
+            register_gpu_waiter(client, waiter)
             if cancel_check is not None:
                 cancel_check()
             last_reconcile = _run_throttled_reconcile(client, task_id, last_reconcile)
@@ -739,12 +885,12 @@ def acquire_gpu(
                         "已被跳过——请清理外部进程或释放对应 GPU）"
                     )
                 raise TimeoutError(f"任务 {task_id}: 在 {int(timeout)}s 内未能获取 GPU。{hint}")
-            yield_reason = _yield_reason(client, task_id, priority)
+            yield_reason = _yield_reason(client, waiter, int(client.llen(pool_key)) - 1)
             if yield_reason:
                 now_mono = time.monotonic()
-                if now_mono - last_reserve_log >= 60.0:
+                if now_mono - last_yield_log >= 60.0:
                     logger.info("任务 %s: 让位等待 (%s)。", task_id, yield_reason)
-                    last_reserve_log = now_mono
+                    last_yield_log = now_mono
                 time.sleep(min(1.0, max(0.2, remaining if remaining is not None else 1.0)))
                 continue
             wait_slice = blpop_slice if remaining is None else min(blpop_slice, remaining)
@@ -763,7 +909,7 @@ def acquire_gpu(
                     str(gpu_id), task_id)
                 if not claimed:
                     continue
-                still_blocked = _yield_reason(client, task_id, priority)
+                still_blocked = _yield_reason(client, waiter, int(client.llen(pool_key)))
                 if still_blocked:
                     _return_claimed_gpu(client, pool_key, gpu_id, task_id)
                     time.sleep(0.5)
@@ -774,146 +920,13 @@ def acquire_gpu(
                     _return_claimed_gpu(client, pool_key, gpu_id, task_id)
                     time.sleep(0.5)
                     continue
+                if waiter.owner:
+                    client.hset(config.GPU_OWNER_SERVED_KEY, waiter.owner, time.time())
                 logger.info(f"✅ 任务 {task_id}: 已获取 GPU {gpu_id}。")
                 return gpu_id
     finally:
-        if priority == "high":
-            unregister_priority_waiter(client, task_id)
+        unregister_gpu_waiter(client, task_id)
 
-
-def register_non_peptide_gpu_waiter(task_id: str) -> None:
-    """Register a non-peptide task as waiting for GPU allocation."""
-    normalized_task_id = str(task_id or "").strip()
-    if not normalized_task_id:
-        return
-    client = get_redis_client()
-    client.sadd(config.GPU_WAITING_NON_PEPTIDE_SET_KEY, normalized_task_id)
-
-
-def unregister_non_peptide_gpu_waiter(task_id: str) -> None:
-    """Remove a non-peptide task from waiting set after acquire attempt completes."""
-    normalized_task_id = str(task_id or "").strip()
-    if not normalized_task_id:
-        return
-    client = get_redis_client()
-    client.srem(config.GPU_WAITING_NON_PEPTIDE_SET_KEY, normalized_task_id)
-
-
-def get_non_peptide_gpu_waiter_count() -> int:
-    client = get_redis_client()
-    try:
-        return int(client.scard(config.GPU_WAITING_NON_PEPTIDE_SET_KEY) or 0)
-    except Exception:
-        return 0
-
-
-def acquire_gpu_for_peptide_worker(
-    task_id: str,
-    timeout: int = 0,
-    poll_interval: float = 1.0,
-    priority: str = "default",
-    cancel_check=None,
-) -> int:
-    """Fair GPU acquire for peptide candidate workers."""
-    client = get_redis_client()
-    timeout_seconds = int(timeout or 0)
-    deadline = None if timeout_seconds <= 0 else (time.monotonic() + max(1, timeout_seconds))
-    sleep_step = max(0.2, float(poll_interval))
-    logger.info(
-        "任务 %s: 多肽子任务开始公平获取 GPU (timeout=%s, priority=%s)。",
-        task_id,
-        "disabled" if deadline is None else f"{timeout_seconds}s",
-        priority,
-    )
-
-    last_reconcile = 0.0
-    _YIELD_GRACE_SECONDS = 300.0
-    first_yield_at: float | None = None
-
-    try:
-        while True:
-            if priority == "high":
-                register_priority_waiter(client, task_id)
-            if cancel_check is not None:
-                cancel_check()
-            if deadline is None:
-                remaining = None
-            else:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError(f"任务 {task_id}: 多肽子任务在 {timeout_seconds}s 内未能获取 GPU。")
-
-            try:
-                waiting_non_peptide = int(client.scard(config.GPU_WAITING_NON_PEPTIDE_SET_KEY) or 0)
-            except Exception:
-                waiting_non_peptide = 0
-            if waiting_non_peptide > 0:
-                now = time.monotonic()
-                if first_yield_at is None:
-                    first_yield_at = now
-                elif now - first_yield_at > _YIELD_GRACE_SECONDS:
-                    logger.warning(
-                        "任务 %s: waiting_non_peptide=%d 已持续 %ds（疑似幽灵条目），"
-                        "跳过礼让继续取卡。",
-                        task_id, waiting_non_peptide,
-                        int(now - first_yield_at),
-                    )
-                    first_yield_at = None
-                else:
-                    if remaining is None:
-                        time.sleep(sleep_step)
-                    else:
-                        time.sleep(min(sleep_step, max(0.2, remaining)))
-                    continue
-            else:
-                first_yield_at = None
-
-            if remaining is None:
-                blpop_timeout = max(1, int(round(sleep_step)))
-            else:
-                blpop_timeout = max(1, min(int(remaining), int(round(sleep_step))))
-            yield_reason = _yield_reason(client, task_id, priority)
-            if yield_reason:
-                if remaining is None:
-                    time.sleep(sleep_step)
-                else:
-                    time.sleep(min(sleep_step, max(0.2, remaining)))
-                continue
-            try:
-                result = client.blpop(config.GPU_POOL_KEY, timeout=blpop_timeout)
-            except (redis.exceptions.TimeoutError, redis.exceptions.ConnectionError) as exc:
-                logger.warning(
-                    "任务 %s: GPU 池 redis 读取失败（%s），继续重试。", task_id, exc
-                )
-                time.sleep(1.0)
-                continue
-            if result is None:
-                last_reconcile = _run_throttled_reconcile(client, task_id, last_reconcile)
-                continue
-
-            _, gpu_id_str = result
-            gpu_id = int(gpu_id_str)
-            claimed = client.eval(
-                _CLAIM_LEASE_LUA, 2,
-                config.GPU_IN_USE_HASH_KEY, config.GPU_POOL_KEY,
-                str(gpu_id), task_id)
-            if not claimed:
-                continue
-            still_blocked = _yield_reason(client, task_id, priority)
-            if still_blocked:
-                _return_claimed_gpu(client, config.GPU_POOL_KEY, gpu_id, task_id)
-                time.sleep(min(sleep_step, 0.5))
-                continue
-            admitted, detail = _gpu_admission_check(gpu_id, task_id)
-            if not admitted:
-                _return_claimed_gpu(client, config.GPU_POOL_KEY, gpu_id, task_id)
-                time.sleep(min(sleep_step, 0.5))
-                continue
-            logger.info(f"✅ 任务 {task_id}: 多肽子任务已获取 GPU {gpu_id}。")
-            return gpu_id
-    finally:
-        if priority == "high":
-            unregister_priority_waiter(client, task_id)
 
 def _query_gpu_used_memory_mib(gpu_id: int, *, docker_fallback: bool = False) -> int | None:
     result = _nvidia_smi_query(
@@ -1149,11 +1162,10 @@ def get_gpu_status() -> dict:
         "available": available,
         "available_count": len(available),
         "in_use_count": len(in_use),
-        "waiting_non_peptide_count": get_non_peptide_gpu_waiter_count(),
+        "waiting_live": count_live_gpu_waiters(client),
         "msa_waiting_live": count_live_msa_waiters(client),
         "long_task_holders": count_long_task_lease_holders(client),
         "msa_reserve_enabled": bool(config.GPU_MSA_RESERVE_ENABLED),
-        "priority_waiting_live": count_live_priority_waiters(client),
     }
 
 if __name__ == '__main__':
@@ -1290,7 +1302,7 @@ if __name__ == '__main__':
         print(f"Valid ({status.get('valid_count', 0)}): {status.get('valid', [])}")
         print(f"Available ({status['available_count']}): {status['available']}")
         print(f"In Use ({status['in_use_count']}):")
-        print(f"Waiting non-peptide: {status.get('waiting_non_peptide_count', 0)}")
+        print(f"Waiting for a GPU: {status.get('waiting_live', 0)}")
         print(
             f"MSA waiting (live): {status.get('msa_waiting_live', 0)} | "
             f"long holders: {status.get('long_task_holders', 0)} | "

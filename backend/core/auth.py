@@ -1,3 +1,4 @@
+import hashlib
 import hmac
 import re
 from typing import Optional
@@ -27,3 +28,12 @@ def normalize_submitter(value) -> Optional[str]:
 def read_submitter(headers) -> Optional[str]:
     """The signed-in user the gateway names, or None for a caller that reached the runtime directly."""
     return normalize_submitter(headers.get(SUBMITTER_HEADER))
+
+
+def request_owner(headers) -> str:
+    """The scheduling owner of a request: the signed-in user, else a digest of the API token."""
+    submitter = read_submitter(headers)
+    if submitter:
+        return f"user-{submitter}"
+    token = str(headers.get("X-API-Token") or "")
+    return hashlib.sha256(token.encode()).hexdigest()[:16] if token else "anonymous"

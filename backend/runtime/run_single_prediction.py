@@ -904,10 +904,8 @@ def main():
                 worker_backend, worker_yaml_content, worker_custom_ccd_molecules)
             try:
                 if worker_acquire_gpu:
-                    from gpu_manager import (
-                        acquire_gpu_for_peptide_worker as worker_acquire_gpu_fn,
-                        release_gpu as worker_release_gpu_fn,
-                    )
+                    from gpu_manager import acquire_gpu as worker_acquire_gpu_fn
+                    from gpu_manager import release_gpu as worker_release_gpu_fn
                     worker_release_gpu = worker_release_gpu_fn
                     def _raise_if_cancelled() -> None:
                         try:
@@ -929,6 +927,8 @@ def main():
                     worker_gpu_id = worker_acquire_gpu_fn(
                         task_id=worker_task_id,
                         timeout=PEPTIDE_GPU_ACQUIRE_TIMEOUT_SECONDS,
+                        schedule_class="design",
+                        owner=os.environ.get("VBIO_TASK_OWNER", ""),
                         cancel_check=_raise_if_cancelled,
                     )
                     os.environ["CUDA_VISIBLE_DEVICES"] = str(worker_gpu_id)

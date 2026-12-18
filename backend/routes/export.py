@@ -9,7 +9,8 @@ from typing import Any, Dict
 from flask import jsonify, request, send_file
 from werkzeug.utils import secure_filename
 
-from backend.core.auth import read_submitter
+from backend.core.auth import read_submitter, request_owner
+from backend.scheduling.dispatch import dispatch_task
 from backend.services.export_job_store import ExportJobStore
 
 _EXPORT_ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
@@ -91,10 +92,12 @@ def register_export_routes(
             owner=submitter or "",
         )
         try:
-            async_result = export_tasks_excel_task.apply_async(
+            async_result = dispatch_task(
+                export_tasks_excel_task,
                 args=[dispatch_payload],
                 task_id=celery_task_id,
                 queue=target_queue,
+                owner=request_owner(request.headers),
             )
         except Exception as exc:
             export_store.update(export_id, status="failure", error=f"Failed to dispatch: {exc}"[:2000])

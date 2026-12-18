@@ -8,7 +8,7 @@ from typing import Any, Callable, Dict, Optional
 import yaml
 from flask import jsonify, request
 from rdkit import Chem
-from backend.core.auth import read_submitter
+from backend.core.auth import request_owner
 from backend.core.engine_capabilities import (
     active_engine_ids,
     engine_supports_feature,
@@ -20,6 +20,8 @@ from backend.runtime.backends import (
     validate_prediction_input,
 )
 from backend.runtime.design_strategy import rfd4_score_backend
+from backend.scheduling.capability_router import capability_schedule_class
+from backend.scheduling.dispatch import dispatch_task
 from backend.runtime.custom_ccd_builder import normalize_backbone_override
 from backend.runtime.nesso_backend import normalize_nesso_screening_input_yaml
 from backend.runtime.screening_library import merge_screening_compounds_file_into_yaml
@@ -273,16 +275,11 @@ def register_prediction_routes(
     def handle_predict():
         logger.info('Received prediction request.')
 
-        import hashlib as _hashlib
         try:
-            submitter = read_submitter(request.headers)
+            owner = request_owner(request.headers)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        if submitter:
-            tenant_id = f"user-{submitter}"
-        else:
-            raw_token = request.headers.get("X-API-Token", "")
-            tenant_id = _hashlib.sha256(raw_token.encode()).hexdigest()[:16] if raw_token else "anonymous"
+        tenant_id = owner
 
 
         if 'yaml_file' not in request.files:
@@ -745,7 +742,11 @@ def register_prediction_routes(
             return quota_response
 
         try:
-            task = predict_task.apply_async(args=[predict_args], queue=target_queue)
+            task = dispatch_task(
+                predict_task, args=[predict_args], queue=target_queue, owner=owner,
+                schedule_class=capability_schedule_class(
+                    'peptide_design' if workflow == 'peptide_design' else requested_capability,
+                    priority))
             logger.info(
                 'Task %s dispatched to queue: %s with use_msa_server=%s, backend=%s.',
                 task.id,
