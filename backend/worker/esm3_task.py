@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Callable
 
@@ -28,6 +29,9 @@ ENGINE_SCRIPT = REPO_ROOT / "capabilities/peptide_lm/peplm/integrate/_esm3_gpu_w
 HEARTBEAT_INTERVAL_SECONDS = 30.0
 HEARTBEAT_TTL_SECONDS = 60
 HOLD_CHECK_INTERVAL_SECONDS = 2.0
+STDERR_TAIL_LINES = 40
+STDERR_TAIL_CHARS = 600
+PUMP_DRAIN_SECONDS = 5.0
 
 
 def _read_line(stream, timeout: float) -> str:
@@ -37,6 +41,21 @@ def _read_line(stream, timeout: float) -> str:
         if not selector.select(timeout):
             return ""
     return stream.readline()
+
+
+def _pump_stderr(stream, tail: deque[str]) -> None:
+    for line in iter(stream.readline, ""):
+        tail.append(line)
+        sys.stderr.write(line)
+        sys.stderr.flush()
+
+
+def _stop(process: subprocess.Popen) -> None:
+    try:
+        process.kill()
+        process.wait(timeout=10)
+    except Exception:
+        pass
 
 
 class Esm3Engine:
@@ -50,6 +69,8 @@ class Esm3Engine:
         self._lock = threading.RLock()
         self._process: subprocess.Popen | None = None
         self._gpu_id: int | None = None
+        self._stderr_tail: deque[str] = deque(maxlen=STDERR_TAIL_LINES)
+        self._pump: threading.Thread | None = None
         self._last_request_at = 0.0
         self._hold_stop = threading.Event()
 
@@ -116,16 +137,20 @@ class Esm3Engine:
         )
         process = subprocess.Popen(
             [sys.executable, str(ENGINE_SCRIPT)],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env=env)
+        self._stderr_tail = deque(maxlen=STDERR_TAIL_LINES)
+        self._pump = threading.Thread(
+            target=_pump_stderr, args=(process.stderr, self._stderr_tail), daemon=True)
+        self._pump.start()
         ready = _read_line(process.stdout, self._timeout_seconds)
         try:
             greeted = json.loads(ready).get("event") == "ready"
         except (json.JSONDecodeError, AttributeError):
             greeted = False
         if not greeted:
-            process.kill()
-            process.wait(timeout=10)
-            raise RuntimeError(f"ESM3 engine failed to start: {ready[:200]!r}")
+            _stop(process)
+            raise RuntimeError(f"ESM3 engine failed to start: {self._diagnosis(ready)}")
         return process
 
     def _roundtrip(self, payload: dict) -> dict:
@@ -137,19 +162,26 @@ class Esm3Engine:
         except (BrokenPipeError, ValueError) as exc:
             raise RuntimeError(f"ESM3 engine process is gone: {exc}") from exc
         if not line:
-            raise RuntimeError(f"ESM3 engine gave no answer within {int(self._timeout_seconds)}s")
+            exit_code = process.poll()
+            if exit_code is None:
+                raise RuntimeError(
+                    f"ESM3 engine gave no answer within {int(self._timeout_seconds)}s")
+            raise RuntimeError(f"ESM3 engine exited with code {exit_code}: {self._diagnosis()}")
         return json.loads(line)
+
+    def _diagnosis(self, output: str = "") -> str:
+        self._pump.join(timeout=PUMP_DRAIN_SECONDS)
+        return self._stderr_tail_text() or output.strip() or "no output"
+
+    def _stderr_tail_text(self) -> str:
+        return " ".join("".join(self._stderr_tail).split())[-STDERR_TAIL_CHARS:]
 
     def _release(self) -> None:
         process, gpu_id = self._process, self._gpu_id
         self._process, self._gpu_id = None, None
         self._hold_stop.set()
         if process is not None:
-            try:
-                process.kill()
-                process.wait(timeout=10)
-            except Exception:
-                pass
+            _stop(process)
         if gpu_id is None:
             return
         try:

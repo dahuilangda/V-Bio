@@ -2,10 +2,7 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
-import threading
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,20 +14,18 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from backend.worker import esm3_task as module  # noqa: E402
-from backend.worker.task_support import TaskSchedule  # noqa: E402
-
-SCHEDULE = TaskSchedule(capability="esm3", priority="default", schedule_class="design", owner="user-a")
-NO_CANCEL = lambda: None  # noqa: E731
 
 
 class FakeProcess:
-    def __init__(self, greeting: str, replies: list[str]) -> None:
+    def __init__(self, greeting: str, replies: list[str], stderr: list[str] | None = None) -> None:
         self.lines = [greeting, *replies]
+        self.errors = list(stderr or [])
         self.written: list[str] = []
         self.killed = False
         self.exit = None
         self.stdin = SimpleNamespace(write=self.written.append, flush=lambda: None)
         self.stdout = SimpleNamespace(readline=lambda: self.lines.pop(0) if self.lines else "")
+        self.stderr = SimpleNamespace(readline=lambda: self.errors.pop(0) if self.errors else "")
 
     def poll(self):
         return self.exit
@@ -67,6 +62,24 @@ def rig(monkeypatch):
 def _ready(*replies: dict) -> FakeProcess:
     greeting = json.dumps({"event": "ready", "device": "cuda:0"})
     return FakeProcess(greeting, [json.dumps(reply) for reply in replies])
+
+
+def _dying(stderr: list[str]) -> FakeProcess:
+    """An engine that greets and exits with code 1 instead of answering."""
+    process = _ready()
+
+    def _read() -> str:
+        if not process.lines:
+            process.exit = 1
+        return process.lines.pop(0) if process.lines else ""
+
+    process.stderr = SimpleNamespace(readline=lambda: stderr.pop(0) if stderr else "")
+    process.stdout = SimpleNamespace(readline=_read)
+    return process
+
+
+def _not_cancelled(monkeypatch):
+    monkeypatch.setattr(module, "get_redis_client", lambda: SimpleNamespace(exists=lambda key: False))
 
 
 def _unit() -> module.Esm3Engine:
@@ -118,7 +131,45 @@ def test_an_engine_failure_fails_the_task(rig, monkeypatch):
     rig.processes.append(_ready({"ok": False, "error": "cuda out of memory"}))
     unit = _unit()
     monkeypatch.setattr(module, "engine", lambda: unit)
-    monkeypatch.setattr(module, "get_redis_client", lambda: SimpleNamespace(exists=lambda key: False))
+    _not_cancelled(monkeypatch)
 
     with pytest.raises(RuntimeError, match="cuda out of memory"):
         _run("esm3-3", {"mode": "propose"})
+
+
+def test_a_failed_start_reports_the_engine_stderr(rig, monkeypatch):
+    rig.processes.append(FakeProcess("", [], stderr=[
+        "Traceback (most recent call last):\n", "LocalEntryNotFoundError: no snapshot on disk\n"]))
+    unit = _unit()
+    monkeypatch.setattr(module, "engine", lambda: unit)
+    _not_cancelled(monkeypatch)
+
+    with pytest.raises(
+        RuntimeError,
+        match=r"failed to start: Traceback \(most recent call last\): "
+              r"LocalEntryNotFoundError: no snapshot on disk$"):
+        _run("esm3-4", {"mode": "perplexity"})
+    assert rig.released == [(2, "lease-1")]
+
+
+def test_an_engine_that_exits_mid_request_reports_its_exit(rig, monkeypatch):
+    process = _dying(["torch.cuda.OutOfMemoryError: CUDA out of memory\n"])
+    rig.processes.append(process)
+    unit = _unit()
+    monkeypatch.setattr(module, "engine", lambda: unit)
+    _not_cancelled(monkeypatch)
+
+    with pytest.raises(
+        RuntimeError, match=r"exited with code 1: torch\.cuda\.OutOfMemoryError: CUDA out of memory$"):
+        _run("esm3-5", {"mode": "perplexity"})
+    assert process.killed and rig.released == [(2, "lease-1")]
+
+
+def test_a_silent_engine_still_reports_the_timeout(rig, monkeypatch):
+    rig.processes.append(_ready())
+    unit = _unit()
+    monkeypatch.setattr(module, "engine", lambda: unit)
+    _not_cancelled(monkeypatch)
+
+    with pytest.raises(RuntimeError, match="gave no answer within 60s"):
+        _run("esm3-6", {"mode": "perplexity"})
