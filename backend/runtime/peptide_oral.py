@@ -1,4 +1,4 @@
-"""Oral-delivery design profile for head-to-tail cyclic peptides after Bhardwaj et al., Cell 2022."""
+"""Oral-delivery design profile for cyclic and bicyclic peptides after Bhardwaj et al., Cell 2022."""
 from __future__ import annotations
 
 import math
@@ -16,7 +16,7 @@ ANCHOR_RESIDUE = "C"
 AMINO_ACIDS = "ACDEFGHIKLMNPQRSTVWY"
 MIN_BACKBONE_HBONDS = {6: 1, 7: 1, 8: 2, 9: 2}
 LONG_RING_MIN_HBONDS = 3
-MIN_RING_SEPARATION = 3
+MIN_HBOND_SEPARATION = 3
 MAX_MEAN_HYDROPATHY = 3.4
 HBOND_MAX_DISTANCE_A = 3.5
 HBOND_MIN_ANGLE_DEG = 120.0
@@ -158,9 +158,10 @@ class Assessment:
 def assess(sequence: str, cyclic: bool = True) -> Assessment:
     """Sequence-level check against the permeability rules; a bicyclic chain may carry Cys at its anchors."""
     sequence = str(sequence or "").upper()
+    floor = min_length_for("cyclic" if cyclic else "bicyclic")
     alphabet = set(RESIDUES) | (set() if cyclic else {ANCHOR_RESIDUE})
     reasons: List[str] = []
-    if not MIN_LENGTH <= len(sequence) <= MAX_LENGTH:
+    if not floor <= len(sequence) <= MAX_LENGTH:
         reasons.append("length_out_of_range")
     if set(sequence) - alphabet:
         reasons.append("residues_outside_alphabet")
@@ -239,7 +240,7 @@ def backbone_hbonds(residues: Sequence[Residue], cyclic: bool = True) -> Dict[st
 
     def separated(donor: int, acceptor: int) -> bool:
         distance = ring_separation(donor, acceptor, length) if cyclic else abs(donor - acceptor)
-        return distance >= MIN_RING_SEPARATION
+        return distance >= MIN_HBOND_SEPARATION
 
     candidates: Dict[int, List[int]] = {}
     for donor, residue in enumerate(residues):
@@ -322,7 +323,7 @@ def structure_backbone_hbonds(structure_path: Any, sequence: str, chain_id: str,
 
 
 def score(length: int, bonds: Dict[str, Any]) -> float:
-    """Oral suitability of a designed macrocycle from its ring-internal hydrogen bonds."""
+    """Oral suitability of a designed macrocycle from its internal hydrogen bonds."""
     donors = bonds["donor_count"]
     satisfaction = (donors - len(bonds["unsatisfied"])) / donors if donors else 1.0
     hbond_floor = min(1.0, len(bonds["bonds"]) / min_backbone_hbonds(length))
