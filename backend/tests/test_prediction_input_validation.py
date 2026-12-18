@@ -167,9 +167,23 @@ class PredictRouteOralDeliveryTests(unittest.TestCase):
         options = predict_task.apply_async.call_args.kwargs["args"][0]["peptide_design_options"]
         self.assertTrue(options["peptideOralDelivery"])
 
+    def test_an_oral_bicyclic_request_is_accepted_while_a_generic_one_keeps_the_seed_rule(self):
+        options = {"peptideOralDelivery": True, "peptideDesignMode": "bicyclic", "peptideBicyclicLinkerCcd": "SEZ",
+                   "peptideLengthMin": 8, "peptideLengthMax": 12, "peptideSequenceMask": "X" * 12,
+                   "peptidePocketResidues": "A:41"}
+        app, predict_task = _app()
+        response = _post(app, workflow="peptide_design", peptide_design_options=json.dumps(options))
+        self.assertEqual(response.status_code, 202, response.get_json())
+        generic = {key: value for key, value in options.items() if key != "peptideOralDelivery"}
+        app, predict_task = _app()
+        response = _post(app, workflow="peptide_design", peptide_design_options=json.dumps(generic))
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("seed length + 7", response.get_json()["error"])
+        predict_task.apply_async.assert_not_called()
+
     def test_requests_the_profile_cannot_honor_are_refused_before_dispatch(self):
         cases = (
-            ({"peptideDesignMode": "linear"}, "头尾环化"),
+            ({"peptideDesignMode": "linear"}, "不支持直链肽"),
             ({"peptideDesignMode": "cyclic", "peptideChirality": "d"}, "L 型肽"),
             ({"peptideDesignMode": "cyclic", "peptideProposerBackend": "rfd4"}, "ESM3"),
             ({"peptideDesignMode": "cyclic", "peptideLengthMin": 20, "peptideLengthMax": 25}, "有交集"),
@@ -180,7 +194,6 @@ class PredictRouteOralDeliveryTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertIn(message, response.get_json()["error"])
                 predict_task.apply_async.assert_not_called()
-
 
 if __name__ == "__main__":
     unittest.main()

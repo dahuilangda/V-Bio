@@ -514,7 +514,8 @@ def register_prediction_routes(
                     return jsonify({'error': 'peptideLengthMin/Max must be integers.'}), 400
                 if len_min <= 0 or len_max < len_min:
                     return jsonify({'error': 'bicyclic mode requires peptideLengthMin/Max (Min>0, Max>=Min).'}), 400
-                if len_min < len(seed_mask) + 7:
+                from backend.runtime.peptide_oral import requested as oral_requested
+                if not oral_requested(peptide_design_options) and len_min < len(seed_mask) + 7:
                     return jsonify({'error': f'bicyclic total length must be >= seed length + 7 '
                                              f'({len(seed_mask)} + 7 = {len(seed_mask) + 7}); got Min={len_min}.'}), 400
                 pocket_given = bool(

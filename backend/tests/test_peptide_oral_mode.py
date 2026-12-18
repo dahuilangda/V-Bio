@@ -7,6 +7,7 @@ from backend.runtime.peptide_design_backend import run_peptide_design_backend
 
 TARGET_YAML = "version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: NLYIQWLKDGGPSSGRPPPS\n"
 ORAL = {"peptideOralDelivery": True, "peptideDesignMode": "cyclic"}
+BICYCLIC = {**ORAL, "peptideDesignMode": "bicyclic"}
 
 
 class ReachedStrategyConstruction(Exception):
@@ -53,18 +54,33 @@ def test_a_fixed_oral_length_stays_inside_the_profile(tmp_path, strategy_argumen
     assert (strategy_arguments["length_lo"], strategy_arguments["binder_length"]) == (None, 9)
 
 
+def test_an_oral_bicyclic_run_keeps_its_topology_and_spans_eight_to_twelve(tmp_path, strategy_arguments):
+    with pytest.raises(ReachedStrategyConstruction):
+        dispatch(tmp_path, **BICYCLIC, peptideLengthMin=8, peptideLengthMax=12)
+    assert (strategy_arguments["design_mode"], strategy_arguments["allowed_aas"]) == ("bicyclic", "AVLFIP")
+    assert (strategy_arguments["length_lo"], strategy_arguments["length_hi"], strategy_arguments["binder_length"]) == (8, 12, 12)
+
+
+def test_an_oral_bicyclic_window_is_lifted_to_the_bicyclic_floor(tmp_path, strategy_arguments):
+    with pytest.raises(ReachedStrategyConstruction):
+        dispatch(tmp_path, **BICYCLIC, peptideLengthMin=6, peptideLengthMax=9)
+    assert (strategy_arguments["length_lo"], strategy_arguments["length_hi"]) == (8, 9)
+
+
 @pytest.mark.parametrize("options, message", [
-    ({"peptideOralDelivery": True, "peptideDesignMode": "linear"}, "头尾环化"),
-    ({"peptideOralDelivery": True, "peptideDesignMode": "bicyclic"}, "头尾环化"),
+    ({"peptideOralDelivery": True, "peptideDesignMode": "linear"}, "不支持直链肽"),
     ({"peptideOralDelivery": "true", "peptideDesignMode": "cyclic", "peptideChirality": "d"}, "L 型肽"),
     ({**ORAL, "peptideProposerBackend": "rfd4"}, "ESM3"),
     ({**ORAL, "peptideLengthMin": 20, "peptideLengthMax": 25}, "有交集"),
+    ({**BICYCLIC, "peptideLengthMin": 6, "peptideLengthMax": 7}, "8–12"),
     ({**ORAL, "peptideBinderLength": 15}, "须在 6–12"),
     ({**ORAL, "peptideExcludedAAs": list("AVLFIP")}, "可用残基为空"),
 ])
-def test_requests_the_profile_cannot_honor_are_refused_up_front(tmp_path, options, message):
+def test_requests_the_profile_cannot_honor_are_refused_up_front(
+        tmp_path, strategy_arguments, options, message):
     with pytest.raises(ValueError, match=message):
         dispatch(tmp_path, **options)
+    assert strategy_arguments == {}
 
 
 def test_a_run_without_the_option_keeps_the_generic_proposer(tmp_path, strategy_arguments):
@@ -98,6 +114,6 @@ def test_the_hydrophobic_liability_is_not_raised_against_the_profile_composition
 
 
 def test_masks_and_references_are_carried_into_the_profile_alphabet():
-    assert peptide_oral.mask_from_reference("KXCP") == "LXAP"
+    assert peptide_oral.mask_from_reference("KXCP") == "LXCP"
     seeds = peptide_oral.seed_sequences("AVLFIP", [6, 12], __import__("random").Random(3))
     assert len(seeds) == 2 and all(peptide_oral.assess(seed).compliant for seed in seeds)

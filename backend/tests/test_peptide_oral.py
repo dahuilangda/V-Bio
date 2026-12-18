@@ -10,9 +10,9 @@ from backend.runtime import peptide_oral
 N_H = peptide_oral.N_H_DISTANCE_A
 
 
-def _residue(origin, acceptor_offset=(100.0, 0.0, 0.0), donor=True):
+def _residue(origin, acceptor_offset=(100.0, 0.0, 0.0), donor=True, hydrogen=True):
     n = origin
-    return peptide_oral.Residue(n, (n[0], n[1], n[2] + N_H),
+    return peptide_oral.Residue(n, (n[0], n[1], n[2] + N_H) if hydrogen else None,
                                 tuple(n[axis] + acceptor_offset[axis] for axis in range(3)), donor)
 
 
@@ -59,6 +59,10 @@ def test_the_length_window_is_narrowed_to_the_profile_and_must_overlap_it():
     assert peptide_oral.fixed_length(9) == 9
     with pytest.raises(ValueError):
         peptide_oral.fixed_length(15)
+    assert (peptide_oral.min_length_for("cyclic"), peptide_oral.min_length_for("bicyclic")) == (6, 8)
+    assert peptide_oral.length_window(3, 30, 8) == (8, 12)
+    with pytest.raises(ValueError, match="8–12"):
+        peptide_oral.length_window(6, 7, 8)
 
 
 def test_the_hydrogen_bond_floor_grows_with_the_ring():
@@ -73,6 +77,9 @@ def test_sequences_are_checked_against_length_alphabet_and_hydrophilicity():
     assert peptide_oral.assess("IIIIIIII").reasons == ("too_hydrophobic",)
     assert peptide_oral.assess("AVLF").reasons == ("length_out_of_range",)
     assert peptide_oral.assess("AVLGFLIP").reasons == ("residues_outside_alphabet",)
+    assert peptide_oral.assess("CAVLACVLAPC").reasons == ("residues_outside_alphabet",)
+    bicyclic = peptide_oral.assess("CAVLACVLAPC", cyclic=False)
+    assert (bicyclic.compliant, bicyclic.donor_count, bicyclic.mean_hydropathy) == (True, 10, 2.482)
 
 
 def test_a_reference_sequence_is_carried_into_the_alphabet_with_hydrophobic_stand_ins():
@@ -82,6 +89,8 @@ def test_a_reference_sequence_is_carried_into_the_alphabet_with_hydrophobic_stan
     assert peptide_oral.from_reference("A" * 20) == "A" * 12
     assert peptide_oral.from_reference("WY") == "FFAAAA"
     assert peptide_oral.from_reference("") == "AAAAAA"
+    assert peptide_oral.from_reference("KR", 10) == "LLAAAAAAAA"
+    assert peptide_oral.mask_from_reference("KXCP") == "LXCP"
 
 
 def test_mutual_ring_hydrogen_bonds_are_paired_without_sharing_an_acceptor():
@@ -103,11 +112,40 @@ def test_partners_inside_the_sequence_neighbourhood_are_ignored():
     assert peptide_oral.backbone_hbonds(_aimed(residues, 0, 3))["bonds"] == [(0, 3)]
 
 
+def test_a_bicyclic_chain_counts_along_the_sequence_and_takes_its_open_amine_by_distance():
+    across = _aimed(_ring(6, proline=None), 0, 5)
+    assert peptide_oral.backbone_hbonds(across)["bonds"] == []
+    assert peptide_oral.backbone_hbonds(across, cyclic=False)["bonds"] == [(0, 5)]
+    amine = _aimed(_ring(6, proline=None), 0, 2)
+    amine[0] = _residue((0.0, 0.0, 0.0), hydrogen=False)
+    assert peptide_oral.backbone_hbonds(amine, cyclic=False)["bonds"] == []
+    assert peptide_oral.backbone_hbonds(_aimed(amine, 0, 3), cyclic=False)["bonds"] == [(0, 3)]
+    tilted = _aimed(amine, 0, 3, tilt_deg=80.0)
+    assert peptide_oral.backbone_hbonds(tilted, cyclic=False)["bonds"] == []
+    tilted[0] = _residue((0.0, 0.0, 0.0), hydrogen=False)
+    assert peptide_oral.backbone_hbonds(tilted, cyclic=False)["bonds"] == [(0, 3)]
+
+
 def test_a_bond_needs_the_distance_and_the_amide_direction():
     residues = _ring(6, proline=None)
     assert peptide_oral.backbone_hbonds(_aimed(residues, 0, 3, distance=3.6))["bonds"] == []
     assert peptide_oral.backbone_hbonds(_aimed(residues, 0, 3, tilt_deg=50.0))["bonds"] == []
     assert peptide_oral.backbone_hbonds(_aimed(residues, 0, 3, tilt_deg=40.0))["bonds"] == [(0, 3)]
+
+
+def test_a_bicyclic_request_needs_room_around_its_fixed_seed_and_an_overlapping_window():
+    base = {"peptideOralDelivery": True, "peptideDesignMode": "bicyclic",
+            "peptideLengthMin": 8, "peptideLengthMax": 12, "peptideSequenceMask": "X" * 12}
+    assert peptide_oral.request_error(base, "bicyclic", "l", "esm3") is None
+    seeded = {**base, "peptideSequenceMask": "XXXXXXXXAVLF"}
+    assert peptide_oral.request_error(seeded, "bicyclic", "l", "esm3") == (
+        "双环口服设计的最短长度须不小于固定残基数 + 7（4 + 7 = 11），当前 Min=8。")
+    assert peptide_oral.request_error({**seeded, "peptideLengthMin": 11}, "bicyclic", "l", "esm3") is None
+    assert peptide_oral.request_error({**base, "peptideLengthMin": 6, "peptideLengthMax": 7},
+                                      "bicyclic", "l", "esm3") == "口服模式的肽长度窗口须与 8–12 有交集，当前为 6–7。"
+    assert peptide_oral.request_error(
+        {"peptideOralDelivery": True, "peptideDesignMode": "linear"}, "linear", "l", "esm3") == (
+        "口服模式支持头尾环化（cyclic）与双环（bicyclic）肽，不支持直链肽。")
 
 
 def test_the_score_rewards_satisfied_amides_hydrogen_bonds_and_small_size():
@@ -120,14 +158,15 @@ def test_the_score_rewards_satisfied_amides_hydrogen_bonds_and_small_size():
         0.55 * 0.5 + 0.25 * 2 / 3 + 0.20 / 3, abs=1e-4)
 
 
-def _write_structure(path, residues, sequence):
+def _write_structure(path, residues, sequence, cysteines=()):
     structure = gemmi.Structure()
     model = gemmi.Model("1")
     chain = gemmi.Chain("B")
     for index, (residue, letter) in enumerate(zip(residues, sequence), start=1):
         following = residues[index % len(residues)].n
         entry = gemmi.Residue()
-        entry.name, entry.seqid = ("PRO" if letter == "P" else "ALA"), gemmi.SeqId(str(index), " ")
+        name = "CYS" if index - 1 in cysteines else "PRO" if letter == "P" else "ALA"
+        entry.name, entry.seqid = name, gemmi.SeqId(str(index), " ")
         for name, point in (("N", residue.n),
                             ("CA", (residue.n[0] + 1.0, residue.n[1], residue.n[2] - 1.0)),
                             ("C", (following[0] - 1.0, following[1], following[2] - 1.0)),
@@ -153,6 +192,18 @@ def test_the_peptide_chain_is_found_by_its_sequence_in_a_structure_file(tmp_path
     assert (report["backbone_hbonds"], report["unsatisfied_nh"], report["min_backbone_hbonds"]) == (2, 5, 2)
     assert report["score"] == pytest.approx(peptide_oral.score(8, {
         "donor_count": 7, "bonds": [(0, 3), (3, 0)], "unsatisfied": [1, 2, 4, 6, 7]}))
+
+
+def test_the_bicyclic_chain_is_read_from_a_structure_file_with_its_cysteines(tmp_path):
+    sequence = "CAAAACAAPC"
+    path = tmp_path / "bicyclic.cif"
+    _write_structure(path, _aimed(_ring(10, proline=8), 0, 8), sequence, cysteines=(0, 5, 9))
+
+    bonds = peptide_oral.structure_backbone_hbonds(path, sequence, cyclic=False)
+    assert (bonds["residue_count"], bonds["donor_count"], bonds["bonds"]) == (10, 9, [(0, 8)])
+    assert peptide_oral.structure_backbone_hbonds(path, sequence)["bonds"] == []
+    assert peptide_oral.candidate_report(sequence, path, cyclic=False)["backbone_hbonds"] == 1
+    assert peptide_oral.candidate_report(sequence, path) is None
 
 
 def test_candidates_outside_the_profile_have_no_report_and_structureless_reports_score_zero():

@@ -3501,7 +3501,7 @@ def run_peptide_design_backend(
         raise ValueError(oral_error)
     if oral:
         _length_lo, _length_hi, binder_length = peptide_oral.resolve_length(
-            options, binder_length, _length_lo, _length_hi)
+            options, binder_length, _length_lo, _length_hi, peptide_oral.min_length_for(design_mode))
     strategy_cls = strategy_class(proposer_backend_sel)
     iterations = strategy_cls.generations or _read_int_option(
         options, "peptideIterations", 12, min_value=2, max_value=100)
@@ -3675,7 +3675,8 @@ def run_peptide_design_backend(
     if use_initial_sequence:
         if oral:
             initial_sequence = _apply_sequence_mask(
-                peptide_oral.from_reference(options.get("peptideInitialSequence")), sequence_mask)
+                peptide_oral.from_reference(options.get("peptideInitialSequence"), binder_length),
+                sequence_mask)
         else:
             initial_sequence = _normalize_initial_sequence(
                 options.get("peptideInitialSequence"),
@@ -4021,7 +4022,8 @@ def run_peptide_design_backend(
                                           + len(lm_sequence)),
                         )
                     lm_mods = [m for m in (lm_mods or []) if isinstance(m, dict)]
-                if oral and not peptide_oral.assess(lm_sequence).compliant:
+                if oral and not peptide_oral.assess(
+                        lm_sequence, cyclic=(design_mode == "cyclic")).compliant:
                     oral_rejected += 1
                     continue
                 lm_key = _peptide_candidate_key(lm_sequence, lm_mods)
@@ -4742,7 +4744,9 @@ def run_peptide_design_backend(
             _native_structure = _select_primary_structure_file(result_dir)
             structure_file = _native_structure
             oral_profile = (
-                peptide_oral.candidate_report(candidate_sequence, structure_file) if oral else None)
+                peptide_oral.candidate_report(
+                    candidate_sequence, structure_file, cyclic=(design_mode == "cyclic"))
+                if oral else None)
             oral_score = oral_profile.pop("score") if oral_profile else None
             native_pocket_min = None
             if pocket_sequence_contacts and _native_structure is not None:
