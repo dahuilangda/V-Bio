@@ -64,25 +64,28 @@ def main():
                     help="per-dock oracle timeout (shared GPUs need ~30 min)")
     ap.add_argument("--run_dir", default=None)
     args = ap.parse_args()
+    template = Path(args.template).resolve()
+    adapter_in = Path(args.adapter_in).resolve() if args.adapter_in else None
 
     from peplm.paths import default_run_dir
-    run_root = Path(args.run_dir) if args.run_dir else default_run_dir(
+    run_root = Path(args.run_dir).resolve() if args.run_dir else default_run_dir(
         "esm3_loop")
     run_root.mkdir(parents=True, exist_ok=True)
 
     from peplm.loop.esm3_loop import ESM3Loop, LoopBudget
-    from peplm.models.esm3_policy import ESM3Policy
+    from peplm.models.esm3_policy import ESM3Policy, use_local_sdk_data
     from peplm.models.esm3_sft import load_pairs, sft_warmup
     from peplm.oracle.esm3_oracle import OracleConfig
 
-    rec_seq = receptor_sequence_from_template(Path(args.template))
-    print(f"[run] receptor {len(rec_seq)} aa from {args.template}")
+    rec_seq = receptor_sequence_from_template(template)
+    print(f"[run] receptor {len(rec_seq)} aa from {template}")
 
+    use_local_sdk_data()
     policy = ESM3Policy(device=args.device, lora_r=args.lora_r,
                          lora_alpha=args.lora_alpha)
-    if args.adapter_in:
-        policy.load_adapter(Path(args.adapter_in))
-        print(f"[run] resumed adapter from {args.adapter_in}")
+    if adapter_in:
+        policy.load_adapter(adapter_in)
+        print(f"[run] resumed adapter from {adapter_in}")
     if args.sft_epochs > 0:
         pairs = load_pairs()
         print(f"[run] SFT warm-up: {len(pairs)} pairs, {args.sft_epochs} epochs")
@@ -94,7 +97,7 @@ def main():
     _pr.sequence_is_eligible = lambda s, **kw: _orig_elig(s, min_entropy=args.min_entropy)
     loop = ESM3Loop(
         policy,
-        OracleConfig(template=Path(args.template),
+        OracleConfig(template=template,
                      peptide_chain=args.peptide_chain,
                      cyclic=args.cyclic,
                      timeout_s=args.dock_timeout),

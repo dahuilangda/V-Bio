@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import ast
 import importlib
+import io
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -148,3 +150,33 @@ def test_the_service_reads_the_request_alphabet_and_the_policy_maps_it_to_tokens
         pass
     else:
         raise AssertionError("an empty alphabet must be refused")
+
+
+def test_the_policy_reads_sdk_data_from_the_asset_folder(tmp_path, monkeypatch):
+    policy_module = importlib.import_module("peplm.models.esm3_policy")
+    monkeypatch.setenv("INFRA_PROVIDER", "unset")
+    monkeypatch.chdir(tmp_path.parent)
+    monkeypatch.setattr(policy_module, "esm3_sdk_dir", lambda: tmp_path)
+
+    with pytest.raises(FileNotFoundError, match="Provision esm3_sdk/data"):
+        policy_module.use_local_sdk_data()
+
+    (tmp_path / "data").mkdir()
+    policy_module.use_local_sdk_data()
+    assert os.environ["INFRA_PROVIDER"] == "1"
+    assert Path.cwd() == tmp_path
+
+
+def test_the_engine_binds_sdk_data_before_it_builds_the_policy(monkeypatch):
+    worker = importlib.import_module("peplm.integrate._esm3_gpu_worker")
+    calls = []
+    monkeypatch.setattr(worker, "policy", None)
+    monkeypatch.setattr(worker, "use_local_sdk_data", lambda: calls.append("data"))
+    monkeypatch.setattr(worker, "ESM3Policy", lambda **kwargs: calls.append("policy") or object())
+    monkeypatch.setattr(worker, "_snapshot_initial_adapter", lambda: None)
+    monkeypatch.setattr(worker.sys, "stdin", io.StringIO(""))
+    monkeypatch.setattr(worker.sys, "stdout", io.StringIO())
+
+    worker.main()
+
+    assert calls == ["data", "policy"]

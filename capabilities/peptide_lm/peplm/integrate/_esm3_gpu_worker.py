@@ -13,7 +13,7 @@ sys.path.insert(0, str(PEPLM_ROOT))
 import torch
 
 from peplm.integrate.ss_modes import normalize_mode, resolve_ss_profile
-from peplm.models.esm3_policy import AA20, ESM3Policy
+from peplm.models.esm3_policy import AA20, ESM3Policy, use_local_sdk_data
 from peplm.paths import esm3_checkpoint
 
 _adapter_optimizers: dict = {}
@@ -354,6 +354,7 @@ HANDLERS = {
 def main() -> None:
     global policy
     device = "cuda:0"
+    use_local_sdk_data()
     policy = ESM3Policy(
         checkpoint=esm3_checkpoint(),
         device=device,

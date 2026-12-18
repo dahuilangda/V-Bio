@@ -20,6 +20,11 @@ def esm3_checkpoint() -> Path:
     return asset_path("esm3_sm_open_v1.pth")
 
 
+def esm3_sdk_dir() -> Path:
+    """Folder holding the data tables the ESM SDK ships beside the model."""
+    return asset_path("esm3_sdk")
+
+
 def esm3_adapter_dir(project_id: str, adapter_key: str) -> Path:
     return task_storage().state.keyed_dir("esm3_adapters", project_id, adapter_key)
 

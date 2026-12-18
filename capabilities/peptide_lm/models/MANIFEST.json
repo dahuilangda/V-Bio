@@ -1,6 +1,6 @@
 {
  "package_version": "1.0.0",
- "updated": "2026-09-14",
+ "updated": "2026-12-18",
  "models": [
   {
    "name": "ss_track.pt",
@@ -52,6 +52,13 @@
    "size_bytes": 2803646068,
    "source": "huggingface.co/evolutionaryscale/esm3-sm-open-v1",
    "license": "Cambrian Non-Commercial (adapters inherit)"
+  },
+  {
+   "name": "esm3_sdk/data/",
+   "role": "ESM3 annotation tables read by the SDK tokenizers (residue annotations, InterPro keywords, LSH hyperplanes); without this folder the SDK turns to Hugging Face",
+   "arch": "CSV, JSON, NPY, NPZ and pickle tables",
+   "size_bytes": 92403329,
+   "source": "huggingface.co/biohub/esm3-sm-open-v1, data/ without data/weights/"
   }
  ],
  "location": "<VBIO_ASSET_DIR>/peptide_lm (default /data/vbio_assets/peptide_lm); names below are relative to it"

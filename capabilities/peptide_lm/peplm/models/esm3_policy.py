@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -10,9 +11,20 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from peplm.paths import esm3_checkpoint
+from peplm.paths import esm3_checkpoint, esm3_sdk_dir
 
 AA20 = set("ACDEFGHIKLMNPQRSTVWY")
+
+
+def use_local_sdk_data() -> None:
+    """Read ESM SDK data from the asset folder, which the SDK locates by working directory."""
+    sdk_dir = esm3_sdk_dir()
+    if not (sdk_dir / "data").is_dir():
+        raise FileNotFoundError(
+            f"ESM SDK data not found: {sdk_dir / 'data'}. Provision esm3_sdk/data "
+            "under the peptide_lm asset directory (see models/MANIFEST.json).")
+    os.environ["INFRA_PROVIDER"] = "1"
+    os.chdir(sdk_dir)
 
 
 def _greedy_dpp_select(
