@@ -4563,6 +4563,12 @@ def run_peptide_design_backend(
             if peptide_chirality != 'd':
                 lpeptide_keep_file = _persist_lpeptide_structure_keep(
                     parent_task_id, generation, candidate_sequence, structure_file)
+            oral_profile = (
+                peptide_oral.candidate_report(
+                    candidate_sequence, structure_file, chain_id=binder_chain_id,
+                    cyclic=(design_mode == "cyclic"))
+                if oral else None)
+            oral_score = oral_profile.pop("score") if oral_profile else None
             degeneracy_flags = (
                 [] if oral else _seq_quality.degeneracy_flags(
                     candidate_sequence,
@@ -4743,12 +4749,6 @@ def run_peptide_design_backend(
             developability_score = max(0.0, 1.0 - liability_penalty)
             _native_structure = _select_primary_structure_file(result_dir)
             structure_file = _native_structure
-            oral_profile = (
-                peptide_oral.candidate_report(
-                    candidate_sequence, structure_file, chain_id=binder_chain_id,
-                    cyclic=(design_mode == "cyclic"))
-                if oral else None)
-            oral_score = oral_profile.pop("score") if oral_profile else None
             native_pocket_min = None
             if pocket_sequence_contacts and _native_structure is not None:
                 try:
