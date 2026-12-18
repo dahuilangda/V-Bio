@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+import json
+import sys
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import gemmi
+import pytest
+
+from backend.core import celery_app as celery_module
+from backend.runtime import peptide_design_backend, peptide_oral
+from backend.runtime.backends import structure_backend
+from backend.runtime.ccd import CcdCatalog
+from backend.runtime.peptide_design_backend import run_peptide_design_backend
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+for path in (REPO_ROOT, REPO_ROOT / "capabilities" / "peptide_lm"):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
+
+from peplm.integrate.esm3_proposer import ESM3Proposer  # noqa: E402
+
+THREE_LETTER = {"A": "ALA", "V": "VAL", "L": "LEU", "I": "ILE", "F": "PHE", "P": "PRO"}
+TARGET_YAML = "version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: " + "NLYIQWLKDGGPSSGRPPPS" * 3 + "\n"
+BINDER_LENGTH = 8
+ALPHABET = ["A", "F", "I", "L", "P", "V"]
+UNRANKED = (0.30, 9.0, [])
+DESIGNS = {
+    "AVLFIPAV": (0.90, 1.0, [(0, 3), (1, 4), (2, 6), (3, 7), (4, 2)]),
+    "VAFLIIPV": (0.70, 2.0, [(0, 3), (1, 4), (2, 6), (3, 7), (4, 2), (5, 0), (6, 1)]),
+    "PLALPALA": (0.60, 3.0, [(1, 4), (2, 5), (3, 6), (5, 0), (6, 2), (7, 3)]),
+    "AAAAIIAA": (0.50, 9.0, []),
+    "AAVVPPLA": (0.40, 3.5, [(0, 4), (1, 5), (3, 6)]),
+}
+REFILLS = ["AVLFIPAV", "PLALPALA", "VAFLIIPV", "IIIIIIII", "AAAAIIAA"]
+DENOVO = ["AVLIP", "AVLGFLIP", "AAVVPPLA"]
+FRONT = ["AVLFIPAV", "VAFLIIPV", "PLALPALA"]
+DOMINATED = ["AAAAIIAA", "AAVVPPLA"]
+
+
+class StubCatalog(CcdCatalog):
+    def __init__(self, codes) -> None:
+        super().__init__()
+        self._codes = frozenset(codes)
+
+    def read(self) -> frozenset:
+        return self._codes
+
+
+def bond_table(sequence: str) -> dict:
+    _iptm, _perplexity, bonds = DESIGNS[sequence]
+    donors = [index for index, letter in enumerate(sequence) if letter != "P"]
+    paired = {donor for donor, _acceptor in bonds}
+    return {"residue_count": len(sequence), "donor_count": len(donors), "bonds": bonds,
+            "unsatisfied": [donor for donor in donors if donor not in paired]}
+
+
+def write_candidate_archive(target: Path, sequence: str) -> None:
+    structure = gemmi.Structure()
+    model = gemmi.Model("1")
+    receptor = gemmi.Chain("A")
+    for index in range(60):
+        residue = gemmi.Residue()
+        residue.name, residue.seqid = "ALA", gemmi.SeqId(str(index + 1), " ")
+        for offset, name in enumerate(("N", "CA", "C", "O")):
+            atom = gemmi.Atom()
+            atom.name, atom.element = name, gemmi.Element(name[0])
+            atom.pos = gemmi.Position(-20.0 + index * 0.7 + offset * 0.3, 10.0, 0.0)
+            residue.add_atom(atom)
+        receptor.add_residue(residue)
+    binder = gemmi.Chain("B")
+    for index, letter in enumerate(sequence):
+        residue = gemmi.Residue()
+        residue.name, residue.seqid = THREE_LETTER[letter], gemmi.SeqId(str(index + 1), " ")
+        for name, point in (("N", (0.0, 0.0, 1.2)), ("CA", (0.0, 0.0, 0.0)), ("C", (1.2, 0.0, -0.8)),
+                            ("O", (2.2, 0.0, -0.2))):
+            atom = gemmi.Atom()
+            atom.name, atom.element = name, gemmi.Element(name[0])
+            atom.pos, atom.b_iso = gemmi.Position(index * 4.3 + point[0], point[1], point[2]), 90.0
+            residue.add_atom(atom)
+        binder.add_residue(residue)
+    model.add_chain(receptor)
+    model.add_chain(binder)
+    structure.add_model(model)
+    structure.setup_entities()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    structure_cif = target.parent / "sample_0.cif"
+    structure.make_mmcif_document().write_file(str(structure_cif))
+    with zipfile.ZipFile(target, "w") as archive:
+        archive.write(structure_cif, "protenix/output/sample_0.cif")
+        archive.writestr("protenix/output/summary_confidence_sample_0.json", json.dumps({
+            "iptm": DESIGNS.get(sequence, UNRANKED)[0], "ptm": 0.8, "ranking_score": 0.7, "complex_plddt": 88.0,
+        }))
+
+
+@pytest.fixture(autouse=True)
+def offline_environment(monkeypatch, tmp_path):
+    monkeypatch.setattr(structure_backend("protenix"), "_catalog", StubCatalog({"NLE"}))
+    monkeypatch.setenv("PEPTIDE_CANDIDATE_DISPATCH_WINDOW", "4")
+    monkeypatch.setitem(peptide_design_backend.MSA_CACHE_CONFIG, "enable_cache", False)
+    monkeypatch.setattr(peptide_design_backend, "_prefetch_generation_binder_msas", lambda *args, **kwargs: {})
+    monkeypatch.setattr(peptide_design_backend, "_run_dpeptide_refine_stage", refine_in_place)
+    monkeypatch.chdir(tmp_path)
+
+
+def refine_in_place(stage_contexts, parent_task_id, finalize_context, poll_interval=2.0):
+    for context in stage_contexts:
+        context.update(route=None, dispatch=None)
+        finalize_context(context)
+
+
+@pytest.fixture
+def service(monkeypatch):
+    state = SimpleNamespace(esm3=[], dispatched=[])
+
+    def post(self, payload, retries=2):
+        state.esm3.append(payload)
+        mode = payload["mode"]
+        if mode == "refill":
+            served = len([item for item in state.esm3 if item["mode"] == "refill"])
+            return {"ok": True, "sequence": REFILLS[(served - 1) % len(REFILLS)]}
+        if mode == "propose":
+            return {"sequences": [{"sequence": item} for item in DENOVO[:payload["n_keep"]]]}
+        if mode == "perplexity":
+            return {"perplexity": DESIGNS.get(payload["peptide_sequence"], UNRANKED)[1]}
+        return {"ok": True}
+
+    def send_task(name, args=None, kwargs=None, **options):
+        payload = args[0]
+        state.dispatched.append(payload)
+        write_candidate_archive(Path(payload["archive_path"]), payload["sequence"])
+        return SimpleNamespace(
+            id=f"candidate-{len(state.dispatched)}", state="SUCCESS",
+            result={"archive_path": payload["archive_path"], "candidate_dir": payload["candidate_dir"]})
+
+    def hbonds(structure_path, sequence, chain_id, cyclic=True):
+        return bond_table(sequence) if sequence in DESIGNS else None
+
+    monkeypatch.setattr(ESM3Proposer, "_post", post)
+    monkeypatch.setattr(celery_module.celery_app, "send_task", send_task)
+    monkeypatch.setattr(peptide_oral, "structure_backbone_hbonds", hbonds)
+    return state
+
+
+def run(tmp_path, **options):
+    run_peptide_design_backend(
+        temp_dir=str(tmp_path), yaml_content=TARGET_YAML, output_archive_path=str(tmp_path / "out.zip"),
+        backend="protenix", predict_args={}, model_name=None, seed=1,
+        options={"peptideOralDelivery": True, "peptideDesignMode": "cyclic", "peptideBinderLength": BINDER_LENGTH,
+                 "peptideIterations": 2, "peptidePopulationSize": 4, "peptideEliteSize": 2, **options},
+        target_chain_id="A", progress_path=str(tmp_path / "progress.json"),
+        subtask_queue="cap.protenix.default", custom_ccd_molecules=[])
+    with zipfile.ZipFile(tmp_path / "out.zip") as archive:
+        summary = json.loads(archive.read("results_summary.json"))
+        structures = sorted(name for name in archive.namelist() if name.startswith("structures/"))
+    return summary, structures
+
+
+def test_an_oral_run_keeps_every_candidate_in_the_profile_and_exports_a_binding_oral_front(
+        tmp_path, service, capsys):
+    summary, structures = run(tmp_path)
+    top = summary["top_results"]
+    sequences = [row["sequence"] for row in top]
+
+    assert (summary["summary"]["oral_delivery"], summary["peptide_design"]["oral_delivery"]) == (True, True)
+    assert sequences == FRONT + DOMINATED
+    assert [row["pareto_rank"] for row in top] == [1, 1, 1, 2, 2]
+    assert [row["oral_score"] for row in top] == [peptide_oral.score(BINDER_LENGTH, bond_table(item)) for item in sequences]
+    assert all(peptide_oral.assess(item).compliant for item in sequences)
+    assert all(row["oral_profile"]["backbone_hbonds"] == len(DESIGNS[item][2]) for row, item in zip(top, sequences))
+    assert structures == [f"structures/rank_{index:02d}.cif" for index in range(1, len(FRONT + DOMINATED) + 1)]
+    assert sorted({item["sequence"] for item in service.dispatched}) == sorted(FRONT + DOMINATED)
+    assert all(item["candidate_yaml"].count("cyclic: true") == 1 for item in service.dispatched)
+    sampled = [item for item in service.esm3 if item["mode"] in ("propose", "refill")]
+    assert sampled and all(
+        (item["allowed_aas"], item["min_entropy"]) == (ALPHABET, peptide_oral.MIN_ENTROPY) for item in sampled)
+    assert "generation 1: 1 proposals left the profile" in capsys.readouterr().err
+
+
+def test_a_reference_sequence_seeds_the_first_generation_in_the_profile_alphabet(tmp_path, service):
+    _summary, _structures = run(tmp_path, peptideUseInitialSequence=True, peptideInitialSequence="KLKK")
+
+    first = next(item for item in service.esm3 if item["mode"] == "refill")
+    assert first["parent_sequence"] == "LLLLAAAA"
+    assert peptide_oral.assess(first["parent_sequence"]).compliant
