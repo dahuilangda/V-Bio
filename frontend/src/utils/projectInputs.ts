@@ -1,4 +1,4 @@
-import { oralDeliveryLength } from './peptideOralDelivery';
+import { ORAL_DELIVERY_BICYCLIC_MIN_LENGTH, ORAL_DELIVERY_MIN_LENGTH, oralDeliveryLength } from './peptideOralDelivery';
 
 export function isValidNotifyEmail(value: string): boolean {
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value.trim());
@@ -643,18 +643,19 @@ function normalizeOptions(value: unknown): PredictionOptions {
     DEFAULT_PEPTIDE_ORAL_DELIVERY
   );
   const minPeptideLength = peptideDesignMode === 'bicyclic' ? 8 : 5;
+  const oralFloor = peptideDesignMode === 'bicyclic' ? ORAL_DELIVERY_BICYCLIC_MIN_LENGTH : ORAL_DELIVERY_MIN_LENGTH;
   const peptideLengthMin = oralDeliveryLength(normalizeIntegerOption(
     raw.peptideLengthMin ?? rawObj.peptide_length_min,
     DEFAULT_PEPTIDE_BINDER_LENGTH,
     minPeptideLength,
     80
-  ), peptideOralDelivery);
+  ), peptideOralDelivery, oralFloor);
   const peptideLengthMax = oralDeliveryLength(normalizeIntegerOption(
     raw.peptideLengthMax ?? rawObj.peptide_length_max,
     DEFAULT_PEPTIDE_BINDER_LENGTH,
     peptideLengthMin,
     80
-  ), peptideOralDelivery);
+  ), peptideOralDelivery, oralFloor);
   const effectiveBinderLength = peptideLengthMax;
   const peptideBinderLength = peptideLengthMin === peptideLengthMax
     ? peptideLengthMin : undefined;

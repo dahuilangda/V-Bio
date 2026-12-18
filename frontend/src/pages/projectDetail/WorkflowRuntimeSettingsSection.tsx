@@ -22,7 +22,7 @@ import { engineOptionsFor, peptideEngineOptionsFor, engineSupportsChirality, eng
 import { firstBackboneSlotError, generateCustomResidueCode, type BackboneSlotErrors } from '../../utils/constraintAtomOptions';
 import { useAuth } from '../../hooks/useAuth';
 import { InfoTip } from '../../components/common/InfoTip';
-import { ORAL_DELIVERY_MAX_LENGTH, ORAL_DELIVERY_MIN_LENGTH, ORAL_DELIVERY_RESIDUES } from '../../utils/peptideOralDelivery';
+import { ORAL_DELIVERY_BICYCLIC_MIN_LENGTH, ORAL_DELIVERY_MAX_LENGTH, ORAL_DELIVERY_MIN_LENGTH, ORAL_DELIVERY_RESIDUES } from '../../utils/peptideOralDelivery';
 import { CUSTOM_RESIDUE_SCAFFOLD_SMILES } from './peptideCustomResidues';
 import { PeptideCysSpectrum } from '../../components/project/PeptideCysSpectrum';
 import { Field } from '../../components/common/Field';
@@ -1046,10 +1046,8 @@ export function WorkflowRuntimeSettingsSection({
                         <option value="cyclic" disabled={normalizedBackend === 'alphafold3'}>
                           Cyclic{normalizedBackend === 'alphafold3' ? ' (Protenix2Dock only)' : ''}
                         </option>
-                        <option value="bicyclic" disabled={normalizedBackend === 'alphafold3' || isPeptideOralDelivery}>
-                          Bicyclic{normalizedBackend === 'alphafold3'
-                            ? ' (Protenix2Dock only)'
-                            : isPeptideOralDelivery ? ' (turn off oral delivery)' : ''}
+                        <option value="bicyclic" disabled={normalizedBackend === 'alphafold3'}>
+                          Bicyclic{normalizedBackend === 'alphafold3' ? ' (Protenix2Dock only)' : ''}
                         </option>
                       </select>
                     </Field>
@@ -1107,12 +1105,12 @@ export function WorkflowRuntimeSettingsSection({
                     />
                     <span>Oral delivery</span>
                     <span className="peptide-seed-info" onClick={(e) => e.preventDefault()}>
-                      <InfoTip text={`Design for oral availability after Bhardwaj et al. (Cell 2022): a head-to-tail cyclic ${ORAL_DELIVERY_MIN_LENGTH}–${ORAL_DELIVERY_MAX_LENGTH}-mer built from ${ORAL_DELIVERY_RESIDUES}, with ring-internal backbone hydrogen bonds scored on the predicted structure and traded off against binding on a Pareto front. A reference sequence is first carried into these residues. L-peptide, ESM3 proposer.`} align="start" />
+                      <InfoTip text={`Design for oral availability after Bhardwaj et al. (Cell 2022): a ${ORAL_DELIVERY_MIN_LENGTH}–${ORAL_DELIVERY_MAX_LENGTH}-residue macrocycle, head-to-tail cyclic or bicyclic, built from ${ORAL_DELIVERY_RESIDUES}. Ring-internal backbone hydrogen bonds are scored on the predicted structure and traded off against binding on a Pareto front. A reference sequence is first carried into these residues. L-peptide, ESM3 proposer.`} align="start" />
                     </span>
                   </label>
                   {isPeptideOralDelivery ? (
                     <div className="muted small peptide-runtime-backend-hint">
-                      Cyclic · {ORAL_DELIVERY_MIN_LENGTH}–{ORAL_DELIVERY_MAX_LENGTH} residues · residues {ORAL_DELIVERY_RESIDUES} · binding and oral suitability ranked as a Pareto front
+                      {isBicyclicMode ? 'Bicyclic' : 'Cyclic'} · {isBicyclicMode ? ORAL_DELIVERY_BICYCLIC_MIN_LENGTH : ORAL_DELIVERY_MIN_LENGTH}–{ORAL_DELIVERY_MAX_LENGTH} residues · residues {ORAL_DELIVERY_RESIDUES} · binding and oral suitability ranked as a Pareto front
                     </div>
                   ) : null}
                   <div className="peptide-structure-seed-row">
@@ -1176,7 +1174,7 @@ export function WorkflowRuntimeSettingsSection({
                         <label className={`peptide-range-box${!isEditable ? ' is-disabled' : ''}`}>
                           <span className="peptide-range-prefix">Min</span>
                           <CommitNumberInput
-                            min={isPeptideOralDelivery ? ORAL_DELIVERY_MIN_LENGTH : peptideDesignMode === 'bicyclic' ? 8 : 5}
+                            min={isPeptideOralDelivery && peptideDesignMode !== 'bicyclic' ? ORAL_DELIVERY_MIN_LENGTH : peptideDesignMode === 'bicyclic' ? 8 : 5}
                             max={peptideLengthMax}
                             value={peptideLengthMin}
                             onCommit={(v) => onPeptideLengthRange(v, peptideLengthMax)}

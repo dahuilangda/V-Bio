@@ -3,7 +3,12 @@ import type { MolstarResiduePick } from '../../components/project/MolstarViewer'
 import type { AffinityDockPocket, InputComponent, PeptideResiduePoolSelection, PredictionConstraint, PredictionOptions } from '../../types/models';
 import type { ProteinTemplateUpload } from '../../types/models';
 import { PEPTIDE_DESIGNED_LIGAND_TOKEN } from '../../utils/projectInputs';
-import { oralDeliveryLength } from '../../utils/peptideOralDelivery';
+import {
+  ORAL_DELIVERY_BICYCLIC_MIN_LENGTH,
+  ORAL_DELIVERY_MIN_LENGTH,
+  oralDeliveryLength,
+  oralDeliveryLengthWindow
+} from '../../utils/peptideOralDelivery';
 import { limitTaskSummary } from '../../utils/taskMetadata';
 import { normalizePredictionBackend } from './projectDraftUtils';
 import type { CysLayoutMode, CysLayoutParams } from '../../utils/peptideCysLayout';
@@ -151,6 +156,21 @@ function normalizePeptideModeValue(value: unknown): 'linear' | 'cyclic' | 'bicyc
   const normalized = String(value || '').trim().toLowerCase();
   if (normalized === 'linear' || normalized === 'cyclic' || normalized === 'bicyclic') return normalized;
   return 'linear';
+}
+
+function withOralLengthWindow(options: NonNullable<DraftLike['inputConfig']['options']>): NonNullable<DraftLike['inputConfig']['options']> {
+  if (options.peptideOralDelivery !== true) return options;
+  const floor = options.peptideDesignMode === 'bicyclic' ? ORAL_DELIVERY_BICYCLIC_MIN_LENGTH : ORAL_DELIVERY_MIN_LENGTH;
+  const effective = peptideEffectiveLength(options);
+  const window = oralDeliveryLengthWindow(options.peptideLengthMin ?? effective, effective, floor);
+  return {
+    ...options,
+    peptideLengthMin: window.min,
+    peptideLengthMax: window.max,
+    ...(typeof options.peptideBinderLength === 'number'
+      ? { peptideBinderLength: oralDeliveryLength(options.peptideBinderLength, true, floor) }
+      : {})
+  };
 }
 
 function countSelectedNonNaturalResidues(pool: PeptideResiduePoolSelection[] | undefined): number {
@@ -547,14 +567,15 @@ export function handleRuntimePeptideDesignModeChangeAction<TDraft extends DraftL
     const nextOptions = {
       ...options,
       peptideDesignMode,
-      ...(peptideDesignMode !== 'cyclic' ? { peptideOralDelivery: false } : {}),
+      ...(peptideDesignMode === 'linear' ? { peptideOralDelivery: false } : {}),
       peptideBinderLength: Number.isFinite(currentLength)
         ? Math.max(minLength, Math.floor(currentLength))
         : fallbackLength
     };
+    const windowedOptions = withOralLengthWindow(nextOptions);
     const normalizedOptions = {
-      ...nextOptions,
-      ...normalizePeptideInitializationOptions(nextOptions),
+      ...windowedOptions,
+      ...normalizePeptideInitializationOptions(windowedOptions),
       ...normalizeBicyclicPositions(nextOptions),
       ...normalizePeptideNonNaturalRange(nextOptions)
     };
@@ -851,17 +872,14 @@ export function handleRuntimePeptideOralDeliveryChangeAction<TDraft extends Draf
   const { peptideOralDelivery, setDraft } = params;
   patchDraftOptions(setDraft, (options) => {
     if (!peptideOralDelivery) return { ...options, peptideOralDelivery };
-    const clamp = (value: number | undefined) =>
-      typeof value === 'number' ? oralDeliveryLength(value, true) : value;
-    return {
+    const next = withOralLengthWindow({
       ...options,
       peptideOralDelivery,
-      peptideDesignMode: 'cyclic',
-      peptideChirality: 'l',
-      peptideProposerBackend: 'esm3',
-      peptideLengthMin: clamp(options.peptideLengthMin),
-      peptideLengthMax: clamp(options.peptideLengthMax)
-    };
+      ...(options.peptideDesignMode === 'bicyclic' ? {} : { peptideDesignMode: 'cyclic' as const }),
+      peptideChirality: 'l' as const,
+      peptideProposerBackend: 'esm3' as const
+    });
+    return { ...next, ...normalizePeptideInitializationOptions(next) };
   });
 }
 

@@ -45,11 +45,14 @@ describe('peptide design options', () => {
     expect(normalizeProjectInputConfig(config({ peptideLengthMin: 8, peptideLengthMax: 25 })).options).toMatchObject({
       peptideLengthMax: 25
     });
+    expect(normalizeProjectInputConfig(config({
+      peptideOralDelivery: true, peptideDesignMode: 'bicyclic', peptideLengthMin: 6, peptideLengthMax: 9
+    })).options).toMatchObject({ peptideLengthMin: 8, peptideLengthMax: 9 });
     const properties = mergeTaskInputOptionsIntoProperties(null, { peptideOralDelivery: true });
     expect(readTaskInputOptions({ properties } as unknown as ProjectTask)).toMatchObject({ peptideOralDelivery: true });
   });
 
-  it('turn oral delivery into a cyclic L-peptide and drop it when the mode or chirality leaves the profile', () => {
+  it('turn oral delivery into a macrocycle, keep bicyclic, and drop it for linear or D-peptides', () => {
     const apply = (action: (params: { setDraft: never }) => void, options: Record<string, unknown>) => {
       let next: unknown;
       const setDraft = ((update: (draft: unknown) => unknown) => {
@@ -67,9 +70,37 @@ describe('peptide design options', () => {
       peptideProposerBackend: 'esm3', peptideLengthMin: 8, peptideLengthMax: 12
     });
     expect(apply(
+      (params) => handleRuntimePeptideOralDeliveryChangeAction({ peptideOralDelivery: true, ...params }),
+      {}
+    )).toMatchObject({
+      peptideOralDelivery: true, peptideDesignMode: 'cyclic', peptideLengthMin: 6, peptideLengthMax: 12
+    });
+    expect(apply(
+      (params) => handleRuntimePeptideOralDeliveryChangeAction({ peptideOralDelivery: true, ...params }),
+      { peptideDesignMode: 'bicyclic', peptideLengthMin: 15, peptideLengthMax: 15 }
+    )).toMatchObject({
+      peptideOralDelivery: true, peptideDesignMode: 'bicyclic', peptideLengthMin: 8, peptideLengthMax: 12
+    });
+    expect(apply(
+      (params) => handleRuntimePeptideOralDeliveryChangeAction({ peptideOralDelivery: true, ...params }),
+      { peptideUseInitialSequence: true, peptideInitialSequence: 'A'.repeat(20), peptideSequenceMask: 'X'.repeat(20) }
+    )).toMatchObject({
+      peptideOralDelivery: true, peptideInitialSequence: 'A'.repeat(12), peptideSequenceMask: 'X'.repeat(12)
+    });
+    expect(apply(
       (params) => handleRuntimePeptideDesignModeChangeAction({ peptideDesignMode: 'linear', ...params }),
       { peptideOralDelivery: true }
     )).toMatchObject({ peptideOralDelivery: false, peptideDesignMode: 'linear' });
+    expect(apply(
+      (params) => handleRuntimePeptideDesignModeChangeAction({ peptideDesignMode: 'bicyclic', ...params }),
+      { peptideOralDelivery: true, peptideLengthMin: 6, peptideLengthMax: 12 }
+    )).toMatchObject({
+      peptideOralDelivery: true, peptideDesignMode: 'bicyclic', peptideLengthMin: 8, peptideLengthMax: 12
+    });
+    expect(apply(
+      (params) => handleRuntimePeptideDesignModeChangeAction({ peptideDesignMode: 'cyclic', ...params }),
+      { peptideOralDelivery: true, peptideDesignMode: 'bicyclic', peptideLengthMin: 8, peptideLengthMax: 12 }
+    )).toMatchObject({ peptideOralDelivery: true, peptideDesignMode: 'cyclic' });
     expect(apply(
       (params) => handleRuntimePeptideChiralityChangeAction({ peptideChirality: 'd', ...params }),
       { peptideOralDelivery: true }
