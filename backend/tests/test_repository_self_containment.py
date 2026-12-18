@@ -9,6 +9,7 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEPLOY_DIR = REPO_ROOT / "deploy" / "docker"
+GUARD = Path(__file__).resolve()
 SOCKET_MOUNT = "/var/run/docker.sock"
 OUTSIDE_ENVIRONMENT = re.compile(
     r"/data/Boltz2Score|/data/miniforge|/home/[A-Za-z0-9_.-]+/|[A-Za-z0-9_./-]*\.venv/bin/python")
@@ -24,9 +25,10 @@ def _tracked_sources() -> list[Path]:
         path = REPO_ROOT / name
         if path.suffix not in SOURCE_SUFFIXES and not path.name.endswith(".Dockerfile"):
             continue
-        if EXCLUDED_PARTS.intersection(path.relative_to(REPO_ROOT).parts) or not path.is_file():
+        if path == GUARD or EXCLUDED_PARTS.intersection(path.relative_to(REPO_ROOT).parts):
             continue
-        tracked.append(path)
+        if path.is_file():
+            tracked.append(path)
     return tracked
 
 
