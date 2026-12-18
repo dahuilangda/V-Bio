@@ -296,27 +296,26 @@ def residues_from_chain(residues: Sequence[Any], cyclic: bool = True) -> Optiona
     return result
 
 
-def structure_backbone_hbonds(structure_path: Any, sequence: str,
+def structure_backbone_hbonds(structure_path: Any, sequence: str, chain_id: str,
                               cyclic: bool = True) -> Optional[Dict[str, Any]]:
-    """Backbone hydrogen bonds of the chain carrying the sequence in a predicted structure."""
+    """Backbone hydrogen bonds of the peptide chain of a predicted structure, or None when it is absent."""
     import gemmi
 
     wanted = str(sequence or "").upper()
-    if not wanted:
+    chain_id = str(chain_id or "").strip()
+    if not wanted or not chain_id:
         return None
     structure = gemmi.read_structure(str(structure_path))
     structure.setup_entities()
     for model in structure:
-        for chain in model:
-            for span in chain.subchains():
-                residues = list(span)
-                letters = "".join(
-                    gemmi.find_tabulated_residue(residue.name).one_letter_code.upper()
-                    for residue in residues)
-                if letters != wanted:
-                    continue
-                geometry = residues_from_chain(residues, cyclic)
-                return backbone_hbonds(geometry, cyclic) if geometry else None
+        chain = model.find_chain(chain_id)
+        if chain is None:
+            continue
+        residues = list(chain.get_polymer())
+        if len(residues) != len(wanted):
+            return None
+        geometry = residues_from_chain(residues, cyclic)
+        return backbone_hbonds(geometry, cyclic) if geometry else None
     return None
 
 
@@ -331,7 +330,7 @@ def score(length: int, bonds: Dict[str, Any]) -> float:
                  + SCORE_WEIGHTS["size"] * size, 4)
 
 
-def candidate_report(sequence: str, structure_path: Any = None, *,
+def candidate_report(sequence: str, structure_path: Any = None, *, chain_id: str = "",
                      cyclic: bool = True) -> Optional[Dict[str, Any]]:
     """Permeability report of a scored candidate, or None when the sequence leaves the profile."""
     assessment = assess(sequence, cyclic)
@@ -343,7 +342,7 @@ def candidate_report(sequence: str, structure_path: Any = None, *,
         "min_backbone_hbonds": min_backbone_hbonds(len(sequence)),
         "score": 0.0,
     }
-    bonds = structure_backbone_hbonds(structure_path, sequence, cyclic) if structure_path else None
+    bonds = structure_backbone_hbonds(structure_path, sequence, chain_id, cyclic) if structure_path else None
     if bonds is not None:
         report.update(backbone_hbonds=len(bonds["bonds"]), unsatisfied_nh=len(bonds["unsatisfied"]))
         report["score"] = score(len(sequence), bonds)

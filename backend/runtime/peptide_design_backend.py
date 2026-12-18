@@ -4745,7 +4745,8 @@ def run_peptide_design_backend(
             structure_file = _native_structure
             oral_profile = (
                 peptide_oral.candidate_report(
-                    candidate_sequence, structure_file, cyclic=(design_mode == "cyclic"))
+                    candidate_sequence, structure_file, chain_id=binder_chain_id,
+                    cyclic=(design_mode == "cyclic"))
                 if oral else None)
             oral_score = oral_profile.pop("score") if oral_profile else None
             native_pocket_min = None

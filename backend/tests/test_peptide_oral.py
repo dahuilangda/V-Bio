@@ -180,30 +180,32 @@ def _write_structure(path, residues, sequence, cysteines=()):
     structure.make_mmcif_document().write_file(str(path))
 
 
-def test_the_peptide_chain_is_found_by_its_sequence_in_a_structure_file(tmp_path):
+def test_the_peptide_chain_is_read_from_its_chain_in_a_structure_file(tmp_path):
     residues = _paired(_ring(), 0, 3)
     path = tmp_path / "model.cif"
     _write_structure(path, residues, "AAAAAPAA")
 
-    assert peptide_oral.structure_backbone_hbonds(path, "AAAAAPAA") == {
+    assert peptide_oral.structure_backbone_hbonds(path, "AAAAAPAA", "B") == {
         "residue_count": 8, "donor_count": 7, "bonds": [(0, 3), (3, 0)], "unsatisfied": [1, 2, 4, 6, 7]}
-    assert peptide_oral.structure_backbone_hbonds(path, "AAAAAAAA") is None
-    report = peptide_oral.candidate_report("AAAAAPAA", path)
+    assert peptide_oral.structure_backbone_hbonds(path, "AAAAAPAA", "A") is None
+    assert peptide_oral.structure_backbone_hbonds(path, "AAAAAPAA", "B")["bonds"] == [(0, 3), (3, 0)]
+    report = peptide_oral.candidate_report("AAAAAPAA", path, chain_id="B")
     assert (report["backbone_hbonds"], report["unsatisfied_nh"], report["min_backbone_hbonds"]) == (2, 5, 2)
     assert report["score"] == pytest.approx(peptide_oral.score(8, {
         "donor_count": 7, "bonds": [(0, 3), (3, 0)], "unsatisfied": [1, 2, 4, 6, 7]}))
 
 
-def test_the_bicyclic_chain_is_read_from_a_structure_file_with_its_cysteines(tmp_path):
+def test_the_bicyclic_chain_is_read_by_its_chain_with_its_cysteines(tmp_path):
     sequence = "CAAAACAAPC"
     path = tmp_path / "bicyclic.cif"
     _write_structure(path, _aimed(_ring(10, proline=8), 0, 8), sequence, cysteines=(0, 5, 9))
 
-    bonds = peptide_oral.structure_backbone_hbonds(path, sequence, cyclic=False)
+    bonds = peptide_oral.structure_backbone_hbonds(path, sequence, "B", cyclic=False)
     assert (bonds["residue_count"], bonds["donor_count"], bonds["bonds"]) == (10, 9, [(0, 8)])
-    assert peptide_oral.structure_backbone_hbonds(path, sequence)["bonds"] == []
-    assert peptide_oral.candidate_report(sequence, path, cyclic=False)["backbone_hbonds"] == 1
-    assert peptide_oral.candidate_report(sequence, path) is None
+    assert peptide_oral.structure_backbone_hbonds(path, sequence, "B")["bonds"] == []
+    assert peptide_oral.structure_backbone_hbonds(path, sequence[:-1], "B") is None
+    assert peptide_oral.candidate_report(sequence, path, chain_id="B", cyclic=False)["backbone_hbonds"] == 1
+    assert peptide_oral.candidate_report(sequence, path, chain_id="B") is None
 
 
 def test_candidates_outside_the_profile_have_no_report_and_structureless_reports_score_zero():
