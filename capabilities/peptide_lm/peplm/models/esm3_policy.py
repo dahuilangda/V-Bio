@@ -101,6 +101,9 @@ class ESM3Policy(torch.nn.Module):
         self.model = get_peft_model(self.base, lora)
         seq_vocab = self.toks.sequence.vocab
         self.aa_ids = sorted(v for t, v in seq_vocab.items() if t in AA20)
+        self.mask_id = self.toks.sequence.mask_token_id
+        self.chainbreak_id = seq_vocab["|"]
+        self.pad_id = seq_vocab.get("<pad>", 1)
 
     def _residue_ids(self, allowed_aas: set[str] | None) -> list[int]:
         """Token ids of the amino acids a request allows; None keeps all twenty."""
@@ -110,9 +113,6 @@ class ESM3Policy(torch.nn.Module):
         if not wanted:
             raise ValueError("allowed_aas must name at least one standard amino acid")
         return sorted(v for t, v in self.toks.sequence.vocab.items() if t in wanted)
-        self.mask_id = self.toks.sequence.mask_token_id
-        self.chainbreak_id = seq_vocab["|"]
-        self.pad_id = seq_vocab.get("<pad>", 1)
 
     def encode_context(self, receptor: str, pep_len: int, *,
                        peptide_first: bool = False) -> torch.Tensor:
