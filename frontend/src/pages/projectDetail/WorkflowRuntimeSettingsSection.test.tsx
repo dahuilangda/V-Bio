@@ -1,0 +1,124 @@
+import { describe, expect, it, vi } from 'vitest';
+import { renderToString } from 'react-dom/server';
+import { WorkflowRuntimeSettingsSection } from './WorkflowRuntimeSettingsSection';
+
+vi.mock('../../hooks/useAuth', () => ({ useAuth: () => ({ session: { userId: 'u-1' } }) }));
+
+type Props = Parameters<typeof WorkflowRuntimeSettingsSection>[0];
+const noop = () => {};
+
+function settings(overrides: Partial<Props> = {}): string {
+  const props: Props = {
+    isVisible: true,
+    isEditable: true,
+    isPredictionWorkflow: false,
+    isPeptideDesignWorkflow: true,
+    isDockingEngineAvailable: true,
+    isAffinityWorkflow: false,
+    backend: 'protenix2dock',
+    seed: 42,
+    isLowVram: false,
+    peptideDesignMode: 'cyclic',
+    peptideChirality: 'l',
+    peptideStructureMode: 'auto',
+    peptideBinderLength: 12,
+    peptideLengthMin: 6,
+    peptideLengthMax: 12,
+    isPeptideUseInitialSequence: false,
+    peptideInitialSequence: '',
+    peptideStructureUpload: null,
+    onPeptideStructureUploadChange: noop,
+    peptideSequenceMask: 'XXXXXXXXXXXX',
+    onPeptideFixedModificationsChange: noop,
+    peptideExcludedAAs: [],
+    onPeptideExcludedAAsChange: noop,
+    peptideIterations: 12,
+    peptidePopulationSize: 16,
+    peptideEliteSize: 5,
+    peptideResiduePool: [],
+    peptideNonNaturalMin: 0,
+    peptideNonNaturalMax: 0,
+    peptideCustomResidueLibrary: [],
+    onCustomResidueLibraryChange: noop,
+    peptideBicyclicLinkerCcd: 'SEZ',
+    peptideBicyclicCysLayout: 'auto',
+    peptideBicyclicRing1: 4,
+    peptideBicyclicRing2: 6,
+    peptideBicyclicRatio1: 15,
+    peptideBicyclicRatio2: 50,
+    peptideBicyclicRatio3: 100,
+    isPeptideBicyclicFixTerminalCys: true,
+    isPeptideBicyclicIncludeExtraCys: false,
+    isPeptideOralDelivery: false,
+    peptideBicyclicCys1Pos: 3,
+    peptideBicyclicCys2Pos: 8,
+    peptideBicyclicCys3Pos: 12,
+    onBackendChange: noop,
+    onSeedChange: noop,
+    rfd4Spec: '',
+    onRfd4SpecChange: noop,
+    onLowVramChange: noop,
+    onPeptideDesignModeChange: noop,
+    onPeptideChiralityChange: noop,
+    onPeptideStructureModeChange: noop,
+    onPeptideLengthRange: noop,
+    onPeptideUseInitialSequenceChange: noop,
+    onPeptideInitialSequenceChange: noop,
+    onPeptideSequenceMaskChange: noop,
+    onPeptideIterationsChange: noop,
+    onPeptidePopulationSizeChange: noop,
+    onPeptideEliteSizeChange: noop,
+    onPeptideResiduePoolChange: noop,
+    onPeptideNonNaturalRangeChange: noop,
+    onPeptideBicyclicLinkerCcdChange: noop,
+    onPeptideBicyclicCysLayoutChange: noop,
+    onPeptideBicyclicRingChange: noop,
+    onPeptideBicyclicRatioChange: noop,
+    onPeptideBicyclicFixTerminalCysChange: noop,
+    onPeptideBicyclicIncludeExtraCysChange: noop,
+    onPeptideOralDeliveryChange: noop,
+    onPeptideBicyclicCys1PosChange: noop,
+    onPeptideBicyclicCys2PosChange: noop,
+    onPeptideBicyclicCys3PosChange: noop,
+  };
+  return renderToString(<WorkflowRuntimeSettingsSection {...props} {...overrides} />);
+}
+
+const SWITCH = /<input type="checkbox"([^>]*)\/><span>Oral delivery<\/span>/;
+const TEXT = (html: string): string => html.split('<!-- -->').join('');
+
+describe('oral delivery switch', () => {
+  it('is an unchecked switch of the peptide settings until it is turned on', () => {
+    const html = settings();
+    expect(SWITCH.exec(html)?.[1]).toBe('');
+    expect(html).toContain('<option value="linear">Linear</option>');
+    expect(html).not.toContain('residues · residues');
+  });
+
+  it('locks the profile in once it is on for a cyclic design', () => {
+    const html = settings({ isPeptideOralDelivery: true });
+    expect(SWITCH.exec(html)?.[1]).toBe(' checked=""');
+    expect(html).toContain('<option value="linear" disabled="">Linear');
+    expect(html).toContain('(turn off oral delivery)');
+    expect(html).toContain('title="Oral delivery supports L-peptides only"');
+    expect(TEXT(html)).toContain('Cyclic · 6–12 residues · residues A V L I F P');
+    expect(html).toContain('Bhardwaj et al. (Cell 2022)');
+    expect(html).toContain('Not used in oral delivery: residues are limited to A V L I F P.');
+    expect(TEXT(html)).toContain('Oral delivery first carries the reference into A V L I F P by hydrophobic stand-ins');
+  });
+
+  it('keeps bicyclic available and names its own length range', () => {
+    const html = settings({ isPeptideOralDelivery: true, peptideDesignMode: 'bicyclic', peptideLengthMin: 8 });
+    expect(html).toContain('<option value="bicyclic"');
+    expect(html).not.toContain('<option value="bicyclic" disabled');
+    expect(TEXT(html)).toContain('Bicyclic · 8–12 residues');
+  });
+
+  it('follows the read-only state of the form', () => {
+    expect(SWITCH.exec(settings({ isPeptideOralDelivery: true, isEditable: false }))?.[1]).toBe(' disabled="" checked=""');
+  });
+
+  it('is not offered outside the peptide workflow', () => {
+    expect(settings({ isPeptideDesignWorkflow: false })).not.toContain('Oral delivery');
+  });
+});
