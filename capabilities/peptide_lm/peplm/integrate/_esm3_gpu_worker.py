@@ -13,7 +13,7 @@ sys.path.insert(0, str(PEPLM_ROOT))
 import torch
 
 from peplm.integrate.ss_modes import normalize_mode, resolve_ss_profile
-from peplm.models.esm3_policy import ESM3Policy
+from peplm.models.esm3_policy import AA20, ESM3Policy
 from peplm.paths import esm3_checkpoint
 
 _adapter_optimizers: dict = {}
@@ -100,6 +100,13 @@ def _excluded_aas(req: dict) -> list[str]:
                    if isinstance(a, str) and len(a) == 1 and a.isalpha()})
 
 
+def _allowed_aas(req: dict) -> set[str]:
+    """Residue letters a request restricts sampling to; empty keeps the model alphabet."""
+    raw = req.get("allowed_aas") or []
+    return {a.upper() for a in raw
+            if isinstance(a, str) and len(a) == 1 and a.isalpha()} & AA20
+
+
 def _propose(req: dict) -> dict:
     import math
     from collections import Counter
@@ -108,6 +115,8 @@ def _propose(req: dict) -> dict:
     n = int(req.get("n_samples", 48))
     keep = int(req.get("n_keep", 16))
     excluded = _excluded_aas(req)
+    allowed = _allowed_aas(req)
+    min_entropy = float(req.get("min_entropy", 1.5))
     _sync_adapter(str(req.get("adapter_key") or "default"), req["adapter_dir"])
     cond = _conditioning(req)
     CHUNK = 8
@@ -126,7 +135,8 @@ def _propose(req: dict) -> dict:
                     temperature=float(req.get("temperature", 0.9)),
                     num_steps=8, strategy="entropy",
                     ss_profile=_ss_profile_for(cond, pep_len),
-                    peptide_first=cond["peptide_first"])
+                    peptide_first=cond["peptide_first"],
+                    allowed_aas=allowed or None)
                 sampled += batch
                 for t in trajs:
                     s = policy.decode_tokens(t.peptide_tokens)
@@ -136,7 +146,7 @@ def _propose(req: dict) -> dict:
                         continue
                     freq = Counter(s)
                     h = -sum((c / pep_len) * math.log2(c / pep_len) for c in freq.values())
-                    if h < 1.5:
+                    if h < min_entropy:
                         continue
                     seqs.append({"sequence": s, "logprob": t.mean_logprob})
                 remaining -= batch
@@ -153,6 +163,7 @@ def _refill(req: dict) -> dict:
     receptor = req.get("receptor_sequence", "")
     temperature = float(req.get("temperature", 0.7))
     excluded = _excluded_aas(req)
+    allowed = _allowed_aas(req)
     fixed_prefix = str(req.get("fixed_prefix") or "")
     fixed_suffix = str(req.get("fixed_suffix") or "")
     cond = _conditioning(req)
@@ -174,6 +185,7 @@ def _refill(req: dict) -> dict:
                 temperature=temperature,
                 ss_profile=_ss_profile_for(cond, len(parent)),
                 peptide_first=cond["peptide_first"],
+                allowed_aas=allowed or None,
             )
             if traj is None:
                 return {"sequence": None, "reason": "no change"}

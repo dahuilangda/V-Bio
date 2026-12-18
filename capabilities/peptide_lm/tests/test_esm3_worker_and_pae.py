@@ -86,3 +86,57 @@ def test_grpo_k3_kl_formula_uses_subtraction():
     assert "torch.exp(delta.clamp(-20, 20)) - delta - 1.0" in src
     assert "torch.exp(delta.clamp(-20, 20)) + delta - 1.0" not in src
     assert tree is not None
+
+
+def test_a_profile_alphabet_reaches_the_service_and_relaxes_the_generic_filters():
+    from peplm.integrate.esm3_proposer import _diversity_filter
+    proposer = ESM3Proposer(receptor_sequence="M" * 30, seed=1, cyclic=True,
+                            allowed_aas=["a", "V", "L", "I", "F", "P", "1"], min_entropy=1.0,
+                            log=lambda *a, **k: None)
+    plain = ESM3Proposer(receptor_sequence="M" * 30, seed=1, log=lambda *a, **k: None)
+    assert proposer._allowed_aas == frozenset("AVLFIP")
+    assert proposer._alphabet() == {"allowed_aas": ["A", "F", "I", "L", "P", "V"], "min_entropy": 1.0}
+    assert (plain._allowed_aas, plain._alphabet()) == (None, {})
+
+    turn = ("APLVAPLV", [], [], "g")
+    assert _diversity_filter([turn], cyclic=True) == []
+    assert _diversity_filter([turn], cyclic=True, profile_alphabet=True) == [turn]
+    assert _diversity_filter([turn, ("APLVAPLL", [], [], "g")], profile_alphabet=True) == [turn]
+    assert _diversity_filter([turn], excluded_aas=frozenset("P"), profile_alphabet=True) == []
+
+
+def test_mutations_outside_the_profile_alphabet_are_redrawn_from_it():
+    proposer = ESM3Proposer(receptor_sequence="M" * 30, seed=1, cyclic=True,
+                            allowed_aas=list("AVLFIP"), log=lambda *a, **k: None)
+    payloads = []
+
+    def fake_post(payload):
+        payloads.append(payload)
+        return {"ok": True, "sequence": "DDDDDDDD"}
+
+    proposer._post = fake_post
+    parent = "APLVAPLV"
+    proposals = proposer._mutate_from_elites([{"sequence": parent, "score": 0.5}], 12)
+    assert payloads and all(
+        (item["allowed_aas"], item["min_entropy"]) == (["A", "F", "I", "L", "P", "V"], 1.5)
+        for item in payloads)
+    assert proposals and all(set(seq) <= set("AVLFIP") and seq != parent for seq, _, _, _ in proposals)
+
+
+def test_the_service_reads_the_request_alphabet_and_the_policy_maps_it_to_tokens():
+    import importlib
+
+    worker = importlib.import_module("peplm.integrate._esm3_gpu_worker")
+    from peplm.models.esm3_policy import ESM3Policy
+    vocab = {"A": 5, "P": 7, "V": 9, "<pad>": 1}
+    policy = SimpleNamespace(aa_ids=[5, 7, 9], toks=SimpleNamespace(sequence=SimpleNamespace(vocab=vocab)))
+    assert worker._allowed_aas({"allowed_aas": ["a", "p", "z", "PP"]}) == {"A", "P"}
+    assert worker._allowed_aas({}) == set()
+    assert ESM3Policy._residue_ids(policy, None) == [5, 7, 9]
+    assert ESM3Policy._residue_ids(policy, {"P", "A"}) == [5, 7]
+    try:
+        ESM3Policy._residue_ids(policy, {"Z"})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("an empty alphabet must be refused")

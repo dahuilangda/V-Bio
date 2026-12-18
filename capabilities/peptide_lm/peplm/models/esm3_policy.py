@@ -101,6 +101,15 @@ class ESM3Policy(torch.nn.Module):
         self.model = get_peft_model(self.base, lora)
         seq_vocab = self.toks.sequence.vocab
         self.aa_ids = sorted(v for t, v in seq_vocab.items() if t in AA20)
+
+    def _residue_ids(self, allowed_aas: set[str] | None) -> list[int]:
+        """Token ids of the amino acids a request allows; None keeps all twenty."""
+        if not allowed_aas:
+            return self.aa_ids
+        wanted = {str(aa).strip().upper() for aa in allowed_aas} & AA20
+        if not wanted:
+            raise ValueError("allowed_aas must name at least one standard amino acid")
+        return sorted(v for t, v in self.toks.sequence.vocab.items() if t in wanted)
         self.mask_id = self.toks.sequence.mask_token_id
         self.chainbreak_id = seq_vocab["|"]
         self.pad_id = seq_vocab.get("<pad>", 1)
@@ -159,8 +168,10 @@ class ESM3Policy(torch.nn.Module):
         top_k: int = 20,
         ss_profile: str | None = None,
         peptide_first: bool = False,
+        allowed_aas: set[str] | None = None,
     ) -> list[Trajectory]:
         """Sample ``n`` peptides, return the DPP-best ``keep``."""
+        aa_ids = self._residue_ids(allowed_aas)
         ctx = self.encode_context(receptor, pep_len,
                                   peptide_first=peptide_first)
         L = ctx.shape[1]
@@ -175,14 +186,14 @@ class ESM3Policy(torch.nn.Module):
             logits = self._forward_sequence_logits(toks, ss8).float()
             lp = F.log_softmax(logits[:, pep_start:pep_start + pep_len, :],
                                dim=-1)
-            aa_lp = lp[..., self.aa_ids]
-            k = max(1, min(int(top_k), len(self.aa_ids)))
+            aa_lp = lp[..., aa_ids]
+            k = max(1, min(int(top_k), len(aa_ids)))
             top_lp, top_idx = aa_lp.topk(k, dim=-1)
             probs = F.softmax(top_lp / max(temperature, 1e-3), dim=-1)
             sel3 = torch.multinomial(
                 probs.reshape(-1, k), 1).reshape(n, pep_len)
             sel = top_idx.gather(-1, sel3.unsqueeze(-1)).squeeze(-1)
-            tok_ids = torch.tensor(self.aa_ids, device=self.device)[sel]
+            tok_ids = torch.tensor(aa_ids, device=self.device)[sel]
             toks[:, pep_start:pep_start + pep_len] = tok_ids
             chosen_lp = top_lp.gather(-1, sel3.unsqueeze(-1)).squeeze(-1)
             traj_mean = chosen_lp.mean(dim=1)
@@ -194,7 +205,7 @@ class ESM3Policy(torch.nn.Module):
         else:
             trajs = self._iterative_unmask(toks, ss8, pep_start, pep_len, n,
                                            num_steps, temperature, strategy,
-                                           top_k=top_k)
+                                           top_k=top_k, aa_ids=aa_ids)
 
         return self._dpp_filter(trajs, keep)
 
@@ -202,7 +213,9 @@ class ESM3Policy(torch.nn.Module):
         self, toks: torch.Tensor, ss8: torch.Tensor | None,
         pep_start: int, pep_len: int, n: int,
         num_steps: int, temperature: float, strategy: str, top_k: int = 20,
+        aa_ids: list[int] | None = None,
     ) -> list[Trajectory]:
+        aa_ids = aa_ids or self.aa_ids
         """MaskGIT loop with trajectory recording (per-step likelihoods for GRPO): random or entropy (most-confident-first) unmask ordering, temperature annealing."""
         trajs = [Trajectory(peptide_tokens=[], states=[], revealed=[],
                             old_logprob=[]) for _ in range(n)]
@@ -214,7 +227,7 @@ class ESM3Policy(torch.nn.Module):
             raw = self._forward_sequence_logits(toks, ss8).float()
             lp = F.log_softmax(raw[:, pep_start:pep_start + pep_len, :],
                                dim=-1)
-            aa_lp = lp[..., self.aa_ids]
+            aa_lp = lp[..., aa_ids]
             conf, aa_sel = aa_lp.max(dim=-1)
             t_anneal = max(temperature * (1 - step / num_steps), 1e-2)
 
@@ -236,11 +249,11 @@ class ESM3Policy(torch.nn.Module):
             aa_mask = torch.full(
                 (1, 1, raw.shape[-1]), float("-inf"),
                 device=raw.device, dtype=raw.dtype)
-            aa_mask[..., self.aa_ids] = 0.0
+            aa_mask[..., aa_ids] = 0.0
             sampled_lp = F.log_softmax(
                 (raw[:, pep_start:pep_start + pep_len, :] + aa_mask)
                 / max(t_anneal, 1e-3), dim=-1)
-            k_i = max(1, min(int(top_k), len(self.aa_ids)))
+            k_i = max(1, min(int(top_k), len(aa_ids)))
             top_lp, top_idx = sampled_lp.topk(k_i, dim=-1)
             p3 = F.softmax(top_lp, dim=-1)
             sel3 = torch.multinomial(p3.reshape(-1, k_i), 1).reshape(n, pep_len)
@@ -311,8 +324,10 @@ class ESM3Policy(torch.nn.Module):
         top_k: int = 20,
         ss_profile: str | None = None,
         peptide_first: bool = False,
+        allowed_aas: set[str] | None = None,
     ) -> Optional[Trajectory]:
         """Resample only the weak positions; confident positions stay as observed context."""
+        aa_ids = self._residue_ids(allowed_aas)
         pep_len = len(parent_tokens)
         ctx = self.encode_context(receptor, pep_len,
                                   peptide_first=peptide_first)
@@ -346,9 +361,9 @@ class ESM3Policy(torch.nn.Module):
                 pre = toks[0].clone()
                 pos_lp = lp[pep_start + j]
                 aa_mask = torch.full_like(pos_lp, float("-inf"))
-                aa_mask[self.aa_ids] = 0.0
+                aa_mask[aa_ids] = 0.0
                 s = F.log_softmax((pos_lp + aa_mask) / t_anneal, dim=-1)
-                tl, ti = s.topk(max(1, min(int(top_k), len(self.aa_ids))))
+                tl, ti = s.topk(max(1, min(int(top_k), len(aa_ids))))
                 p3 = F.softmax(tl, dim=-1)
                 c = int(torch.multinomial(p3, 1))
                 toks[0, pep_start + j] = ti[c]

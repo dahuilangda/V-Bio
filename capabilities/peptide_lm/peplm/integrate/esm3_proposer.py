@@ -55,7 +55,7 @@ def junction_pro_positions(seq_len: int) -> set[int]:
 
 
 def violates_junction_pro(seq: str, cyclic: bool) -> bool:
-    """环肽proposal 的交界区 PRO 检查（线性链不适用）。"""
+    """环肽 proposal 的交界区 PRO 检查（线性链不适用）。"""
     if not cyclic:
         return False
     seq = str(seq or "").upper()
@@ -66,21 +66,21 @@ def _diversity_filter(
     proposals: list[tuple], threshold: float = 0.85,
     excluded_aas: frozenset[str] = frozenset(),
     fixed_prefix: str = "", fixed_suffix: str = "",
-    cyclic: bool = False,
+    cyclic: bool = False, profile_alphabet: bool = False,
 ) -> list[tuple]:
     """Reject degenerate sequences, proposals carrying a user-excluded residue in the variable region"""
     kept: list[tuple] = []
     kept_vars: list[str] = []
     for prop in proposals:
         seq = prop[0]
-        if violates_junction_pro(seq, cyclic):
+        if not profile_alphabet and violates_junction_pro(seq, cyclic):
             continue
         variable = seq
         if fixed_prefix and variable.startswith(fixed_prefix):
             variable = variable[len(fixed_prefix):]
         if fixed_suffix and variable.endswith(fixed_suffix):
             variable = variable[:-len(fixed_suffix)]
-        if sequence_quality.degeneracy_flags(variable):
+        if not profile_alphabet and sequence_quality.degeneracy_flags(variable):
             continue
         if any(aa in variable for aa in excluded_aas):
             continue
@@ -107,6 +107,8 @@ class ESM3Proposer:
         excluded_aas: list[str] | None = None,
         fixed_prefix: str = "",
         fixed_suffix: str = "",
+        allowed_aas: list[str] | None = None,
+        min_entropy: float | None = None,
         log=print,
     ):
         self.receptor_sequence = receptor_sequence
@@ -116,6 +118,10 @@ class ESM3Proposer:
         self._excluded_aas = frozenset(
             a for a in (str(x).strip().upper() for x in (excluded_aas or []))
             if a in AA20)
+        self._allowed_aas = frozenset(
+            a for a in (str(x).strip().upper() for x in (allowed_aas or []))
+            if a in AA20) or None
+        self._min_entropy = min_entropy
         self._fixed_prefix = str(fixed_prefix or "")
         self._fixed_suffix = str(fixed_suffix or "")
         self._cyclic = bool(cyclic)
@@ -138,6 +144,13 @@ class ESM3Proposer:
         }
         if self.structure_mode == "env":
             self._cond["ss_profile"] = ESM3_SS_PROFILE or None
+
+    def _alphabet(self) -> dict:
+        """Request fields that restrict service-side sampling to a profile alphabet."""
+        if self._allowed_aas is None:
+            return {}
+        return {"allowed_aas": sorted(self._allowed_aas),
+                "min_entropy": 1.5 if self._min_entropy is None else self._min_entropy}
 
     def _post(self, payload: dict, retries: int = _RETRY_ATTEMPTS) -> dict:
         data = json.dumps(payload).encode()
@@ -180,7 +193,7 @@ class ESM3Proposer:
         proposals = _diversity_filter(
             proposals, threshold=0.85, excluded_aas=self._excluded_aas,
             fixed_prefix=self._fixed_prefix, fixed_suffix=self._fixed_suffix,
-            cyclic=self._cyclic)
+            cyclic=self._cyclic, profile_alphabet=self._allowed_aas is not None)
 
         self._generation += 1
         self._log(f"[esm3] gen {self._generation}: {len(proposals)} proposals "
@@ -211,6 +224,7 @@ class ESM3Proposer:
                     "adapter_key": self.adapter_key,
                     "adapter_dir": str(self.adapter_dir),
                     "excluded_aas": sorted(self._excluded_aas),
+                    **self._alphabet(),
                     **self._cond,
                 })
                 if result.get("ok") is False:
@@ -282,6 +296,7 @@ class ESM3Proposer:
                     "excluded_aas": sorted(self._excluded_aas),
                     "fixed_prefix": self._fixed_prefix,
                     "fixed_suffix": self._fixed_suffix,
+                    **self._alphabet(),
                     **self._cond,
                 })
                 if result.get("ok"):
@@ -294,11 +309,15 @@ class ESM3Proposer:
                 variable = variable[len(self._fixed_prefix):]
             if self._fixed_suffix and variable.endswith(self._fixed_suffix):
                 variable = variable[:-len(self._fixed_suffix)]
-            junction = junction_pro_positions(len(seq)) if self._cyclic else set()
-            if (not mutated or any(aa in variable for aa in self._excluded_aas)
-                    or violates_junction_pro(mutated, self._cyclic)):
+            guarded = self._cyclic and self._allowed_aas is None
+            junction = junction_pro_positions(len(seq)) if guarded else set()
+            off_alphabet = (
+                any(aa in variable for aa in self._excluded_aas)
+                or (self._allowed_aas is not None
+                    and any(aa not in self._allowed_aas for aa in variable)))
+            if not mutated or off_alphabet or violates_junction_pro(mutated, guarded):
                 chars = list(seq)
-                AA = "ACDEFGHIKLMNPQRSTVWY"
+                AA = "".join(sorted(self._allowed_aas)) if self._allowed_aas else "ACDEFGHIKLMNPQRSTVWY"
                 for pos in positions:
                     banned = set(self._excluded_aas)
                     if (pos + 1) in junction:
