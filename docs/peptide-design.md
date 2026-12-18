@@ -69,6 +69,31 @@ L 肽设计跳过镜像，其余机制共用。历史路线（先 de novo 预测
 | `peptideNonNaturalMin/Max` | NCAA 数量窗口 |
 | `peptideBicyclicLinkerCcd` | 双环 linker（默认 SEZ） |
 | `peptidePopulationSize` / `peptideIterations` | 种群 / 代数 |
+| `peptideOralDelivery` | `true` 时按口服模式设计，见下节 |
+
+## 口服设计模式
+
+按 Bhardwaj 等（Cell 2022，*Accurate de novo design of membrane-traversing
+macrocycles*）的规则设计可透膜的环肽，参数集中在 `backend/runtime/peptide_oral.py`：
+
+- **序列空间**：头尾环化（`peptideDesignMode=cyclic`，6–12 肽）或双环
+  （`bicyclic`，8–12 肽，8 是平台对双环的最短长度），残基限定 `A V L I F P`，双环的
+  Cys 只出现在锚点；平均疏水性（Kyte–Doolittle）不超过 3.4，保证一定的亲水性。
+- **采样**：ESM3 在采样时直接限定字母表，不再靠采样后拒绝；junction-Pro 与
+  简并序列过滤在该模式下不生效。参考序列先按疏水等排替换映射进字母表，再作为
+  第 1 代的种子。双环的种子规则按掩码中固定的残基数计（最短长度 ≥ 固定残基数 + 7），
+  全 X 的掩码不受限。
+- **口服评分**（0–1）：在预测结构的肽链上统计环内骨架氢键（N···O ≤ 3.5 Å、
+  N–H···O ≥ 120°、每个受体只接一个供体），环化肽的环距 ≥ 3，双环肽按序列间距 ≥ 3，
+  其开放的 N 端氨基只按距离判定。评分由 NH 满足率（0.55）、论文按长度的氢键下限
+  达成度（0.25，6–7 肽 1 个、8–9 肽 2 个、≥10 肽 3 个）和长度项（0.20，越短越高）
+  组成。
+- **帕累托**：口服评分并入 NSGA-II 精英选择的目标；最终结果按（结合分，口服分）
+  的非支配前沿排序，`pareto_rank=1` 为前沿。结果行带 `oral_score`、
+  `oral_profile` 与 `pareto_rank`。
+- **限制**：仅支持 L 型、ESM3 提议器；N-甲基与 D/L 混合目前无法表达，论文中
+  依靠这两点的 9–12 肽设计空间不在本模式内。氢键统计取自结合态结构，是透膜性的
+  正向证据而非游离态的直接测量；双环肽有游离的 N/C 端，论文的规则并非为它建立。
 
 ## 晶体验收基准
 
