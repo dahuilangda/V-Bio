@@ -9,10 +9,8 @@ from .docking import install_fixed_receptor_sampler, set_fixed_receptor_config
 
 
 def _boltz_root() -> Path:
-    """Boltz-2 package root: the platform's own boltz2score venv site-packages."""
-    from peplm.paths import boltz2score_site_packages
-
-    return boltz2score_site_packages()
+    """Root of the platform's boltz2score package."""
+    return Path(__file__).resolve().parents[3] / "boltz2score"
 
 
 def _boltz_cache() -> Path:

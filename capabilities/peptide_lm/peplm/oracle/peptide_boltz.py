@@ -6,6 +6,7 @@ import json
 import os
 import random
 import subprocess
+import sys
 
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -15,7 +16,6 @@ import yaml
 
 from peplm.candidate import Candidate
 from peplm.oracle.ccdcache import prepare_run_cache
-from peplm.paths import boltz2score_python
 from peplm.vocab import to_modifications
 
 
@@ -289,7 +289,7 @@ class PeptideBoltzOracle:
                 build_complex_yaml(self.target_sequence, cand,
                                    bicyclic=self.bicyclic))
         cmd = [
-            str(boltz2score_python()), "-m", "boltz.main", "predict", str(yaml_dir),
+            sys.executable, "-m", "boltz.main", "predict", str(yaml_dir),
             "--out_dir", str(out_dir / "out"),
             "--cache", str(self.cache),
             "--model", self.model,

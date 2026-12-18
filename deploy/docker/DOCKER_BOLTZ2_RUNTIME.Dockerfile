@@ -25,10 +25,6 @@ RUN ln -sf /usr/bin/python3 /usr/local/bin/python && \
 
 RUN python -m pip install --upgrade pip setuptools wheel
 
-# Unified runtime image for:
-# - Boltz2 prediction (backend/runtime/boltz_wrapper.py)
-# - Boltz2Score scoring (capabilities/boltz2score/boltz2score.py)
-# - Affinity pipeline relying on Boltz runtime
 RUN python -m pip install \
     "boltz[cuda]" \
     torch \

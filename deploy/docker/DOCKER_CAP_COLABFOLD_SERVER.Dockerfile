@@ -15,7 +15,6 @@ ARG GO_MIRROR=https://mirrors.aliyun.com/golang
 ARG GO_MODULE_PROXY=https://goproxy.cn,direct
 ARG GO_SUMDB=off
 ARG MMSEQS_DOWNLOAD_URL=https://mmseqs.com/latest/mmseqs-linux-gpu.tar.gz
-# mmseqs.com 常需代理而 apt/go 镜像直连更快，故单独给下载步骤配代理而不是全局 ENV
 ARG MMSEQS_DOWNLOAD_PROXY=
 ARG BACKEND_COMMIT=14e087560f309f989a5e1feb54fd1f9c988076d5
 
@@ -66,8 +65,6 @@ ENV PATH="/usr/local/go/bin:${PATH}"
 
 WORKDIR /app
 
-# 预置产物目录（可选）:放入 mmseqs-linux-gpu.tar.gz 后构建不再依赖外网。
-# 内容不入 git,目录本身用 .gitkeep 占位。
 COPY capabilities/colabfold_server/_prebuilt/ /tmp/mmseqs_prebuilt/
 
 RUN set -eux; \
@@ -111,7 +108,6 @@ RUN set -eux; \
     install_mmseqs_binary "${MMSEQS_DOWNLOAD_URL}" "/app/mmseqs/bin/mmseqs.real"
 
 RUN cat <<'EOF' > /app/mmseqs/bin/mmseqs
-#!/bin/bash
 mode="${MMSEQS_LOAD_MODE:-}"
 if [[ -n "$mode" && ! "$mode" =~ ^[0-9]+$ ]]; then
   mode=""
@@ -163,17 +159,10 @@ RUN chmod +x /app/mmseqs/bin/mmseqs
 
 ENV PATH="/app/mmseqs/bin:${PATH}"
 
-# V-Bio fork of MMseqs2-App (vendored at capabilities/colabfold_server/mmseqs-server):
-# adds DELETE /ticket/{id} cancellation (backend/cancel.go) — upstream has no way to
-# abandon a search, so a client timeout strands a full GPU until the search finishes.
 COPY capabilities/colabfold_server/mmseqs-server/backend /app/mmseqs-server-build/backend
 RUN cd /app/mmseqs-server-build/backend && \
     GOPROXY="${GO_MODULE_PROXY}" GOSUMDB="${GO_SUMDB}" go build -o /app/msa-server
 
-# --- GPU 租约包装器 ----------------------------------------------------------
-# 目标库为 *_gpu 填充库时,search 先从 celery 共享 GPU 池(redis, gpu_manager 协议)
-# 租卡再以 --gpu 1 运行;纯 bash 实现,无新增镜像依赖。DB 填充/索引一次性命令:
-#   mmseqs makepaddedseqdb <seqDB> <seqDB>_gpu && mmseqs createindex <seqDB>_gpu tmp --index-subset 2
 COPY capabilities/colabfold_server/mmseqs_wrapper /app/mmseqs/bin/mmseqs
 RUN chmod +x /app/mmseqs/bin/mmseqs
 

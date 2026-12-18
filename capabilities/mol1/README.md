@@ -15,6 +15,9 @@ Mol-1（Molence Bio，Apache-2.0）的 V-Bio 引擎接入：AF3 同类的开源�
 - `mol1_predict.py` 引擎封装：平台 yaml（boltz 风格键）或 Mol-1 JSON →
   推理 → cif + 置信度汇总
 
+镜像在本目录构建：`docker build -t vbio-mol1-runtime:1.0.4 .`，拉取 pip 与 apt 需要代理时
+加 `--build-arg HTTP_PROXY=<proxy> --build-arg HTTPS_PROXY=<proxy>`。
+
 ## 输入转换
 
 | 平台 yaml | Mol-1 |
