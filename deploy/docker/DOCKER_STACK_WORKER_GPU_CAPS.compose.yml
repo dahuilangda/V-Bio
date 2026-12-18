@@ -4,19 +4,17 @@ x-gpu-worker-base: &gpu_worker_base
   build:
     context: ../..
     dockerfile: deploy/docker/DOCKER_BACKEND_RUNTIME.Dockerfile
+    args:
+      PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
   restart: unless-stopped
   gpus: all
   extra_hosts:
-    # Docker network alias for the HOST: candidate containers spawned by these
-    # workers reach redis/central-api/colabfold/ESM3 through the host-published
-    # ports via this alias, so nothing depends on the host's bond0 address.
     - "host.docker.internal:host-gateway"
   working_dir: ${VBIO_HOST_ROOT:-/data/V-Bio}
   env_file:
     - ./.vbio.generated.env
     - ./DOCKER_STACK_WORKER_GPU_CAPS.env
   volumes:
-    - /usr/bin/docker:/usr/bin/docker:ro
     - /var/run/docker.sock:/var/run/docker.sock
     - ${VBIO_HOST_ROOT:-/data/V-Bio}:${VBIO_HOST_ROOT:-/data/V-Bio}
     - ${RESULTS_BASE_DIR:-/data/boltz_central_results}:${RESULTS_BASE_DIR:-/data/boltz_central_results}
