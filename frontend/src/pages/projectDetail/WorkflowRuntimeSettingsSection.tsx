@@ -1162,7 +1162,7 @@ export function WorkflowRuntimeSettingsSection({
                 </label>
                   {isPeptideOralDelivery ? (
                     <span className="muted small peptide-runtime-backend-hint">
-                      Oral delivery first carries the reference into {ORAL_DELIVERY_RESIDUES} (L stands in for K, R, M; A for D, E, N, Q, G, S, C; V for T; F for W, Y); pinned positions follow the same substitution.
+                      Oral delivery first carries the reference into {ORAL_DELIVERY_RESIDUES} by hydrophobic stand-ins; pinned positions follow the same substitution.
                     </span>
                   ) : null}
                   </div>
