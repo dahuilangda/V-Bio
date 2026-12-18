@@ -1,0 +1,162 @@
+from __future__ import annotations
+
+import math
+
+import gemmi
+import pytest
+
+from backend.runtime import peptide_oral
+
+N_H = peptide_oral.N_H_DISTANCE_A
+
+
+def _residue(origin, acceptor_offset=(100.0, 0.0, 0.0), donor=True):
+    n = origin
+    return peptide_oral.Residue(n, (n[0], n[1], n[2] + N_H),
+                                tuple(n[axis] + acceptor_offset[axis] for axis in range(3)), donor)
+
+
+def _ring(length=8, proline=5):
+    residues = [_residue((50.0 * index, 0.0, 0.0)) for index in range(length)]
+    if proline is not None:
+        residues[proline] = peptide_oral.Residue(residues[proline].n, residues[proline].h, residues[proline].o, False)
+    return residues
+
+
+def _paired(residues, first, second, *, distance=2.9):
+    residues[first] = _residue((0.0, 0.0, 0.0), acceptor_offset=(10.0, 0.0, 2.9))
+    residues[second] = _residue((10.0, 0.0, 0.0), acceptor_offset=(-10.0, 0.0, distance))
+    return residues
+
+
+def _aimed(residues, donor, acceptor, *, distance=2.9, tilt_deg=0.0):
+    tilt = math.radians(tilt_deg)
+    residues[donor] = _residue((0.0, 0.0, 0.0))
+    target = (distance * math.sin(tilt), 0.0, distance * math.cos(tilt))
+    residues[acceptor] = peptide_oral.Residue((40.0, 0.0, 0.0), (40.0, 0.0, N_H), target, True)
+    return residues
+
+
+def test_the_profile_option_accepts_booleans_and_common_text_tokens():
+    assert peptide_oral.requested({"peptideOralDelivery": True})
+    assert peptide_oral.requested({"peptideOralDelivery": "true"})
+    assert not peptide_oral.requested({"peptideOralDelivery": "off"})
+    assert not peptide_oral.requested({})
+
+
+def test_the_alphabet_is_the_hydrophobic_set_narrowed_by_user_exclusions():
+    assert peptide_oral.allowed_residues() == "AVLFIP"
+    assert peptide_oral.allowed_residues(["P", "F"]) == "AVLI"
+    assert "".join(peptide_oral.excluded_residues()) == "CDEGHKMNQRSTWY"
+
+
+def test_the_length_window_is_narrowed_to_the_profile_and_must_overlap_it():
+    assert peptide_oral.length_window(None, None) == (6, 12)
+    assert peptide_oral.length_window(8, 25) == (8, 12)
+    assert peptide_oral.length_window(3, 7) == (6, 7)
+    with pytest.raises(ValueError):
+        peptide_oral.length_window(20, 25)
+    assert peptide_oral.fixed_length(9) == 9
+    with pytest.raises(ValueError):
+        peptide_oral.fixed_length(15)
+
+
+def test_the_hydrogen_bond_floor_grows_with_the_ring():
+    assert [peptide_oral.min_backbone_hbonds(length) for length in range(6, 13)] == [1, 1, 2, 2, 3, 3, 3]
+    assert (peptide_oral.ring_separation(0, 3, 6), peptide_oral.ring_separation(0, 2, 6),
+            peptide_oral.ring_separation(0, 4, 7)) == (3, 2, 3)
+
+
+def test_sequences_are_checked_against_length_alphabet_and_hydrophilicity():
+    good = peptide_oral.assess("VLPLVLPL")
+    assert (good.compliant, good.donor_count, good.aromatic_count, good.mean_hydropathy) == (True, 6, 0, 2.55)
+    assert peptide_oral.assess("IIIIIIII").reasons == ("too_hydrophobic",)
+    assert peptide_oral.assess("AVLF").reasons == ("length_out_of_range",)
+    assert peptide_oral.assess("AVLGFLIP").reasons == ("residues_outside_alphabet",)
+
+
+def test_a_reference_sequence_is_carried_into_the_alphabet_with_hydrophobic_stand_ins():
+    assert peptide_oral.from_reference("AKLVFS") == "ALLVFA"
+    assert peptide_oral.from_reference("KR") == "LLAAAA"
+    assert peptide_oral.from_reference("KKKKKKKK") == "AALLLLLL"
+    assert peptide_oral.from_reference("A" * 20) == "A" * 12
+    assert peptide_oral.from_reference("WY") == "FFAAAA"
+    assert peptide_oral.from_reference("") == "AAAAAA"
+
+
+def test_mutual_ring_hydrogen_bonds_are_paired_without_sharing_an_acceptor():
+    bonds = peptide_oral.backbone_hbonds(_paired(_ring(), 0, 3))
+    assert (bonds["residue_count"], bonds["donor_count"]) == (8, 7)
+    assert bonds["bonds"] == [(0, 3), (3, 0)]
+    assert bonds["unsatisfied"] == [1, 2, 4, 6, 7]
+
+
+def test_one_acceptor_takes_one_donor():
+    residues = _paired(_ring(), 0, 3)
+    residues[1] = _residue((0.0, 0.0, 0.0))
+    assert peptide_oral.backbone_hbonds(residues)["unsatisfied"] == [1, 2, 4, 6, 7]
+
+
+def test_partners_inside_the_sequence_neighbourhood_are_ignored():
+    residues = _ring(6, proline=None)
+    assert peptide_oral.backbone_hbonds(_aimed(residues, 0, 2))["bonds"] == []
+    assert peptide_oral.backbone_hbonds(_aimed(residues, 0, 3))["bonds"] == [(0, 3)]
+
+
+def test_a_bond_needs_the_distance_and_the_amide_direction():
+    residues = _ring(6, proline=None)
+    assert peptide_oral.backbone_hbonds(_aimed(residues, 0, 3, distance=3.6))["bonds"] == []
+    assert peptide_oral.backbone_hbonds(_aimed(residues, 0, 3, tilt_deg=50.0))["bonds"] == []
+    assert peptide_oral.backbone_hbonds(_aimed(residues, 0, 3, tilt_deg=40.0))["bonds"] == [(0, 3)]
+
+
+def test_the_score_rewards_satisfied_amides_hydrogen_bonds_and_small_size():
+    full = {"donor_count": 4, "bonds": [(0, 3), (1, 4), (2, 5), (3, 0)], "unsatisfied": []}
+    empty = {"donor_count": 4, "bonds": [], "unsatisfied": [0, 1, 2, 3]}
+    assert peptide_oral.score(6, full) == pytest.approx(1.0)
+    assert peptide_oral.score(6, empty) == pytest.approx(0.20)
+    assert peptide_oral.score(12, full) == pytest.approx(0.80)
+    assert peptide_oral.score(10, {"donor_count": 4, "bonds": [(0, 3), (1, 4)], "unsatisfied": [2, 3]}) == pytest.approx(
+        0.55 * 0.5 + 0.25 * 2 / 3 + 0.20 / 3, abs=1e-4)
+
+
+def _write_structure(path, residues, sequence):
+    structure = gemmi.Structure()
+    model = gemmi.Model("1")
+    chain = gemmi.Chain("B")
+    for index, (residue, letter) in enumerate(zip(residues, sequence), start=1):
+        following = residues[index % len(residues)].n
+        entry = gemmi.Residue()
+        entry.name, entry.seqid = ("PRO" if letter == "P" else "ALA"), gemmi.SeqId(str(index), " ")
+        for name, point in (("N", residue.n),
+                            ("CA", (residue.n[0] + 1.0, residue.n[1], residue.n[2] - 1.0)),
+                            ("C", (following[0] - 1.0, following[1], following[2] - 1.0)),
+                            ("O", residue.o)):
+            atom = gemmi.Atom()
+            atom.name, atom.element, atom.pos = name, gemmi.Element(name[0]), gemmi.Position(*point)
+            entry.add_atom(atom)
+        chain.add_residue(entry)
+    model.add_chain(chain)
+    structure.add_model(model)
+    structure.make_mmcif_document().write_file(str(path))
+
+
+def test_the_peptide_chain_is_found_by_its_sequence_in_a_structure_file(tmp_path):
+    residues = _paired(_ring(), 0, 3)
+    path = tmp_path / "model.cif"
+    _write_structure(path, residues, "AAAAAPAA")
+
+    assert peptide_oral.structure_backbone_hbonds(path, "AAAAAPAA") == {
+        "residue_count": 8, "donor_count": 7, "bonds": [(0, 3), (3, 0)], "unsatisfied": [1, 2, 4, 6, 7]}
+    assert peptide_oral.structure_backbone_hbonds(path, "AAAAAAAA") is None
+    report = peptide_oral.candidate_report("AAAAAPAA", path)
+    assert (report["backbone_hbonds"], report["unsatisfied_nh"], report["min_backbone_hbonds"]) == (2, 5, 2)
+    assert report["score"] == pytest.approx(peptide_oral.score(8, {
+        "donor_count": 7, "bonds": [(0, 3), (3, 0)], "unsatisfied": [1, 2, 4, 6, 7]}))
+
+
+def test_candidates_outside_the_profile_have_no_report_and_structureless_reports_score_zero():
+    assert peptide_oral.candidate_report("AKLVFS") is None
+    report = peptide_oral.candidate_report("VLPLVLPL")
+    assert (report["score"], report["mean_hydropathy"], report["min_backbone_hbonds"]) == (0.0, 2.55, 2)
+    assert "backbone_hbonds" not in report
