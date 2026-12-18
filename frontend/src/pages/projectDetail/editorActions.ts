@@ -877,7 +877,8 @@ export function handleRuntimePeptideOralDeliveryChangeAction<TDraft extends Draf
       peptideOralDelivery,
       ...(options.peptideDesignMode === 'bicyclic' ? {} : { peptideDesignMode: 'cyclic' as const }),
       peptideChirality: 'l' as const,
-      peptideProposerBackend: 'esm3' as const
+      peptideProposerBackend: 'esm3' as const,
+      peptideFixedModifications: []
     });
     return { ...next, ...normalizePeptideInitializationOptions(next) };
   });

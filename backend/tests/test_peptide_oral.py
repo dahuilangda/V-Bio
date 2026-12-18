@@ -146,6 +146,10 @@ def test_a_bicyclic_request_needs_room_around_its_fixed_seed_and_an_overlapping_
     assert peptide_oral.request_error(
         {"peptideOralDelivery": True, "peptideDesignMode": "linear"}, "linear", "l", "esm3") == (
         "口服模式支持头尾环化（cyclic）与双环（bicyclic）肽，不支持直链肽。")
+    pinned = {**base, "peptideFixedModifications": [{"position": 2, "ccd": "NLE"}]}
+    assert peptide_oral.request_error(pinned, "cyclic", "l", "esm3") == (
+        "口服模式不支持固定非天然残基（peptideFixedModifications）。")
+    assert peptide_oral.request_error({**base, "peptideFixedModifications": []}, "cyclic", "l", "esm3") is None
 
 
 def test_the_score_rewards_satisfied_amides_hydrogen_bonds_and_small_size():

@@ -71,9 +71,10 @@ describe('peptide design options', () => {
     });
     expect(apply(
       (params) => handleRuntimePeptideOralDeliveryChangeAction({ peptideOralDelivery: true, ...params }),
-      {}
+      { peptideFixedModifications: [{ position: 1, ccd: 'NLE' }] }
     )).toMatchObject({
-      peptideOralDelivery: true, peptideDesignMode: 'cyclic', peptideLengthMin: 6, peptideLengthMax: 12
+      peptideOralDelivery: true, peptideDesignMode: 'cyclic', peptideLengthMin: 6, peptideLengthMax: 12,
+      peptideFixedModifications: []
     });
     expect(apply(
       (params) => handleRuntimePeptideOralDeliveryChangeAction({ peptideOralDelivery: true, ...params }),

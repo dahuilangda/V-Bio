@@ -114,6 +114,8 @@ def request_error(options: Dict[str, Any], design_mode: str, chirality: str, pro
         return "口服模式目前只支持 L 型肽。"
     if proposer != "esm3":
         return "口服模式目前只支持 ESM3 提议器。"
+    if options.get("peptideFixedModifications"):
+        return "口服模式不支持固定非天然残基（peptideFixedModifications）。"
     window = "peptideLengthMin" in options or "peptide_length_min" in options
     try:
         low, _, _ = resolve_length(

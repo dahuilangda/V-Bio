@@ -674,6 +674,7 @@ export function WorkflowRuntimeSettingsSection({
     [selectedResidueKeySet]
   );
   const residuePoolControlsDisabled = !isEditable || isPeptideOralDelivery;
+  const fixedModificationsDisabled = !isEditable || isPeptideOralDelivery;
   const protectedResiduePositions = useMemo(() => {
     const protectedSet = new Set<number>();
     maskChars.forEach((maskChar, idx) => {
@@ -1158,7 +1159,12 @@ export function WorkflowRuntimeSettingsSection({
                     <span className="peptide-seed-info" onClick={(e) => e.preventDefault()}>
                       <InfoTip text="Use the reference sequence as the starting point for generation 1." align="start" />
                     </span>
-                  </label>
+                </label>
+                  {isPeptideOralDelivery ? (
+                    <span className="muted small peptide-runtime-backend-hint">
+                      Oral delivery first carries the reference into {ORAL_DELIVERY_RESIDUES} (L stands in for K, R, M; A for D, E, N, Q, G, S, C; V for T; F for W, Y); pinned positions follow the same substitution.
+                    </span>
+                  ) : null}
                   </div>
                 </div>
                 <div className="peptide-settings-block">
@@ -1620,7 +1626,7 @@ export function WorkflowRuntimeSettingsSection({
                             next[idx] = { ...next[idx], position: parseInt(e.target.value, 10) };
                             onPeptideFixedModificationsChange(next);
                           }}
-                          disabled={!isEditable}
+                          disabled={fixedModificationsDisabled}
                         >
                           {Array.from({ length: (peptideLengthMax || 15) }, (_, i) => i + 1).map((n) => (
                             <option key={n} value={n}>{n}</option>
@@ -1633,7 +1639,7 @@ export function WorkflowRuntimeSettingsSection({
                             next[idx] = { ...next[idx], ccd: e.target.value };
                             onPeptideFixedModificationsChange(next);
                           }}
-                          disabled={!isEditable}
+                          disabled={fixedModificationsDisabled}
                         >
                           {[...NATURAL_AMINO_ACID_RESIDUES, ...BUILT_IN_PROTEIN_MODIFICATIONS].map((entry) => (
                             <option key={entry.ccd} value={entry.ccd}>
@@ -1646,7 +1652,7 @@ export function WorkflowRuntimeSettingsSection({
                           className="btn btn-ghost btn-compact danger"
                           aria-label={`Remove modification at position ${mod.position}`}
                           onClick={() => onPeptideFixedModificationsChange((peptideFixedModifications || []).filter((_, i) => i !== idx))}
-                          disabled={!isEditable}
+                          disabled={fixedModificationsDisabled}
                         >✕</button>
                       </div>
                     ))}
@@ -1657,12 +1663,14 @@ export function WorkflowRuntimeSettingsSection({
                         ...(peptideFixedModifications || []),
                         { position: 1, ccd: 'NLE' },
                       ])}
-                      disabled={!isEditable}
+                      disabled={fixedModificationsDisabled}
                     >
                       + Add
                     </button>
                     <p className="muted small">
-                      Fixed non-natural residues are applied to every candidate and excluded from mutation.
+                      {isPeptideOralDelivery
+                        ? `Not used in oral delivery: residues are limited to ${ORAL_DELIVERY_RESIDUES}.`
+                        : 'Fixed non-natural residues are applied to every candidate and excluded from mutation.'}
                     </p>
                   </div>
                 </Field>
