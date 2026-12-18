@@ -198,6 +198,7 @@ interface UseProjectWorkflowSectionPropsInput {
   peptideBicyclicLinkerCcd: 'SEZ' | '29N' | 'ZBR';
   peptideBicyclicFixTerminalCys: boolean;
   peptideBicyclicIncludeExtraCys: boolean;
+  peptideOralDelivery: boolean;
   peptideBicyclicCys1Pos: number;
   peptideBicyclicCysLayout: 'auto' | 'ring' | 'ratio' | 'absolute';
   peptideBicyclicRing1: number;
@@ -232,6 +233,7 @@ interface UseProjectWorkflowSectionPropsInput {
   onPeptideBicyclicLinkerCcdChange: (value: 'SEZ' | '29N' | 'ZBR') => void;
   onPeptideBicyclicFixTerminalCysChange: (value: boolean) => void;
   onPeptideBicyclicIncludeExtraCysChange: (value: boolean) => void;
+  onPeptideOralDeliveryChange: (value: boolean) => void;
   onPeptideBicyclicCys1PosChange: (value: number) => void;
   onPeptideBicyclicCysLayoutChange: (value: 'auto' | 'ring' | 'ratio' | 'absolute') => void;
   onPeptideBicyclicRingChange: (ring1: number, ring2: number) => void;
@@ -412,6 +414,7 @@ export function useProjectWorkflowSectionProps({
   peptideBicyclicLinkerCcd,
   peptideBicyclicFixTerminalCys,
   peptideBicyclicIncludeExtraCys,
+  peptideOralDelivery,
   peptideBicyclicCys1Pos,
   peptideBicyclicCysLayout,
   peptideBicyclicRing1,
@@ -441,6 +444,7 @@ export function useProjectWorkflowSectionProps({
   onPeptideBicyclicLinkerCcdChange,
   onPeptideBicyclicFixTerminalCysChange,
   onPeptideBicyclicIncludeExtraCysChange,
+  onPeptideOralDeliveryChange,
   onPeptideBicyclicCys1PosChange,
   onPeptideBicyclicCysLayoutChange,
   onPeptideBicyclicRingChange,
@@ -704,6 +708,7 @@ export function useProjectWorkflowSectionProps({
         peptideBicyclicLinkerCcd,
         isPeptideBicyclicFixTerminalCys: peptideBicyclicFixTerminalCys,
         isPeptideBicyclicIncludeExtraCys: peptideBicyclicIncludeExtraCys,
+        isPeptideOralDelivery: peptideOralDelivery,
         peptideBicyclicCys1Pos,
         peptideBicyclicCysLayout,
         peptideBicyclicRing1,
@@ -735,6 +740,7 @@ export function useProjectWorkflowSectionProps({
         onPeptideBicyclicLinkerCcdChange,
         onPeptideBicyclicFixTerminalCysChange,
         onPeptideBicyclicIncludeExtraCysChange,
+        onPeptideOralDeliveryChange,
         onPeptideBicyclicCys1PosChange,
         onPeptideBicyclicCysLayoutChange,
         onPeptideBicyclicRingChange,

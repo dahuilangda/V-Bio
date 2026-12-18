@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { peptideEffectiveLength, handleRuntimePeptideNonNaturalRangeChangeAction } from './editorActions';
+import {
+  peptideEffectiveLength,
+  handleRuntimePeptideChiralityChangeAction,
+  handleRuntimePeptideDesignModeChangeAction,
+  handleRuntimePeptideNonNaturalRangeChangeAction,
+  handleRuntimePeptideOralDeliveryChangeAction
+} from './editorActions';
 import { mergeTaskInputOptionsIntoProperties, readTaskInputOptions } from './projectTaskSnapshot';
 import { normalizeProjectInputConfig, normalizeInputComponents } from '../../utils/projectInputs';
 import type { ProjectInputConfig, ProjectTask } from '../../types/models';
@@ -29,6 +35,45 @@ describe('peptide design options', () => {
     expect(readTaskInputOptions({ properties } as unknown as ProjectTask)).toMatchObject({
       seed: 7, peptideProposerBackend: 'rfd4', peptideScorerBackend: 'mol1', rfd4Spec: 'spec', affinityDockBlind: true
     });
+  });
+
+  it('carry oral delivery and keep its length window inside the profile', () => {
+    const normalized = normalizeProjectInputConfig(config({
+      peptideOralDelivery: 'true', peptideLengthMin: 8, peptideLengthMax: 25
+    }));
+    expect(normalized.options).toMatchObject({ peptideOralDelivery: true, peptideLengthMin: 8, peptideLengthMax: 12 });
+    expect(normalizeProjectInputConfig(config({ peptideLengthMin: 8, peptideLengthMax: 25 })).options).toMatchObject({
+      peptideLengthMax: 25
+    });
+    const properties = mergeTaskInputOptionsIntoProperties(null, { peptideOralDelivery: true });
+    expect(readTaskInputOptions({ properties } as unknown as ProjectTask)).toMatchObject({ peptideOralDelivery: true });
+  });
+
+  it('turn oral delivery into a cyclic L-peptide and drop it when the mode or chirality leaves the profile', () => {
+    const apply = (action: (params: { setDraft: never }) => void, options: Record<string, unknown>) => {
+      let next: unknown;
+      const setDraft = ((update: (draft: unknown) => unknown) => {
+        next = update({ inputConfig: { options } });
+      }) as never;
+      action({ setDraft });
+      return (next as { inputConfig: { options: Record<string, unknown> } }).inputConfig.options;
+    };
+    const enabled = apply(
+      (params) => handleRuntimePeptideOralDeliveryChangeAction({ peptideOralDelivery: true, ...params }),
+      { peptideDesignMode: 'linear', peptideChirality: 'd', peptideProposerBackend: 'rfd4', peptideLengthMin: 8, peptideLengthMax: 25 }
+    );
+    expect(enabled).toMatchObject({
+      peptideOralDelivery: true, peptideDesignMode: 'cyclic', peptideChirality: 'l',
+      peptideProposerBackend: 'esm3', peptideLengthMin: 8, peptideLengthMax: 12
+    });
+    expect(apply(
+      (params) => handleRuntimePeptideDesignModeChangeAction({ peptideDesignMode: 'linear', ...params }),
+      { peptideOralDelivery: true }
+    )).toMatchObject({ peptideOralDelivery: false, peptideDesignMode: 'linear' });
+    expect(apply(
+      (params) => handleRuntimePeptideChiralityChangeAction({ peptideChirality: 'd', ...params }),
+      { peptideOralDelivery: true }
+    )).toMatchObject({ peptideOralDelivery: false, peptideChirality: 'd' });
   });
 
   it('take the open range maximum as the peptide length', () => {

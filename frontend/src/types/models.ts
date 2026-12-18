@@ -186,6 +186,7 @@ export interface PredictionOptions {
   peptideBicyclicRatio3?: number;
   peptideBicyclicFixTerminalCys?: boolean;
   peptideBicyclicIncludeExtraCys?: boolean;
+  peptideOralDelivery?: boolean;
   peptideBicyclicCys1Pos?: number;
   peptideBicyclicCys2Pos?: number;
   peptideBicyclicCys3Pos?: number;

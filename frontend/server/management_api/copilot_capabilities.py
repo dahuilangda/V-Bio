@@ -186,6 +186,14 @@ def _init_task_parameter_schema() -> Dict[str, Dict[str, Any]]:
     "peptideBicyclicCysPositionMode": {"type": "enum", "values": ["auto", "manual"]},
     "peptideBicyclicFixTerminalCys": {"type": "bool"},
     "peptideBicyclicIncludeExtraCys": {"type": "bool"},
+    "peptideOralDelivery": {
+        "type": "bool",
+        "description": (
+            "Design a 6-12 residue cyclic macrocycle for oral availability after "
+            "Bhardwaj et al. (Cell 2022): residues A V L I F P only, binding and "
+            "oral suitability ranked as a Pareto front. L-peptide, ESM3 proposer."
+        ),
+    },
     "peptideBicyclicCys1Pos": {"type": "int", "min": 1, "max": 200},
     "peptideBicyclicCys2Pos": {"type": "int", "min": 1, "max": 200},
     "peptideBicyclicCys3Pos": {"type": "int", "min": 1, "max": 200},
@@ -222,6 +230,7 @@ WORKFLOW_PARAMETER_KEYS: Dict[str, List[str]] = {
         "peptideBicyclicCysPositionMode",
         "peptideBicyclicFixTerminalCys",
         "peptideBicyclicIncludeExtraCys",
+        "peptideOralDelivery",
         "peptideBicyclicCys1Pos",
         "peptideBicyclicCys2Pos",
         "peptideBicyclicCys3Pos",

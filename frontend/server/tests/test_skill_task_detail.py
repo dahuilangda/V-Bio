@@ -37,6 +37,7 @@ class TestTaskDetailParameterPatchSchema(unittest.TestCase):
                     "peptidePocketResidues"):
             self.assertIn(key, props)
         self.assertNotIn("peptideMutationRate", props)
+        self.assertEqual(props["peptideOralDelivery"]["type"], "boolean")
 
     def test_affinity_exposes_mode(self):
         props = self._patch_schema("affinity")["properties"]

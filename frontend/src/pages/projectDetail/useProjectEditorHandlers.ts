@@ -19,6 +19,7 @@ import {
   handleRuntimePeptideBicyclicCysPositionModeChangeAction,
   handleRuntimePeptideBicyclicFixTerminalCysChangeAction,
   handleRuntimePeptideBicyclicIncludeExtraCysChangeAction,
+  handleRuntimePeptideOralDeliveryChangeAction,
   handleRuntimePeptideBicyclicLinkerCcdChangeAction,
   handlePredictionComponentsChangeAction,
   handlePredictionProteinTemplateChangeAction,
@@ -107,6 +108,7 @@ export interface UseProjectEditorHandlersResult {
   handleRuntimePeptideBicyclicCysPositionModeChange: (value: 'auto' | 'manual') => void;
   handleRuntimePeptideBicyclicFixTerminalCysChange: (value: boolean) => void;
   handleRuntimePeptideBicyclicIncludeExtraCysChange: (value: boolean) => void;
+  handleRuntimePeptideOralDeliveryChange: (value: boolean) => void;
   handleRuntimePeptideBicyclicCys1PosChange: (value: number) => void;
   handleRuntimePeptideBicyclicCysLayoutChange: (value: 'auto' | 'ring' | 'ratio' | 'absolute') => void;
   handleRuntimePeptideBicyclicRingChange: (ring1: number, ring2: number) => void;
@@ -354,6 +356,13 @@ export function useProjectEditorHandlers<TDraft extends ProjectWorkspaceDraft>({
     });
   }, [setDraft]);
 
+  const handleRuntimePeptideOralDeliveryChange = useCallback((value: boolean) => {
+    handleRuntimePeptideOralDeliveryChangeAction({
+      peptideOralDelivery: value,
+      setDraft
+    });
+  }, [setDraft]);
+
   const handleRuntimePeptideBicyclicCys1PosChange = useCallback((value: number) => {
     handleRuntimePeptideBicyclicCys1PosChangeAction({
       peptideBicyclicCys1Pos: value,
@@ -447,6 +456,7 @@ export function useProjectEditorHandlers<TDraft extends ProjectWorkspaceDraft>({
     handleRuntimePeptideBicyclicCysPositionModeChange,
     handleRuntimePeptideBicyclicFixTerminalCysChange,
     handleRuntimePeptideBicyclicIncludeExtraCysChange,
+    handleRuntimePeptideOralDeliveryChange,
     handleRuntimePeptideBicyclicCys1PosChange,
     handleRuntimePeptideBicyclicCysLayoutChange,
     handleRuntimePeptideBicyclicRingChange,

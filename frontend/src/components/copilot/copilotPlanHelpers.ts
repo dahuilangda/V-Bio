@@ -47,6 +47,7 @@ const FRIENDLY_PARAM_LABELS: Record<string, string> = {
   d: 'D-peptide',
   l: 'L-peptide',
   peptideDesignMode: 'Mode',
+  peptideOralDelivery: 'Oral delivery',
   linear: 'Linear',
   cyclic: 'Cyclic',
   bicyclic: 'Bicyclic',

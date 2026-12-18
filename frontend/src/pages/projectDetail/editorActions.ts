@@ -3,6 +3,7 @@ import type { MolstarResiduePick } from '../../components/project/MolstarViewer'
 import type { AffinityDockPocket, InputComponent, PeptideResiduePoolSelection, PredictionConstraint, PredictionOptions } from '../../types/models';
 import type { ProteinTemplateUpload } from '../../types/models';
 import { PEPTIDE_DESIGNED_LIGAND_TOKEN } from '../../utils/projectInputs';
+import { oralDeliveryLength } from '../../utils/peptideOralDelivery';
 import { limitTaskSummary } from '../../utils/taskMetadata';
 import { normalizePredictionBackend } from './projectDraftUtils';
 import type { CysLayoutMode, CysLayoutParams } from '../../utils/peptideCysLayout';
@@ -508,7 +509,7 @@ export function handleRuntimePeptideChiralityChangeAction<TDraft extends DraftLi
   setDraft((d) => {
     if (!d) return d;
     const options = d.inputConfig.options ?? { seed: null };
-    const nextOptions = { ...options, peptideChirality };
+    const nextOptions = { ...options, peptideChirality, ...(peptideChirality !== 'l' ? { peptideOralDelivery: false } : {}) };
     return {
       ...d,
       inputConfig: { ...d.inputConfig, options: nextOptions },
@@ -546,6 +547,7 @@ export function handleRuntimePeptideDesignModeChangeAction<TDraft extends DraftL
     const nextOptions = {
       ...options,
       peptideDesignMode,
+      ...(peptideDesignMode !== 'cyclic' ? { peptideOralDelivery: false } : {}),
       peptideBinderLength: Number.isFinite(currentLength)
         ? Math.max(minLength, Math.floor(currentLength))
         : fallbackLength
@@ -840,6 +842,27 @@ export function handleRuntimePeptideBicyclicIncludeExtraCysChangeAction<TDraft e
     ...options,
     peptideBicyclicIncludeExtraCys
   }));
+}
+
+export function handleRuntimePeptideOralDeliveryChangeAction<TDraft extends DraftLike>(params: {
+  peptideOralDelivery: boolean;
+  setDraft: Dispatch<SetStateAction<TDraft | null>>;
+}): void {
+  const { peptideOralDelivery, setDraft } = params;
+  patchDraftOptions(setDraft, (options) => {
+    if (!peptideOralDelivery) return { ...options, peptideOralDelivery };
+    const clamp = (value: number | undefined) =>
+      typeof value === 'number' ? oralDeliveryLength(value, true) : value;
+    return {
+      ...options,
+      peptideOralDelivery,
+      peptideDesignMode: 'cyclic',
+      peptideChirality: 'l',
+      peptideProposerBackend: 'esm3',
+      peptideLengthMin: clamp(options.peptideLengthMin),
+      peptideLengthMax: clamp(options.peptideLengthMax)
+    };
+  });
 }
 
 export function handleRuntimePeptideBicyclicCys1PosChangeAction<TDraft extends DraftLike>(params: {

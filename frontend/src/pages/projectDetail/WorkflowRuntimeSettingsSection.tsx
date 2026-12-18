@@ -22,6 +22,7 @@ import { engineOptionsFor, peptideEngineOptionsFor, engineSupportsChirality, eng
 import { firstBackboneSlotError, generateCustomResidueCode, type BackboneSlotErrors } from '../../utils/constraintAtomOptions';
 import { useAuth } from '../../hooks/useAuth';
 import { InfoTip } from '../../components/common/InfoTip';
+import { ORAL_DELIVERY_MAX_LENGTH, ORAL_DELIVERY_MIN_LENGTH, ORAL_DELIVERY_RESIDUES } from '../../utils/peptideOralDelivery';
 import { CUSTOM_RESIDUE_SCAFFOLD_SMILES } from './peptideCustomResidues';
 import { PeptideCysSpectrum } from '../../components/project/PeptideCysSpectrum';
 import { Field } from '../../components/common/Field';
@@ -130,6 +131,7 @@ export interface WorkflowRuntimeSettingsSectionProps {
   peptideBicyclicRatio3: number;
   isPeptideBicyclicFixTerminalCys: boolean;
   isPeptideBicyclicIncludeExtraCys: boolean;
+  isPeptideOralDelivery: boolean;
   peptideBicyclicCys1Pos: number;
   peptideBicyclicCys2Pos: number;
   peptideBicyclicCys3Pos: number;
@@ -162,6 +164,7 @@ export interface WorkflowRuntimeSettingsSectionProps {
   onPeptideBicyclicRatioChange: (pct1: number, pct2: number, pct3?: number) => void;
   onPeptideBicyclicFixTerminalCysChange: (value: boolean) => void;
   onPeptideBicyclicIncludeExtraCysChange: (value: boolean) => void;
+  onPeptideOralDeliveryChange: (value: boolean) => void;
   onPeptideBicyclicCys1PosChange: (value: number) => void;
   onPeptideBicyclicCys2PosChange: (value: number) => void;
   onPeptideBicyclicCys3PosChange: (value: number) => void;
@@ -210,6 +213,7 @@ export function WorkflowRuntimeSettingsSection({
   peptideBicyclicRatio3,
   isPeptideBicyclicFixTerminalCys,
   isPeptideBicyclicIncludeExtraCys,
+  isPeptideOralDelivery,
   peptideBicyclicCys1Pos,
   peptideBicyclicCys2Pos,
   peptideBicyclicCys3Pos,
@@ -240,6 +244,7 @@ export function WorkflowRuntimeSettingsSection({
   onPeptideBicyclicRatioChange,
   onPeptideBicyclicFixTerminalCysChange,
   onPeptideBicyclicIncludeExtraCysChange,
+  onPeptideOralDeliveryChange,
   onPeptideBicyclicCys1PosChange,
   onPeptideBicyclicCys2PosChange,
   onPeptideBicyclicCys3PosChange
@@ -668,7 +673,7 @@ export function WorkflowRuntimeSettingsSection({
     () => NATURAL_AMINO_ACID_RESIDUES.filter((entry) => selectedResidueKeySet.has(`natural:${entry.ccd}`)).length,
     [selectedResidueKeySet]
   );
-  const residuePoolControlsDisabled = !isEditable;
+  const residuePoolControlsDisabled = !isEditable || isPeptideOralDelivery;
   const protectedResiduePositions = useMemo(() => {
     const protectedSet = new Set<number>();
     maskChars.forEach((maskChar, idx) => {
@@ -1035,12 +1040,16 @@ export function WorkflowRuntimeSettingsSection({
                         }
                         disabled={!isEditable}
                       >
-                        <option value="linear">Linear</option>
+                        <option value="linear" disabled={isPeptideOralDelivery}>
+                          Linear{isPeptideOralDelivery ? ' (turn off oral delivery)' : ''}
+                        </option>
                         <option value="cyclic" disabled={normalizedBackend === 'alphafold3'}>
                           Cyclic{normalizedBackend === 'alphafold3' ? ' (Protenix2Dock only)' : ''}
                         </option>
-                        <option value="bicyclic" disabled={normalizedBackend === 'alphafold3'}>
-                          Bicyclic{normalizedBackend === 'alphafold3' ? ' (Protenix2Dock only)' : ''}
+                        <option value="bicyclic" disabled={normalizedBackend === 'alphafold3' || isPeptideOralDelivery}>
+                          Bicyclic{normalizedBackend === 'alphafold3'
+                            ? ' (Protenix2Dock only)'
+                            : isPeptideOralDelivery ? ' (turn off oral delivery)' : ''}
                         </option>
                       </select>
                     </Field>
@@ -1058,10 +1067,12 @@ export function WorkflowRuntimeSettingsSection({
                         <option value="l">L-peptide (standard)</option>
                         <option
                           value="d"
-                          disabled={!dChiralityAvailable}
-                          title={dChiralityAvailable
-                            ? 'D-design runs the mirror workflow'
-                            : 'D-design requires a proposer and scorer that declare D support'}
+                          disabled={!dChiralityAvailable || isPeptideOralDelivery}
+                          title={!dChiralityAvailable
+                            ? 'D-design requires a proposer and scorer that declare D support'
+                            : isPeptideOralDelivery
+                              ? 'Oral delivery supports L-peptides only'
+                              : 'D-design runs the mirror workflow'}
                         >
                           D-peptide
                         </option>
@@ -1087,6 +1098,23 @@ export function WorkflowRuntimeSettingsSection({
                       </select>
                     </Field>
                   </div>
+                  <label className="switch-field peptide-runtime-switch">
+                    <input
+                      type="checkbox"
+                      checked={isPeptideOralDelivery}
+                      onChange={(e) => onPeptideOralDeliveryChange(e.target.checked)}
+                      disabled={!isEditable}
+                    />
+                    <span>Oral delivery</span>
+                    <span className="peptide-seed-info" onClick={(e) => e.preventDefault()}>
+                      <InfoTip text={`Design for oral availability after Bhardwaj et al. (Cell 2022): a head-to-tail cyclic ${ORAL_DELIVERY_MIN_LENGTH}–${ORAL_DELIVERY_MAX_LENGTH}-mer built from ${ORAL_DELIVERY_RESIDUES}, with ring-internal backbone hydrogen bonds scored on the predicted structure and traded off against binding on a Pareto front. A reference sequence is first carried into these residues. L-peptide, ESM3 proposer.`} align="start" />
+                    </span>
+                  </label>
+                  {isPeptideOralDelivery ? (
+                    <div className="muted small peptide-runtime-backend-hint">
+                      Cyclic · {ORAL_DELIVERY_MIN_LENGTH}–{ORAL_DELIVERY_MAX_LENGTH} residues · residues {ORAL_DELIVERY_RESIDUES} · binding and oral suitability ranked as a Pareto front
+                    </div>
+                  ) : null}
                   <div className="peptide-structure-seed-row">
                   <div className="field peptide-structure-upload">
                   <span>Initial peptide structure (optional)</span>
@@ -1148,7 +1176,7 @@ export function WorkflowRuntimeSettingsSection({
                         <label className={`peptide-range-box${!isEditable ? ' is-disabled' : ''}`}>
                           <span className="peptide-range-prefix">Min</span>
                           <CommitNumberInput
-                            min={peptideDesignMode === 'bicyclic' ? 8 : 5}
+                            min={isPeptideOralDelivery ? ORAL_DELIVERY_MIN_LENGTH : peptideDesignMode === 'bicyclic' ? 8 : 5}
                             max={peptideLengthMax}
                             value={peptideLengthMin}
                             onCommit={(v) => onPeptideLengthRange(v, peptideLengthMax)}
@@ -1160,7 +1188,7 @@ export function WorkflowRuntimeSettingsSection({
                           <span className="peptide-range-prefix">Max</span>
                           <CommitNumberInput
                             min={peptideLengthMin}
-                            max={80}
+                            max={isPeptideOralDelivery ? ORAL_DELIVERY_MAX_LENGTH : 80}
                             value={peptideLengthMax}
                             onCommit={(v) => onPeptideLengthRange(peptideLengthMin, v)}
                             disabled={!isEditable}

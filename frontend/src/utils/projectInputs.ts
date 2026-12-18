@@ -1,3 +1,5 @@
+import { oralDeliveryLength } from './peptideOralDelivery';
+
 export function isValidNotifyEmail(value: string): boolean {
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value.trim());
 }
@@ -78,6 +80,7 @@ const DEFAULT_PEPTIDE_BICYCLIC_CYS_POSITION_MODE = 'auto';
 const VALID_PEPTIDE_BICYCLIC_CYS_POSITION_MODES = new Set(['auto', 'manual']);
 const DEFAULT_PEPTIDE_BICYCLIC_FIX_TERMINAL_CYS = true;
 const DEFAULT_PEPTIDE_BICYCLIC_INCLUDE_EXTRA_CYS = false;
+const DEFAULT_PEPTIDE_ORAL_DELIVERY = false;
 const DEFAULT_PEPTIDE_BICYCLIC_CYS1_POS = 3;
 const DEFAULT_PEPTIDE_BICYCLIC_CYS2_POS = 8;
 const DEFAULT_PEPTIDE_BICYCLIC_CYS3_POS = 15;
@@ -501,6 +504,7 @@ export function buildDefaultInputConfig(workflowKey: string | null | undefined =
       peptideBicyclicCysPositionMode: DEFAULT_PEPTIDE_BICYCLIC_CYS_POSITION_MODE as 'auto' | 'manual',
       peptideBicyclicFixTerminalCys: DEFAULT_PEPTIDE_BICYCLIC_FIX_TERMINAL_CYS,
       peptideBicyclicIncludeExtraCys: DEFAULT_PEPTIDE_BICYCLIC_INCLUDE_EXTRA_CYS,
+      peptideOralDelivery: DEFAULT_PEPTIDE_ORAL_DELIVERY,
       peptideBicyclicCys1Pos: DEFAULT_PEPTIDE_BICYCLIC_CYS1_POS,
       peptideBicyclicCys2Pos: DEFAULT_PEPTIDE_BICYCLIC_CYS2_POS,
       peptideBicyclicCys3Pos: DEFAULT_PEPTIDE_BICYCLIC_CYS3_POS,
@@ -634,19 +638,23 @@ function normalizeOptions(value: unknown): PredictionOptions {
   )
     ? (structureModeRaw as 'auto' | 'helix' | 'hairpin' | 'strand_loop')
     : 'auto';
+  const peptideOralDelivery = normalizeBooleanOption(
+    raw.peptideOralDelivery ?? rawObj.peptide_oral_delivery ?? rawObj.oral_delivery,
+    DEFAULT_PEPTIDE_ORAL_DELIVERY
+  );
   const minPeptideLength = peptideDesignMode === 'bicyclic' ? 8 : 5;
-  const peptideLengthMin = normalizeIntegerOption(
+  const peptideLengthMin = oralDeliveryLength(normalizeIntegerOption(
     raw.peptideLengthMin ?? rawObj.peptide_length_min,
     DEFAULT_PEPTIDE_BINDER_LENGTH,
     minPeptideLength,
     80
-  );
-  const peptideLengthMax = normalizeIntegerOption(
+  ), peptideOralDelivery);
+  const peptideLengthMax = oralDeliveryLength(normalizeIntegerOption(
     raw.peptideLengthMax ?? rawObj.peptide_length_max,
     DEFAULT_PEPTIDE_BINDER_LENGTH,
     peptideLengthMin,
     80
-  );
+  ), peptideOralDelivery);
   const effectiveBinderLength = peptideLengthMax;
   const peptideBinderLength = peptideLengthMin === peptideLengthMax
     ? peptideLengthMin : undefined;
@@ -799,6 +807,7 @@ function normalizeOptions(value: unknown): PredictionOptions {
       peptideBicyclicCysPositionMode,
       peptideBicyclicFixTerminalCys,
       peptideBicyclicIncludeExtraCys,
+      peptideOralDelivery,
       peptideBicyclicCys1Pos,
       peptideBicyclicCys2Pos,
       peptideBicyclicCys3Pos,
@@ -856,6 +865,7 @@ function normalizeOptions(value: unknown): PredictionOptions {
     peptideBicyclicCysPositionMode,
     peptideBicyclicFixTerminalCys,
     peptideBicyclicIncludeExtraCys,
+    peptideOralDelivery,
     peptideBicyclicCys1Pos,
     peptideBicyclicCys2Pos,
     peptideBicyclicCys3Pos,
