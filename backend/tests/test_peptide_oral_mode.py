@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import pytest
+
+from backend.runtime import peptide_design_backend, peptide_oral
+from backend.runtime.peptide_design_backend import run_peptide_design_backend
+
+TARGET_YAML = "version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: NLYIQWLKDGGPSSGRPPPS\n"
+ORAL = {"peptideOralDelivery": True, "peptideDesignMode": "cyclic"}
+
+
+class ReachedStrategyConstruction(Exception):
+    pass
+
+
+@pytest.fixture
+def strategy_arguments(monkeypatch):
+    built = {}
+
+    def build(*args, **kwargs):
+        built.update(kwargs)
+        raise ReachedStrategyConstruction()
+
+    monkeypatch.setattr(peptide_design_backend, "_build_esm3_strategy", build)
+    return built
+
+
+def dispatch(tmp_path, **options):
+    return run_peptide_design_backend(
+        temp_dir=str(tmp_path), yaml_content=TARGET_YAML, output_archive_path=str(tmp_path / "out.zip"),
+        backend="protenix2dock", predict_args={}, model_name=None, seed=1, options=options,
+        target_chain_id="A", progress_path=None, custom_ccd_molecules=[])
+
+
+def test_an_oral_run_is_a_cyclic_macrocycle_sampled_from_the_profile_alphabet(tmp_path, strategy_arguments):
+    with pytest.raises(ReachedStrategyConstruction):
+        dispatch(tmp_path, **ORAL, peptideLengthMin=8, peptideLengthMax=25, peptideExcludedAAs=["F"])
+    built = strategy_arguments
+    assert (built["design_mode"], built["peptide_chirality"], built["allowed_aas"]) == ("cyclic", "l", "AVLIP")
+    assert (built["length_lo"], built["length_hi"], built["binder_length"]) == (8, 12, 12)
+    assert "".join(sorted(built["excluded_aas"])) == "CDEFGHKMNQRSTWY"
+
+
+def test_an_oral_run_without_a_length_window_spans_the_whole_profile_range(tmp_path, strategy_arguments):
+    with pytest.raises(ReachedStrategyConstruction):
+        dispatch(tmp_path, **ORAL)
+    assert (strategy_arguments["length_lo"], strategy_arguments["length_hi"]) == (6, 12)
+
+
+def test_a_fixed_oral_length_stays_inside_the_profile(tmp_path, strategy_arguments):
+    with pytest.raises(ReachedStrategyConstruction):
+        dispatch(tmp_path, **ORAL, peptideBinderLength=9)
+    assert (strategy_arguments["length_lo"], strategy_arguments["binder_length"]) == (None, 9)
+
+
+@pytest.mark.parametrize("options, message", [
+    ({"peptideOralDelivery": True, "peptideDesignMode": "linear"}, "头尾环化"),
+    ({"peptideOralDelivery": True, "peptideDesignMode": "bicyclic"}, "头尾环化"),
+    ({"peptideOralDelivery": "true", "peptideDesignMode": "cyclic", "peptideChirality": "d"}, "L 型肽"),
+    ({**ORAL, "peptideProposerBackend": "rfd4"}, "ESM3"),
+    ({**ORAL, "peptideLengthMin": 20, "peptideLengthMax": 25}, "有交集"),
+    ({**ORAL, "peptideBinderLength": 15}, "须在 6–12"),
+    ({**ORAL, "peptideExcludedAAs": list("AVLFIP")}, "可用残基为空"),
+])
+def test_requests_the_profile_cannot_honor_are_refused_up_front(tmp_path, options, message):
+    with pytest.raises(ValueError, match=message):
+        dispatch(tmp_path, **options)
+
+
+def test_a_run_without_the_option_keeps_the_generic_proposer(tmp_path, strategy_arguments):
+    with pytest.raises(ReachedStrategyConstruction):
+        dispatch(tmp_path, peptideDesignMode="cyclic")
+    assert (strategy_arguments["allowed_aas"], strategy_arguments["length_lo"]) == (None, None)
+
+
+def test_oral_suitability_joins_the_elite_objectives_only_when_scored():
+    row = {"interface_confidence": 0.5, "binder_confidence": 0.6, "pair_iptm_confidence": 0.4}
+    assert len(peptide_design_backend._peptide_objectives(row)) == 4
+    assert peptide_design_backend._peptide_objectives({**row, "oral_score": 0.7}) == (0.5, 0.6, 0.4, 1.0, 0.7)
+
+
+def test_binding_and_oral_suitability_rank_a_pareto_front_ordered_by_binding():
+    rows = [
+        {"sequence": "AAAAAAAA", "composite_score": 0.30, "oral_score": 0.90},
+        {"sequence": "CCCCCCCC", "composite_score": 0.90, "oral_score": 0.20},
+        {"sequence": "DDDDDDDD", "composite_score": 0.60, "oral_score": 0.60},
+        {"sequence": "EEEEEEEE", "composite_score": 0.55, "oral_score": 0.50},
+    ]
+    peptide_design_backend._rank_on_binding_oral_front(rows)
+    assert [(row["sequence"], row["pareto_rank"]) for row in rows] == [
+        ("CCCCCCCC", 1), ("DDDDDDDD", 1), ("AAAAAAAA", 1), ("EEEEEEEE", 2)]
+
+
+def test_the_hydrophobic_liability_is_not_raised_against_the_profile_composition():
+    assert peptide_design_backend._peptide_sequence_liability_penalty("AVLFIPAV")["penalty"] > 0
+    assert peptide_design_backend._peptide_sequence_liability_penalty(
+        "AVLFIPAV", hydrophobic_penalty=False)["penalty"] == 0
+
+
+def test_masks_and_references_are_carried_into_the_profile_alphabet():
+    assert peptide_oral.mask_from_reference("KXCP") == "LXAP"
+    seeds = peptide_oral.seed_sequences("AVLFIP", [6, 12], __import__("random").Random(3))
+    assert len(seeds) == 2 and all(peptide_oral.assess(seed).compliant for seed in seeds)

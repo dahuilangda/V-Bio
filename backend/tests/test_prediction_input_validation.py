@@ -153,5 +153,34 @@ class PredictRouteRunSettingsTests(unittest.TestCase):
                 self.assertEqual(response.get_json()["msa_mode"], expected)
 
 
+class PredictRouteOralDeliveryTests(unittest.TestCase):
+    def _post_options(self, options):
+        app, predict_task = _app()
+        response = _post(app, workflow="peptide_design",
+                         peptide_design_options=json.dumps({"peptideOralDelivery": True, **options}))
+        return response, predict_task
+
+    def test_an_oral_macrocycle_request_is_accepted_and_keeps_the_option(self):
+        response, predict_task = self._post_options(
+            {"peptideDesignMode": "cyclic", "peptideLengthMin": 8, "peptideLengthMax": 12})
+        self.assertEqual(response.status_code, 202, response.get_json())
+        options = predict_task.apply_async.call_args.kwargs["args"][0]["peptide_design_options"]
+        self.assertTrue(options["peptideOralDelivery"])
+
+    def test_requests_the_profile_cannot_honor_are_refused_before_dispatch(self):
+        cases = (
+            ({"peptideDesignMode": "linear"}, "头尾环化"),
+            ({"peptideDesignMode": "cyclic", "peptideChirality": "d"}, "L 型肽"),
+            ({"peptideDesignMode": "cyclic", "peptideProposerBackend": "rfd4"}, "ESM3"),
+            ({"peptideDesignMode": "cyclic", "peptideLengthMin": 20, "peptideLengthMax": 25}, "有交集"),
+        )
+        for options, message in cases:
+            with self.subTest(options=options):
+                response, predict_task = self._post_options(options)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(message, response.get_json()["error"])
+                predict_task.apply_async.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,7 +16,7 @@ import time
 import zipfile
 from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import yaml
 from rdkit import Chem
@@ -85,6 +85,7 @@ from backend.runtime.linker_measurement import (
     rebuild_single_atom_linker_anchor,
 )
 from backend.runtime import candidate_pool
+from backend.runtime import peptide_oral
 from backend.runtime.design_strategy import (
     Esm3Strategy,
     Rfd4Strategy,
@@ -686,7 +687,8 @@ def _peptide_allowed_residues(natural_pool: List[str], design_mode: str) -> List
     return residues
 
 
-def _peptide_sequence_liability_penalty(sequence: str, modifications: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+def _peptide_sequence_liability_penalty(sequence: str, modifications: Optional[List[Dict[str, Any]]] = None,
+                                        hydrophobic_penalty: bool = True) -> Dict[str, Any]:
     seq = str(sequence or "").upper()
     length = max(1, len(seq))
     counts = Counter(seq)
@@ -703,7 +705,7 @@ def _peptide_sequence_liability_penalty(sequence: str, modifications: Optional[L
             run = 1
     repeated_triples = sum(1 for idx in range(0, max(0, len(seq) - 2)) if seq[idx] == seq[idx + 1] == seq[idx + 2])
     penalty = 0.0
-    if hydrophobic_ratio > 0.58:
+    if hydrophobic_penalty and hydrophobic_ratio > 0.58:
         penalty += (hydrophobic_ratio - 0.58) * 0.35
     if charged_ratio > 0.45:
         penalty += (charged_ratio - 0.45) * 0.20
@@ -782,16 +784,36 @@ def _peptide_objectives(row: Dict[str, Any]) -> Tuple[float, float, float, float
         _peptide_float(row, "binder_confidence"),
         _peptide_float(row, "pair_iptm_confidence"),
         _peptide_float(row, "developability_score", 1.0),
-    )
+    ) + ((_peptide_float(row, "oral_score"),) if "oral_score" in row else ())
 
 
-def _peptide_dominates(row_a: Dict[str, Any], row_b: Dict[str, Any]) -> bool:
-    obj_a = _peptide_objectives(row_a)
-    obj_b = _peptide_objectives(row_b)
+def _peptide_dominates(
+    row_a: Dict[str, Any],
+    row_b: Dict[str, Any],
+    objectives: Callable[[Dict[str, Any]], Tuple[float, ...]] = _peptide_objectives,
+) -> bool:
+    obj_a = objectives(row_a)
+    obj_b = objectives(row_b)
     return all(a >= b for a, b in zip(obj_a, obj_b)) and any(a > b for a, b in zip(obj_a, obj_b))
 
 
-def _peptide_non_dominated_fronts(results: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
+def _peptide_binding_oral_objectives(row: Dict[str, Any]) -> Tuple[float, float]:
+    return _peptide_rank_score(row), _peptide_float(row, "oral_score")
+
+
+def _rank_on_binding_oral_front(results: List[Dict[str, Any]]) -> None:
+    """Pareto rank of each result on binding against oral suitability, the front ordered by binding."""
+    fronts = _peptide_non_dominated_fronts(results, objectives=_peptide_binding_oral_objectives)
+    for rank, front in enumerate(fronts, start=1):
+        for row in front:
+            row["pareto_rank"] = rank
+    results.sort(key=lambda row: (row["pareto_rank"], -_peptide_rank_score(row)))
+
+
+def _peptide_non_dominated_fronts(
+    results: List[Dict[str, Any]],
+    objectives: Callable[[Dict[str, Any]], Tuple[float, ...]] = _peptide_objectives,
+) -> List[List[Dict[str, Any]]]:
     candidates = [row for row in results if str(row.get("sequence") or "")]
     domination_counts: Dict[int, int] = {}
     dominated_by_index: Dict[int, List[int]] = {}
@@ -802,9 +824,9 @@ def _peptide_non_dominated_fronts(results: List[Dict[str, Any]]) -> List[List[Di
         for other_idx, other in enumerate(candidates):
             if idx == other_idx:
                 continue
-            if _peptide_dominates(row, other):
+            if _peptide_dominates(row, other, objectives):
                 dominated.append(other_idx)
-            elif _peptide_dominates(other, row):
+            elif _peptide_dominates(other, row, objectives):
                 domination_count += 1
         dominated_by_index[idx] = dominated
         domination_counts[idx] = domination_count
@@ -3345,6 +3367,7 @@ def _build_esm3_strategy(
     proposer_prefix: str,
     proposer_suffix: str,
     random_seed: int,
+    allowed_aas: Optional[str] = None,
 ) -> Esm3Strategy:
     log_path = Path(temp_dir) / "proposals.log"
 
@@ -3376,12 +3399,15 @@ def _build_esm3_strategy(
         excluded_aas=excluded_aas,
         fixed_prefix=proposer_prefix,
         fixed_suffix=proposer_suffix,
+        allowed_aas=list(allowed_aas) if allowed_aas else None,
+        min_entropy=peptide_oral.MIN_ENTROPY if allowed_aas else None,
         seed=random_seed,
         log=log,
     )
     log(
         f"ESM3 proposal engine ready (length={binder_length or 'adaptive'}, "
-        f"mode={design_mode}, structure={structure_mode})")
+        f"mode={design_mode}, structure={structure_mode}"
+        f"{', alphabet=' + allowed_aas if allowed_aas else ''})")
     return Esm3Strategy(proposer, natural_pool, unnatural_pool)
 
 
@@ -3427,6 +3453,7 @@ def run_peptide_design_backend(
     peptide_chirality = str(options.get("peptideChirality") or options.get("peptide_chirality") or "l").strip().lower()
     if peptide_chirality not in ("l", "d"):
         raise ValueError(f"Invalid peptide chirality '{peptide_chirality}'. Must be 'l' or 'd'.")
+    oral = peptide_oral.requested(options)
     structure_mode = str(
         options.get("peptideStructureMode")
         or options.get("structure_mode") or "env").strip().lower()
@@ -3469,6 +3496,12 @@ def run_peptide_design_backend(
     proposer_backend_sel = str(
         options.get("peptideProposerBackend")
         or options.get("peptide_proposer_backend") or "esm3").strip().lower()
+    oral_error = peptide_oral.request_error(options, design_mode, peptide_chirality, proposer_backend_sel)
+    if oral_error:
+        raise ValueError(oral_error)
+    if oral:
+        _length_lo, _length_hi, binder_length = peptide_oral.resolve_length(
+            options, binder_length, _length_lo, _length_hi)
     strategy_cls = strategy_class(proposer_backend_sel)
     iterations = strategy_cls.generations or _read_int_option(
         options, "peptideIterations", 12, min_value=2, max_value=100)
@@ -3477,7 +3510,10 @@ def run_peptide_design_backend(
     use_initial_sequence = _read_bool_option(options, "peptideUseInitialSequence", False)
     sequence_mask = ""
     if strategy_cls.uses_sequence_mask:
-        mask_raw = str(options.get("peptideSequenceMask") or "")
+        mask_source = options.get("peptideSequenceMask")
+        if oral:
+            mask_source = peptide_oral.mask_from_reference(mask_source)
+        mask_raw = str(mask_source or "")
         mask_stripped = mask_raw.replace("-", "").replace("_", "").replace(" ", "").upper()
         if (mask_stripped and _length_lo
                 and len(mask_stripped) != binder_length
@@ -3485,8 +3521,14 @@ def run_peptide_design_backend(
             sequence_mask = mask_stripped
             _normalize_sequence_mask(sequence_mask, len(sequence_mask))
         else:
-            sequence_mask = _normalize_sequence_mask(options.get("peptideSequenceMask"), binder_length)
+            sequence_mask = _normalize_sequence_mask(mask_source, binder_length)
     excluded_aas = _normalize_excluded_aas(options.get("peptideExcludedAAs"))
+    oral_alphabet = None
+    if oral:
+        excluded_aas = sorted(set(excluded_aas) | set(peptide_oral.excluded_residues()))
+        oral_alphabet = peptide_oral.allowed_residues(excluded_aas)
+        if not oral_alphabet:
+            raise ValueError("口服模式的可用残基为空：peptideExcludedAAs 不能排除全部 A V L I F P。")
     linker_ccd = str(options.get("peptideBicyclicLinkerCcd") or "SEZ").strip().upper() or "SEZ"
     fixed_mods_raw = options.get("peptideFixedModifications")
     fixed_modifications: List[Dict[str, Any]] = []
@@ -3623,17 +3665,23 @@ def run_peptide_design_backend(
     _peptide_allowed_residues(natural_pool, design_mode)
     nonnatural_min = _read_int_option(options, "peptideNonNaturalMin", 0, min_value=0, max_value=binder_length)
     nonnatural_max = _read_int_option(options, "peptideNonNaturalMax", 0, min_value=0, max_value=binder_length)
+    if oral:
+        nonnatural_min = nonnatural_max = 0
     if "peptideNonNaturalMax" in options and nonnatural_max < nonnatural_min:
         raise ValueError(
             f"非天然氨基酸数量窗口无效：min {nonnatural_min} > max {nonnatural_max}。")
 
     initial_sequence = ""
     if use_initial_sequence:
-        initial_sequence = _normalize_initial_sequence(
-            options.get("peptideInitialSequence"),
-            binder_length=binder_length,
-            sequence_mask=sequence_mask,
-        )
+        if oral:
+            initial_sequence = _apply_sequence_mask(
+                peptide_oral.from_reference(options.get("peptideInitialSequence")), sequence_mask)
+        else:
+            initial_sequence = _normalize_initial_sequence(
+                options.get("peptideInitialSequence"),
+                binder_length=binder_length,
+                sequence_mask=sequence_mask,
+            )
 
 
     total_tasks = iterations * population_size
@@ -3687,7 +3735,7 @@ def run_peptide_design_backend(
             _pocket_contacts_for_staged_space(
                 base_yaml_data, options, resolved_target_chain_id))
         seed_sequences: List[str] = []
-        if not initial_sequence and pocket_sequence_contacts:
+        if not initial_sequence and pocket_sequence_contacts and not oral:
             pocket_res = "".join(
                 _pocket_residue_letters(pocket_sequence_contacts, base_yaml_data,
                                         target_chain_id))
@@ -3713,6 +3761,10 @@ def run_peptide_design_backend(
                     f"(pocket {pocket_res}, basic={n_basic} aromatic={n_aromatic} "
                     f"→ {n_acid} acidic + {n_aro} aromatic positions)",
                     file=sys.stderr)
+        if oral and not initial_sequence:
+            seed_sequences = peptide_oral.seed_sequences(
+                oral_alphabet, [_length_lo, _length_hi] if _length_lo else [binder_length],
+                random.Random(random_seed))
         if initial_sequence and initial_sequence not in seed_sequences:
             seed_sequences.insert(0, initial_sequence)
 
@@ -3769,6 +3821,7 @@ def run_peptide_design_backend(
             proposer_prefix=proposer_prefix,
             proposer_suffix=proposer_suffix,
             random_seed=random_seed,
+            allowed_aas=oral_alphabet,
         )
     pocket_constraint_blueprint: Optional[Dict[str, Any]] = (
         {"contacts": [[c, n] for c, n in pocket_author_contacts]}
@@ -3861,6 +3914,8 @@ def run_peptide_design_backend(
                     "binder_confidence": row.get("binder_confidence"),
                     "pair_iptm_confidence": row.get("pair_iptm_confidence"),
                     "developability_score": row.get("developability_score"),
+                    "oral_score": row.get("oral_score"),
+                    "pareto_rank": row.get("pareto_rank"),
                     "liability_penalty": row.get("liability_penalty"),
                     "target_chain_id": row.get("target_chain_id"),
                     "binder_chain_id": row.get("binder_chain_id"),
@@ -3921,6 +3976,7 @@ def run_peptide_design_backend(
 
         generation_candidates: List[Dict[str, Any]] = []
         generation_rejected_rows: List[Dict[str, Any]] = []
+        oral_rejected = 0
 
         try:
             _proposer_elites: List[Dict[str, Any]] = list(elite_population)
@@ -3965,6 +4021,9 @@ def run_peptide_design_backend(
                                           + len(lm_sequence)),
                         )
                     lm_mods = [m for m in (lm_mods or []) if isinstance(m, dict)]
+                if oral and not peptide_oral.assess(lm_sequence).compliant:
+                    oral_rejected += 1
+                    continue
                 lm_key = _peptide_candidate_key(lm_sequence, lm_mods)
                 if lm_key in evaluated_sequences:
                     continue
@@ -3979,6 +4038,9 @@ def run_peptide_design_backend(
                     break
         except Exception as exc:
             raise RuntimeError(f"PeptideLM propose 失败（generation {generation}）：{exc}") from exc
+        if oral_rejected:
+            print(f"[oral] generation {generation}: {oral_rejected} proposals left the profile",
+                  file=sys.stderr)
 
         if not generation_candidates:
             break
@@ -4499,10 +4561,11 @@ def run_peptide_design_backend(
             if peptide_chirality != 'd':
                 lpeptide_keep_file = _persist_lpeptide_structure_keep(
                     parent_task_id, generation, candidate_sequence, structure_file)
-            degeneracy_flags = _seq_quality.degeneracy_flags(
-                candidate_sequence,
-                fixed_prefix=proposer_prefix,
-                fixed_suffix=proposer_suffix)
+            degeneracy_flags = (
+                [] if oral else _seq_quality.degeneracy_flags(
+                    candidate_sequence,
+                    fixed_prefix=proposer_prefix,
+                    fixed_suffix=proposer_suffix))
             degeneracy_penalty = _seq_quality.degeneracy_penalty(degeneracy_flags)
             if degeneracy_penalty > 0 and isinstance(composite_score, (int, float)):
                 composite_score = max(0.0, composite_score - degeneracy_penalty)
@@ -4533,6 +4596,8 @@ def run_peptide_design_backend(
                 "binder_confidence": binder_confidence,
                 "pair_iptm_confidence": pair_iptm_confidence,
                 "developability_score": developability_score,
+                "oral_score": oral_score,
+                "oral_profile": oral_profile,
                 "liability_penalty": liability_penalty,
                 "degeneracy_flags": degeneracy_flags,
                 "degeneracy_penalty": degeneracy_penalty,
@@ -4670,11 +4735,15 @@ def run_peptide_design_backend(
                 if interface_metric_value is not None
                 else pair_iptm_confidence
             )
-            liability = _peptide_sequence_liability_penalty(candidate_sequence, candidate_modifications)
+            liability = _peptide_sequence_liability_penalty(
+                candidate_sequence, candidate_modifications, hydrophobic_penalty=not oral)
             liability_penalty = float(liability.get("penalty") or 0.0)
             developability_score = max(0.0, 1.0 - liability_penalty)
             _native_structure = _select_primary_structure_file(result_dir)
             structure_file = _native_structure
+            oral_profile = (
+                peptide_oral.candidate_report(candidate_sequence, structure_file) if oral else None)
+            oral_score = oral_profile.pop("score") if oral_profile else None
             native_pocket_min = None
             if pocket_sequence_contacts and _native_structure is not None:
                 try:
@@ -4968,6 +5037,8 @@ def run_peptide_design_backend(
     elite_pool = gated if gated else all_results
     top_results = _select_nsga2_peptide_elites(elite_pool, min(24, len(elite_pool)))
     top_results.sort(key=_peptide_rank_score, reverse=True)
+    if oral:
+        _rank_on_binding_oral_front(top_results)
     if not top_results:
         raise RuntimeError("Peptide design produced no valid candidates.")
 
@@ -5147,6 +5218,7 @@ def run_peptide_design_backend(
                 "backend": peptide_backend,
                 "chirality": peptide_chirality,
                 "design_mode": design_mode,
+                "oral_delivery": oral,
                 "binder_length": binder_length,
                 "iterations": iterations,
                 "population_size": population_size,
@@ -5158,6 +5230,7 @@ def run_peptide_design_backend(
             "peptide_design": {
                 "backend": peptide_backend,
                 "design_mode": design_mode,
+                "oral_delivery": oral,
                 "binder_length": binder_length,
                 "iterations": iterations,
                 "population_size": population_size,

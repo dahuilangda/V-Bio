@@ -530,6 +530,15 @@ def register_prediction_routes(
             or peptide_design_options.get('peptide_proposer_backend') or 'esm3'
         ).strip().lower() if workflow == 'peptide_design' else ''
         proposer_uses_rfd4 = proposer_backend_sel == 'rfd4'
+        if workflow == 'peptide_design':
+            from backend.runtime.peptide_oral import request_error as oral_request_error
+            oral_error = oral_request_error(
+                peptide_design_options, design_mode,
+                str(peptide_design_options.get('peptideChirality')
+                    or peptide_design_options.get('peptide_chirality') or 'l').strip().lower(),
+                proposer_backend_sel)
+            if oral_error:
+                return jsonify({'error': oral_error}), 400
 
         priority = request.form.get('priority', 'default').lower()
         if priority not in ['high', 'default']:

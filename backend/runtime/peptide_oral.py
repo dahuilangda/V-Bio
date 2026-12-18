@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import random
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -26,6 +27,9 @@ REFERENCE_SUBSTITUTIONS = {
     "W": "F", "Y": "F",
 }
 SCORE_WEIGHTS = {"nh_satisfaction": 0.55, "hbond_floor": 0.25, "size": 0.20}
+MIN_ENTROPY = 1.0
+SEED_COUNT = 2
+DRAW_ATTEMPTS = 1000
 Point = Tuple[float, float, float]
 
 
@@ -68,6 +72,45 @@ def length_window(low: Optional[int], high: Optional[int]) -> Tuple[int, int]:
     if window[0] > window[1]:
         raise ValueError(f"口服模式的肽长度窗口须与 {MIN_LENGTH}–{MAX_LENGTH} 有交集，当前为 {low}–{high}。")
     return window
+
+
+def resolve_length(options: Dict[str, Any], fixed: int, low: Optional[int],
+                   high: Optional[int]) -> Tuple[Optional[int], Optional[int], int]:
+    """(low, high, nominal) length of an oral request, the requested window narrowed to the profile."""
+    if low is None:
+        if "peptideBinderLength" in options:
+            return None, None, fixed_length(fixed)
+        low, high = MIN_LENGTH, MAX_LENGTH
+    low, high = length_window(low, high)
+    return low, high, high
+
+
+def _optional_int(value: Any) -> Optional[int]:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def request_error(options: Dict[str, Any], design_mode: str, chirality: str, proposer: str) -> Optional[str]:
+    """Why a request cannot run under the profile, or None when it can."""
+    if not requested(options):
+        return None
+    if design_mode != "cyclic":
+        return "口服模式只支持头尾环化的环肽（cyclic）。"
+    if chirality != "l":
+        return "口服模式目前只支持 L 型肽。"
+    if proposer != "esm3":
+        return "口服模式目前只支持 ESM3 提议器。"
+    window = "peptideLengthMin" in options or "peptide_length_min" in options
+    try:
+        resolve_length(
+            options, _optional_int(options.get("peptideBinderLength")) or MAX_LENGTH,
+            _optional_int(options.get("peptideLengthMin", options.get("peptide_length_min"))) if window else None,
+            _optional_int(options.get("peptideLengthMax", options.get("peptide_length_max"))) if window else None)
+    except ValueError as exc:
+        return str(exc)
+    return None
 
 
 def min_backbone_hbonds(length: int) -> int:
@@ -119,6 +162,26 @@ def from_reference(sequence: str) -> str:
     while mean_hydropathy("".join(letters)) > MAX_MEAN_HYDROPATHY and positions:
         letters[positions.pop(0)] = "A"
     return "".join(letters)
+
+
+def mask_from_reference(mask: Any) -> str:
+    """A design mask with its fixed residues carried into the profile alphabet."""
+    return "".join(REFERENCE_SUBSTITUTIONS.get(char, char) for char in str(mask or ""))
+
+
+def random_sequence(alphabet: str, length: int, rng: random.Random) -> str:
+    """A compliant sequence drawn from the alphabet."""
+    for _ in range(DRAW_ATTEMPTS):
+        sequence = "".join(rng.choice(alphabet) for _ in range(length))
+        if assess(sequence).compliant:
+            return sequence
+    raise ValueError(f"无法从残基集合 {alphabet} 中得到符合口服模式的 {length} 肽。")
+
+
+def seed_sequences(alphabet: str, lengths: Sequence[int], rng: random.Random) -> List[str]:
+    """Compliant starting sequences spread over the length range."""
+    spread = sorted({rng.randint(min(lengths), max(lengths)) for _ in range(SEED_COUNT)})
+    return [random_sequence(alphabet, length, rng) for length in spread]
 
 
 def _angle(first: Point, vertex: Point, second: Point) -> float:
