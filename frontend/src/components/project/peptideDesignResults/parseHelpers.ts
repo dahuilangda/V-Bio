@@ -73,6 +73,8 @@ export interface PeptideDesignCandidate {
   interfaceMetricSource: 'ipsae' | 'iptm' | 'none';
   iptm: number | null;
   ipsae: number | null;
+  oralScore: number | null;
+  paretoRank: number | null;
   generation: number | null;
   modelLabel: string;
   structureText: string;
@@ -1151,6 +1153,8 @@ export function parseCandidateRows(
         ipsaeRaw ?? (interfaceMetric.source === 'ipsae' ? interfaceMetric.value : null)
       );
       const iptm = normalizeIptm(firstFiniteMetric(row, ['pair_iptm', 'iptm', 'ligand_iptm', 'protein_iptm']));
+      const oralScore = normalizeIptm(firstFiniteMetric(row, ['oral_score', 'oralScore']));
+      const paretoRank = firstFiniteMetric(row, ['pareto_rank', 'paretoRank']);
       const score = storedScore ?? computePeptideCompositeScore(row, plddt, interfaceMetric.value);
       const generation = firstFiniteMetric(row, ['generation', 'iteration', 'iter']);
       const rankRaw = firstFiniteMetric(row, ['rank', 'ranking', 'order']);
@@ -1186,6 +1190,8 @@ export function parseCandidateRows(
         interfaceMetricSource: interfaceMetric.source,
         iptm,
         ipsae,
+        oralScore,
+        paretoRank: paretoRank === null ? null : Math.max(1, Math.floor(paretoRank)),
         generation: generation === null ? null : Math.max(0, Math.floor(generation)),
         modelLabel,
         structureText: structure.structureText,

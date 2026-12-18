@@ -115,6 +115,7 @@ export function PeptideDesignResultsWorkspace({
     () => candidates.some((candidate) => candidate.interfaceMetricSource === 'ipsae' || candidate.ipsae !== null),
     [candidates]
   );
+  const showOral = useMemo(() => candidates.some((candidate) => candidate.oralScore !== null), [candidates]);
   const interfaceMetricHeaderLabel = useMemo(() => {
     const hasIptm = candidates.some((candidate) => candidate.interfaceMetricSource === 'iptm');
     if (hasAnyIpsae && hasIptm) return 'Interface';
@@ -345,6 +346,7 @@ export function PeptideDesignResultsWorkspace({
                   {interfaceMetricHeaderLabel}{sortMark('interface')}
                 </button>
               </th>
+              {showOral ? <th className="col-insights peptide-col-metric">Oral</th> : null}
             </tr>
           </thead>
           <tbody>
@@ -356,13 +358,14 @@ export function PeptideDesignResultsWorkspace({
                 isCardMode={cardMode}
                 scoreMin={scoreRange.min}
                 scoreMax={scoreRange.max}
+                showOral={showOral}
                 onOpen={openCandidateCard}
                 onSelect={selectCandidateCard}
               />
             ))}
             {sortedCandidates.length === 0 ? (
               <tr>
-                <td colSpan={7}>
+                <td colSpan={showOral ? 8 : 7}>
                   <div className="ligand-preview-empty">No designed peptide records yet.</div>
                 </td>
               </tr>

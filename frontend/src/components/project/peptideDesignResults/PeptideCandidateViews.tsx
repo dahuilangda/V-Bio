@@ -17,6 +17,7 @@ interface PeptideCandidateTableRowProps {
   isCardMode: boolean;
   scoreMin: number | null;
   scoreMax: number | null;
+  showOral: boolean;
   onOpen: (candidateId: string) => void;
   onSelect: (candidateId: string) => void;
 }
@@ -27,6 +28,7 @@ export const PeptideCandidateTableRow = memo(function PeptideCandidateTableRow({
   isCardMode,
   scoreMin,
   scoreMax,
+  showOral,
   onOpen,
   onSelect
 }: PeptideCandidateTableRowProps) {
@@ -35,6 +37,7 @@ export const PeptideCandidateTableRow = memo(function PeptideCandidateTableRow({
   const interfaceTone = confidenceTone(
     candidate.interfaceMetric === null ? null : candidate.interfaceMetric * 100
   );
+  const oralTone = confidenceTone(candidate.oralScore === null ? null : candidate.oralScore * 100);
   const sequenceRows = useMemo(() => {
     const sequenceTokens = buildPeptideLigandViewTokens(candidate.sequence, candidate.modifications);
     return Array.from(
@@ -111,6 +114,14 @@ export const PeptideCandidateTableRow = memo(function PeptideCandidateTableRow({
           {formatInterfaceMetric(candidate.interfaceMetric)}
         </span>
       </td>
+      {showOral ? (
+        <td className="col-insights peptide-col-metric">
+          <span className={`peptide-table-value conf-tone-${oralTone}`}>
+            {candidate.oralScore === null ? '-' : formatInterfaceMetric(candidate.oralScore)}
+          </span>
+          {candidate.paretoRank === 1 ? <span className="peptide-pareto-tag">Front</span> : null}
+        </td>
+      ) : null}
     </tr>
   );
 });
@@ -136,6 +147,7 @@ export const PeptideCandidateCard = memo(function PeptideCandidateCard({
   const plddtTone = confidenceTone(candidate.plddt);
   const iptmTone = confidenceTone(candidate.iptm === null ? null : candidate.iptm * 100);
   const ipsaeTone = confidenceTone(candidate.ipsae === null ? null : candidate.ipsae * 100);
+  const oralTone = confidenceTone(candidate.oralScore === null ? null : candidate.oralScore * 100);
   const sequenceRows = useMemo(() => {
     const sequenceTokens = buildPeptideLigandViewTokens(candidate.sequence, candidate.modifications);
     return Array.from(
@@ -216,6 +228,13 @@ export const PeptideCandidateCard = memo(function PeptideCandidateCard({
           <span className={`lead-opt-card-pill conf-tone-${ipsaeTone}`}>
             <span className="lead-opt-card-pill-key">ipSAE</span>
             <strong>{formatInterfaceMetric(candidate.ipsae)}</strong>
+          </span>
+        ) : null}
+        {candidate.oralScore !== null ? (
+          <span className={`lead-opt-card-pill conf-tone-${oralTone}`}>
+            <span className="lead-opt-card-pill-key">Oral</span>
+            <strong>{formatInterfaceMetric(candidate.oralScore)}</strong>
+            {candidate.paretoRank === 1 ? <span className="peptide-pareto-tag">Front</span> : null}
           </span>
         ) : null}
       </div>

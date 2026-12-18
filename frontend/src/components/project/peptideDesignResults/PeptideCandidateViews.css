@@ -239,3 +239,12 @@
 .peptide-result-card .lead-opt-card-pill.conf-tone-na strong {
   color: #7a7469;
 }
+
+.peptide-pareto-tag {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  border: 1px solid var(--line);
+}
