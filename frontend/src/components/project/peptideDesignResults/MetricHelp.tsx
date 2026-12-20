@@ -1,4 +1,4 @@
-import { CircleAlert } from 'lucide-react';
+import { ChevronDown, CircleAlert } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -6,17 +6,23 @@ export function MetricHelp({ oral = false }: { oral?: boolean }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
   const [open, setOpen] = useState(false);
 
   useLayoutEffect(() => {
     const button = trigger.current;
     const popup = panel.current;
-    if (!open || !button || !popup) return;
+    if (!open || !button || !popup) {
+      setExpanded(false);
+      return;
+    }
     const position = () => {
       const anchor = button.getBoundingClientRect();
       const { width, height } = popup.getBoundingClientRect();
       const left = anchor.left + anchor.width / 2 - width / 2;
-      const top = anchor.bottom + height + 20 <= innerHeight ? anchor.bottom + 8 : anchor.top - height - 8;
+      const below = anchor.bottom + 8;
+      const above = anchor.top - height - 8;
+      const top = below + height + 12 <= innerHeight ? below : above >= 12 ? above : (innerHeight - height) / 2;
       popup.style.left = Math.max(12, Math.min(left, document.documentElement.clientWidth - width - 12)) + 'px';
       popup.style.top = Math.max(12, top) + 'px';
     };
@@ -24,7 +30,9 @@ export function MetricHelp({ oral = false }: { oral?: boolean }) {
       if (event.target instanceof Node && !button.contains(event.target) && !popup.contains(event.target)) setOpen(false);
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
+      if (event.key !== 'Escape') return;
+      if (popup.contains(document.activeElement)) button.focus();
+      setOpen(false);
     };
     position();
     window.addEventListener('resize', position);
@@ -39,7 +47,7 @@ export function MetricHelp({ oral = false }: { oral?: boolean }) {
       document.removeEventListener('focusin', dismiss);
       document.removeEventListener('keydown', escape);
     };
-  }, [open]);
+  }, [open, expanded]);
 
   return (
     <>
@@ -49,7 +57,14 @@ export function MetricHelp({ oral = false }: { oral?: boolean }) {
         ref={trigger}
         aria-label={oral ? "Oral guide" : "Polar fraction guide"}
         aria-expanded={open}
-        aria-describedby={open ? id : undefined}
+        aria-controls={open ? id : undefined}
+        aria-haspopup="dialog"
+        onKeyDown={(event) => {
+          if (open && !oral && event.key === 'Tab' && !event.shiftKey) {
+            event.preventDefault();
+            panel.current?.querySelector('button')?.focus();
+          }
+        }}
         onFocus={(event) => {
           if (event.currentTarget.matches(':focus-visible')) setOpen(true);
         }}
@@ -61,7 +76,15 @@ export function MetricHelp({ oral = false }: { oral?: boolean }) {
         <CircleAlert size={15} strokeWidth={1.8} aria-hidden="true" />
       </button>
       {open && createPortal(
-        <div ref={panel} id={id} className="polar-help-panel" role="tooltip" onClick={(event) => event.stopPropagation()}>
+        <div ref={panel} id={id} className="polar-help-panel" role="dialog" aria-label={oral ? 'Oral ranking' : 'Polar fraction bands'}
+          onKeyDown={(event) => {
+            if (event.key === 'Tab') {
+              trigger.current?.focus();
+              if (event.shiftKey) event.preventDefault();
+              else setOpen(false);
+            }
+          }}
+          onClick={(event) => event.stopPropagation()}>
           {oral ? (
             <>
               <strong>Oral · relative rank</strong>
@@ -79,7 +102,27 @@ export function MetricHelp({ oral = false }: { oral?: boolean }) {
                 <b>High</b><span>Above 0.247</span>
               </div>
               <p>High means a larger share of polar atoms. It does not imply better absorption.</p>
-              <small>Composition only. No validated solubility cutoff for bicyclic peptides or custom residues.</small>
+              <button
+                type="button"
+                className="polar-validation-toggle"
+                aria-expanded={expanded}
+                aria-controls={id + '-validation'}
+                onClick={() => setExpanded((visible) => !visible)}
+              >
+                Solubility validation <ChevronDown size={15} aria-hidden="true" />
+              </button>
+              <section id={id + '-validation'} hidden={!expanded}>
+                <p>ROC AUC for detecting solubility below 30 µM. Lower polar fraction indicates higher risk.</p>
+                <table className="polar-validation-table">
+                  <thead><tr><th>ChEMBL 37</th><th>Raw value</th><th>Bands</th></tr></thead>
+                  <tbody>
+                    <tr><th scope="row">Initial · 97</th><td>0.866</td><td>0.793</td></tr>
+                    <tr><th scope="row">New · 27</th><td>0.730</td><td>0.618</td></tr>
+                  </tbody>
+                </table>
+                <p>29 of 97 initial and 8 of 27 new structures had low solubility. Assay conditions varied.</p>
+              </section>
+              <small>Exploratory bands. No validated cutoff for bicyclic peptides or custom residues.</small>
             </>
           )}
         </div>,
