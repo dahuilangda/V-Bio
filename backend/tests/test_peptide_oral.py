@@ -148,8 +148,10 @@ def test_a_bicyclic_request_needs_room_around_its_fixed_seed_and_an_overlapping_
         {"peptideOralDelivery": True, "peptideDesignMode": "linear"}, "linear", "l", "esm3") == (
         "口服模式支持头尾环化（cyclic）与双环（bicyclic）肽，不支持直链肽。")
     pinned = {**base, "peptideFixedModifications": [{"position": 2, "ccd": "NLE"}]}
-    assert peptide_oral.request_error(pinned, "cyclic", "l", "esm3") == (
-        "口服模式不支持固定非天然残基（peptideFixedModifications）。")
+    assert peptide_oral.request_error(pinned, "cyclic", "l", "esm3") is None
+    for position in (0, 2, 9, 1.5, True):
+        invalid = {**base, "peptideFixedModifications": [*pinned["peptideFixedModifications"], {"position": position, "ccd": "AIB"}]}
+        assert peptide_oral.request_error(invalid, "cyclic", "l", "esm3")
     assert peptide_oral.request_error({**base, "peptideFixedModifications": []}, "cyclic", "l", "esm3") is None
 
 
@@ -194,6 +196,9 @@ def test_the_peptide_chain_is_read_from_its_chain_in_a_structure_file(tmp_path):
         "residue_count": 8, "donor_count": 7, "bonds": [(0, 3), (3, 0)], "unsatisfied": [1, 2, 4, 6, 7]}
     assert peptide_oral.structure_backbone_hbonds(path, "AAAAAPAA", "A") is None
     assert peptide_oral.structure_backbone_hbonds(path, "AAAAAPAA", "B")["bonds"] == [(0, 3), (3, 0)]
+    substituted = peptide_oral.structure_backbone_hbonds(path, "AAAAAPAA", "B", donors={0: False})
+    assert substituted["donor_count"] == 6
+    assert substituted["bonds"] == [(3, 0)]
     report = peptide_oral.candidate_report("AAAAAPAA", path, chain_id="B")
     assert (report["backbone_hbonds"], report["unsatisfied_nh"], report["min_backbone_hbonds"]) == (2, 5, 2)
     assert report["score"] == pytest.approx(peptide_oral.score(8, {

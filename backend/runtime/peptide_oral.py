@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -114,21 +115,46 @@ def request_error(options: Dict[str, Any], design_mode: str, chirality: str, pro
         return "口服模式目前只支持 L 型肽。"
     if proposer != "esm3":
         return "口服模式目前只支持 ESM3 提议器。"
-    if options.get("peptideFixedModifications"):
-        return "口服模式不支持固定非天然残基（peptideFixedModifications）。"
     if options.get("peptideUseInitialSequence") is True:
         reference = str(options.get("peptideInitialSequence") or "").strip().upper()
         if not reference or not set(reference) <= set(AMINO_ACIDS):
             return "口服模式的参考序列须由标准氨基酸组成。"
     window = "peptideLengthMin" in options or "peptide_length_min" in options
     try:
-        low, _, _ = resolve_length(
+        low, _, nominal = resolve_length(
             options, _optional_int(options.get("peptideBinderLength")) or MAX_LENGTH,
             _optional_int(options.get("peptideLengthMin", options.get("peptide_length_min"))) if window else None,
             _optional_int(options.get("peptideLengthMax", options.get("peptide_length_max"))) if window else None,
             min_length_for(design_mode))
     except ValueError as exc:
         return str(exc)
+    modifications = options.get("peptideFixedModifications", [])
+    if not isinstance(modifications, list):
+        return "peptideFixedModifications 须为数组。"
+    seen = set()
+    for item in modifications:
+        if not isinstance(item, dict) or not isinstance(item.get("ccd"), str) or not item["ccd"].strip():
+            return "固定修饰须提供 CCD 和位点。"
+        pos = item.get("position")
+        if type(pos) is not int or not 1 <= pos <= (low or nominal):
+            return "固定修饰位点必须在最短候选长度内。"
+        if pos in seen:
+            return f"第 {pos} 位存在重复固定修饰。"
+        seen.add(pos)
+    pool = options.get("peptideResiduePool", options.get("peptide_residue_pool", []))
+    if not isinstance(pool, list) or any(not isinstance(row, dict) for row in pool):
+        return "peptideResiduePool 须为残基数组。"
+    for row in [*modifications, *pool]:
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,12}", str(row.get("code") or row.get("ccd") or "")):
+            return "残基编码须为 1–12 位字母、数字、下划线或短横线。"
+    lower = options.get("peptideNonNaturalMin", 0)
+    upper = options.get("peptideNonNaturalMax", 0)
+    if type(lower) is not int or type(upper) is not int or not 0 <= lower <= upper <= nominal:
+        return "非天然残基数量范围无效。"
+    if upper and not any(row.get("kind") in ("preset", "custom") for row in pool):
+        return "设置非天然残基数量前，请选择非天然残基。"
+    if lower > (low or nominal) - len(seen) - (3 if design_mode == "bicyclic" else 0):
+        return "可替换位点不足，请降低非天然残基最小数量。"
     fixed = _fixed_mask_residues(options)
     if design_mode == "bicyclic" and low is not None and fixed and low < fixed + BICYCLIC_SEED_SLACK:
         return (f"双环口服设计的最短长度须不小于固定残基数 + {BICYCLIC_SEED_SLACK}"
@@ -277,7 +303,7 @@ def _position(atom: Any) -> Point:
     return atom.pos.x, atom.pos.y, atom.pos.z
 
 
-def residues_from_chain(residues: Sequence[Any], cyclic: bool = True) -> Optional[List[Residue]]:
+def residues_from_chain(residues: Sequence[Any], cyclic: bool = True, donors: Optional[Dict[int, bool]] = None) -> Optional[List[Residue]]:
     """Backbone geometry of gemmi residues; the open N-terminus of a bicyclic chain keeps an undirected amine."""
     import gemmi
 
@@ -299,12 +325,12 @@ def residues_from_chain(residues: Sequence[Any], cyclic: bool = True) -> Optiona
         hydrogen = (n[0] + N_H_DISTANCE_A * bisector[0], n[1] + N_H_DISTANCE_A * bisector[1],
                     n[2] + N_H_DISTANCE_A * bisector[2])
         letter = gemmi.find_tabulated_residue(residues[index].name).one_letter_code.upper()
-        result.append(Residue(n, hydrogen, atoms["O"], letter != "P"))
+        result.append(Residue(n, hydrogen, atoms["O"], (donors or {}).get(index, letter != "P")))
     return result
 
 
 def structure_backbone_hbonds(structure_path: Any, sequence: str, chain_id: str,
-                              cyclic: bool = True) -> Optional[Dict[str, Any]]:
+                              cyclic: bool = True, donors: Optional[Dict[int, bool]] = None) -> Optional[Dict[str, Any]]:
     """Backbone hydrogen bonds of the peptide chain of a predicted structure, or None when it is absent."""
     import gemmi
 
@@ -321,7 +347,7 @@ def structure_backbone_hbonds(structure_path: Any, sequence: str, chain_id: str,
         residues = list(chain.get_polymer())
         if len(residues) != len(wanted):
             return None
-        geometry = residues_from_chain(residues, cyclic)
+        geometry = residues_from_chain(residues, cyclic, donors)
         return backbone_hbonds(geometry, cyclic) if geometry else None
     return None
 
@@ -338,7 +364,7 @@ def score(length: int, bonds: Dict[str, Any]) -> float:
 
 
 def candidate_report(sequence: str, structure_path: Any = None, *, chain_id: str = "",
-                     cyclic: bool = True) -> Optional[Dict[str, Any]]:
+                     cyclic: bool = True, donors: Optional[Dict[int, bool]] = None) -> Optional[Dict[str, Any]]:
     """Permeability report of a scored candidate, or None when the sequence leaves the profile."""
     assessment = assess(sequence, cyclic)
     if not assessment.compliant:
@@ -349,7 +375,9 @@ def candidate_report(sequence: str, structure_path: Any = None, *, chain_id: str
         "min_backbone_hbonds": min_backbone_hbonds(len(sequence)),
         "score": 0.0,
     }
-    bonds = structure_backbone_hbonds(structure_path, sequence, chain_id, cyclic) if structure_path else None
+    if donors:
+        report["sequence_scope"] = "base_sequence"
+    bonds = structure_backbone_hbonds(structure_path, sequence, chain_id, cyclic, **({"donors": donors} if donors else {})) if structure_path else None
     if bonds is not None:
         report.update(backbone_hbonds=len(bonds["bonds"]), unsatisfied_nh=len(bonds["unsatisfied"]))
         report["score"] = score(len(sequence), bonds)

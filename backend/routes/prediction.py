@@ -663,6 +663,9 @@ def register_prediction_routes(
         if not is_structure_backend(scoring_backend):
             return jsonify({'error': f"'{scoring_backend}' is not a structure engine.", 'backend': backend}), 400
         try:
+            if workflow == 'peptide_design' and peptide_design_options.get('peptideOralDelivery') is True:
+                from backend.runtime.peptide_design_backend import oral_residue_donors
+                oral_residue_donors(peptide_design_options, custom_ccd_molecules)
             validate_prediction_input(scoring_backend, yaml_content, custom_ccd_molecules, template_inputs, workflow=workflow)
         except ValueError as input_error:
             return jsonify({'error': str(input_error), 'backend': backend}), 400

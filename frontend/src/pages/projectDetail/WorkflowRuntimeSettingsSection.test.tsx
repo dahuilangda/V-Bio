@@ -95,6 +95,17 @@ describe('oral delivery switch', () => {
     expect(html).not.toContain('residues · residues');
   });
 
+  it('keeps a selected custom residue available for fixed placement in oral mode', () => {
+    const html = settings({
+      isPeptideOralDelivery: true,
+      peptideResiduePool: [{ kind: 'custom', code: 'XAA', smiles: 'N[C@@H](CCCC)C(=O)O', label: 'Custom XAA' }],
+      peptideFixedModifications: [{ position: 2, ccd: 'XAA' }]
+    });
+    expect(html).toContain('value="XAA" selected=""');
+    expect(TEXT(html)).toContain('Custom XAA');
+    expect(TEXT(html)).not.toContain('XAA — unavailable');
+  });
+
   it('locks the profile in once it is on for a cyclic design', () => {
     const html = settings({ isPeptideOralDelivery: true });
     expect(SWITCH.exec(html)?.[1]).toBe(' checked=""');
@@ -103,8 +114,8 @@ describe('oral delivery switch', () => {
     expect(html).toContain('title="Oral delivery supports L-peptides only"');
     expect(TEXT(html)).toContain('Cyclic · 6–12 residues · A V L I F P');
     expect(html).toContain('Bhardwaj et al. (Cell 2022)');
-    expect(html).not.toContain('Fixed Non-natural Residue Modifications');
-    expect(html).not.toContain('Non-natural residue count');
+    expect(html).toContain('Fixed Non-natural Residue Modifications');
+    expect(html).toContain('Non-natural residue count');
     expect(html).not.toContain('Initial peptide structure');
     expect(html).not.toContain('20 natural');
     expect(html).not.toContain('including pinned positions');

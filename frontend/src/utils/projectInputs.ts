@@ -718,7 +718,7 @@ function normalizeOptions(value: unknown): PredictionOptions {
     ? normalizeIntegerOption(
         raw.peptideNonNaturalMax ?? rawObj.peptide_non_natural_max ?? rawObj.non_natural_max,
         Math.max(1, peptideNonNaturalMin),
-        Math.max(1, peptideNonNaturalMin),
+        peptideOralDelivery ? peptideNonNaturalMin : Math.max(1, peptideNonNaturalMin),
         effectiveBinderLength
       )
     : 0;

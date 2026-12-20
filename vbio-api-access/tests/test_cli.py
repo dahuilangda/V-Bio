@@ -216,6 +216,20 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(form["peptide_design_target_chain"], b"A")
         self.assertEqual(json.loads(form["peptide_design_options"]), options)
 
+    def test_oral_design_with_custom_residues(self):
+        options = {"peptideOralDelivery": True, "peptideDesignMode": "cyclic", "peptideLengthMin": 6,
+                   "peptideLengthMax": 10, "peptideFixedModifications": [{"position": 2, "ccd": "XAA"}],
+                   "peptideResiduePool": [{"kind": "custom", "code": "XAA"}], "peptideNonNaturalMax": 1}
+        fields = {"backend": "protenix", "peptide_design_options": options, "peptide_design_target_chain": "A"}
+        self.manifest("peptide_design", fields)
+        self.assertIn("custom_ccd_molecules", self.cli("submit", "job.json", "--dry-run", code=1).stderr)
+        fields["custom_ccd_molecules"] = [{"ccd": "XAA", "smiles": "N[C@@H](CCCC)C(=O)O", "kind": "residue"}]
+        self.manifest("peptide_design", fields)
+        self.cli("submit", "job.json")
+        form = dict(self.gateway.requests[-1][2])
+        self.assertEqual(json.loads(form["custom_ccd_molecules"]), fields["custom_ccd_molecules"])
+        self.assertEqual(json.loads(form["peptide_design_options"]), options)
+
     def test_bicyclic_oral_design_requires_a_pocket_and_seed_space(self):
         options = {"peptideOralDelivery": True, "peptideDesignMode": "bicyclic",
                    "peptideLengthMin": 8, "peptideLengthMax": 12, "peptideSequenceMask": "XXXXXXXXXXXX"}

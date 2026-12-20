@@ -192,7 +192,7 @@ function normalizePeptideNonNaturalRange(
   const max = Math.max(min, Math.min(binderLength, Math.floor(Number.isFinite(rawMax) ? rawMax : maxFallback)));
   return {
     peptideNonNaturalMin: min,
-    peptideNonNaturalMax: Math.max(1, max)
+    peptideNonNaturalMax: options.peptideOralDelivery ? max : Math.max(1, max)
   };
 }
 
@@ -806,7 +806,7 @@ export function handleRuntimePeptideNonNaturalRangeChangeAction<TDraft extends D
       };
     }
     const nextMin = Math.max(0, Math.min(binderLength, Math.floor(Number(min) || 0)));
-    const nextMax = Math.max(Math.max(1, nextMin), Math.min(binderLength, Math.floor(Number(max) || 0)));
+    const nextMax = Math.max(Math.max(options.peptideOralDelivery ? 0 : 1, nextMin), Math.min(binderLength, Math.floor(Number(max) || 0)));
     return {
       ...options,
       peptideNonNaturalMin: nextMin,
@@ -877,8 +877,7 @@ export function handleRuntimePeptideOralDeliveryChangeAction<TDraft extends Draf
       peptideOralDelivery,
       ...(options.peptideDesignMode === 'bicyclic' ? {} : { peptideDesignMode: 'cyclic' as const }),
       peptideChirality: 'l' as const,
-      peptideProposerBackend: 'esm3' as const,
-      peptideFixedModifications: []
+      peptideProposerBackend: 'esm3' as const
     });
     return { ...next, ...normalizePeptideInitializationOptions(next) };
   });

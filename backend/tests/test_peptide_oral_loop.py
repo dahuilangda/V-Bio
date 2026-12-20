@@ -143,7 +143,8 @@ def service(monkeypatch):
             id=f"candidate-{len(state.dispatched)}", state="SUCCESS",
             result={"archive_path": payload["archive_path"], "candidate_dir": payload["candidate_dir"]})
 
-    def hbonds(structure_path, sequence, chain_id, cyclic=True):
+    def hbonds(structure_path, sequence, chain_id, cyclic=True, donors=None):
+        state.donors = donors
         return bond_table(sequence) if sequence in OUTCOMES else None
 
     monkeypatch.setattr(ESM3Proposer, "_post", post)
@@ -152,14 +153,14 @@ def service(monkeypatch):
     return state
 
 
-def run(tmp_path, design_mode, **options):
+def run(tmp_path, design_mode, custom=None, **options):
     run_peptide_design_backend(
         temp_dir=str(tmp_path), yaml_content=TARGET_YAML, output_archive_path=str(tmp_path / "out.zip"),
         backend="protenix", predict_args={}, model_name=None, seed=1,
         options={"peptideOralDelivery": True, "peptideDesignMode": design_mode, "peptideBinderLength": BINDER_LENGTH,
                  "peptideIterations": 2, "peptidePopulationSize": 4, "peptideEliteSize": 2, **options},
         target_chain_id="A", progress_path=str(tmp_path / "progress.json"),
-        subtask_queue="cap.protenix.default", custom_ccd_molecules=[])
+        subtask_queue="cap.protenix.default", custom_ccd_molecules=custom or [])
     with zipfile.ZipFile(tmp_path / "out.zip") as archive:
         summary = json.loads(archive.read("results_summary.json"))
         structures = sorted(name for name in archive.namelist() if name.startswith("structures/"))
@@ -205,3 +206,34 @@ def test_a_reference_sequence_seeds_the_first_generation_in_the_profile_alphabet
     first = next(item for item in service.esm3 if item["mode"] == "refill")
     assert first["parent_sequence"] == "LLLLAAAA"
     assert peptide_oral.assess(first["parent_sequence"]).compliant
+
+@pytest.mark.parametrize("mode", ["cyclic", "bicyclic"])
+def test_custom_oral_modifications_reach_the_product(tmp_path, service, mode):
+    custom = [{"ccd": "XAA", "kind": "residue", "smiles": "CN[C@@H](CC)C(=O)O", "base_residue": "A"}]
+    summary, _ = run(tmp_path, mode, custom=custom,
+                     peptideFixedModifications=[{"position": 2, "ccd": "XAA"}],
+                     peptideResiduePool=[{"kind": "preset", "code": "NLE"}],
+                     peptideNonNaturalMin=1, peptideNonNaturalMax=1)
+    assert summary["top_results"]
+    assert service.donors[1] is False
+    for row in summary["top_results"]:
+        mods = row["modifications"]
+        assert len(mods) == 2
+        assert {item["ccd"] for item in mods} == {"NLE", "XAA"}
+        assert next(item["position"] for item in mods if item["ccd"] == "XAA") == 2
+        assert len({item["position"] for item in mods}) == 2
+        assert all(row["sequence"][item["position"] - 1] != "C" for item in mods)
+        assert row["composition"]["balance"]["non_donor_amide_n"] >= 1
+
+
+def test_oral_fixed_anchor_conflict_is_rejected_before_proposals(tmp_path, service):
+    with pytest.raises(ValueError, match="Cys 锚点"):
+        run(tmp_path, "bicyclic", peptideFixedModifications=[{"position": 1, "ccd": "NLE"}])
+    assert not service.esm3
+    assert not service.dispatched
+
+
+def test_oral_missing_custom_definition_is_rejected(tmp_path, service):
+    with pytest.raises(ValueError, match="XAA"):
+        run(tmp_path, "cyclic", peptideFixedModifications=[{"position": 3, "ccd": "XAA"}])
+    assert not service.dispatched

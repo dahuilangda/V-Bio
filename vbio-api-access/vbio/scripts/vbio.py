@@ -30,7 +30,7 @@ COMMON_FIELDS = {"backend", "priority", "task_name", "task_summary", "use_msa_se
 AFFINITY_MODES = ("score", "pose", "refine", "interface", "dock")
 WORKFLOWS = {
     "peptide_design": ("/predict", PREDICTION_FILES, {"yaml_file"},
-                       {"peptide_design_options", "peptide_design_target_chain"}),
+                       {"peptide_design_options", "peptide_design_target_chain", "custom_ccd_molecules"}),
     "prediction": ("/predict", PREDICTION_FILES, {"yaml_file"}, {"low_vram", "custom_ccd_molecules"}),
     "virtual_screening": ("/predict", PREDICTION_FILES | {"compounds_file"}, {"yaml_file"}, set()),
     "affinity": (
@@ -182,8 +182,35 @@ def validate_peptide_design(fields):
             raise ValueError("Oral delivery requires cyclic (6–12) or bicyclic (8–12) design.")
         if options.get("peptideProposerBackend", "esm3") != "esm3" or options.get("peptideChirality", "l") != "l":
             raise ValueError("Oral delivery requires ESM3 and L chirality.")
-        if options.get("peptideFixedModifications"):
-            raise ValueError("Oral delivery does not support fixed modifications.")
+        fixed_mods = options.get("peptideFixedModifications", [])
+        if not isinstance(fixed_mods, list):
+            raise ValueError("peptideFixedModifications must be a list.")
+        positions = set()
+        for item in fixed_mods:
+            if not isinstance(item, dict) or not isinstance(item.get("ccd"), str) or not item["ccd"].strip():
+                raise ValueError("Each fixed modification requires a CCD and position.")
+            pos = item.get("position")
+            if type(pos) is not int or not 1 <= pos <= low or pos in positions:
+                raise ValueError("Use distinct fixed positions within the shortest peptide.")
+            positions.add(pos)
+        pool = options.get("peptideResiduePool", [])
+        if not isinstance(pool, list) or not all(isinstance(row, dict) for row in pool):
+            raise ValueError("peptideResiduePool must be a list of residue definitions.")
+        definitions = fields.get("custom_ccd_molecules", [])
+        if isinstance(definitions, str):
+            definitions = json.loads(definitions)
+        if not isinstance(definitions, list) or not all(isinstance(row, dict) for row in definitions):
+            raise ValueError("custom_ccd_molecules must be a list.")
+        codes = {str(row.get("ccd", "")).upper() for row in definitions if row.get("smiles")}
+        for row in pool:
+            if row.get("kind") == "custom" and str(row.get("code") or row.get("ccd") or "").upper() not in codes:
+                raise ValueError("Supply custom_ccd_molecules with a structure for each selected custom residue.")
+        lower = options.get("peptideNonNaturalMin", 0)
+        upper = options.get("peptideNonNaturalMax", 0)
+        if type(lower) is not int or type(upper) is not int or not 0 <= lower <= upper <= high:
+            raise ValueError("Invalid non-natural residue count range.")
+        if upper and not any(row.get("kind") in ("preset", "custom") for row in pool):
+            raise ValueError("Select non-natural residues in peptideResiduePool.")
 
 
 def load_submission(path, project_id):
@@ -221,7 +248,7 @@ def load_submission(path, project_id):
         fields["workflow"] = workflow
     form = []
     for name, value in fields.items():
-        if name == "peptide_design_options":
+        if name == "peptide_design_options" or (name == "custom_ccd_molecules" and isinstance(value, list)):
             value = json.dumps(value, allow_nan=False, separators=(",", ":"))
         if type(value) not in (str, int, float, bool):
             raise ValueError(f"{name} must be a string, number or boolean.")

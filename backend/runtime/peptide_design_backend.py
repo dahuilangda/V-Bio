@@ -482,6 +482,48 @@ def _substitute_ncaa_residues(
     return sequence, mods
 
 
+def oral_residue_donors(options: Dict[str, Any], custom_molecules: List[Dict[str, Any]]) -> Dict[str, bool]:
+    from backend.runtime.cyclic_peptide import residue_amide_donor
+
+    definitions = {m["ccd"]: m for m in custom_molecules if m.get("kind", "residue") == "residue"}
+    pool = options.get("peptideResiduePool", options.get("peptide_residue_pool", []))
+    codes = {m["ccd"].upper() for m in options.get("peptideFixedModifications", [])}
+    for row in pool:
+        if row.get("kind") not in {"preset", "custom"}:
+            continue
+        code = str(row.get("code") or row.get("ccd")).upper()
+        if row["kind"] == "custom" and code not in definitions:
+            raise ValueError(f"缺少自定义残基 {code} 的结构定义。")
+        codes.add(code)
+    donors = {}
+    for code in sorted(codes):
+        if definitions.get(code, {}).get("cTerminalAmidated") or PEPTIDE_PRESET_PLACEMENT_RULES.get(code) in {"n_term", "c_term"}:
+            raise ValueError(f"{code} 仅限末端，不能作为口服环肽的内部残基。")
+        donors[code] = residue_amide_donor(code, definitions)
+    return donors
+
+
+def _oral_modifications(
+    sequence: str, mask: str, anchors: List[int], fixed: List[Dict[str, Any]],
+    pool: List[Dict[str, str]], minimum: int, maximum: int, rng: random.Random,
+) -> Optional[List[Dict[str, Any]]]:
+    protected = set(anchors)
+    if any(item["position"] > len(sequence) or item["position"] - 1 in protected for item in fixed):
+        return None
+    protected.update(item["position"] - 1 for item in fixed)
+    adapted = _adapt_mask_to_length(mask, len(sequence)) or mask
+    protected.update(i for i, letter in enumerate(adapted) if letter != "X")
+    available = [i for i in range(len(sequence)) if i not in protected]
+    if len(available) < minimum:
+        return None
+    count = rng.randint(minimum, min(maximum, len(available)))
+    modifications = list(fixed)
+    for index in rng.sample(available, count):
+        entry = rng.choice(pool)
+        modifications.append({"position": index + 1, "ccd": entry["ccd"], "baseResidue": entry["base"]})
+    return sorted(modifications, key=lambda item: item["position"])
+
+
 def _stamp_bicyclic_cysteines(
     sequence: str,
     *,
@@ -3659,11 +3701,17 @@ def run_peptide_design_backend(
 
     custom_molecules = normalize_custom_ccd_molecules(custom_ccd_molecules or [])
     residue_pool = options.get("peptideResiduePool") or options.get("peptide_residue_pool")
-    natural_pool, unnatural_pool = _normalize_peptide_residue_pool(None if oral else residue_pool, custom_molecules)
+    if oral:
+        selected = [row for row in residue_pool or [] if row.get("kind") in {"preset", "custom"}]
+        residue_pool = [{"kind": "natural", "code": aa} for aa in oral_alphabet] + selected
+    natural_pool, unnatural_pool = _normalize_peptide_residue_pool(residue_pool, custom_molecules)
     if design_mode in ("cyclic", "bicyclic") and any(row.get("placement") == "c_term" for row in unnatural_pool):
         raise ValueError("C-terminal amidated residues cannot be used in cyclic/bicyclic peptide design (no free C-terminus). Remove them or switch to linear mode.")
     custom_molecules = _merge_selected_peptide_preset_molecules(custom_molecules, unnatural_pool)
     amidated_ccds = {str(m["ccd"]) for m in custom_molecules if m.get("cTerminalAmidated")}
+    oral_donors = oral_residue_donors(options, custom_molecules) if oral else {}
+    if oral_donors:
+        custom_molecules = _merge_peptide_preset_molecules_by_code(custom_molecules, oral_donors)
     if is_structure_backend(backend):
         resolve_ccd_before_gpu(
             backend,
@@ -3674,8 +3722,6 @@ def run_peptide_design_backend(
     _peptide_allowed_residues(natural_pool, design_mode)
     nonnatural_min = _read_int_option(options, "peptideNonNaturalMin", 0, min_value=0, max_value=binder_length)
     nonnatural_max = _read_int_option(options, "peptideNonNaturalMax", 0, min_value=0, max_value=binder_length)
-    if oral:
-        nonnatural_min = nonnatural_max = 0
     if "peptideNonNaturalMax" in options and nonnatural_max < nonnatural_min:
         raise ValueError(
             f"非天然氨基酸数量窗口无效：min {nonnatural_min} > max {nonnatural_max}。")
@@ -3795,6 +3841,16 @@ def run_peptide_design_backend(
     finally:
         sys.path.remove(_esm3_sys_path)
 
+    if oral and fixed_modifications and design_mode == "bicyclic":
+        pinned = {item["position"] - 1 for item in fixed_modifications}
+        fixed_mask = {i: aa for i, aa in enumerate(sequence_mask or "") if aa != "X"}
+        for length in range(_length_lo or binder_length, binder_length + 1):
+            anchors = _resolve_bicyclic_anchors(
+                length, fixed_mask, tuple(design_params.get("cys_positions") or ()), cys_layout_spec)
+            if anchors and pinned.intersection(anchors):
+                position = min(pinned.intersection(anchors)) + 1
+                raise ValueError(f"长度 {length} 的第 {position} 位是双环 Cys 锚点，不能固定非天然残基。")
+
     proposer_prefix, proposer_suffix = _mask_fixed_edges(sequence_mask)
     if not proposer_prefix and design_mode == "bicyclic":
         proposer_prefix = "CREEEC"
@@ -3827,7 +3883,7 @@ def run_peptide_design_backend(
             length_lo=_length_lo,
             length_hi=_length_hi,
             natural_pool=natural_pool,
-            unnatural_pool=unnatural_pool,
+            unnatural_pool=[] if oral else unnatural_pool,
             proposer_prefix=proposer_prefix,
             proposer_suffix=proposer_suffix,
             random_seed=random_seed,
@@ -4020,7 +4076,15 @@ def run_peptide_design_backend(
                             allow_extra_cys=allow_extra_cys,
                             resolve_anchors=_resolve_bicyclic_anchors,
                         )
-                    if unnatural_pool and nonnatural_max > 0:
+                    if oral and (fixed_modifications or nonnatural_max):
+                        lm_mods = _oral_modifications(
+                            lm_sequence, sequence_mask, lm_anchors or [], fixed_modifications, unnatural_pool,
+                            nonnatural_min, nonnatural_max,
+                            random.Random(f"{random_seed}:{generation}:{lm_sequence}:{len(generation_candidates)}"))
+                        if lm_mods is None:
+                            oral_rejected += 1
+                            continue
+                    elif unnatural_pool and nonnatural_max > 0:
                         lm_sequence, lm_mods = _substitute_ncaa_residues(
                             lm_sequence,
                             lm_mods,
@@ -4146,7 +4210,7 @@ def run_peptide_design_backend(
                         [c, int(n)] for c, n in pocket_sequence_contacts]
                     candidate_pocket_constraint = None
             candidate_fixed_modifications: List[Dict[str, Any]] = []
-            for m in fixed_modifications or []:
+            for m in ([] if oral else fixed_modifications):
                 ccd_u = str(m.get("ccd") or "").upper()
                 pos = int(m.get("position") or 1)
                 if amidated_ccds and ccd_u in amidated_ccds:
@@ -4578,7 +4642,8 @@ def run_peptide_design_backend(
             oral_profile = (
                 peptide_oral.candidate_report(
                     candidate_sequence, structure_file, chain_id=binder_chain_id,
-                    cyclic=(design_mode == "cyclic"))
+                    cyclic=(design_mode == "cyclic"),
+                    donors={m["position"] - 1: oral_donors[m["ccd"]] for m in candidate_modifications})
                 if oral else None)
             oral_score = oral_profile.pop("score") if oral_profile else None
             degeneracy_flags = (

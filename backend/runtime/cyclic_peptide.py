@@ -51,6 +51,19 @@ def residue_definition(letter: str, ccd: str | None, custom_by_code: Mapping[str
         f"无法还原 CCD 残基 {ccd}，首尾环化需要整条链的完整分子；请改用自定义残基 SMILES。")
 
 
+def residue_amide_donor(ccd: str, definitions: Mapping[str, dict]) -> bool:
+    smiles, backbone = residue_definition("", ccd, definitions)
+    mol = Chem.MolFromSmiles(smiles)
+    if mol is None or len(Chem.GetMolFrags(mol)) != 1:
+        raise UserInputError(f"非天然残基 {ccd} 需要完整的单组分结构。")
+    topology = (residue_topology_from_backbone_override(mol, backbone) if backbone
+                else find_residue_backbone_topology(mol))
+    nitrogen = mol.GetAtomWithIdx(topology["n_idx"])
+    if nitrogen.GetTotalNumHs() < 1:
+        raise UserInputError(f"非天然残基 {ccd} 的主链氮无法形成肽键。")
+    return nitrogen.GetTotalNumHs() >= 2
+
+
 def assemble_peptide(protein: Mapping[str, Any], custom_molecules: list[dict], *,
                      cyclic: bool) -> tuple[Chem.Mol, list[int]]:
     custom_by_code = {

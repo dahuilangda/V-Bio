@@ -11,7 +11,7 @@ The client adds the project, the route and the Prediction form field `workflow`.
 | Workflow | Route | Required | Optional |
 | --- | --- | --- | --- |
 | Prediction | `POST /predict` | `yaml_file` | `template_files`, `custom_ccd_molecules`, `low_vram` |
-| Peptide Design | `POST /predict` | `yaml_file`, `peptide_design_target_chain`, `peptide_design_options` | `template_files` |
+| Peptide Design | `POST /predict` | `yaml_file`, `peptide_design_target_chain`, `peptide_design_options` | `template_files`, `custom_ccd_molecules` |
 | Virtual Screening | `POST /predict` | `yaml_file` | `template_files`, `compounds_file` |
 | Docking | `POST /api/boltz2score` | `protein_file` | `ligand_file`, `pocket_ligand`, and the mode fields below |
 
@@ -39,3 +39,7 @@ The client checks these rules before any network call, with the same outcome as 
 ## Engine selection
 
 Use the engine the user asked for, or the project's configured engine. Otherwise select one from `capabilities` whose workflows, features and constraints cover the workflow and every input in the job. Read the engine's entry for complexes, ligands, templates, modified residues and cyclic chains instead of inferring support from its name. For Docking, use the `backend` the Command Builder shows for the selected mode, because engine `workflows` do not list `affinity`. When the information at hand cannot settle a choice, leave that setting pending in the draft and ask only if it blocks the next action.
+
+### Non-natural residues in oral design
+
+Use `fields.custom_ccd_molecules` as a JSON array of residue objects with CCD, SMILES and, when necessary, backbone atom indices. In `peptide_design_options`, select these codes through `peptideResiduePool` using kind `custom` or select built-in codes using kind `preset`. Set `peptideFixedModifications` to a list of objects with `position` (one-based) and `ccd`. Positions must exist at all requested lengths and avoid linker anchors. The `peptideNonNaturalMin` and `peptideNonNaturalMax` range governs additional substitutions only. Use zero for both to keep only the fixed modifications. The model proposes a standard base sequence. Structure scoring uses the modified product. Terminal-only residues and unsupported backbones cannot be used.

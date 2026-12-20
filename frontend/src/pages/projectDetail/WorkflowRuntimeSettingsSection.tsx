@@ -673,8 +673,24 @@ export function WorkflowRuntimeSettingsSection({
     () => NATURAL_AMINO_ACID_RESIDUES.filter((entry) => selectedResidueKeySet.has(`natural:${entry.ccd}`)).length,
     [selectedResidueKeySet]
   );
-  const residuePoolControlsDisabled = !isEditable || isPeptideOralDelivery;
-  const fixedModificationsDisabled = !isEditable || isPeptideOralDelivery;
+  const residuePoolControlsDisabled = !isEditable;
+  const fixedModificationsDisabled = !isEditable;
+  const fixedPositionLimit = (isPeptideOralDelivery ? peptideLengthMin : peptideLengthMax) || effectiveDesignLength;
+  const fixedPositions = new Set(peptideFixedModifications?.map((mod) => mod.position));
+  const reservedAnchors = new Set<number>();
+  if (isBicyclicMode) {
+    for (let length = fixedPositionLimit; length <= effectiveDesignLength; length += 1) {
+      const anchors = resolveAnchorsAtLength(peptideBicyclicCysLayout, cysLayoutParams, length, isPeptideBicyclicFixTerminalCys);
+      anchors?.forEach((position) => reservedAnchors.add(position));
+    }
+  }
+  const availablePosition = Array.from({ length: fixedPositionLimit }, (_, i) => i + 1)
+    .find((position) => !fixedPositions.has(position) && !reservedAnchors.has(position));
+  const fixedResidueChoices = [
+    ...(isPeptideOralDelivery ? [] : NATURAL_AMINO_ACID_RESIDUES),
+    ...BUILT_IN_PROTEIN_MODIFICATIONS,
+    ...customResidues.filter((entry) => selectedResidueKeySet.has(`custom:${entry.ccd}`))
+  ].filter((entry) => !isPeptideOralDelivery || (residuePlacementRule(entry) === 'any' && !entry.cTerminalAmidated));
   const protectedResiduePositions = useMemo(() => {
     const protectedSet = new Set<number>();
     maskChars.forEach((maskChar, idx) => {
@@ -694,6 +710,10 @@ export function WorkflowRuntimeSettingsSection({
       section.entries.forEach((entry) => {
         const key = `${section.kind}:${entry.ccd}`;
         const rule = residuePlacementRule(entry);
+        if (isPeptideOralDelivery && (rule !== 'any' || entry.cTerminalAmidated)) {
+          status.set(key, { selectable: false, allowedPositions: [], reason: 'Terminal-only residues are unavailable in oral mode.', placement: placementLabel(rule) });
+          return;
+        }
         let candidatePositions = positions;
         if (rule === 'n_term') candidatePositions = positions.filter((position) => position === 1);
         if (rule === 'c_term') candidatePositions = positions.filter((position) => position === effectiveDesignLength);
@@ -725,7 +745,7 @@ export function WorkflowRuntimeSettingsSection({
       });
     });
     return status;
-  }, [residueCatalogSections, positions, effectiveDesignLength, protectedResiduePositions, isBicyclicMode]);
+  }, [residueCatalogSections, positions, effectiveDesignLength, protectedResiduePositions, isBicyclicMode, isPeptideOralDelivery]);
   const clampNonNaturalLimit = (value: number) => Math.max(0, Math.min(effectiveDesignLength, Math.floor(Number(value) || 0)));
   const toggleResiduePoolEntry = (entry: ResidueCatalogEntry) => {
     if (residuePoolControlsDisabled) return;
@@ -1111,7 +1131,7 @@ export function WorkflowRuntimeSettingsSection({
                   </label>
                   {isPeptideOralDelivery ? (
                     <div className="muted small peptide-runtime-backend-hint">
-                      {isBicyclicMode ? 'Bicyclic' : 'Cyclic'} · {isBicyclicMode ? ORAL_DELIVERY_BICYCLIC_MIN_LENGTH : ORAL_DELIVERY_MIN_LENGTH}–{ORAL_DELIVERY_MAX_LENGTH} residues · {ORAL_DELIVERY_RESIDUES} · Binding and permeability proxy ranked together{isBicyclicMode ? '. Cys anchors are added separately. The bicyclic profile is experimental.' : ''}
+                      {isBicyclicMode ? 'Bicyclic' : 'Cyclic'} · {isBicyclicMode ? ORAL_DELIVERY_BICYCLIC_MIN_LENGTH : ORAL_DELIVERY_MIN_LENGTH}–{ORAL_DELIVERY_MAX_LENGTH} residues · {ORAL_DELIVERY_RESIDUES} base alphabet + selected non-natural residues · Binding and permeability proxy ranked together{isBicyclicMode ? '. Cys anchors are added separately. The bicyclic profile is experimental.' : ''}
                     </div>
                   ) : null}
                   <div className="peptide-structure-seed-row">
@@ -1169,7 +1189,7 @@ export function WorkflowRuntimeSettingsSection({
                   </div>
                 </div>
                 <div className="peptide-settings-block">
-                  <div className="peptide-settings-block-head">{isPeptideOralDelivery ? 'Length' : 'Length & residue pool'}</div>
+                  <div className="peptide-settings-block-head">Length & residue pool</div>
                   <div className="peptide-length-nonnatural-row">
                     <div className="peptide-length-group">
                       <span className="peptide-length-label">
@@ -1201,11 +1221,10 @@ export function WorkflowRuntimeSettingsSection({
                         </label>
                       </div>
                     </div>
-                    {!isPeptideOralDelivery && (
                     <div className="peptide-residue-usage">
                       <span className="peptide-residue-usage-title">
                         Non-natural residue count
-                        <InfoTip text="Caps how many selected non-natural residues each designed peptide may contain." align="start" />
+                        <InfoTip text="Additional substitutions per candidate. Fixed modifications are separate. Set Max to 0 for fixed positions only in oral mode." align="start" />
                       </span>
                       <div className="peptide-range-pair">
                         <label className={`peptide-range-box${residuePoolControlsDisabled || selectedNonNaturalCount === 0 ? ' is-disabled' : ''}`}>
@@ -1237,9 +1256,7 @@ export function WorkflowRuntimeSettingsSection({
                         </label>
                       </div>
                     </div>
-                    )}
                   </div>
-                {!isPeptideOralDelivery && (
                 <div className={`peptide-residue-config${residuePoolOpen ? " residue-pool-open" : ""}`}>
                   <button
                     type="button"
@@ -1252,7 +1269,7 @@ export function WorkflowRuntimeSettingsSection({
                     </span>
                     <strong>Residues used for design</strong>
                     <span className="peptide-residue-selection-summary">
-                      {selectedNaturalCount} natural / {selectedNonNaturalCount} non-natural selected
+                      {!isPeptideOralDelivery && `${selectedNaturalCount} natural / `}{selectedNonNaturalCount} non-natural selected
                     </span>
                   </button>
                   {!hasPeptideResiduePool ? (
@@ -1262,7 +1279,7 @@ export function WorkflowRuntimeSettingsSection({
                   ) : null}
                   {residuePoolOpen && (
                   <div className="peptide-residue-pool" aria-label="Design residues">
-                    {residueCatalogSections.map((section) => {
+                    {residueCatalogSections.filter((section) => !isPeptideOralDelivery || section.kind !== 'natural').map((section) => {
                       const sectionSelectedCount = section.entries.filter((entry) =>
                         selectedResidueKeySet.has(`${section.kind}:${entry.ccd}`)
                       ).length;
@@ -1376,7 +1393,6 @@ export function WorkflowRuntimeSettingsSection({
                   </div>
                   )}
                 </div>
-                )}
                 <CustomResidueEditorModal
                   isOpen={customEditorOpen}
                   userId={currentUserId ?? 'anon'}
@@ -1619,7 +1635,6 @@ export function WorkflowRuntimeSettingsSection({
                     Selected residues never appear at free positions; fixed mask positions keep their residues.
                   </p>
                 </Field>
-                {!isPeptideOralDelivery && (
                 <Field label="Fixed Non-natural Residue Modifications">
                   <div className="peptide-fixed-mod-list">
                     {(peptideFixedModifications || []).map((mod, idx) => (
@@ -1633,8 +1648,8 @@ export function WorkflowRuntimeSettingsSection({
                           }}
                           disabled={fixedModificationsDisabled}
                         >
-                          {Array.from({ length: (peptideLengthMax || 15) }, (_, i) => i + 1).map((n) => (
-                            <option key={n} value={n}>{n}</option>
+                          {Array.from({ length: Math.max(fixedPositionLimit, mod.position) }, (_, i) => i + 1).map((n) => (
+                            <option key={n} value={n} disabled={n > fixedPositionLimit || reservedAnchors.has(n) || (n !== mod.position && fixedPositions.has(n))}>{n}</option>
                           ))}
                         </select>
                         <select
@@ -1646,7 +1661,10 @@ export function WorkflowRuntimeSettingsSection({
                           }}
                           disabled={fixedModificationsDisabled}
                         >
-                          {[...NATURAL_AMINO_ACID_RESIDUES, ...BUILT_IN_PROTEIN_MODIFICATIONS].map((entry) => (
+                          {!fixedResidueChoices.some((entry) => entry.ccd === mod.ccd) && (
+                            <option value={mod.ccd} disabled>{mod.ccd} — unavailable</option>
+                          )}
+                          {fixedResidueChoices.map((entry) => (
                             <option key={entry.ccd} value={entry.ccd}>
                               {entry.ccd} — {entry.label} ({entry.group})
                             </option>
@@ -1666,18 +1684,17 @@ export function WorkflowRuntimeSettingsSection({
                       className="btn btn-ghost btn-compact"
                       onClick={() => onPeptideFixedModificationsChange([
                         ...(peptideFixedModifications || []),
-                        { position: 1, ccd: 'NLE' },
+                        { position: availablePosition ?? 1, ccd: 'NLE' },
                       ])}
-                      disabled={fixedModificationsDisabled}
+                      disabled={fixedModificationsDisabled || !availablePosition}
                     >
                       + Add
                     </button>
                     <p className="muted small">
-                      Fixed non-natural residues are applied to every candidate and excluded from mutation.
+                      Fixed residues apply to every candidate. Select custom residues in the library first.
                     </p>
                   </div>
                 </Field>
-                )}
                 </div>
                 </div>
               </div>
