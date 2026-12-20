@@ -1126,7 +1126,7 @@ export function WorkflowRuntimeSettingsSection({
                     />
                     <span>Permeability</span>
                     <span className="peptide-seed-info" onClick={(e) => e.preventDefault()}>
-                      <InfoTip text={`Adds an experimental permeability index to Pareto ranking, including modifications and the linker. It performed poorly on independent scaffolds.`} align="start" />
+                      <InfoTip text={`Adds an experimental permeability index to Pareto ranking, including modifications and the linker. Performance varies across peptide families. Bicyclic peptides lack validation.`} align="start" />
                     </span>
                   </label>
                   {isPeptideOralDelivery ? (

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 POLAR_FLOOR = 0.214
-PERMEABILITY_VERSION = 1
+PERMEABILITY_VERSION = 2
 ORAL_OPTION = "peptideOralDelivery"
 MIN_LENGTH = 6
 MAX_LENGTH = 12
@@ -354,7 +354,23 @@ def structure_backbone_hbonds(structure_path: Any, sequence: str, chain_id: str,
     return None
 
 
-def permeability_score(composition: dict) -> float:
+def permeability_score(composition: dict, version: int = PERMEABILITY_VERSION) -> float:
+    if version == 1:
+        return _permeability_v1(composition)
+    if version != 2:
+        raise ValueError("Unsupported permeability version")
+    polar = composition["balance"]["polar_atoms"]
+    heavy = composition["heavy_atoms"]
+    rings = composition["ring_count"]
+    logp = composition["clogp"]
+    if not 0 < polar <= heavy or not 0 <= rings <= heavy or not math.isfinite(logp):
+        raise ValueError("Invalid peptide descriptors for permeability scoring")
+    window = min(logp - rings / 2, 5 - logp)
+    value = 0.5 + (window - polar / 4) / heavy
+    return round(max(0.0, min(1.0, value)), 6)
+
+
+def _permeability_v1(composition: dict) -> float:
     balance = composition["balance"]
     polar = balance["polar_atoms"]
     carbon = balance["other_carbons"]

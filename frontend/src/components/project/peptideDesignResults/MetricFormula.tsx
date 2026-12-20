@@ -19,6 +19,19 @@ export default function MetricFormula({ oral, version }: { oral: boolean; versio
     );
   }
 
+  if (version === 2) {
+    return (
+      <>
+        <Equation tex="W = \min(L-K/2,\,5-L)" />
+        <p>L is RDKit Crippen cLogP. K counts all rings, including the macrocycle. The preferred cLogP shifts with ring count.</p>
+        <Equation tex="S = 0.5 + \frac{W-P/4}{H}" />
+        <p>H counts heavy atoms. P counts nitrogen and oxygen atoms except peptide amide nitrogens without hydrogen. The score is clipped to [0, 1].</p>
+        <Equation tex="r = \frac{n_{<} + n_{=}/2}{n}" />
+        <p>Count lower scores plus half of all ties, then divide by the number scored. Both cutoffs belong to Medium.</p>
+      </>
+    );
+  }
+
   if (version === 1) {
     return (
       <>

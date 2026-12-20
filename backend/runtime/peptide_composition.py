@@ -3,7 +3,7 @@ from __future__ import annotations
 from itertools import accumulate
 
 from rdkit import Chem
-from rdkit.Chem import rdMolDescriptors
+from rdkit.Chem import Crippen, rdMolDescriptors
 
 from backend.runtime.cyclic_peptide import assemble_peptide
 from backend.runtime.peptide_solubility import peptide_balance, solubility
@@ -56,7 +56,9 @@ def peptide_composition(sequence: str, mode: str, linker: str, modifications: li
         comparable = mode == "cyclic" and 6 <= len(sequence) <= 12 and 6 <= balance["peptide_carbonyls"] <= 12
         evidence = solubility(mol, balance["index"], comparable, chirality == "l")
         return {"version": 1, "aromatic_rings": rdMolDescriptors.CalcNumAromaticRings(mol),
-                "balance": balance, "solubility": evidence, "tpsa": round(tpsa, 4), "exact_mass": round(mass, 6),
+                "clogp": round(Crippen.MolLogP(mol), 8), "ring_count": rdMolDescriptors.CalcNumRings(mol),
+                "heavy_atoms": mol.GetNumHeavyAtoms(), "balance": balance,
+                "solubility": evidence, "tpsa": round(tpsa, 4), "exact_mass": round(mass, 6),
                 "polar_density": round(100 * tpsa / mass, 6)}
     except (ValueError, KeyError, TypeError, RuntimeError):
         return None

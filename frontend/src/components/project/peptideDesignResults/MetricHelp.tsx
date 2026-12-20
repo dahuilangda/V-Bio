@@ -97,7 +97,9 @@ export function MetricHelp({ oral = false, axis, version }: { oral?: boolean; ve
             <>
               <strong>Permeability · relative rank</strong>
               <p>Low, Medium and High mark the bottom, middle and top thirds of the current results. Ties share a rank.</p>
-              <p>{version === 1
+              <p>{version === 2
+                ? 'Experimental ranking by lipophilicity, ring count and polarity. High does not imply absorption.'
+                : version === 1
                 ? 'Experimental ranking by composition. It performed poorly on independent scaffolds.'
                 : 'Legacy score based on backbone hydrogen bonds and length. It does not estimate absorption.'}</p>
               <small>Unranked means all scores are tied. Front compares binding and permeability
@@ -146,6 +148,22 @@ export function MetricHelp({ oral = false, axis, version }: { oral?: boolean; ve
 }
 
 function Validation({ oral, version }: { oral: boolean; version?: number }) {
+  if (oral && version === 2) {
+    return (
+      <>
+        <p>Development · CycPeptMPDB 1.2, 6–12 residues. Positive at ≥ 10⁻⁶ cm/s.</p>
+        <table className="polar-validation-table">
+          <thead><tr><th>Assay</th><th>Count</th><th>AUC</th><th>EF25</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">PAMPA</th><td>6,393</td><td>0.740</td><td>1.33</td></tr>
+            <tr><th scope="row">Caco-2</th><td>1,065</td><td>0.752</td><td>1.49</td></tr>
+          </tbody>
+        </table>
+        <p>AUC uses continuous scores. EF25 compares the top quarter’s hit rate with the full set.</p>
+        <p>ChEMBL informed the formula. Ranking can reverse within a series. Independent validation is pending, including for bicyclic peptides.</p>
+      </>
+    );
+  }
   if (oral && version === 1) {
     return (
       <>

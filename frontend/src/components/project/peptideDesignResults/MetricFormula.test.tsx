@@ -15,3 +15,10 @@ it('renders the permeability index separately from the legacy score', () => {
   expect(markup).toContain('0.214');
   expect(markup).not.toContain('0.55');
 });
+
+it('explains the lipophilicity window for version 2', () => {
+  const markup = renderToStaticMarkup(<MetricFormula oral version={2} />);
+  expect(markup.match(/<math /g)).toHaveLength(3);
+  expect(markup).toContain('Crippen');
+  expect(markup).not.toContain('0.214');
+});

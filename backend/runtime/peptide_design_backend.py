@@ -4685,7 +4685,7 @@ def run_peptide_design_backend(
             if permeability_version:
                 if oral_profile is not None:
                     oral_profile["geometry_score"] = oral_score if "backbone_hbonds" in oral_profile else None
-                oral_score = peptide_oral.permeability_score(job["composition"])
+                oral_score = peptide_oral.permeability_score(job["composition"], permeability_version)
             degeneracy_flags = (
                 [] if oral else _seq_quality.degeneracy_flags(
                     candidate_sequence,

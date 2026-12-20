@@ -229,7 +229,7 @@ def test_permeability_uses_adjusted_counts_and_caps_carbon_credit():
     def value(carbon, rings):
         return peptide_oral.permeability_score({
             "balance": {"other_carbons": carbon, "polar_atoms": 10}, "aromatic_rings": rings,
-        })
+        }, version=1)
 
     assert value(30, 0) == .75
     assert value(30, 1) == pytest.approx(30 / 41, abs=1e-6)
@@ -237,3 +237,17 @@ def test_permeability_uses_adjusted_counts_and_caps_carbon_credit():
     assert value(40, 1) == value(80, 1) < .786
     with pytest.raises(ValueError):
         value(0, 0)
+
+
+def test_permeability_window_and_descriptor_validation():
+    composition = {"balance": {"polar_atoms": 12}, "heavy_atoms": 60, "ring_count": 2, "clogp": 3}
+    score = peptide_oral.permeability_score
+    assert score(composition) == pytest.approx(0.5 - 1 / 60, abs=1e-6)
+    assert score(dict(composition, clogp=2)) == score(dict(composition, clogp=4)) < score(composition)
+    assert score(dict(composition, ring_count=3)) < score(composition)
+    assert score(dict(composition, balance={"polar_atoms": 13})) < score(composition)
+    for invalid in ({"heavy_atoms": 0}, {"ring_count": -1}, {"clogp": float("nan")}):
+        with pytest.raises(ValueError):
+            score({**composition, **invalid})
+    with pytest.raises(ValueError):
+        score(composition, version=3)
