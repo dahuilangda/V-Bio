@@ -156,6 +156,8 @@ class ESM3Proposer:
         self.project_id = str(project_id or "").strip() or "default"
         target_tag = f"{self.project_id}-{target_tag}"
         self.adapter_key = f"peptide-{chir}-{target_tag}"
+        if self._allowed_aas is not None:
+            self.adapter_key += "-oral-cyclic" if self._cyclic else "-oral-bicyclic"
         self.adapter_dir = esm3_adapter_dir(self.project_id, self.adapter_key)
         self.structure_mode = normalize_mode(structure_mode)
         self._cond = {
@@ -369,7 +371,7 @@ class ESM3Proposer:
         gate = plddt_gate_for_chirality(self._chirality)
         rollouts = []
         for r in all_rows:
-            score = r.get("composite_score")
+            score = r.get("design_reward", r.get("composite_score"))
             if score is None:
                 score = r.get("ipsae_dom")
             if r.get("sequence") and isinstance(score, (int, float)):

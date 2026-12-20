@@ -87,6 +87,7 @@ def test_a_reference_sequence_is_carried_into_the_alphabet_with_hydrophobic_stan
     assert peptide_oral.from_reference("KR") == "LLAAAA"
     assert peptide_oral.from_reference("KKKKKKKK") == "AALLLLLL"
     assert peptide_oral.from_reference("A" * 20) == "A" * 12
+    assert peptide_oral.from_reference("AKLVFSWW", 6) == "ALLVFA"
     assert peptide_oral.from_reference("WY") == "FFAAAA"
     assert peptide_oral.from_reference("") == "AAAAAA"
     assert peptide_oral.from_reference("KR", 10) == "LLAAAAAAAA"

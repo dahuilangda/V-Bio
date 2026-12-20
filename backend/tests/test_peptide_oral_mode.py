@@ -70,6 +70,8 @@ def test_an_oral_bicyclic_window_is_lifted_to_the_bicyclic_floor(tmp_path, strat
 @pytest.mark.parametrize("options, message", [
     ({"peptideOralDelivery": True, "peptideDesignMode": "linear"}, "不支持直链肽"),
     ({"peptideOralDelivery": "true", "peptideDesignMode": "cyclic", "peptideChirality": "d"}, "L 型肽"),
+    ({**ORAL, "peptideUseInitialSequence": True, "peptideInitialSequence": ""}, "参考序列"),
+    ({**ORAL, "peptideUseInitialSequence": True, "peptideInitialSequence": "AX"}, "参考序列"),
     ({**ORAL, "peptideProposerBackend": "rfd4"}, "ESM3"),
     ({**ORAL, "peptideLengthMin": 20, "peptideLengthMax": 25}, "有交集"),
     ({**BICYCLIC, "peptideLengthMin": 6, "peptideLengthMax": 7}, "8–12"),
@@ -92,7 +94,17 @@ def test_a_run_without_the_option_keeps_the_generic_proposer(tmp_path, strategy_
 def test_oral_suitability_joins_the_elite_objectives_only_when_scored():
     row = {"interface_confidence": 0.5, "binder_confidence": 0.6, "pair_iptm_confidence": 0.4}
     assert len(peptide_design_backend._peptide_objectives(row)) == 4
-    assert peptide_design_backend._peptide_objectives({**row, "oral_score": 0.7}) == (0.5, 0.6, 0.4, 1.0, 0.7)
+    assert len(peptide_design_backend._peptide_objectives({**row, "oral_score": None})) == 4
+    assert peptide_design_backend._peptide_objectives({**row, "composite_score": 0.6, "oral_score": 0.7}) == (0.6, 0.7)
+
+
+def test_parent_selection_preserves_both_extremes_before_truncation():
+    rows = [
+        {"sequence": "ALALAL", "composite_score": 0.9, "oral_score": 0.2},
+        {"sequence": "PAPAPA", "composite_score": 0.7, "oral_score": 0.6, "interface_confidence": 1.0},
+        {"sequence": "VFVFVF", "composite_score": 0.8, "oral_score": 0.9},
+    ]
+    assert peptide_design_backend._select_nsga2_peptide_elites(rows, 2) == [rows[0], rows[2]]
 
 
 def test_binding_and_oral_suitability_rank_a_pareto_front_ordered_by_binding():

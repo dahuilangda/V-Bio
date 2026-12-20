@@ -779,13 +779,15 @@ def _peptide_float(row: Dict[str, Any], key: str, default: float = 0.0) -> float
     return default
 
 
-def _peptide_objectives(row: Dict[str, Any]) -> Tuple[float, float, float, float]:
+def _peptide_objectives(row: Dict[str, Any]) -> Tuple[float, ...]:
+    if row.get("oral_score") is not None:
+        return _peptide_binding_oral_objectives(row)
     return (
         _peptide_float(row, "interface_confidence"),
         _peptide_float(row, "binder_confidence"),
         _peptide_float(row, "pair_iptm_confidence"),
         _peptide_float(row, "developability_score", 1.0),
-    ) + ((_peptide_float(row, "oral_score"),) if "oral_score" in row else ())
+    )
 
 
 def _peptide_dominates(
@@ -856,13 +858,13 @@ def _peptide_crowding_distance(front: List[Dict[str, Any]]) -> Dict[int, float]:
     for objective_idx in range(objective_count):
         values = [_peptide_objectives(row)[objective_idx] for row in front]
         order = sorted(range(len(front)), key=lambda idx: values[idx])
-        distances[order[0]] = float("inf")
-        distances[order[-1]] = float("inf")
         min_value = values[order[0]]
         max_value = values[order[-1]]
         span = max_value - min_value
         if span <= 1e-12:
             continue
+        distances[order[0]] = float("inf")
+        distances[order[-1]] = float("inf")
         for rank_idx in range(1, len(order) - 1):
             prev_value = values[order[rank_idx - 1]]
             next_value = values[order[rank_idx + 1]]
@@ -3574,7 +3576,7 @@ def run_peptide_design_backend(
     if design_mode == "bicyclic" and strategy_cls.uses_sequence_mask:
         cys_position_mode = str(options.get("peptideBicyclicCysPositionMode") or "auto").strip().lower()
         fix_terminal_cys = _read_bool_option(options, "peptideBicyclicFixTerminalCys", True)
-        allow_extra_cys = _read_bool_option(options, "peptideBicyclicIncludeExtraCys", False)
+        allow_extra_cys = not oral and _read_bool_option(options, "peptideBicyclicIncludeExtraCys", False)
         layout_raw = str(options.get("peptideBicyclicCysLayout") or "").strip().lower()
         cys_layout_mode = layout_raw if layout_raw in {"auto", "ring", "ratio", "absolute"} else (
             "absolute" if cys_position_mode == "manual" else "auto")
@@ -3655,7 +3657,8 @@ def run_peptide_design_backend(
         )
 
     custom_molecules = normalize_custom_ccd_molecules(custom_ccd_molecules or [])
-    natural_pool, unnatural_pool = _normalize_peptide_residue_pool(options.get("peptideResiduePool") or options.get("peptide_residue_pool"), custom_molecules)
+    residue_pool = options.get("peptideResiduePool") or options.get("peptide_residue_pool")
+    natural_pool, unnatural_pool = _normalize_peptide_residue_pool(None if oral else residue_pool, custom_molecules)
     if design_mode in ("cyclic", "bicyclic") and any(row.get("placement") == "c_term" for row in unnatural_pool):
         raise ValueError("C-terminal amidated residues cannot be used in cyclic/bicyclic peptide design (no free C-terminus). Remove them or switch to linear mode.")
     custom_molecules = _merge_selected_peptide_preset_molecules(custom_molecules, unnatural_pool)
@@ -4645,6 +4648,8 @@ def run_peptide_design_backend(
                 "plddts": _extract_peptide_plddts(structure_file)
                 if structure_file else [],
             }
+            if oral:
+                result_row["design_reward"] = math.sqrt(max(0.0, composite_score or 0.0) * (oral_score or 0.0))
             all_results.append(result_row)
             all_results.sort(key=_peptide_rank_score, reverse=True)
             completed_tasks += 1
@@ -4661,7 +4666,7 @@ def run_peptide_design_backend(
                     "sequence": str(row.get("sequence") or ""),
                     "modifications": row.get("modifications") if isinstance(row.get("modifications"), list) else [],
                     "plddts": row.get("plddts") if isinstance(row.get("plddts"), list) else [],
-                    "score": row.get("composite_score"),
+                    "score": row.get("design_reward", row.get("composite_score")),
                 }
                 for row in _select_nsga2_peptide_elites(elite_pool, elite_size)
             ]

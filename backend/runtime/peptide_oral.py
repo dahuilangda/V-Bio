@@ -116,6 +116,10 @@ def request_error(options: Dict[str, Any], design_mode: str, chirality: str, pro
         return "口服模式目前只支持 ESM3 提议器。"
     if options.get("peptideFixedModifications"):
         return "口服模式不支持固定非天然残基（peptideFixedModifications）。"
+    if options.get("peptideUseInitialSequence") is True:
+        reference = str(options.get("peptideInitialSequence") or "").strip().upper()
+        if not reference or not set(reference) <= set(AMINO_ACIDS):
+            return "口服模式的参考序列须由标准氨基酸组成。"
     window = "peptideLengthMin" in options or "peptide_length_min" in options
     try:
         low, _, _ = resolve_length(
@@ -176,7 +180,7 @@ def from_reference(sequence: str, length: Optional[int] = None) -> str:
     """The reference sequence carried into the profile alphabet by hydrophobic stand-ins, padded to length."""
     letters = [REFERENCE_SUBSTITUTIONS.get(residue, residue)
                for residue in str(sequence or "").upper() if residue.isalpha()]
-    letters = letters[:MAX_LENGTH]
+    letters = letters[:MAX_LENGTH if length is None else length]
     letters += ["A"] * max(0, (MIN_LENGTH if length is None else length) - len(letters))
     positions = [index for index, residue in enumerate(letters) if residue in "ILV"]
     while mean_hydropathy("".join(letters)) > MAX_MEAN_HYDROPATHY and positions:

@@ -181,6 +181,11 @@ def test_an_oral_run_keeps_every_candidate_in_the_profile_and_exports_a_binding_
     assert [row["oral_score"] for row in top] == [peptide_oral.score(BINDER_LENGTH, bond_table(item)) for item in sequences]
     assert all(peptide_oral.assess(item, head_to_tail).compliant for item in sequences)
     assert all(row["oral_profile"]["backbone_hbonds"] == OUTCOMES[item][2] for row, item in zip(top, sequences))
+    rewards = {row["sequence"]: (row["composite_score"] * row["oral_score"]) ** 0.5 for row in top}
+    updates = [item for item in service.esm3 if item["mode"] == "learn"]
+    assert updates and all(item["adapter_key"].endswith(f"-oral-{design_mode}") for item in updates)
+    learned = [row for item in updates for row in item["rollouts"] if row["sequence"] in rewards]
+    assert learned and all(row["reward"] == pytest.approx(rewards[row["sequence"]]) for row in learned)
     assert all(row["binder_avg_plddt"] == 90.0 for row in top)
     assert structures == [f"structures/rank_{index:02d}.cif" for index in range(1, len(sequences) + 1)]
     assert sorted({item["sequence"] for item in service.dispatched}) == sorted(sequences)
@@ -192,8 +197,9 @@ def test_an_oral_run_keeps_every_candidate_in_the_profile_and_exports_a_binding_
     assert "generation 1: 1 proposals left the profile" in capsys.readouterr().err
 
 
-def test_a_reference_sequence_seeds_the_first_generation_in_the_profile_alphabet(tmp_path, service):
-    _summary, _structures = run(tmp_path, "cyclic", peptideUseInitialSequence=True, peptideInitialSequence="KLKK")
+@pytest.mark.parametrize("mode", ["cyclic", "bicyclic"])
+def test_a_reference_sequence_seeds_the_first_generation_in_the_profile_alphabet(tmp_path, service, mode):
+    _summary, _structures = run(tmp_path, mode, peptideUseInitialSequence=True, peptideInitialSequence="KLKK")
 
     first = next(item for item in service.esm3 if item["mode"] == "refill")
     assert first["parent_sequence"] == "LLLLAAAA"
