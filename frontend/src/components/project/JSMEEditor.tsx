@@ -31,6 +31,7 @@ export function JSMEEditor({ smiles, onSmilesChange, height = 340 }: JSMEEditorP
   const hostRef = useRef<HTMLDivElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const appletRef = useRef<any>(null);
+  const smilesRef = useRef(smiles);
   const onSmilesChangeRef = useRef(onSmilesChange);
   const [error, setError] = useState<string | null>(null);
 
@@ -88,8 +89,9 @@ export function JSMEEditor({ smiles, onSmilesChange, height = 340 }: JSMEEditorP
           applet.setUserInterfaceBackgroundColor(themeOptions.guicolor);
         }
 
-        if (smiles.trim()) {
-          applet.readGenericMolecularInput(smiles.trim());
+        const initial = smilesRef.current.trim();
+        if (initial) {
+          applet.readGenericMolecularInput(initial);
         }
 
         const sync = () => {
@@ -140,6 +142,7 @@ export function JSMEEditor({ smiles, onSmilesChange, height = 340 }: JSMEEditorP
   }, [editorId, height]);
 
   useEffect(() => {
+    smilesRef.current = smiles;
     if (!appletRef.current) return;
     const current = (appletRef.current.smiles?.() || '').trim();
     const incoming = smiles.trim();

@@ -15,6 +15,9 @@ import './PeptideCandidateViews.css';
 
 function SolubilityValue({ candidate }: { candidate: PeptideDesignCandidate }) {
   const measurement = candidate.solubility;
+  if (candidate.paretoAxis === 'solubility_um_ph74' && candidate.solubilityValue !== undefined) {
+    return <span title={measurement?.detail}>{Number(candidate.solubilityValue.toPrecision(3))} µM · pH 7.4</span>;
+  }
   if (measurement) return <span title={measurement.detail}>{measurement.label}</span>;
   return <span title="Estimated solubility band from molecular composition">{solubilityBand(candidate.polarFraction)}</span>;
 }
@@ -136,6 +139,7 @@ export const PeptideCandidateTableRow = memo(function PeptideCandidateTableRow({
       {showSolubility ? (
         <td className="col-insights peptide-solubility">
           <span className="peptide-table-value"><SolubilityValue candidate={candidate} /></span>
+          {!showOral && candidate.paretoRank === 1 && <span className="peptide-pareto-tag">Front</span>}
         </td>
       ) : null}
     </tr>
@@ -212,7 +216,7 @@ export const PeptideCandidateCard = memo(function PeptideCandidateCard({
         )}
         {(candidate.polarFraction !== null || candidate.solubility) && (
           <div className="peptide-card-property">
-            <dt><span className="polar-help-label">Solubility<MetricHelp /></span></dt>
+            <dt><span className="polar-help-label">Solubility<MetricHelp axis={candidate.paretoAxis} /></span></dt>
             <dd><SolubilityValue candidate={candidate} /></dd>
           </div>
         )}

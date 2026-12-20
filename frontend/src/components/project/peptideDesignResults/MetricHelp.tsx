@@ -2,10 +2,11 @@ import { ChevronDown, CircleAlert } from 'lucide-react';
 import { lazy, Suspense, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { PeptideDesignCandidate } from './parseHelpers';
 import { createPortal } from 'react-dom';
+import './MetricHelp.css';
 
 const MetricFormula = lazy(() => import('./MetricFormula'));
 
-export function MetricHelp({ oral = false, axis, version }: { oral?: boolean; version?: number; axis?: PeptideDesignCandidate['paretoAxis'] }) {
+export function MetricHelp({ oral = false, axis, version, design = false }: { design?: boolean; oral?: boolean; version?: number; axis?: PeptideDesignCandidate['paretoAxis'] }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -102,13 +103,18 @@ export function MetricHelp({ oral = false, axis, version }: { oral?: boolean; ve
                 : version === 1
                 ? 'Experimental ranking by composition. It performed poorly on independent scaffolds.'
                 : 'Legacy score based on backbone hydrogen bonds and length. It does not estimate absorption.'}</p>
+              {design ? <small>Rank binding and permeability together, including modifications and the linker. Bicyclic peptides lack validation.</small> :
               <small>Unranked means all scores are tied. Front compares binding and permeability
                 {axis === 'polar_floor' ? ' with polar fraction capped at 0.214. This limit does not predict solubility.'
-                  : axis === 'solubility_um_ph74' ? ' with measured solubility from shared assays at pH 7.4.' : '.'}</small>
+                  : axis === 'carbon_polar_ratio' ? ' with a lower carbon-to-polar ratio favored for solubility.'
+                  : axis === 'solubility_um_ph74' ? ' with measured solubility from shared assays at pH 7.4.' : '.'}</small>}
             </>
           ) : (
             <>
               <strong>Solubility</strong>
+              {design && <p>Prefer higher median solubility in shared assays at pH 7.4. If any candidate lacks comparable data, favor lower ratios for the entire pool.</p>}
+              {axis === 'carbon_polar_ratio' && <p>Front favors lower ratios for the entire pool. Individual measurements remain visible.</p>}
+              {axis === 'solubility_um_ph74' && <p>Front favors higher median µM across shared assays at pH 7.4. Repeats are grouped by study and assay first.</p>}
               <p>Values in µM are measured. High, Medium and Low are exploratory estimates based on the adjusted carbon-to-polar ratio.</p>
               <div className="polar-help-comparison">
                 <b>High</b><span>Below 3.00</span>
@@ -151,7 +157,7 @@ function Validation({ oral, version }: { oral: boolean; version?: number }) {
   if (oral && version === 2) {
     return (
       <>
-        <p>Development · CycPeptMPDB 1.2, 6–12 residues. Positive at ≥ 10⁻⁶ cm/s.</p>
+        <p>Development · CycPeptMPDB 1.2, 6–12 residues, uncensored records grouped by structure. Positive at ≥ 10⁻⁶ cm/s.</p>
         <table className="polar-validation-table">
           <thead><tr><th>Assay</th><th>Count</th><th>AUC</th><th>EF25</th></tr></thead>
           <tbody>
@@ -160,7 +166,7 @@ function Validation({ oral, version }: { oral: boolean; version?: number }) {
           </tbody>
         </table>
         <p>AUC uses continuous scores. EF25 compares the top quarter’s hit rate with the full set.</p>
-        <p>ChEMBL informed the formula. Ranking can reverse within a series. Independent validation is pending, including for bicyclic peptides.</p>
+        <p>Within one 38-compound Caco-2 series, AUC was 0.206. ChEMBL informed the formula. Stereoisomers can tie and rankings can reverse within a series. Independent validation is pending.</p>
       </>
     );
   }
@@ -200,7 +206,7 @@ function Validation({ oral, version }: { oral: boolean; version?: number }) {
 
   return (
     <>
-      <p>ROC AUC for detecting solubility below 30 µM. Higher ratios indicate greater risk.</p>
+      <p>Development ROC AUC for solubility below 30 µM. Raw uses C′/P. Bands rank Low as highest risk.</p>
       <table className="polar-validation-table">
         <thead><tr><th>ChEMBL 37</th><th>Raw value</th><th>Bands</th></tr></thead>
         <tbody>

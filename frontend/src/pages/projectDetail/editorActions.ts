@@ -1,6 +1,6 @@
 import type { Dispatch, SetStateAction } from 'react';
 import type { MolstarResiduePick } from '../../components/project/MolstarViewer';
-import type { AffinityDockPocket, InputComponent, PeptideResiduePoolSelection, PredictionConstraint, PredictionOptions } from '../../types/models';
+import type { AffinityDockPocket, InputComponent, PeptideFixedModification, PeptideResiduePoolSelection, PredictionConstraint, PredictionOptions } from '../../types/models';
 import type { ProteinTemplateUpload } from '../../types/models';
 import { PEPTIDE_DESIGNED_LIGAND_TOKEN } from '../../utils/projectInputs';
 import {
@@ -567,7 +567,7 @@ export function handleRuntimePeptideDesignModeChangeAction<TDraft extends DraftL
     const nextOptions = {
       ...options,
       peptideDesignMode,
-      ...(peptideDesignMode === 'linear' ? { peptideOralDelivery: false } : {}),
+      ...(peptideDesignMode === 'linear' ? { peptideOralDelivery: false, peptideSolubility: false } : {}),
       peptideBinderLength: Number.isFinite(currentLength)
         ? Math.max(minLength, Math.floor(currentLength))
         : fallbackLength
@@ -696,7 +696,7 @@ export function handleRuntimePeptideExcludedAasChangeAction<TDraft extends Draft
 }
 
 export function handleRuntimePeptideFixedModificationsChangeAction<TDraft extends DraftLike>(params: {
-  peptideFixedModifications: { position: number; ccd: string }[];
+  peptideFixedModifications: PeptideFixedModification[];
   setDraft: Dispatch<SetStateAction<TDraft | null>>;
 }): void {
   const { peptideFixedModifications, setDraft } = params;
@@ -724,6 +724,7 @@ export function handleRuntimePeptideProposerBackendChangeAction<TDraft extends D
   const { peptideProposerBackend, setDraft } = params;
   patchDraftOptions(setDraft, (options) => ({
     ...options,
+    ...(peptideProposerBackend === 'rfd4' ? { peptideOralDelivery: false, peptideSolubility: false } : {}),
     peptideProposerBackend: peptideProposerBackend === 'rfd4' ? 'rfd4' : 'esm3'
   }));
 }
@@ -862,6 +863,21 @@ export function handleRuntimePeptideBicyclicIncludeExtraCysChangeAction<TDraft e
   patchDraftOptions(setDraft, (options) => ({
     ...options,
     peptideBicyclicIncludeExtraCys
+  }));
+}
+
+export function handleRuntimePeptideSolubilityChangeAction<TDraft extends DraftLike>(params: {
+  peptideSolubility: boolean;
+  setDraft: Dispatch<SetStateAction<TDraft | null>>;
+}): void {
+  const { peptideSolubility, setDraft } = params;
+  patchDraftOptions(setDraft, (options) => ({
+    ...options,
+    peptideSolubility,
+    ...(peptideSolubility ? {
+      peptideDesignMode: options.peptideDesignMode === 'bicyclic' ? 'bicyclic' as const : 'cyclic' as const,
+      peptideProposerBackend: 'esm3' as const
+    } : {})
   }));
 }
 

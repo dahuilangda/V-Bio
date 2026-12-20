@@ -162,7 +162,7 @@ export interface PredictionOptions {
   peptideUseInitialSequence?: boolean;
   peptideInitialSequence?: string;
   peptideSequenceMask?: string;
-  peptideFixedModifications?: { position: number; ccd: string }[];
+  peptideFixedModifications?: PeptideFixedModification[];
   peptideExcludedAAs?: string[];
   peptideIterations?: number;
   peptidePopulationSize?: number;
@@ -187,6 +187,7 @@ export interface PredictionOptions {
   peptideBicyclicFixTerminalCys?: boolean;
   peptideBicyclicIncludeExtraCys?: boolean;
   peptideOralDelivery?: boolean;
+  peptideSolubility?: boolean;
   peptideBicyclicCys1Pos?: number;
   peptideBicyclicCys2Pos?: number;
   peptideBicyclicCys3Pos?: number;
@@ -502,6 +503,12 @@ export interface PredictionSubmitInput {
   customCcdMolecules?: CustomCcdMoleculeInput[];
   lowVram?: boolean;
   rfd4Spec?: string;
+}
+
+export interface PeptideFixedModification {
+  position: number;
+  ccd: string;
+  custom?: CustomCcdMoleculeInput;
 }
 
 export interface CustomCcdMoleculeInput {

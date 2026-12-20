@@ -27,7 +27,7 @@ export default function MetricFormula({ oral, version }: { oral: boolean; versio
         <Equation tex="S = 0.5 + \frac{W-P/4}{H}" />
         <p>H counts heavy atoms. P counts nitrogen and oxygen atoms except peptide amide nitrogens without hydrogen. The score is clipped to [0, 1].</p>
         <Equation tex="r = \frac{n_{<} + n_{=}/2}{n}" />
-        <p>Count lower scores plus half of all ties, then divide by the number scored. Both cutoffs belong to Medium.</p>
+        <p>Count lower scores plus half the ties, divided by the number scored. Low below ⅓, High above ⅔, Medium otherwise. All tied is Unranked.</p>
       </>
     );
   }
@@ -40,7 +40,7 @@ export default function MetricFormula({ oral, version }: { oral: boolean; versio
         <p>P counts N and O except peptide amide N without H. C′ counts carbons except peptide carbonyls.</p>
         <p>A counts aromatic rings. Each adds one empirical penalty. Extra carbon earns no credit below a polar fraction of 0.214.</p>
         <Equation tex="r = \frac{n_{<} + n_{=}/2}{n}" />
-        <p>Count lower scores plus half of all ties, then divide by the number scored. Both cutoffs belong to Medium.</p>
+        <p>Count lower scores plus half the ties, divided by the number scored. Low below ⅓, High above ⅔, Medium otherwise. All tied is Unranked.</p>
       </>
     );
   }

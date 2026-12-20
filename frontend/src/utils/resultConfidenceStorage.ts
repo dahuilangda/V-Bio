@@ -78,6 +78,7 @@ const PEPTIDE_REQUEST_OPTION_KEYS = [
   'peptideBicyclicIncludeExtraCys',
   'peptide_bicyclic_include_extra_cys',
   'peptideOralDelivery',
+  'peptideSolubility',
   'peptide_oral_delivery',
   'peptideBicyclicCys1Pos',
   'peptide_bicyclic_cys1_pos',

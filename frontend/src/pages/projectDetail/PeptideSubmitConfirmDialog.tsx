@@ -10,6 +10,7 @@ export interface PeptideSubmitSummary {
   designMode: string;
   chirality: string;
   oralDelivery?: boolean;
+  solubility?: boolean;
   binderLengthLabel: string;
   iterations: number;
   populationSize: number;
@@ -52,7 +53,9 @@ export function PeptideSubmitConfirmDialog({
     ['Predict & score', backendLabel(summary.backend)],
     ['Design mode', designMode],
     ['Chirality', summary.chirality === 'd' ? 'D-peptide' : 'L-peptide'],
-    ['Permeability', summary.oralDelivery ? 'Pareto front with binding' : 'Off'],
+    ['Pareto objectives', summary.oralDelivery || summary.solubility
+      ? ['Binding', summary.oralDelivery && 'Permeability', summary.solubility && 'Solubility'].filter(Boolean).join(' · ')
+      : 'Default'],
     ['Binder length', summary.binderLengthLabel],
     ['Generations × population', `${summary.iterations} × ${summary.populationSize} (elite ${summary.eliteSize})`],
     ['Pocket guidance', summary.hasPocket ? 'Enabled' : 'None']

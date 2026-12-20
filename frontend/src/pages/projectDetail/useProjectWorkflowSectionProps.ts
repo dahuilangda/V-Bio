@@ -4,6 +4,7 @@ import type {
   AffinityScoringMode,
   CustomCcdMoleculeInput,
   InputComponent,
+  PeptideFixedModification,
   PeptideResiduePoolSelection,
   ProteinTemplateUpload,
   VirtualScreeningPredictionRecord
@@ -176,8 +177,8 @@ interface UseProjectWorkflowSectionPropsInput {
     chainId: string;
   } | null) => void;
   peptideSequenceMask: string;
-  peptideFixedModifications?: { position: number; ccd: string }[];
-  onPeptideFixedModificationsChange?: (next: { position: number; ccd: string }[]) => void;
+  peptideFixedModifications?: PeptideFixedModification[];
+  onPeptideFixedModificationsChange?: (next: PeptideFixedModification[]) => void;
   peptideExcludedAAs?: string[];
   onPeptideExcludedAAsChange?: (next: string[]) => void;
   peptideIterations: number;
@@ -199,6 +200,7 @@ interface UseProjectWorkflowSectionPropsInput {
   peptideBicyclicFixTerminalCys: boolean;
   peptideBicyclicIncludeExtraCys: boolean;
   peptideOralDelivery: boolean;
+  peptideSolubility: boolean;
   peptideBicyclicCys1Pos: number;
   peptideBicyclicCysLayout: 'auto' | 'ring' | 'ratio' | 'absolute';
   peptideBicyclicRing1: number;
@@ -234,6 +236,7 @@ interface UseProjectWorkflowSectionPropsInput {
   onPeptideBicyclicFixTerminalCysChange: (value: boolean) => void;
   onPeptideBicyclicIncludeExtraCysChange: (value: boolean) => void;
   onPeptideOralDeliveryChange: (value: boolean) => void;
+  onPeptideSolubilityChange: (value: boolean) => void;
   onPeptideBicyclicCys1PosChange: (value: number) => void;
   onPeptideBicyclicCysLayoutChange: (value: 'auto' | 'ring' | 'ratio' | 'absolute') => void;
   onPeptideBicyclicRingChange: (ring1: number, ring2: number) => void;
@@ -415,6 +418,7 @@ export function useProjectWorkflowSectionProps({
   peptideBicyclicFixTerminalCys,
   peptideBicyclicIncludeExtraCys,
   peptideOralDelivery,
+  peptideSolubility,
   peptideBicyclicCys1Pos,
   peptideBicyclicCysLayout,
   peptideBicyclicRing1,
@@ -445,6 +449,7 @@ export function useProjectWorkflowSectionProps({
   onPeptideBicyclicFixTerminalCysChange,
   onPeptideBicyclicIncludeExtraCysChange,
   onPeptideOralDeliveryChange,
+  onPeptideSolubilityChange,
   onPeptideBicyclicCys1PosChange,
   onPeptideBicyclicCysLayoutChange,
   onPeptideBicyclicRingChange,
@@ -709,6 +714,7 @@ export function useProjectWorkflowSectionProps({
         isPeptideBicyclicFixTerminalCys: peptideBicyclicFixTerminalCys,
         isPeptideBicyclicIncludeExtraCys: peptideBicyclicIncludeExtraCys,
         isPeptideOralDelivery: peptideOralDelivery,
+        isPeptideSolubility: peptideSolubility,
         peptideBicyclicCys1Pos,
         peptideBicyclicCysLayout,
         peptideBicyclicRing1,
@@ -741,6 +747,7 @@ export function useProjectWorkflowSectionProps({
         onPeptideBicyclicFixTerminalCysChange,
         onPeptideBicyclicIncludeExtraCysChange,
         onPeptideOralDeliveryChange,
+        onPeptideSolubilityChange,
         onPeptideBicyclicCys1PosChange,
         onPeptideBicyclicCysLayoutChange,
         onPeptideBicyclicRingChange,

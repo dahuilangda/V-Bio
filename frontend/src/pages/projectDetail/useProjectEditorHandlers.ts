@@ -3,6 +3,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import type {
   AffinityDockPocket,
   InputComponent,
+  PeptideFixedModification,
   PeptideResiduePoolSelection,
   PredictionConstraint,
   ProteinTemplateUpload
@@ -20,6 +21,7 @@ import {
   handleRuntimePeptideBicyclicFixTerminalCysChangeAction,
   handleRuntimePeptideBicyclicIncludeExtraCysChangeAction,
   handleRuntimePeptideOralDeliveryChangeAction,
+  handleRuntimePeptideSolubilityChangeAction,
   handleRuntimePeptideBicyclicLinkerCcdChangeAction,
   handlePredictionComponentsChangeAction,
   handlePredictionProteinTemplateChangeAction,
@@ -88,7 +90,7 @@ export interface UseProjectEditorHandlersResult {
   handleRuntimePeptideInitialSequenceChange: (value: string) => void;
   handleRuntimePeptideSequenceMaskChange: (value: string) => void;
   handleRuntimePeptideExcludedAasChange: (value: string[]) => void;
-  handleRuntimePeptideFixedModificationsChange: (value: { position: number; ccd: string }[]) => void;
+  handleRuntimePeptideFixedModificationsChange: (value: PeptideFixedModification[]) => void;
   handleRuntimePeptideIterationsChange: (value: number) => void;
   handleRuntimePeptideProposerBackendChange: (value: 'esm3' | 'rfd4') => void;
   handleRuntimePeptideScorerBackendChange: (value: string) => void;
@@ -109,6 +111,7 @@ export interface UseProjectEditorHandlersResult {
   handleRuntimePeptideBicyclicFixTerminalCysChange: (value: boolean) => void;
   handleRuntimePeptideBicyclicIncludeExtraCysChange: (value: boolean) => void;
   handleRuntimePeptideOralDeliveryChange: (value: boolean) => void;
+  handleRuntimePeptideSolubilityChange: (value: boolean) => void;
   handleRuntimePeptideBicyclicCys1PosChange: (value: number) => void;
   handleRuntimePeptideBicyclicCysLayoutChange: (value: 'auto' | 'ring' | 'ratio' | 'absolute') => void;
   handleRuntimePeptideBicyclicRingChange: (ring1: number, ring2: number) => void;
@@ -271,7 +274,7 @@ export function useProjectEditorHandlers<TDraft extends ProjectWorkspaceDraft>({
     });
   }, [setDraft]);
 
-  const handleRuntimePeptideFixedModificationsChange = useCallback((value: { position: number; ccd: string }[]) => {
+  const handleRuntimePeptideFixedModificationsChange = useCallback((value: PeptideFixedModification[]) => {
     handleRuntimePeptideFixedModificationsChangeAction({
       peptideFixedModifications: value,
       setDraft
@@ -359,6 +362,13 @@ export function useProjectEditorHandlers<TDraft extends ProjectWorkspaceDraft>({
   const handleRuntimePeptideOralDeliveryChange = useCallback((value: boolean) => {
     handleRuntimePeptideOralDeliveryChangeAction({
       peptideOralDelivery: value,
+      setDraft
+    });
+  }, [setDraft]);
+
+  const handleRuntimePeptideSolubilityChange = useCallback((value: boolean) => {
+    handleRuntimePeptideSolubilityChangeAction({
+      peptideSolubility: value,
       setDraft
     });
   }, [setDraft]);
@@ -457,6 +467,7 @@ export function useProjectEditorHandlers<TDraft extends ProjectWorkspaceDraft>({
     handleRuntimePeptideBicyclicFixTerminalCysChange,
     handleRuntimePeptideBicyclicIncludeExtraCysChange,
     handleRuntimePeptideOralDeliveryChange,
+    handleRuntimePeptideSolubilityChange,
     handleRuntimePeptideBicyclicCys1PosChange,
     handleRuntimePeptideBicyclicCysLayoutChange,
     handleRuntimePeptideBicyclicRingChange,

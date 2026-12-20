@@ -129,6 +129,10 @@ export function PeptideDesignResultsWorkspace({
       if (sortKey === 'length') diff = score(a.sequence?.length ?? null) - score(b.sequence?.length ?? null);
       if (sortKey === 'score') diff = score(a.score) - score(b.score);
       if (sortKey === 'polarFraction') {
+        if (a.paretoAxis && a.paretoAxis === b.paretoAxis && a.solubilityValue !== undefined && b.solubilityValue !== undefined) {
+          const direction = a.paretoAxis === 'carbon_polar_ratio' ? -1 : 1;
+          return (a.solubilityValue - b.solubilityValue) * direction * dir || a.rank - b.rank;
+        }
         if (a.solubility || b.solubility) return Number(Boolean(b.solubility)) - Number(Boolean(a.solubility)) || a.rank - b.rank;
         if (a.polarFraction === null || b.polarFraction === null) return Number(a.polarFraction === null) - Number(b.polarFraction === null) || a.rank - b.rank;
         diff = a.polarFraction - b.polarFraction;
@@ -271,7 +275,7 @@ export function PeptideDesignResultsWorkspace({
   }, []);
 
   const onSort = (key: PeptideSortKey) => {
-    const ascending = key === sortKey ? sortDirection === 'desc' : key === 'rank' || key === 'polarFraction';
+    const ascending = key === sortKey ? sortDirection === 'desc' : key === 'rank';
     setSort({ key, direction: ascending ? 'asc' : 'desc' });
   };
 
@@ -360,7 +364,7 @@ export function PeptideDesignResultsWorkspace({
                     <button type="button" className="peptide-sort-btn" onClick={() => onSort('polarFraction')}>
                       Solubility{sortMark('polarFraction')}
                     </button>
-                    <MetricHelp />
+                    <MetricHelp axis={candidates[0]?.paretoAxis} />
                   </span>
                 </th>
               ) : null}

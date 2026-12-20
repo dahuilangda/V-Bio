@@ -423,7 +423,16 @@ function normalizePeptideFixedModifications(
     const position = Number((item as Record<string, unknown>).position);
     const ccd = String((item as Record<string, unknown>).ccd ?? '').trim().toUpperCase();
     if (Number.isFinite(position) && position >= 1 && ccd) {
-      mods.push({ position: Math.floor(position), ccd });
+      const raw = (item as Record<string, unknown>).custom;
+      const mod: typeof mods[number] = { position: Math.floor(position), ccd };
+      if (raw && typeof raw === 'object') {
+        const [entry] = normalizePeptideResiduePool([{ ...raw, kind: 'custom', code: ccd }]);
+        if (entry?.smiles && entry.code === ccd) {
+          const { code, kind, ...definition } = entry;
+          mod.custom = { ...definition, ccd, smiles: entry.smiles };
+        }
+      }
+      mods.push(mod);
     }
   }
   return mods;
@@ -505,6 +514,7 @@ export function buildDefaultInputConfig(workflowKey: string | null | undefined =
       peptideBicyclicFixTerminalCys: DEFAULT_PEPTIDE_BICYCLIC_FIX_TERMINAL_CYS,
       peptideBicyclicIncludeExtraCys: DEFAULT_PEPTIDE_BICYCLIC_INCLUDE_EXTRA_CYS,
       peptideOralDelivery: DEFAULT_PEPTIDE_ORAL_DELIVERY,
+      peptideSolubility: false,
       peptideBicyclicCys1Pos: DEFAULT_PEPTIDE_BICYCLIC_CYS1_POS,
       peptideBicyclicCys2Pos: DEFAULT_PEPTIDE_BICYCLIC_CYS2_POS,
       peptideBicyclicCys3Pos: DEFAULT_PEPTIDE_BICYCLIC_CYS3_POS,
@@ -638,6 +648,7 @@ function normalizeOptions(value: unknown): PredictionOptions {
   )
     ? (structureModeRaw as 'auto' | 'helix' | 'hairpin' | 'strand_loop')
     : 'auto';
+  const peptideSolubility = normalizeBooleanOption(raw.peptideSolubility, false);
   const peptideOralDelivery = normalizeBooleanOption(
     raw.peptideOralDelivery ?? rawObj.peptide_oral_delivery ?? rawObj.oral_delivery,
     DEFAULT_PEPTIDE_ORAL_DELIVERY
@@ -809,6 +820,7 @@ function normalizeOptions(value: unknown): PredictionOptions {
       peptideBicyclicFixTerminalCys,
       peptideBicyclicIncludeExtraCys,
       peptideOralDelivery,
+      peptideSolubility,
       peptideBicyclicCys1Pos,
       peptideBicyclicCys2Pos,
       peptideBicyclicCys3Pos,
@@ -867,6 +879,7 @@ function normalizeOptions(value: unknown): PredictionOptions {
     peptideBicyclicFixTerminalCys,
     peptideBicyclicIncludeExtraCys,
     peptideOralDelivery,
+    peptideSolubility,
     peptideBicyclicCys1Pos,
     peptideBicyclicCys2Pos,
     peptideBicyclicCys3Pos,

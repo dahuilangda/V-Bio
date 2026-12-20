@@ -299,6 +299,12 @@
   justify-items: start;
 }
 
+.peptide-fixed-mod-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .peptide-fixed-mod-row {
   display: grid;
   grid-template-columns: 76px minmax(0, 1fr) auto;
@@ -308,6 +314,7 @@
 }
 
 .peptide-fixed-mod-row select {
+  text-overflow: ellipsis;
   min-width: 0;
   padding: 6px 26px 6px 10px;
   font-size: var(--text-sm);
@@ -359,6 +366,20 @@
 .peptide-runtime-grid-controls {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   min-width: 0;
+}
+
+.peptide-objectives {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 164px), 1fr));
+  gap: 8px;
+  grid-column: 1 / -1;
+}
+
+.peptide-objectives .peptide-runtime-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
 }
 
 .peptide-runtime-switch {
@@ -1815,6 +1836,42 @@
 
 .peptide-residue-card-actions .btn.danger {
   color: #9b2f24;
+}
+
+dialog.peptide-fixed-editor {
+  width: min(900px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  color: inherit;
+  overscroll-behavior: contain;
+}
+
+.peptide-fixed-editor::backdrop {
+  background: rgb(13 40 30 / 36%);
+}
+
+.peptide-fixed-editor .peptide-custom-editor-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #fbfdfc;
+  padding-block: 6px;
+}
+
+.peptide-fixed-editor .peptide-custom-jsme {
+  overflow-x: auto;
+}
+
+.peptide-fixed-editor .jsme-host {
+  min-width: 380px;
+}
+
+.peptide-fixed-editor .peptide-custom-editor-main > * {
+  min-width: 0;
 }
 
 .peptide-custom-editor {

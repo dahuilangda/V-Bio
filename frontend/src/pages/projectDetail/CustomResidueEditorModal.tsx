@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Field } from '../../components/common/Field';
 import { LazyJSMEEditor as JSMEEditor } from '../../components/project/LazyJSMEEditor';
 import { MemoLigand2DPreview } from '../../components/project/Ligand2DPreview';
@@ -15,6 +16,7 @@ export const customBackboneSlotLabel = (slot: CustomBackboneSlot): string => CUS
 
 interface Props {
   isOpen: boolean;
+  fixedPosition?: number | null;
   userId: string;
   editingCcd: string;
   disabled: boolean;
@@ -37,16 +39,27 @@ interface Props {
   onBaseResidueChange: (v: string) => void;
   onAmidatedChange: (v: boolean) => void;
   onArmSlot: (v: CustomBackboneSlot | null | ((prev: CustomBackboneSlot | null) => CustomBackboneSlot | null)) => void;
+  saveError?: string;
   onSave: () => void;
   onClose: () => void;
 }
 
 export function CustomResidueEditorModal(p: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    element.showModal();
+    return () => element.close();
+  }, [p.isOpen, p.fixedPosition]);
   if (!p.isOpen) return null;
-  return (
+  const editor = (
     <div className="peptide-custom-editor">
       <div className="peptide-custom-editor-head">
-        <strong>{p.editingCcd ? 'Edit custom residue' : 'Add custom residue'}</strong>
+        <strong>
+          {p.editingCcd ? 'Edit custom residue' : 'Add custom residue'}
+          {p.fixedPosition && ` · Position ${p.fixedPosition}`}
+        </strong>
         <button type="button" className="btn btn-ghost btn-compact" onClick={p.onClose}>
           Close
         </button>
@@ -129,6 +142,7 @@ export function CustomResidueEditorModal(p: Props) {
             >
               Auto
             </button>
+            {p.saveError && <div role="alert">{p.saveError}</div>}
             {!p.isDraftValid ? (
               <span className="peptide-custom-invalid">Draw an amino-acid backbone (N–CA–C=O).</span>
             ) : null}
@@ -169,12 +183,23 @@ export function CustomResidueEditorModal(p: Props) {
         <button
           type="button"
           className="btn btn-primary btn-compact"
-          disabled={p.disabled || !p.draftSmiles.trim() || !p.isDraftValid || Boolean(firstBackboneSlotError(p.slotErrors))}
+          disabled={p.disabled || Boolean(p.saveError) || !p.draftSmiles.trim() || !p.isDraftValid || Boolean(firstBackboneSlotError(p.slotErrors))}
           onClick={p.onSave}
         >
           Save residue
         </button>
       </div>
     </div>
+  );
+  if (!p.fixedPosition) return editor;
+  return (
+    <dialog
+      ref={dialog}
+      className="peptide-fixed-editor"
+      aria-label={`Custom residue at position ${p.fixedPosition}`}
+      onCancel={p.onClose}
+    >
+      {editor}
+    </dialog>
   );
 }

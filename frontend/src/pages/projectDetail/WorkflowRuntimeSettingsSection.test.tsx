@@ -50,6 +50,7 @@ function settings(overrides: Partial<Props> = {}): string {
     isPeptideBicyclicFixTerminalCys: true,
     isPeptideBicyclicIncludeExtraCys: false,
     isPeptideOralDelivery: false,
+    isPeptideSolubility: false,
     peptideBicyclicCys1Pos: 3,
     peptideBicyclicCys2Pos: 8,
     peptideBicyclicCys3Pos: 12,
@@ -77,6 +78,7 @@ function settings(overrides: Partial<Props> = {}): string {
     onPeptideBicyclicFixTerminalCysChange: noop,
     onPeptideBicyclicIncludeExtraCysChange: noop,
     onPeptideOralDeliveryChange: noop,
+    onPeptideSolubilityChange: noop,
     onPeptideBicyclicCys1PosChange: noop,
     onPeptideBicyclicCys2PosChange: noop,
     onPeptideBicyclicCys3PosChange: noop,
@@ -110,10 +112,11 @@ describe('permeability switch', () => {
     const html = settings({ isPeptideOralDelivery: true });
     expect(SWITCH.exec(html)?.[1]).toBe(' checked=""');
     expect(html).toContain('<option value="linear" disabled="">Linear');
-    expect(html).toContain('(turn off permeability)');
+    expect(html).toContain('(turn off property ranking)');
     expect(html).toContain('title="Permeability supports L-peptides only"');
     expect(TEXT(html)).toContain('Cyclic · 6–12 residues · A V L I F P');
-    expect(html).toContain('including modifications and the linker');
+    expect(html).toContain('aria-label="Permeability guide"');
+    expect(html).toContain('aria-label="Solubility guide"');
     expect(html).toContain('Fixed Non-natural Residue Modifications');
     expect(html).toContain('Non-natural residue count');
     expect(html).not.toContain('Initial peptide structure');
@@ -136,4 +139,25 @@ describe('permeability switch', () => {
   it('is not offered outside the peptide workflow', () => {
     expect(settings({ isPeptideDesignWorkflow: false })).not.toContain('Permeability');
   });
+});
+
+it.each([[false, false], [false, true], [true, false], [true, true]])(
+  'keeps permeability %s and solubility %s independent',
+  (isPeptideOralDelivery, isPeptideSolubility) => {
+    const html = settings({ isPeptideOralDelivery, isPeptideSolubility });
+    const solubility = /<input type="checkbox"([^>]*)\/><span>Solubility<\/span>/.exec(html);
+    expect(solubility).not.toBeNull();
+    expect(solubility?.[1].includes('checked')).toBe(isPeptideSolubility);
+    expect(SWITCH.exec(html)?.[1].includes('checked')).toBe(isPeptideOralDelivery);
+  }
+);
+
+it('offers custom structures at fixed positions independently of pool selection', () => {
+  const html = settings({
+    peptideCustomResidueLibrary: [{ ccd: 'U1234567', label: 'Saved residue', smiles: 'N[C@@H](CC)C(=O)O' }],
+    peptideFixedModifications: [{ position: 2, ccd: 'U1234567' }]
+  });
+  expect(html).toContain('value="U1234567" selected=""');
+  expect(html).toContain('Create custom residue…');
+  expect(html).toContain('+ Custom residue');
 });

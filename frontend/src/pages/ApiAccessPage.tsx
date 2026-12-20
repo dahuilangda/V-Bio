@@ -211,6 +211,7 @@ export function ApiAccessPage() {
   const [builderPeptideDesignMode, setBuilderPeptideDesignMode] = useState<'linear' | 'cyclic' | 'bicyclic'>('bicyclic');
   const [builderPeptideChirality, setBuilderPeptideChirality] = useState<'l' | 'd'>('l');
   const [builderDesignStrategy, setBuilderDesignStrategy] = useState<'esm3' | 'rfd4'>('esm3');
+  const [builderSolubility, setBuilderSolubility] = useState(false);
   const [builderOral, setBuilderOral] = useState(false);
   const [builderReference, setBuilderReference] = useState('');
   const [builderSeedMask, setBuilderSeedMask] = useState('AARFKVWW');
@@ -612,7 +613,9 @@ export function ApiAccessPage() {
   const isSupportedSubmitWorkflow = isPredictionWorkflow || isVirtualScreeningWorkflow || isAffinityWorkflow;
   const selectedPredictionBackend = normalizePredictionBackend(builderPredictionBackend);
   const oralDesign = isPeptideDesignWorkflow && builderOral && builderDesignStrategy === 'esm3';
-  const effectivePredictionBackend: PredictionBackend = oralDesign
+  const solubilityDesign = isPeptideDesignWorkflow && builderSolubility && builderDesignStrategy === 'esm3';
+  const propertyDesign = oralDesign || solubilityDesign;
+  const effectivePredictionBackend: PredictionBackend = propertyDesign
     ? 'protenix2dock'
     : isVirtualScreeningWorkflow
     ? 'nesso'
@@ -1434,6 +1437,7 @@ fi
         : 'X'.repeat(oralDesign ? ORAL_DELIVERY_MAX_LENGTH : 20),
       peptidePocketResidues: builderPocketResidues.trim()
     } : {}),
+    ...(solubilityDesign ? { peptideSolubility: true } : {}),
     ...(oralDesign ? { peptideOralDelivery: true } : {}),
     ...(oralDesign && builderReference ? { peptideUseInitialSequence: true, peptideInitialSequence: builderReference } : {})
   };
@@ -1884,6 +1888,7 @@ ${submitTaskIdCapture}`;
                       onChange={(e) => {
                         setBuilderDesignStrategy(e.target.value as 'esm3' | 'rfd4');
                         setBuilderOral(false);
+                        setBuilderSolubility(false);
                       }}
                     >
                       <option value="rfd4">RFD4-Proteina</option>
@@ -1898,7 +1903,7 @@ ${submitTaskIdCapture}`;
                         value={builderPeptideDesignMode}
                         onChange={(e) => setBuilderPeptideDesignMode(e.target.value as 'linear' | 'cyclic' | 'bicyclic')}
                       >
-                        <option value="linear" disabled={oralDesign}>linear</option>
+                        <option value="linear" disabled={propertyDesign}>linear</option>
                         <option value="cyclic">cyclic</option>
                         <option value="bicyclic">bicyclic</option>
                       </select>
@@ -1933,6 +1938,13 @@ ${submitTaskIdCapture}`;
                         }
                       }} />
                       <span>Permeability</span>
+                    </label>
+                    <label className="switch-field">
+                      <input type="checkbox" checked={builderSolubility} onChange={(event) => {
+                        setBuilderSolubility(event.target.checked);
+                        if (event.target.checked && builderPeptideDesignMode === 'linear') setBuilderPeptideDesignMode('cyclic');
+                      }} />
+                      <span>Solubility</span>
                     </label>
                     {oralDesign && (
                       <Field label="Reference sequence (optional)" hint={`L-peptide · ${oralMin}–${ORAL_DELIVERY_MAX_LENGTH} residues · ESM3`}>
@@ -2003,7 +2015,7 @@ ${submitTaskIdCapture}`;
                 <select
                   value={effectivePredictionBackend}
                   onChange={(e) => setBuilderPredictionBackend(normalizePredictionBackend(e.target.value))}
-                  disabled={isVirtualScreeningWorkflow || oralDesign}
+                  disabled={isVirtualScreeningWorkflow || propertyDesign}
                 >
                   {oralDesign ? <option value="protenix2dock">protenix2dock</option> : isVirtualScreeningWorkflow ? (
                     <option value="nesso">nesso</option>

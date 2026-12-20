@@ -57,7 +57,10 @@ export function selectedCustomResidueDefinitions(
 ): NormalizedCustomResidueDefinition[] {
   const seen = new Set<string>();
   const definitions: NormalizedCustomResidueDefinition[] = [];
-  for (const item of options.peptideResiduePool || []) {
+  const fixed = (options.peptideFixedModifications || []).flatMap(({ ccd, custom }) =>
+    custom?.ccd === ccd ? [{ ...custom, code: ccd, kind: 'custom' as const }] : []
+  );
+  for (const item of [...(options.peptideResiduePool || []), ...fixed]) {
     if (item.kind !== 'custom') continue;
     const ccd = normalizeCustomResidueCode(item.code);
     const smiles = String(item.smiles || '').trim();

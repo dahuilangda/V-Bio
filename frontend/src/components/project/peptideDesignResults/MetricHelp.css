@@ -1,0 +1,131 @@
+.polar-help-label {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.polar-help-label > .polar-help-trigger {
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  margin: -5px -4px;
+  border-radius: 50%;
+  color: #54796b;
+}
+
+.polar-help-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: #e1f1e9;
+  color: #185a45;
+}
+
+.polar-help-panel {
+  position: fixed;
+  z-index: 10000;
+  box-sizing: border-box;
+  width: min(316px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  padding: 16px;
+  background: #fff;
+  border: 1px solid #d2e3db;
+  border-radius: 14px;
+  box-shadow: 0 10px 32px #153c2d24, 0 2px 6px #153c2d0a;
+  color: #324b40;
+  font: 13px/1.5 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.polar-help-panel strong {
+  font-size: 15px;
+  color: #193f33;
+}
+
+.polar-help-panel p {
+  margin: 8px 0;
+}
+
+.polar-help-comparison {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 10px;
+  align-items: center;
+  padding: 10px;
+  background: #f5f8f6;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.polar-help-panel small {
+  display: block;
+  padding-top: 8px;
+  border-top: 1px solid #e5ebe8;
+  font-size: 11px;
+  color: #5c7369;
+}
+
+.polar-help-label > .polar-help-trigger:focus-visible {
+  outline: 2px solid #6a9d87;
+  outline-offset: 1px;
+}
+
+.polar-help-panel .polar-validation-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 0;
+  border: 0;
+  border-top: 1px solid #e5ebe8;
+  background: transparent;
+  color: #23664e;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.polar-validation-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.polar-help-panel .polar-validation-table {
+  width: 100%;
+  min-width: 0;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.polar-validation-table :is(th, td) {
+  padding: 5px 4px;
+  text-align: right;
+  border-bottom: 1px solid #e5ebe8;
+}
+
+.polar-validation-table th:first-child {
+  text-align: left;
+  font-weight: 500;
+}
+
+.polar-validation-table thead th {
+  background: #f5f8f6;
+  color: #385e50;
+}
+
+.peptide-equation .katex-display {
+  margin: 0;
+  padding: 6px 0;
+  overflow-x: auto;
+  color: #193f33;
+  background: #f5f8f6;
+  border-radius: 8px;
+}
+
+.peptide-equation + .peptide-equation {
+  margin-top: 4px;
+}

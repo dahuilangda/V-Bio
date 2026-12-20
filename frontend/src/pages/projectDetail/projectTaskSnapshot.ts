@@ -61,6 +61,7 @@ const TASK_INPUT_OPTION_KEYS: Array<keyof PredictionOptions> = [
   'peptideBicyclicFixTerminalCys',
   'peptideBicyclicIncludeExtraCys',
   'peptideOralDelivery',
+  'peptideSolubility',
   'peptideBicyclicCys1Pos',
   'peptideBicyclicCys2Pos',
   'peptideBicyclicCys3Pos',

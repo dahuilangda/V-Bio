@@ -11,7 +11,7 @@ import {
   validateBackboneSlots,
   validateCustomResidueBackbone
 } from '../../utils/rdkitClient';
-import type { CustomCcdMoleculeInput, CustomResidueBackbone, PeptideResiduePoolSelection } from '../../types/models';
+import type { CustomCcdMoleculeInput, CustomResidueBackbone, PeptideFixedModification, PeptideResiduePoolSelection } from '../../types/models';
 import { normalizePredictionBackend } from './projectDraftUtils';
 import {
   DOCKING_ENGINE_ID,
@@ -22,6 +22,7 @@ import { engineOptionsFor, peptideEngineOptionsFor, engineSupportsChirality, eng
 import { firstBackboneSlotError, generateCustomResidueCode, type BackboneSlotErrors } from '../../utils/constraintAtomOptions';
 import { useAuth } from '../../hooks/useAuth';
 import { InfoTip } from '../../components/common/InfoTip';
+import { MetricHelp } from '../../components/project/peptideDesignResults/MetricHelp';
 import { ORAL_DELIVERY_BICYCLIC_MIN_LENGTH, ORAL_DELIVERY_MAX_LENGTH, ORAL_DELIVERY_MIN_LENGTH, ORAL_DELIVERY_RESIDUES } from '../../utils/peptideOralDelivery';
 import { CUSTOM_RESIDUE_SCAFFOLD_SMILES } from './peptideCustomResidues';
 import { PeptideCysSpectrum } from '../../components/project/PeptideCysSpectrum';
@@ -46,6 +47,12 @@ const BICYCLIC_LINKERS: Array<{ type: BicyclicLinkerType; name: string; smiles: 
 
 
 type ResiduePlacementRule = 'any' | 'n_term' | 'c_term' | 'terminal';
+
+function customDefinition(entry?: ResidueCatalogEntry): CustomCcdMoleculeInput | undefined {
+  if (!entry?.smiles) return;
+  const { ccd, smiles, baseResidue, label, backbone, cTerminalAmidated } = entry;
+  return { ccd, smiles, baseResidue, label, backbone, cTerminalAmidated };
+}
 
 function residuePlacementRule(entry: ResidueCatalogEntry): ResiduePlacementRule {
   return entry.placement || 'any';
@@ -109,8 +116,8 @@ export interface WorkflowRuntimeSettingsSectionProps {
     fileName: string; format: 'pdb' | 'cif'; content: string; chainId: string;
   } | null) => void;
   peptideSequenceMask: string;
-  peptideFixedModifications?: { position: number; ccd: string }[];
-  onPeptideFixedModificationsChange: (next: { position: number; ccd: string }[]) => void;
+  peptideFixedModifications?: PeptideFixedModification[];
+  onPeptideFixedModificationsChange: (next: PeptideFixedModification[]) => void;
   peptideExcludedAAs: string[];
   onPeptideExcludedAAsChange: (next: string[]) => void;
   peptideIterations: number;
@@ -132,6 +139,7 @@ export interface WorkflowRuntimeSettingsSectionProps {
   isPeptideBicyclicFixTerminalCys: boolean;
   isPeptideBicyclicIncludeExtraCys: boolean;
   isPeptideOralDelivery: boolean;
+  isPeptideSolubility: boolean;
   peptideBicyclicCys1Pos: number;
   peptideBicyclicCys2Pos: number;
   peptideBicyclicCys3Pos: number;
@@ -165,6 +173,7 @@ export interface WorkflowRuntimeSettingsSectionProps {
   onPeptideBicyclicFixTerminalCysChange: (value: boolean) => void;
   onPeptideBicyclicIncludeExtraCysChange: (value: boolean) => void;
   onPeptideOralDeliveryChange: (value: boolean) => void;
+  onPeptideSolubilityChange: (value: boolean) => void;
   onPeptideBicyclicCys1PosChange: (value: number) => void;
   onPeptideBicyclicCys2PosChange: (value: number) => void;
   onPeptideBicyclicCys3PosChange: (value: number) => void;
@@ -214,6 +223,7 @@ export function WorkflowRuntimeSettingsSection({
   isPeptideBicyclicFixTerminalCys,
   isPeptideBicyclicIncludeExtraCys,
   isPeptideOralDelivery,
+  isPeptideSolubility,
   peptideBicyclicCys1Pos,
   peptideBicyclicCys2Pos,
   peptideBicyclicCys3Pos,
@@ -245,6 +255,7 @@ export function WorkflowRuntimeSettingsSection({
   onPeptideBicyclicFixTerminalCysChange,
   onPeptideBicyclicIncludeExtraCysChange,
   onPeptideOralDeliveryChange,
+  onPeptideSolubilityChange,
   onPeptideBicyclicCys1PosChange,
   onPeptideBicyclicCys2PosChange,
   onPeptideBicyclicCys3PosChange
@@ -253,6 +264,7 @@ export function WorkflowRuntimeSettingsSection({
   const currentUserId = session?.userId ?? null;
   const [activeCysSlot, setActiveCysSlot] = useState<CysSlot>('cys1');
   const [structureUploadError, setStructureUploadError] = useState<string | null>(null);
+  const [customFixedPosition, setCustomFixedPosition] = useState<number | null>(null);
   const [customEditorOpen, setCustomEditorOpen] = useState(false);
   const [customEditingCcd, setCustomEditingCcd] = useState('');
   const [customDraftName, setCustomDraftName] = useState('Custom residue');
@@ -270,6 +282,7 @@ export function WorkflowRuntimeSettingsSection({
   const customDraftBackboneRef = useRef(customDraftBackbone);
   customDraftBackboneRef.current = customDraftBackbone;
   const normalizedBackend = isAffinityWorkflow ? 'boltz' : normalizePredictionBackend(backend);
+  const hasPropertyObjective = isPeptideOralDelivery || isPeptideSolubility;
   const isRfd4Strategy = isPeptideDesignWorkflow && peptideProposerBackend === 'rfd4';
   const dChiralityAvailable =
     engineSupportsChirality(peptideProposerBackend, 'd') &&
@@ -428,6 +441,8 @@ export function WorkflowRuntimeSettingsSection({
 
   useEffect(() => {
     let cancelled = false;
+    setCustomDraftValid(false);
+    if (!customEditorOpen) return;
     const amidatedChanged = prevCustomDraftAmidatedRef.current !== customDraftAmidated;
     prevCustomDraftAmidatedRef.current = customDraftAmidated;
     const timer = window.setTimeout(() => {
@@ -479,7 +494,7 @@ export function WorkflowRuntimeSettingsSection({
       window.clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [customDraftSmiles, customDraftAmidated]);
+  }, [customEditorOpen, customDraftSmiles, customDraftAmidated]);
 
   useEffect(() => {
     let cancelled = false;
@@ -504,7 +519,8 @@ export function WorkflowRuntimeSettingsSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customDraftBackbone, customDraftSmiles, customDraftAmidated]);
 
-  const openCustomResidueEditor = (entry?: CustomCcdMoleculeInput) => {
+  const openCustomResidueEditor = (entry?: CustomCcdMoleculeInput, position: number | null = null) => {
+    setCustomFixedPosition(position);
     const ccd = normalizeCustomResidueCode(entry?.ccd || '');
     setCustomEditingCcd(ccd);
     setCustomDraftName(entry?.label || 'Custom residue');
@@ -525,6 +541,7 @@ export function WorkflowRuntimeSettingsSection({
 
   const closeCustomResidueEditor = () => {
     setCustomEditorOpen(false);
+    setCustomFixedPosition(null);
     setCustomEditingCcd('');
     setCustomDraftBackbone({});
     setCustomDraftAmidated(false);
@@ -597,8 +614,9 @@ export function WorkflowRuntimeSettingsSection({
         backbone: item.backbone,
         cTerminalAmidated: item.cTerminalAmidated
       }));
-    return buildCustomResidueCatalog([...poolSources, ...peptideCustomResidueLibrary]);
-  }, [peptideResiduePool, peptideCustomResidueLibrary]);
+    const fixed = (peptideFixedModifications || []).flatMap((mod) => mod.custom ? [mod.custom] : []);
+    return buildCustomResidueCatalog([...poolSources, ...fixed, ...peptideCustomResidueLibrary]);
+  }, [peptideResiduePool, peptideFixedModifications, peptideCustomResidueLibrary]);
 
   const poolEntryFromCatalog = (
     entry: ResidueCatalogEntry,
@@ -675,7 +693,7 @@ export function WorkflowRuntimeSettingsSection({
   );
   const residuePoolControlsDisabled = !isEditable;
   const fixedModificationsDisabled = !isEditable;
-  const fixedPositionLimit = (isPeptideOralDelivery ? peptideLengthMin : peptideLengthMax) || effectiveDesignLength;
+  const fixedPositionLimit = peptideLengthMin || effectiveDesignLength;
   const fixedPositions = new Set(peptideFixedModifications?.map((mod) => mod.position));
   const reservedAnchors = new Set<number>();
   if (isBicyclicMode) {
@@ -689,7 +707,7 @@ export function WorkflowRuntimeSettingsSection({
   const fixedResidueChoices = [
     ...(isPeptideOralDelivery ? [] : NATURAL_AMINO_ACID_RESIDUES),
     ...BUILT_IN_PROTEIN_MODIFICATIONS,
-    ...customResidues.filter((entry) => selectedResidueKeySet.has(`custom:${entry.ccd}`))
+    ...customResidues
   ].filter((entry) => !isPeptideOralDelivery || (residuePlacementRule(entry) === 'any' && !entry.cTerminalAmidated));
   const protectedResiduePositions = useMemo(() => {
     const protectedSet = new Set<number>();
@@ -785,8 +803,21 @@ export function WorkflowRuntimeSettingsSection({
   };
 
 
+  const allowsAmidation = (position: number) =>
+    peptideDesignMode === 'linear' && lengthLocked && position === effectiveDesignLength;
+  const fixedResidueError = customFixedPosition !== null && customDraftAmidated && !allowsAmidation(customFixedPosition)
+    ? 'An amidated residue requires the last position of a fixed-length linear peptide.'
+    : undefined;
+
+  const setFixedResidue = (position: number, ccd: string, custom?: CustomCcdMoleculeInput) => {
+    const next = [...(peptideFixedModifications || [])];
+    const index = next.findIndex((mod) => mod.position === position);
+    next[index < 0 ? next.length : index] = { position, ccd, ...(custom && { custom }) };
+    onPeptideFixedModificationsChange(next);
+  };
+
   const saveCustomResidueDraft = () => {
-    if (residuePoolControlsDisabled || !customDraftValid || firstBackboneSlotError(customDraftSlotErrors)) return;
+    if (fixedResidueError || residuePoolControlsDisabled || !customDraftValid || firstBackboneSlotError(customDraftSlotErrors)) return;
     const smiles = customDraftSmiles.trim();
     if (!smiles) return;
     const ccd = customEditingCcd || normalizeCustomResidueCode(generateCustomResidueCode(currentUserId, smiles));
@@ -806,7 +837,27 @@ export function WorkflowRuntimeSettingsSection({
         return itemCcd !== ccd && itemCcd !== customEditingCcd;
       })
     ].slice(0, 80);
+    if (customFixedPosition !== null) {
+      const existing = customResidues.find((entry) => entry.ccd === ccd);
+      if (existing?.smiles) {
+        setFixedResidue(customFixedPosition, ccd, customDefinition(existing));
+      } else {
+        onCustomResidueLibraryChange(nextLibrary);
+        setFixedResidue(customFixedPosition, ccd, nextEntry);
+      }
+      closeCustomResidueEditor();
+      return;
+    }
     onCustomResidueLibraryChange(nextLibrary);
+    if (peptideFixedModifications?.some((mod) => mod.ccd === ccd)) {
+      onPeptideFixedModificationsChange(peptideFixedModifications.map((mod) =>
+        mod.ccd === ccd ? { ...mod, custom: nextEntry } : mod
+      ));
+      if (customEditingCcd && !selectedResidueKeySet.has(`custom:${ccd}`)) {
+        closeCustomResidueEditor();
+        return;
+      }
+    }
     const selectedKeys = new Set(selectedResidueKeySet);
     selectedKeys.add(`custom:${ccd}`);
     const freshEntry: PeptideResiduePoolSelection = { code: ccd, kind: 'custom', smiles, baseResidue, label, backbone, cTerminalAmidated: customDraftAmidated || undefined };
@@ -987,7 +1038,7 @@ export function WorkflowRuntimeSettingsSection({
                 chirality: (peptideChirality as 'l' | 'd') || 'l',
                 designMode: (peptideDesignMode as 'linear' | 'cyclic' | 'bicyclic') || 'linear',
               }).map((option: { value: string; label: string }) => (
-                <option key={option.value} value={option.value} disabled={isPeptideOralDelivery && option.value === 'rfd4'}>
+                <option key={option.value} value={option.value} disabled={hasPropertyObjective && option.value === 'rfd4'}>
                   {option.value === 'rfd4' ? option.label : `${option.label} + RL`}
                 </option>
               ))}
@@ -1061,8 +1112,8 @@ export function WorkflowRuntimeSettingsSection({
                         }
                         disabled={!isEditable}
                       >
-                        <option value="linear" disabled={isPeptideOralDelivery}>
-                          Linear{isPeptideOralDelivery ? ' (turn off permeability)' : ''}
+                        <option value="linear" disabled={hasPropertyObjective}>
+                          Linear{hasPropertyObjective ? ' (turn off property ranking)' : ''}
                         </option>
                         <option value="cyclic" disabled={normalizedBackend === 'alphafold3'}>
                           Cyclic{normalizedBackend === 'alphafold3' ? ' (Protenix2Dock only)' : ''}
@@ -1117,21 +1168,27 @@ export function WorkflowRuntimeSettingsSection({
                       </select>
                     </Field>
                   </div>
-                  <label className="switch-field peptide-runtime-switch">
-                    <input
-                      type="checkbox"
-                      checked={isPeptideOralDelivery}
-                      onChange={(e) => onPeptideOralDeliveryChange(e.target.checked)}
-                      disabled={!isEditable}
-                    />
-                    <span>Permeability</span>
-                    <span className="peptide-seed-info" onClick={(e) => e.preventDefault()}>
-                      <InfoTip text={`Adds an experimental permeability index to Pareto ranking, including modifications and the linker. Performance varies across peptide families. Bicyclic peptides lack validation.`} align="start" />
-                    </span>
-                  </label>
+                  <div className="peptide-objectives">
+                    <div className="peptide-runtime-switch polar-help-label">
+                      <label className="switch-field">
+                        <input type="checkbox" checked={isPeptideOralDelivery} disabled={!isEditable}
+                          onChange={(event) => onPeptideOralDeliveryChange(event.target.checked)} />
+                        <span>Permeability</span>
+                      </label>
+                      <MetricHelp design oral version={2} />
+                    </div>
+                    <div className="peptide-runtime-switch polar-help-label">
+                      <label className="switch-field">
+                        <input type="checkbox" checked={isPeptideSolubility} disabled={!isEditable}
+                          onChange={(event) => onPeptideSolubilityChange(event.target.checked)} />
+                        <span>Solubility</span>
+                      </label>
+                      <MetricHelp design />
+                    </div>
+                  </div>
                   {isPeptideOralDelivery ? (
                     <div className="muted small peptide-runtime-backend-hint">
-                      {isBicyclicMode ? 'Bicyclic' : 'Cyclic'} · {isBicyclicMode ? ORAL_DELIVERY_BICYCLIC_MIN_LENGTH : ORAL_DELIVERY_MIN_LENGTH}–{ORAL_DELIVERY_MAX_LENGTH} residues · {ORAL_DELIVERY_RESIDUES} base alphabet + selected non-natural residues · Binding and permeability proxy ranked together{isBicyclicMode ? '. Cys anchors are added separately. The bicyclic profile is experimental.' : ''}
+                      {isBicyclicMode ? 'Bicyclic' : 'Cyclic'} · {isBicyclicMode ? ORAL_DELIVERY_BICYCLIC_MIN_LENGTH : ORAL_DELIVERY_MIN_LENGTH}–{ORAL_DELIVERY_MAX_LENGTH} residues · {ORAL_DELIVERY_RESIDUES} base alphabet + selected non-natural residues{isBicyclicMode ? '. Cys anchors are added separately. The bicyclic profile is experimental.' : ''}
                     </div>
                   ) : null}
                   <div className="peptide-structure-seed-row">
@@ -1371,7 +1428,7 @@ export function WorkflowRuntimeSettingsSection({
                                       <button
                                         type="button"
                                         className="btn btn-ghost btn-compact danger"
-                                        disabled={residuePoolControlsDisabled}
+                                        disabled={residuePoolControlsDisabled || peptideFixedModifications?.some((mod) => mod.ccd === entry.ccd)}
                                         onClick={() => deleteCustomResidue(entry.ccd)}
                                       >
                                         Delete
@@ -1395,6 +1452,7 @@ export function WorkflowRuntimeSettingsSection({
                 </div>
                 <CustomResidueEditorModal
                   isOpen={customEditorOpen}
+                  fixedPosition={customFixedPosition}
                   userId={currentUserId ?? 'anon'}
                   editingCcd={customEditingCcd}
                   disabled={residuePoolControlsDisabled}
@@ -1403,6 +1461,7 @@ export function WorkflowRuntimeSettingsSection({
                   draftBaseResidue={customDraftBaseResidue}
                   draftBackbone={customDraftBackbone}
                   isDraftAmidated={customDraftAmidated}
+                  saveError={fixedResidueError}
                   isDraftValid={customDraftValid}
                   autoStatus={customDraftAutoStatus}
                   slotErrors={customDraftSlotErrors}
@@ -1649,23 +1708,29 @@ export function WorkflowRuntimeSettingsSection({
                           disabled={fixedModificationsDisabled}
                         >
                           {Array.from({ length: Math.max(fixedPositionLimit, mod.position) }, (_, i) => i + 1).map((n) => (
-                            <option key={n} value={n} disabled={n > fixedPositionLimit || reservedAnchors.has(n) || (n !== mod.position && fixedPositions.has(n))}>{n}</option>
+                            <option key={n} value={n} disabled={(mod.custom?.cTerminalAmidated && !allowsAmidation(n)) || n > fixedPositionLimit || reservedAnchors.has(n) || (n !== mod.position && fixedPositions.has(n))}>{n}</option>
                           ))}
                         </select>
                         <select
+                          aria-label={`Residue at position ${mod.position}`}
                           value={mod.ccd}
                           onChange={(e) => {
-                            const next = [...(peptideFixedModifications || [])];
-                            next[idx] = { ...next[idx], ccd: e.target.value };
-                            onPeptideFixedModificationsChange(next);
+                            const ccd = e.target.value;
+                            if (ccd === 'create-custom') {
+                              openCustomResidueEditor(undefined, mod.position);
+                              return;
+                            }
+                            const entry = customResidues.find((item) => item.ccd === ccd);
+                            setFixedResidue(mod.position, ccd, customDefinition(entry));
                           }}
                           disabled={fixedModificationsDisabled}
                         >
+                          <option value="create-custom">Create custom residue…</option>
                           {!fixedResidueChoices.some((entry) => entry.ccd === mod.ccd) && (
                             <option value={mod.ccd} disabled>{mod.ccd} — unavailable</option>
                           )}
                           {fixedResidueChoices.map((entry) => (
-                            <option key={entry.ccd} value={entry.ccd}>
+                            <option key={entry.ccd} value={entry.ccd} disabled={entry.cTerminalAmidated && !allowsAmidation(mod.position)}>
                               {entry.ccd} — {entry.label} ({entry.group})
                             </option>
                           ))}
@@ -1679,19 +1744,26 @@ export function WorkflowRuntimeSettingsSection({
                         >✕</button>
                       </div>
                     ))}
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-compact"
-                      onClick={() => onPeptideFixedModificationsChange([
-                        ...(peptideFixedModifications || []),
-                        { position: availablePosition ?? 1, ccd: 'NLE' },
-                      ])}
-                      disabled={fixedModificationsDisabled || !availablePosition}
-                    >
-                      + Add
-                    </button>
+                    <div className="peptide-fixed-mod-actions">
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-compact"
+                        onClick={() => availablePosition && setFixedResidue(availablePosition, 'NLE')}
+                        disabled={fixedModificationsDisabled || !availablePosition}
+                      >
+                        + Add
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-compact"
+                        onClick={() => availablePosition && openCustomResidueEditor(undefined, availablePosition)}
+                        disabled={fixedModificationsDisabled || !availablePosition}
+                      >
+                        + Custom residue
+                      </button>
+                    </div>
                     <p className="muted small">
-                      Fixed residues apply to every candidate. Select custom residues in the library first.
+                      Fixed residues apply to every candidate.
                     </p>
                   </div>
                 </Field>

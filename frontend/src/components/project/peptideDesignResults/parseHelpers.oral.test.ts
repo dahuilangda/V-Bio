@@ -56,3 +56,10 @@ describe('peptide candidate oral fields', () => {
     expect(candidates[2].solubility?.detail).toContain('pH 7.1');
   });
 });
+
+it('keeps the solubility front without adding a permeability score', () => {
+  const [candidate] = parseCandidateRows([
+    { peptide_sequence: 'AVLFIP', pareto_rank: 1, solubility_basis: 'carbon_polar_ratio', solubility_value: 3.1 }
+  ], 'result', 'UNSCORED', 'model');
+  expect(candidate).toMatchObject({ oralScore: null, paretoRank: 1, paretoAxis: 'carbon_polar_ratio', solubilityValue: 3.1 });
+});

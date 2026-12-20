@@ -1059,6 +1059,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     handleRuntimePeptideBicyclicFixTerminalCysChange,
     handleRuntimePeptideBicyclicIncludeExtraCysChange,
     handleRuntimePeptideOralDeliveryChange,
+    handleRuntimePeptideSolubilityChange,
     handleRuntimePeptideBicyclicCys1PosChange,
     handleRuntimePeptideBicyclicCys2PosChange,
     handleRuntimePeptideBicyclicCys3PosChange,
@@ -1434,6 +1435,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     peptideBicyclicFixTerminalCys: draft.inputConfig.options.peptideBicyclicFixTerminalCys ?? true,
     peptideBicyclicIncludeExtraCys: draft.inputConfig.options.peptideBicyclicIncludeExtraCys ?? false,
     peptideOralDelivery: draft.inputConfig.options.peptideOralDelivery ?? false,
+    peptideSolubility: draft.inputConfig.options.peptideSolubility ?? false,
     peptideBicyclicCys1Pos: draft.inputConfig.options.peptideBicyclicCys1Pos ?? 3,
     peptideBicyclicCysLayout: draft.inputConfig.options.peptideBicyclicCysLayout
       ?? (draft.inputConfig.options.peptideBicyclicCysPositionMode === 'manual' ? 'absolute' : 'auto'),
@@ -1474,6 +1476,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     onPeptideBicyclicFixTerminalCysChange: handleRuntimePeptideBicyclicFixTerminalCysChange,
     onPeptideBicyclicIncludeExtraCysChange: handleRuntimePeptideBicyclicIncludeExtraCysChange,
     onPeptideOralDeliveryChange: handleRuntimePeptideOralDeliveryChange,
+    onPeptideSolubilityChange: handleRuntimePeptideSolubilityChange,
     onPeptideBicyclicCys1PosChange: handleRuntimePeptideBicyclicCys1PosChange,
     onPeptideBicyclicCysLayoutChange: handleRuntimePeptideBicyclicCysLayoutChange,
     onPeptideBicyclicRingChange: handleRuntimePeptideBicyclicRingChange,
@@ -1577,6 +1580,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       designMode: options.peptideDesignMode ?? 'linear',
       chirality: options.peptideChirality ?? 'l',
       oralDelivery: Boolean(options.peptideOralDelivery),
+      solubility: Boolean(options.peptideSolubility),
       binderLengthLabel: lengthMin === lengthMax ? `${lengthMin} aa` : `${lengthMin}–${lengthMax} aa (adaptive)`,
       iterations: options.peptideIterations ?? 12,
       populationSize: options.peptidePopulationSize ?? 16,
@@ -1739,6 +1743,9 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       }
       if (typeof patch.peptideBicyclicIncludeExtraCys === 'boolean') {
         handleRuntimePeptideBicyclicIncludeExtraCysChange(patch.peptideBicyclicIncludeExtraCys);
+      }
+      if (typeof patch.peptideSolubility === 'boolean') {
+        handleRuntimePeptideSolubilityChange(patch.peptideSolubility);
       }
       if (typeof patch.peptideOralDelivery === 'boolean') {
         handleRuntimePeptideOralDeliveryChange(patch.peptideOralDelivery);
@@ -1995,6 +2002,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     handleRuntimePeptideBicyclicFixTerminalCysChange,
     handleRuntimePeptideBicyclicIncludeExtraCysChange,
     handleRuntimePeptideOralDeliveryChange,
+    handleRuntimePeptideSolubilityChange,
     handleRuntimePeptideBicyclicLinkerCcdChange,
     handleRuntimePeptideDesignModeChange,
     handleRuntimePeptideEliteSizeChange,

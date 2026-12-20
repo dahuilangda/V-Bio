@@ -1,10 +1,12 @@
+import { selectedCustomResidueDefinitions } from './peptideCustomResidues';
 import { describe, expect, it } from 'vitest';
 import {
   peptideEffectiveLength,
   handleRuntimePeptideChiralityChangeAction,
   handleRuntimePeptideDesignModeChangeAction,
   handleRuntimePeptideNonNaturalRangeChangeAction,
-  handleRuntimePeptideOralDeliveryChangeAction
+  handleRuntimePeptideOralDeliveryChangeAction,
+  handleRuntimePeptideSolubilityChangeAction
 } from './editorActions';
 import { mergeTaskInputOptionsIntoProperties, readTaskInputOptions } from './projectTaskSnapshot';
 import { normalizeProjectInputConfig, normalizeInputComponents } from '../../utils/projectInputs';
@@ -61,6 +63,14 @@ describe('peptide design options', () => {
       action({ setDraft });
       return (next as { inputConfig: { options: Record<string, unknown> } }).inputConfig.options;
     };
+    const soluble = apply(
+      (params) => handleRuntimePeptideSolubilityChangeAction({ peptideSolubility: true, ...params }),
+      { peptideDesignMode: 'linear', peptideOralDelivery: false }
+    );
+    const normalized = normalizeProjectInputConfig(config(soluble)).options;
+    expect(normalized).toMatchObject({ peptideSolubility: true, peptideOralDelivery: false, peptideDesignMode: 'cyclic' });
+    const properties = mergeTaskInputOptionsIntoProperties(null, normalized);
+    expect(readTaskInputOptions({ properties } as unknown as ProjectTask)).toMatchObject({ peptideSolubility: true });
     const enabled = apply(
       (params) => handleRuntimePeptideOralDeliveryChangeAction({ peptideOralDelivery: true, ...params }),
       { peptideDesignMode: 'linear', peptideChirality: 'd', peptideProposerBackend: 'rfd4', peptideLengthMin: 8, peptideLengthMax: 25 }
@@ -134,4 +144,14 @@ describe('protein MSA mode', () => {
       { id: 'A', type: 'protein', numCopies: 1, sequence: 'MKT', msaMode: 'env' }
     ])).components[0].msaMode).toBe('env');
   });
+});
+
+it('keeps fixed structures across reloads without adding them to the sampling pool', () => {
+  const custom = { ccd: 'U1234567', smiles: 'N[C@@H](CC)C(=O)O', backbone: { n: 0, ca: 1, c: 4, o: 5, oxt: 6 } };
+  const { options } = normalizeProjectInputConfig(config({
+    peptideFixedModifications: [2, 5].map((position) => ({ position, ccd: custom.ccd, custom }))
+  }));
+  expect(options.peptideResiduePool?.some((item) => item.code === custom.ccd)).toBeFalsy();
+  expect(selectedCustomResidueDefinitions(options)).toEqual([custom]);
+  expect(selectedCustomResidueDefinitions({ ...options, peptideFixedModifications: [] })).toEqual([]);
 });
