@@ -25,7 +25,7 @@ export {
 export type { ResultsGridStyle };
 
 export type RuntimeState = 'SUCCESS' | 'RUNNING' | 'QUEUED' | 'FAILURE' | 'UNSCORED';
-export type PeptideSortKey = 'rank' | 'generation' | 'length' | 'score' | 'plddt' | 'interface' | 'oral' | 'peptideBalance';
+export type PeptideSortKey = 'rank' | 'generation' | 'length' | 'score' | 'plddt' | 'iptm' | 'ipsae' | 'oral' | 'polarFraction';
 export type ConfidenceTone = 'vhigh' | 'high' | 'low' | 'vlow' | 'na';
 export const PEPTIDE_RESULTS_PAGE_SIZE_OPTIONS = [8, 20, 50, 100] as const;
 export const EMPTY_RECORD_ROWS: Array<Record<string, unknown>> = [];
@@ -74,8 +74,8 @@ export interface PeptideDesignCandidate {
   iptm: number | null;
   ipsae: number | null;
   oralScore: number | null;
-  peptideBalance: number | null;
-  solubility: { label: string; detail: string; context?: string };
+  polarFraction: number | null;
+  solubility: { label: string; detail: string } | null;
   paretoRank: number | null;
   generation: number | null;
   modelLabel: string;
@@ -1069,8 +1069,8 @@ export function mergeCandidateRows(rows: PeptideDesignCandidate[]): PeptideDesig
           : prev.interfaceMetricSource !== 'none'
             ? prev.interfaceMetricSource
             : row.interfaceMetricSource,
-      peptideBalance: prev.peptideBalance ?? row.peptideBalance,
-      solubility: prev.peptideBalance === null ? row.solubility : prev.solubility,
+      polarFraction: prev.polarFraction ?? row.polarFraction,
+      solubility: prev.solubility ?? row.solubility,
       iptm: prev.iptm ?? row.iptm,
       ipsae: prev.ipsae ?? row.ipsae,
       generation: prev.generation ?? row.generation,
@@ -1117,34 +1117,27 @@ export function parsePeptideCandidateModifications(row: Record<string, unknown>,
   return rows.sort((a, b) => a.position - b.position);
 }
 
+function readPolarFraction(composition: Record<string, unknown>): number | null {
+  if (composition.version !== 1) return null;
+  const { polar_fraction: fraction, index } = asRecord(composition.balance);
+  if (typeof fraction === 'number' && fraction >= 0 && fraction <= 1) return fraction;
+  return typeof index === 'number' && Number.isFinite(index) && index >= 0 ? index / (100 + index) : null;
+}
+
 function formatSolubility(value: unknown) {
   const data = asRecord(value);
+  if (data.status !== 'measured') return null;
   const positive = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x > 0;
-  const format = (x: number) => Number(x.toPrecision(3)).toString();
-  const source = asString(data.source);
-  if (data.status === 'measured') {
-    const values = asRecordArray(data.observations).flatMap(({ um, ph, assay }) =>
-      positive(um) && positive(ph) ? [format(um) + ' µM at pH ' + ph + ' (' + asString(assay) + ')'] : []
-    );
-    if (values.length) {
-      return {
-        label: values.length > 1 ? values.length + ' readings' : values[0].split(' at')[0] + ' measured',
-        context: values.length === 1 ? values[0].split(' at ')[1] : source,
-        detail: [source, ...values].join(' · ')
-      };
-    }
-  }
-  const { q25_um: low, median_um: mid, q75_um: high, n, documents, ph } = data;
-  if (data.status === 'reference' && positive(low) && positive(mid) && positive(high) && low <= mid && mid <= high &&
-      positive(n) && n >= 20 && positive(documents) && documents >= 2 && ph === 7.4) {
-    return {
-      label: 'Ref. ' + format(low) + '–' + format(high) + ' µM',
-      context: 'pH 7.4 · n = ' + n + ' · IQR',
-      detail: source + ' · pH 7.4 · Middle 50% of ' + n + ' cyclic peptides with similar balance across ' + documents +
-        ' studies. Median ' + format(mid) + ' µM. Not a prediction for this peptide.'
-    };
-  }
-  return { label: 'Unknown', detail: data.status === 'out_of_scope' ? 'Outside reference coverage' : 'Insufficient solubility data' };
+  const readings = asRecordArray(data.observations).flatMap(({ um, ph, assay }) =>
+    positive(um) && positive(ph)
+      ? [{ label: Number(um.toPrecision(3)) + ' µM · pH ' + ph, assay: asString(assay) }]
+      : []
+  );
+  if (!readings.length) return null;
+  return {
+    label: readings.length === 1 ? readings[0].label : readings.length + ' measurements',
+    detail: [asString(data.source), ...readings.map(({ label, assay }) => label + ' (' + assay + ')')].join(' · ')
+  };
 }
 
 export function parseCandidateRows(
@@ -1188,8 +1181,7 @@ export function parseCandidateRows(
       );
       const iptm = normalizeIptm(firstFiniteMetric(row, ['pair_iptm', 'iptm', 'ligand_iptm', 'protein_iptm']));
       const composition = asRecord(row.composition);
-      const balanceIndex = asRecord(composition.balance).index;
-      const peptideBalance = composition.version === 1 && typeof balanceIndex === 'number' && Number.isFinite(balanceIndex) && balanceIndex > 0 ? balanceIndex : null;
+      const polarFraction = readPolarFraction(composition);
       const oralScore = normalizeIptm(firstFiniteMetric(row, ['oral_score', 'oralScore']));
       const paretoRank = firstFiniteMetric(row, ['pareto_rank', 'paretoRank']);
       const score = storedScore ?? computePeptideCompositeScore(row, plddt, interfaceMetric.value);
@@ -1228,8 +1220,8 @@ export function parseCandidateRows(
         iptm,
         ipsae,
         oralScore,
-        peptideBalance,
-        solubility: formatSolubility(peptideBalance === null ? null : composition.solubility),
+        polarFraction,
+        solubility: formatSolubility(composition.version === 1 ? composition.solubility : null),
         paretoRank: paretoRank === null ? null : Math.max(1, Math.floor(paretoRank)),
         generation: generation === null ? null : Math.max(0, Math.floor(generation)),
         modelLabel,
@@ -1461,17 +1453,17 @@ export function buildCandidateRows(
 }
 
 export function formatScore(value: number | null): string {
-  if (value === null) return '-';
+  if (value === null) return '—';
   return value.toFixed(3);
 }
 
 export function formatPlddt(value: number | null): string {
-  if (value === null) return '-';
+  if (value === null) return '—';
   return `${value.toFixed(1)}`;
 }
 
 export function formatInterfaceMetric(value: number | null): string {
-  if (value === null) return '-';
+  if (value === null) return '—';
   return value.toFixed(3);
 }
 

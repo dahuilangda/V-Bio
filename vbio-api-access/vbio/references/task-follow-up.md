@@ -53,6 +53,6 @@ For a result summary, inspect the full ZIP for structures and engine outputs. Us
 
 ### Peptide candidate properties
 
-Read optional `composition.version = 1` from each candidate. Report `balance.index` as the N and O count excluding non-donor peptide amide nitrogens per 100 carbons excluding peptide carbonyl carbons. This composition descriptor has no validated target range.
+Read optional `composition.version = 1` from each candidate. Display `balance.polar_fraction` as Polar fraction on a 0–1 scale. This is the adjusted N and O count divided by the sum of that count and the adjusted carbon count. Exclude non-donor peptide amide nitrogens and peptide carbonyl carbons. For older results use `balance.index / (100 + balance.index)`. This composition descriptor has no validated target range.
 
 For `composition.solubility.status = measured`, report each observation with `um` (µM), `ph`, `assay` and `document`. For `reference`, identify the source, pH, sample size and `q25_um` to `q75_um` as the middle half of a comparison group. Never assign its median or interval to the candidate. Treat other statuses and missing fields as unknown. Preserve these distinctions in exports. The reference data are adapted from [ChEMBL 37](https://www.ebi.ac.uk/chembl/) under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).

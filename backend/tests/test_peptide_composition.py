@@ -12,7 +12,7 @@ from backend.runtime.peptide_composition import peptide_composition
 def test_cyclic_product_uses_exact_mass_and_closed_backbone():
     report = peptide_composition("AAAAAA", "cyclic", "", [], [], [])
     assert report.pop("balance") == {
-        "index": 100, "polar_atoms": 12, "other_carbons": 12, "peptide_carbonyls": 6, "non_donor_amide_n": 0}
+        "index": 100, "polar_fraction": 0.5, "polar_atoms": 12, "other_carbons": 12, "peptide_carbonyls": 6, "non_donor_amide_n": 0}
     report.pop("solubility")
     assert report == {
         "version": 1, "tpsa": 174.6, "exact_mass": 426.222683, "polar_density": 40.964502}
@@ -53,6 +53,7 @@ def test_balance_counts_donor_loss():
     report = peptide_composition("AVLFIP", "cyclic", "", [], [], [])
     assert report["balance"]["non_donor_amide_n"] == 1
     assert report["balance"]["polar_atoms"] == 11
+    assert report["balance"]["polar_fraction"] == pytest.approx(11 / 39)
 
 
 def test_solubility_reference_and_measurement_are_distinct(tmp_path, monkeypatch):

@@ -27,6 +27,7 @@ def peptide_balance(mol: Chem.Mol) -> dict | None:
         return None
     return {
         "index": round(100 * polar / carbon, 6),
+        "polar_fraction": round(polar / (polar + carbon), 9),
         "polar_atoms": polar,
         "other_carbons": carbon,
         "peptide_carbonyls": len(carbonyls),

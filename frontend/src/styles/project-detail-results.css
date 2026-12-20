@@ -353,8 +353,8 @@
   overflow: auto;
 }
 
-.peptide-card-list {
-  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+.lead-opt-card-list.peptide-card-list {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 248px), 1fr));
   gap: 8px !important;
 }
 
@@ -617,16 +617,6 @@
     max-height: none;
     overflow: visible;
     padding-right: 0;
-  }
-
-  .peptide-card-list {
-    grid-template-columns: repeat(1, minmax(0, 1fr)) !important;
-  }
-}
-
-@media (min-width: 1025px) and (max-width: 1180px) {
-  .peptide-card-list {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   }
 }
 

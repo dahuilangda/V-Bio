@@ -19,7 +19,7 @@ import {
   type PeptideDesignResultsWorkspaceProps,
   type PeptideSortKey,
 } from './peptideDesignResults/parseHelpers';
-import { BALANCE_DESCRIPTION, PeptideCandidateCard, PeptideCandidateTableRow } from './peptideDesignResults/PeptideCandidateViews';
+import { POLAR_FRACTION_DESCRIPTION, PeptideCandidateCard, PeptideCandidateTableRow } from './peptideDesignResults/PeptideCandidateViews';
 export function PeptideDesignResultsWorkspace({
   projectTaskId,
   resultsGridRef,
@@ -110,21 +110,11 @@ export function PeptideDesignResultsWorkspace({
   const [requestingStructure, setRequestingStructure] = useState(false);
   const [structureRequestError, setStructureRequestError] = useState('');
   const requestedStructureKeyRef = useRef('');
-  const hasAnyIpsae = useMemo(
-    () => candidates.some((candidate) => candidate.interfaceMetricSource === 'ipsae' || candidate.ipsae !== null),
-    [candidates]
-  );
   const showOral = useMemo(() => candidates.some((candidate) => candidate.oralScore !== null), [candidates]);
-  const showBalance = candidates.some((candidate) => candidate.peptideBalance !== null);
+  const showSolubility = candidates.some((candidate) => candidate.solubility !== null);
+  const showPolarFraction = candidates.some((candidate) => candidate.polarFraction !== null);
   const sortKey = sort?.key ?? (showOral ? 'rank' : 'score');
   const sortDirection = sort?.direction ?? (showOral ? 'asc' : 'desc');
-  const interfaceMetricHeaderLabel = useMemo(() => {
-    const hasIptm = candidates.some((candidate) => candidate.interfaceMetricSource === 'iptm');
-    if (hasAnyIpsae && hasIptm) return 'Interface';
-    if (hasAnyIpsae) return 'ipSAE';
-    return 'ipTM';
-  }, [candidates, hasAnyIpsae]);
-
   const sortedCandidates = useMemo(() => {
     const sorted = [...candidates];
     const dir = sortDirection === 'asc' ? 1 : -1;
@@ -136,13 +126,13 @@ export function PeptideDesignResultsWorkspace({
       if (sortKey === 'generation') diff = score(a.generation) - score(b.generation);
       if (sortKey === 'length') diff = score(a.sequence?.length ?? null) - score(b.sequence?.length ?? null);
       if (sortKey === 'score') diff = score(a.score) - score(b.score);
-      if (sortKey === 'peptideBalance') {
-        if (a.peptideBalance === null || b.peptideBalance === null) return Number(a.peptideBalance === null) - Number(b.peptideBalance === null) || a.rank - b.rank;
-        diff = a.peptideBalance - b.peptideBalance;
+      if (sortKey === 'polarFraction') {
+        if (a.polarFraction === null || b.polarFraction === null) return Number(a.polarFraction === null) - Number(b.polarFraction === null) || a.rank - b.rank;
+        diff = a.polarFraction - b.polarFraction;
       }
       if (sortKey === 'oral') diff = score(a.oralScore) - score(b.oralScore);
       if (sortKey === 'plddt') diff = score(a.plddt) - score(b.plddt);
-      if (sortKey === 'interface') diff = score(a.interfaceMetric) - score(b.interfaceMetric);
+      if (sortKey === 'iptm' || sortKey === 'ipsae') diff = score(a[sortKey]) - score(b[sortKey]);
 
       if (diff !== 0) return diff * dir;
       return a.rank - b.rank;
@@ -278,7 +268,7 @@ export function PeptideDesignResultsWorkspace({
   }, []);
 
   const onSort = (key: PeptideSortKey) => {
-    const ascending = key === sortKey ? sortDirection === 'desc' : key === 'rank' || key === 'peptideBalance';
+    const ascending = key === sortKey ? sortDirection === 'desc' : key === 'rank' || key === 'polarFraction';
     setSort({ key, direction: ascending ? 'asc' : 'desc' });
   };
 
@@ -344,11 +334,13 @@ export function PeptideDesignResultsWorkspace({
                   pLDDT{sortMark('plddt')}
                 </button>
               </th>
-              <th className="col-insights peptide-col-metric">
-                <button type="button" className="peptide-sort-btn" onClick={() => onSort('interface')}>
-                  {interfaceMetricHeaderLabel}{sortMark('interface')}
-                </button>
-              </th>
+              {(['iptm', 'ipsae'] as const).map((key) => (
+                <th className="col-insights peptide-col-metric" key={key}>
+                  <button type="button" className="peptide-sort-btn" onClick={() => onSort(key)}>
+                    {key === 'iptm' ? 'ipTM' : 'ipSAE'}{sortMark(key)}
+                  </button>
+                </th>
+              ))}
               {showOral ? (
                 <th className="col-insights peptide-col-metric">
                   <button type="button" className="peptide-sort-btn" onClick={() => onSort('oral')}
@@ -357,15 +349,15 @@ export function PeptideDesignResultsWorkspace({
                   </button>
                 </th>
               ) : null}
-              {showBalance ? (
-                <>
-                  <th className="col-insights peptide-col-metric">
-                    <button type="button" className="peptide-sort-btn" onClick={() => onSort('peptideBalance')} title={BALANCE_DESCRIPTION}>
-                      Balance{sortMark('peptideBalance')}
-                    </button>
-                  </th>
-                  <th className="col-insights peptide-solubility" title="Ref. shows the middle 50% of similar-index compounds at pH 7.4, not a prediction.">Solubility</th>
-                </>
+              {showPolarFraction ? (
+                <th className="col-insights peptide-col-metric">
+                  <button type="button" className="peptide-sort-btn" onClick={() => onSort('polarFraction')} title={POLAR_FRACTION_DESCRIPTION}>
+                    Polar fraction{sortMark('polarFraction')}
+                  </button>
+                </th>
+              ) : null}
+              {showSolubility ? (
+                <th className="col-insights peptide-solubility">Solubility</th>
               ) : null}
             </tr>
           </thead>
@@ -379,14 +371,15 @@ export function PeptideDesignResultsWorkspace({
                 scoreMin={scoreRange.min}
                 scoreMax={scoreRange.max}
                 showOral={showOral}
-                showBalance={showBalance}
+                showPolarFraction={showPolarFraction}
+                showSolubility={showSolubility}
                 onOpen={openCandidateCard}
                 onSelect={selectCandidateCard}
               />
             ))}
             {sortedCandidates.length === 0 ? (
               <tr>
-                <td colSpan={7 + Number(showOral) + 2 * Number(showBalance)}>
+                <td colSpan={8 + Number(showOral) + Number(showPolarFraction) + Number(showSolubility)}>
                   <div className="ligand-preview-empty">No designed peptide records yet.</div>
                 </td>
               </tr>
@@ -513,7 +506,6 @@ export function PeptideDesignResultsWorkspace({
                 isSelected={candidate.id === selectedCandidateStableId}
                 scoreMin={scoreRange.min}
                 scoreMax={scoreRange.max}
-                isIpsaeVisible={hasAnyIpsae}
                 onSelect={selectCandidateCard}
               />
             ))}
