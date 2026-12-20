@@ -1,13 +1,14 @@
 import { useMemo } from 'react';
 import type { InputComponent, Project, ProjectInputConfig, ProjectTask, ProteinModification } from '../../types/models';
 import { componentTypeLabel, normalizeComponentSequence } from '../../utils/projectInputs';
-import { buildChainInfos } from '../../utils/chainAssignments';
+import { buildChainInfos, resolveComponentChains } from '../../utils/chainAssignments';
 import { isSequenceLigandType } from './OverviewLigandSequencePreview';
 import {
   readChainMeanPlddtForChain,
   readFirstFiniteMetric,
   readFiniteMetricSeries,
   readPairIptmForChains,
+  readStringListMetric,
   std,
   toneForIc50,
   toneForIptm,
@@ -434,9 +435,25 @@ export function useResultSnapshot(params: UseResultSnapshotParams): UseResultSna
     return nonEmptyComponents(resultOverviewComponents);
   }, [resultOverviewComponents]);
 
+  const snapshotConfidence = useMemo(() => {
+    if (activeResultTask?.confidence && Object.keys(activeResultTask.confidence).length > 0) {
+      return activeResultTask.confidence as Record<string, unknown>;
+    }
+    if (workflowKey === 'peptide_design') {
+      return null;
+    }
+    if (project?.confidence && Object.keys(project.confidence).length > 0) {
+      return project.confidence as Record<string, unknown>;
+    }
+    return null;
+  }, [activeResultTask?.confidence, project?.confidence, workflowKey]);
+
   const resultChainInfos = useMemo(() => {
-    return buildChainInfos(resultOverviewActiveComponents);
-  }, [resultOverviewActiveComponents]);
+    const assignments = workflowKey === 'prediction'
+      ? resolveComponentChains(resultOverviewActiveComponents, readStringListMetric(snapshotConfidence, ['chain_ids']), snapshotConfidence?.residue_plddt_by_chain)
+      : undefined;
+    return buildChainInfos(resultOverviewActiveComponents, assignments);
+  }, [resultOverviewActiveComponents, snapshotConfidence, workflowKey]);
 
   const resultChainIds = useMemo(() => {
     if (workflowKey === 'peptide_design' && peptideBestCandidate?.binderChainId) {
@@ -661,19 +678,6 @@ export function useResultSnapshot(params: UseResultSnapshotParams): UseResultSna
       selectedComponentType: null as InputComponent['type'] | null
     };
   }, [selectedResultLigandComponent]);
-
-  const snapshotConfidence = useMemo(() => {
-    if (activeResultTask?.confidence && Object.keys(activeResultTask.confidence).length > 0) {
-      return activeResultTask.confidence as Record<string, unknown>;
-    }
-    if (workflowKey === 'peptide_design') {
-      return null;
-    }
-    if (project?.confidence && Object.keys(project.confidence).length > 0) {
-      return project.confidence as Record<string, unknown>;
-    }
-    return null;
-  }, [activeResultTask?.confidence, project?.confidence, workflowKey]);
 
   const resultChainConsistencyWarning = useMemo(() => {
     return buildResultChainConsistencyWarning({

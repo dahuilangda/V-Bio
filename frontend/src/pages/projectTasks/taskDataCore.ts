@@ -4,7 +4,7 @@ import {
   readObjectPath
 } from './recordReaders';
 import type { InputComponent, Project, ProjectTask } from '../../types/models';
-import { assignChainIdsForComponents } from '../../utils/chainAssignments';
+import { resolveComponentChains } from '../../utils/chainAssignments';
 import { normalizeComponentSequence, normalizeInputComponents } from '../../utils/projectInputs';
 import type {
   SeedFilterOption,
@@ -112,24 +112,6 @@ function readTaskComponents(task: ProjectTask): InputComponent[] {
     : [];
   const components = rawComponents.length > 0 ? normalizeTaskComponents(rawComponents as unknown as InputComponent[]) : [];
   return components;
-}
-
-function resolveComponentChains(components: InputComponent[], ids: string[], series: unknown): string[][] {
-  const assigned = assignChainIdsForComponents(components);
-  if (!series || typeof series !== 'object' || Array.isArray(series)) return assigned;
-  const byChain = series as Record<string, unknown>;
-  const labels = ids.length ? ids : Object.keys(byChain);
-  if (labels.length !== assigned.flat().length || new Set(labels).size !== labels.length) return assigned;
-  const unused = labels.filter((label) => !assigned.flat().includes(label));
-  if (!unused.length) return assigned;
-  const mapped = assigned.map((group, i) => group.map((chain) => {
-    if (labels.includes(chain) || components[i].type !== 'protein') return chain;
-    const length = normalizeComponentSequence('protein', components[i].sequence).length;
-    const matches = unused.filter((label) => Array.isArray(byChain[label]) && byChain[label].length === length);
-    return matches.length === 1 ? matches[0] : chain;
-  }));
-  const resolved = mapped.flat();
-  return labels.every((label) => resolved.includes(label)) ? mapped : assigned;
 }
 
 function readTaskPrimaryLigand(

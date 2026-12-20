@@ -44,12 +44,12 @@ describe('buildSnapshotCards — pIC50 card', () => {
     expect(cards.map((c) => c.key)).toEqual(['plddt', 'ipsae', 'pic50', 'ic50', 'binding']);
   });
 
-  it('shows a dash without pIC50 and keeps legacy cards intact', () => {
-    const cards = buildSnapshotCards({ ...BASE });
-    const pic50 = cards.find((c) => c.key === 'pic50');
-    expect(pic50!.value).toBe('-');
-    expect(pic50!.detail).toBe('-log10 IC50 (M)');
-    expect(cards.find((c) => c.key === 'ic50')!.value).toBe('0.40');
+  it('omits missing affinity signals while keeping zero values', () => {
+    const cards = buildSnapshotCards({ ...BASE, snapshotBindingProbability: 0 });
+    expect(cards.map((card) => card.key)).toEqual(['plddt', 'ipsae', 'ic50', 'binding']);
+    expect(cards.at(-1)?.value).toBe('0.0%');
+    const structure = buildSnapshotCards({ ...BASE, snapshotIc50Um: null, snapshotBindingProbability: null });
+    expect(structure.map((card) => card.key)).toEqual(['plddt', 'ipsae']);
   });
 });
 

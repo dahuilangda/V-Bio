@@ -88,7 +88,7 @@ export function buildSnapshotCards(params: {
         ]
       : [];
 
-  return [
+  const cards: SnapshotCard[] = [
     {
       key: 'plddt',
       label: 'pLDDT',
@@ -116,34 +116,40 @@ export function buildSnapshotCards(params: {
           ? selectedResultPairLabel
             : 'Interface conf',
       tone: preferredInterfaceMetric.tone
-    },
-    {
+    }
+  ];
+  if (snapshotPic50 !== null && Number.isFinite(snapshotPic50)) {
+    cards.push({
       key: 'pic50',
       label: 'pIC50',
-      value: snapshotPic50 === null ? '-' : snapshotPic50.toFixed(2),
+      value: snapshotPic50.toFixed(2),
       detail: snapshotPic50Mw !== null ? `MW-corrected ${snapshotPic50Mw.toFixed(2)}` : '-log10 IC50 (M)',
       tone: snapshotIc50Tone
-    },
-    {
+    });
+  }
+  if (snapshotIc50Um !== null && Number.isFinite(snapshotIc50Um)) {
+    cards.push({
       key: 'ic50',
       label: 'IC50 (uM)',
-      value: snapshotIc50Um === null ? '-' : snapshotIc50Um >= 10 ? snapshotIc50Um.toFixed(1) : snapshotIc50Um.toFixed(2),
+      value: snapshotIc50Um >= 10 ? snapshotIc50Um.toFixed(1) : snapshotIc50Um.toFixed(2),
       detail: snapshotIc50Error
         ? `+${snapshotIc50Error.plus >= 1 ? snapshotIc50Error.plus.toFixed(2) : snapshotIc50Error.plus.toFixed(3)} / -${
             snapshotIc50Error.minus >= 1 ? snapshotIc50Error.minus.toFixed(2) : snapshotIc50Error.minus.toFixed(3)
           }`
-        : 'uncertainty: -',
+        : undefined,
       tone: snapshotIc50Tone
-    },
-    {
+    });
+  }
+  if (snapshotBindingProbability !== null && Number.isFinite(snapshotBindingProbability)) {
+    cards.push({
       key: 'binding',
       label: 'Binding',
-      value: snapshotBindingProbability === null ? '-' : `${(snapshotBindingProbability * 100).toFixed(1)}%`,
-      detail: snapshotBindingStd === null ? 'uncertainty: -' : `± ${(snapshotBindingStd * 100).toFixed(1)}%`,
+      value: `${(snapshotBindingProbability * 100).toFixed(1)}%`,
+      detail: snapshotBindingStd === null ? undefined : `± ${(snapshotBindingStd * 100).toFixed(1)}%`,
       tone: snapshotBindingTone
-    },
-    ...rfd4Cards
-  ];
+    });
+  }
+  return [...cards, ...rfd4Cards];
 }
 
 export function resolveAffinityResultLigandSmiles(params: {
