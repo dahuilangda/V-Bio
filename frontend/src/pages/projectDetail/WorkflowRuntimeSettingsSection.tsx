@@ -967,7 +967,7 @@ export function WorkflowRuntimeSettingsSection({
                 chirality: (peptideChirality as 'l' | 'd') || 'l',
                 designMode: (peptideDesignMode as 'linear' | 'cyclic' | 'bicyclic') || 'linear',
               }).map((option: { value: string; label: string }) => (
-                <option key={option.value} value={option.value}>
+                <option key={option.value} value={option.value} disabled={isPeptideOralDelivery && option.value === 'rfd4'}>
                   {option.value === 'rfd4' ? option.label : `${option.label} + RL`}
                 </option>
               ))}
@@ -1104,17 +1104,18 @@ export function WorkflowRuntimeSettingsSection({
                       onChange={(e) => onPeptideOralDeliveryChange(e.target.checked)}
                       disabled={!isEditable}
                     />
-                    <span>Oral delivery</span>
+                    <span>Consider oral delivery</span>
                     <span className="peptide-seed-info" onClick={(e) => e.preventDefault()}>
-                      <InfoTip text={`Design for oral availability after Bhardwaj et al. (Cell 2022): a ${ORAL_DELIVERY_MIN_LENGTH}–${ORAL_DELIVERY_MAX_LENGTH}-residue macrocycle, head-to-tail cyclic or bicyclic, built from ${ORAL_DELIVERY_RESIDUES}. Ring-internal backbone hydrogen bonds are scored on the predicted structure and traded off against binding on a Pareto front. A reference sequence is first carried into these residues. L-peptide, ESM3 proposer.`} align="start" />
+                      <InfoTip text={`Bhardwaj et al. (Cell 2022) inspired this ESM3 profile for L-peptides. It balances predicted binding with internal backbone hydrogen bonds and ring size. The score does not predict oral bioavailability.`} align="start" />
                     </span>
                   </label>
                   {isPeptideOralDelivery ? (
                     <div className="muted small peptide-runtime-backend-hint">
-                      {isBicyclicMode ? 'Bicyclic' : 'Cyclic'} · {isBicyclicMode ? ORAL_DELIVERY_BICYCLIC_MIN_LENGTH : ORAL_DELIVERY_MIN_LENGTH}–{ORAL_DELIVERY_MAX_LENGTH} residues · residues {ORAL_DELIVERY_RESIDUES} · binding and oral suitability ranked as a Pareto front
+                      {isBicyclicMode ? 'Bicyclic' : 'Cyclic'} · {isBicyclicMode ? ORAL_DELIVERY_BICYCLIC_MIN_LENGTH : ORAL_DELIVERY_MIN_LENGTH}–{ORAL_DELIVERY_MAX_LENGTH} residues · {ORAL_DELIVERY_RESIDUES} · Binding and permeability proxy ranked together{isBicyclicMode ? '. Cys anchors are added separately. The bicyclic profile is experimental.' : ''}
                     </div>
                   ) : null}
                   <div className="peptide-structure-seed-row">
+                  {!isPeptideOralDelivery && (
                   <div className="field peptide-structure-upload">
                   <span>Initial peptide structure (optional)</span>
                   <FileUploadInput
@@ -1147,6 +1148,7 @@ export function WorkflowRuntimeSettingsSection({
                     <span className="field-error">{structureUploadError}</span>
                   ) : null}
                   </div>
+                  )}
                   <label className="switch-field peptide-runtime-switch peptide-initial-seq-toggle">
                     <input
                       type="checkbox"
@@ -1155,20 +1157,19 @@ export function WorkflowRuntimeSettingsSection({
                       disabled={!isEditable}
                     />
                     <span>Seed from reference</span>
-                    {}
                     <span className="peptide-seed-info" onClick={(e) => e.preventDefault()}>
                       <InfoTip text="Use the reference sequence as the starting point for generation 1." align="start" />
                     </span>
                 </label>
-                  {isPeptideOralDelivery ? (
+                  {isPeptideOralDelivery && isPeptideUseInitialSequence ? (
                     <span className="muted small peptide-runtime-backend-hint">
-                      Oral delivery first carries the reference into {ORAL_DELIVERY_RESIDUES} by hydrophobic stand-ins; pinned positions follow the same substitution.
+                      The seed is mapped to {ORAL_DELIVERY_RESIDUES}, including pinned positions, then padded or trimmed to {effectiveDesignLength} residues.
                     </span>
                   ) : null}
                   </div>
                 </div>
                 <div className="peptide-settings-block">
-                  <div className="peptide-settings-block-head">Length & residue pool</div>
+                  <div className="peptide-settings-block-head">{isPeptideOralDelivery ? 'Length' : 'Length & residue pool'}</div>
                   <div className="peptide-length-nonnatural-row">
                     <div className="peptide-length-group">
                       <span className="peptide-length-label">
@@ -1200,6 +1201,7 @@ export function WorkflowRuntimeSettingsSection({
                         </label>
                       </div>
                     </div>
+                    {!isPeptideOralDelivery && (
                     <div className="peptide-residue-usage">
                       <span className="peptide-residue-usage-title">
                         Non-natural residue count
@@ -1235,7 +1237,9 @@ export function WorkflowRuntimeSettingsSection({
                         </label>
                       </div>
                     </div>
+                    )}
                   </div>
+                {!isPeptideOralDelivery && (
                 <div className={`peptide-residue-config${residuePoolOpen ? " residue-pool-open" : ""}`}>
                   <button
                     type="button"
@@ -1372,6 +1376,7 @@ export function WorkflowRuntimeSettingsSection({
                   </div>
                   )}
                 </div>
+                )}
                 <CustomResidueEditorModal
                   isOpen={customEditorOpen}
                   userId={currentUserId ?? 'anon'}
@@ -1474,7 +1479,7 @@ export function WorkflowRuntimeSettingsSection({
                 <div className="peptide-settings-block">
                   <div className="peptide-settings-block-head">Fixed positions</div>
                   <label className="field peptide-mask-field">
-                  <span>Fixed positions</span>
+                  <span>Reference sequence</span>
                   <input
                     className="peptide-fixed-reference-input"
                     type="text"
@@ -1585,8 +1590,7 @@ export function WorkflowRuntimeSettingsSection({
                   )}
                   {!maskZones && stretchVisual ? (
                     <p className="muted small">
-                      Length {peptideLengthMin}–{peptideLengthMax} aa → {stretchVisual.freeMin}–{stretchVisual.freeMax}
-                      free positions; layout {stretchVisual.fixedNote} stays fixed. Dashed dots fill only
+                      Length {peptideLengthMin}–{peptideLengthMax} aa → {stretchVisual.freeMin}–{stretchVisual.freeMax} free positions; layout {stretchVisual.fixedNote} stays fixed. Dashed dots fill only
                       beyond {peptideLengthMin} aa.
                     </p>
                   ) : null}
@@ -1594,7 +1598,7 @@ export function WorkflowRuntimeSettingsSection({
                 <div className="peptide-settings-columns">
                 <Field label="Excluded Amino Acids">
                   <div className="peptide-mask-rail peptide-excluded-rail" role="group" aria-label="Excluded amino acids">
-                    {PEPTIDE_AA_LETTERS.map((letter) => {
+                    {PEPTIDE_AA_LETTERS.filter((letter) => !isPeptideOralDelivery || ORAL_DELIVERY_RESIDUES.includes(letter)).map((letter) => {
                       const excluded = peptideExcludedAAs.includes(letter);
                       return (
                         <button
@@ -1615,6 +1619,7 @@ export function WorkflowRuntimeSettingsSection({
                     Selected residues never appear at free positions; fixed mask positions keep their residues.
                   </p>
                 </Field>
+                {!isPeptideOralDelivery && (
                 <Field label="Fixed Non-natural Residue Modifications">
                   <div className="peptide-fixed-mod-list">
                     {(peptideFixedModifications || []).map((mod, idx) => (
@@ -1668,16 +1673,15 @@ export function WorkflowRuntimeSettingsSection({
                       + Add
                     </button>
                     <p className="muted small">
-                      {isPeptideOralDelivery
-                        ? `Not used in oral delivery: residues are limited to ${ORAL_DELIVERY_RESIDUES}.`
-                        : 'Fixed non-natural residues are applied to every candidate and excluded from mutation.'}
+                      Fixed non-natural residues are applied to every candidate and excluded from mutation.
                     </p>
                   </div>
                 </Field>
+                )}
                 </div>
                 </div>
               </div>
-              {normalizedInitialSequence.length !== effectiveDesignLength && (
+              {!isPeptideOralDelivery && normalizedInitialSequence.length !== effectiveDesignLength && (
                 <p className="muted small">
                   Reference sequence length is {normalizedInitialSequence.length}. Expected {effectiveDesignLength} to fix every desired position.
                 </p>
@@ -1764,9 +1768,9 @@ export function WorkflowRuntimeSettingsSection({
                       <label className="switch-field peptide-runtime-switch">
                         <input
                           type="checkbox"
-                          checked={isPeptideBicyclicIncludeExtraCys}
+                          checked={!isPeptideOralDelivery && isPeptideBicyclicIncludeExtraCys}
                           onChange={(e) => onPeptideBicyclicIncludeExtraCysChange(e.target.checked)}
-                          disabled={!isEditable}
+                          disabled={!isEditable || isPeptideOralDelivery}
                         />
                         <span>Allow Extra Cys</span>
                       </label>
@@ -1829,7 +1833,6 @@ export function WorkflowRuntimeSettingsSection({
                       </div>
                     )}
 
-                    {}
                     {!cysPositionAuto && peptideLengthMin !== peptideLengthMax && (
                       <PeptideCysSpectrum
                         lengthMin={Math.min(peptideLengthMin, peptideLengthMax)}

@@ -103,8 +103,7 @@ export function PeptideDesignResultsWorkspace({
       : 'default';
   const [viewerColorMode, setViewerColorMode] = useState<'default' | 'alphafold'>(initialViewerColorMode);
   const [cardMode, setCardMode] = useState(false);
-  const [sortKey, setSortKey] = useState<PeptideSortKey>('score');
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
+  const [sort, setSort] = useState<{ key: PeptideSortKey; direction: 'asc' | 'desc' } | null>(null);
   const [page, setPage] = useState(1);
   const [pageInput, setPageInput] = useState('1');
   const [pageSize, setPageSize] = useState<(typeof PEPTIDE_RESULTS_PAGE_SIZE_OPTIONS)[number]>(20);
@@ -116,6 +115,8 @@ export function PeptideDesignResultsWorkspace({
     [candidates]
   );
   const showOral = useMemo(() => candidates.some((candidate) => candidate.oralScore !== null), [candidates]);
+  const sortKey = sort?.key ?? (showOral ? 'rank' : 'score');
+  const sortDirection = sort?.direction ?? (showOral ? 'asc' : 'desc');
   const interfaceMetricHeaderLabel = useMemo(() => {
     const hasIptm = candidates.some((candidate) => candidate.interfaceMetricSource === 'iptm');
     if (hasAnyIpsae && hasIptm) return 'Interface';
@@ -134,6 +135,7 @@ export function PeptideDesignResultsWorkspace({
       if (sortKey === 'generation') diff = score(a.generation) - score(b.generation);
       if (sortKey === 'length') diff = score(a.sequence?.length ?? null) - score(b.sequence?.length ?? null);
       if (sortKey === 'score') diff = score(a.score) - score(b.score);
+      if (sortKey === 'oral') diff = score(a.oralScore) - score(b.oralScore);
       if (sortKey === 'plddt') diff = score(a.plddt) - score(b.plddt);
       if (sortKey === 'interface') diff = score(a.interfaceMetric) - score(b.interfaceMetric);
 
@@ -271,12 +273,8 @@ export function PeptideDesignResultsWorkspace({
   }, []);
 
   const onSort = (key: PeptideSortKey) => {
-    if (sortKey === key) {
-      setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
-      return;
-    }
-    setSortKey(key);
-    setSortDirection(key === 'rank' ? 'asc' : 'desc');
+    const ascending = key === sortKey ? sortDirection === 'desc' : key === 'rank';
+    setSort({ key, direction: ascending ? 'asc' : 'desc' });
   };
 
   const sortMark = (key: PeptideSortKey) => {
@@ -346,7 +344,14 @@ export function PeptideDesignResultsWorkspace({
                   {interfaceMetricHeaderLabel}{sortMark('interface')}
                 </button>
               </th>
-              {showOral ? <th className="col-insights peptide-col-metric">Oral</th> : null}
+              {showOral ? (
+                <th className="col-insights peptide-col-metric">
+                  <button type="button" className="peptide-sort-btn" onClick={() => onSort('oral')}
+                    title="Structural proxy for permeability. Front marks the best trade-offs with predicted binding.">
+                    Oral{sortMark('oral')}
+                  </button>
+                </th>
+              ) : null}
             </tr>
           </thead>
           <tbody>

@@ -102,12 +102,16 @@
 }
 
 .peptide-runtime-layout {
+  container: peptide / inline-size;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 12px;
   grid-column: 1 / -1;
 }
 
 .peptide-runtime-group {
+  grid-template-columns: minmax(0, 1fr);
   border: 1px solid #dbe8e1;
   border-radius: var(--radius-lg);
   padding: 14px;
@@ -159,6 +163,7 @@
 }
 
 .peptide-settings-block {
+  grid-template-columns: minmax(0, 1fr);
   grid-column: 1 / -1;
   display: grid;
   gap: 12px;
@@ -177,6 +182,16 @@
   color: #547566;
 }
 
+.peptide-settings-columns > .field {
+  min-width: 0;
+}
+
+.peptide-settings-columns > :only-child,
+.peptide-length-group:only-child,
+.peptide-structure-seed-row > .peptide-initial-seq-toggle:first-child {
+  grid-column: 1 / -1;
+}
+
 .peptide-settings-columns {
   display: grid;
   gap: 12px;
@@ -185,8 +200,8 @@
   min-width: 0;
 }
 
-.peptide-excluded-rail {
-  grid-template-columns: repeat(10, minmax(0, 1fr));
+.peptide-mask-rail.peptide-excluded-rail {
+  grid-template-columns: repeat(auto-fit, minmax(34px, 1fr));
   max-width: 520px;
 }
 
@@ -195,7 +210,7 @@
 }
 
 @media (max-width: 860px) {
-  .peptide-excluded-rail {
+  .peptide-mask-rail.peptide-excluded-rail {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
@@ -251,12 +266,13 @@
 }
 
 .peptide-effort-row .peptide-preset-row {
+  flex-wrap: wrap;
   margin: 0;
 }
 
 .peptide-effort-estimate {
   margin: 0;
-  white-space: nowrap;
+  white-space: normal;
 }
 
 .peptide-length-range-inputs {
@@ -393,7 +409,7 @@
   border-radius: var(--radius-lg);
   background: #fff;
   min-height: 224px;
-  aspect-ratio: 1 / 1;
+  grid-template-columns: minmax(0, 1fr);
   width: 100%;
   max-width: 224px;
   min-width: 0;
@@ -459,10 +475,7 @@
   color: #3a5c4c;
   line-height: 1.2;
   min-height: 28px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
 .peptide-bicyclic-divider {
@@ -858,7 +871,7 @@
    label length; align-items:end keeps slider rows on one baseline. */
 .peptide-cys-params-ratio {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 10px 16px;
   align-items: end;
 }
@@ -1174,6 +1187,85 @@
 
   .peptide-linker-card-preview .ligand-preview-svg svg {
     max-height: 84px;
+  }
+}
+
+@container peptide (max-width: 680px) {
+  .peptide-bicyclic-layout,
+  .peptide-settings-columns,
+  .peptide-runtime-grid,
+  .peptide-structure-seed-row,
+  .peptide-length-nonnatural-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .peptide-structure-upload {
+    grid-column: auto;
+  }
+
+  .peptide-runtime-group,
+  .peptide-settings-block {
+    padding: 10px;
+    gap: 10px;
+  }
+
+  .peptide-runtime-switch,
+  .peptide-preset-chip,
+  .peptide-cys-mode-btn {
+    min-height: 38px;
+  }
+
+  .peptide-preset-row {
+    width: 100%;
+  }
+
+  .peptide-preset-chip {
+    flex: 1 1 auto;
+  }
+
+  .peptide-linker-card {
+    min-height: 0;
+    padding: 6px;
+  }
+
+  .peptide-linker-card-preview,
+  .peptide-linker-card-preview .ligand-preview-svg-wrap,
+  .peptide-linker-card-preview .ligand-preview-svg,
+  .peptide-linker-card-preview .ligand-preview-empty {
+    min-height: 84px;
+  }
+}
+
+@container peptide (max-width: 410px) {
+  .peptide-cys-mode-seg {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .peptide-linker-gallery.peptide-linker-gallery-compact {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .peptide-linker-card {
+    max-width: none;
+    grid-template-columns: 88px minmax(0, 1fr);
+    grid-template-rows: auto;
+    align-items: center;
+    padding: 4px 10px;
+  }
+
+  .peptide-linker-card-name {
+    text-align: left;
+    min-height: 0;
+    font-size: var(--text-xs);
+  }
+
+  .peptide-mask-rail.peptide-excluded-rail {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .peptide-mask-rail.peptide-excluded-rail:has(:nth-child(6):last-child) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 

@@ -84,7 +84,7 @@ function settings(overrides: Partial<Props> = {}): string {
   return renderToString(<WorkflowRuntimeSettingsSection {...props} {...overrides} />);
 }
 
-const SWITCH = /<input type="checkbox"([^>]*)\/><span>Oral delivery<\/span>/;
+const SWITCH = /<input type="checkbox"([^>]*)\/><span>Consider oral delivery<\/span>/;
 const TEXT = (html: string): string => html.split('<!-- -->').join('');
 
 describe('oral delivery switch', () => {
@@ -101,10 +101,14 @@ describe('oral delivery switch', () => {
     expect(html).toContain('<option value="linear" disabled="">Linear');
     expect(html).toContain('(turn off oral delivery)');
     expect(html).toContain('title="Oral delivery supports L-peptides only"');
-    expect(TEXT(html)).toContain('Cyclic · 6–12 residues · residues A V L I F P');
+    expect(TEXT(html)).toContain('Cyclic · 6–12 residues · A V L I F P');
     expect(html).toContain('Bhardwaj et al. (Cell 2022)');
-    expect(html).toContain('Not used in oral delivery: residues are limited to A V L I F P.');
-    expect(TEXT(html)).toContain('Oral delivery first carries the reference into A V L I F P by hydrophobic stand-ins');
+    expect(html).not.toContain('Fixed Non-natural Residue Modifications');
+    expect(html).not.toContain('Non-natural residue count');
+    expect(html).not.toContain('Initial peptide structure');
+    expect(html).not.toContain('20 natural');
+    expect(html).not.toContain('including pinned positions');
+    expect(TEXT(settings({ isPeptideOralDelivery: true, isPeptideUseInitialSequence: true }))).toContain('including pinned positions');
   });
 
   it('keeps bicyclic available and names its own length range', () => {
@@ -119,6 +123,6 @@ describe('oral delivery switch', () => {
   });
 
   it('is not offered outside the peptide workflow', () => {
-    expect(settings({ isPeptideDesignWorkflow: false })).not.toContain('Oral delivery');
+    expect(settings({ isPeptideDesignWorkflow: false })).not.toContain('Consider oral delivery');
   });
 });
