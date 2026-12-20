@@ -849,13 +849,23 @@ def _measured_solubilities(composition: dict) -> dict:
     return {key: median(values) for key, values in groups.items()}
 
 
-def _oral_third_objective(results: list) -> tuple[str, list[float]]:
+def _solubility_objective(results: list, *, legacy: bool = False) -> tuple[str, list[float]]:
     compositions = [row.get("composition") or {} for row in results]
     measurements = [_measured_solubilities(item) for item in compositions]
     if measurements and all(measurements):
         shared = sorted(set.intersection(*(set(items) for items in measurements)))
         if shared:
             return "solubility_um_ph74", [median(items[key] for key in shared) for items in measurements]
+    if not legacy:
+        ratios = []
+        for item in compositions:
+            balance = item.get("balance") or {}
+            carbon = _peptide_float(balance, "other_carbons")
+            polar = _peptide_float(balance, "polar_atoms")
+            if carbon <= 0 or polar <= 0:
+                raise ValueError("Missing atom counts for solubility ranking")
+            ratios.append(carbon / polar)
+        return "carbon_polar_ratio", ratios
     fractions = [_peptide_float(item.get("balance") or {}, "polar_fraction", -1) for item in compositions]
     if fractions and all(0 <= value <= 1 for value in fractions):
         return "polar_floor", [min(value, peptide_oral.POLAR_FLOOR) for value in fractions]
@@ -863,8 +873,23 @@ def _oral_third_objective(results: list) -> tuple[str, list[float]]:
 
 
 def _peptide_fronts(results: list, *, oral: bool) -> tuple[list, dict]:
-    if oral:
-        axis, values = _oral_third_objective(results)
+    objectives = results[0].get("pareto_objectives") if results else None
+    if objectives:
+        if any(row.get("pareto_objectives") != objectives for row in results):
+            raise ValueError("Inconsistent peptide objectives")
+        axis, values = _solubility_objective(results) if "solubility" in objectives else (None, [])
+        vectors = {}
+        for i, row in enumerate(results):
+            scores = [_peptide_rank_score(row)]
+            if "permeability" in objectives:
+                scores.append(row["permeability_score"])
+            if axis:
+                row["solubility_basis"] = axis
+                row["solubility_value"] = values[i]
+                scores.append(-values[i] if axis == "carbon_polar_ratio" else values[i])
+            vectors[id(row)] = tuple(scores)
+    elif oral:
+        axis, values = _solubility_objective(results, legacy=True)
         vectors = {}
         for i, row in enumerate(results):
             row["pareto_third_objective"] = axis
@@ -873,7 +898,7 @@ def _peptide_fronts(results: list, *, oral: bool) -> tuple[list, dict]:
     else:
         vectors = {id(row): _peptide_objectives(row) for row in results}
     fronts = _peptide_non_dominated_fronts(results, vectors)
-    if oral:
+    if objectives or oral:
         for rank, front in enumerate(fronts, start=1):
             for row in front:
                 row["pareto_rank"] = rank
@@ -3437,7 +3462,7 @@ def _build_esm3_strategy(
     proposer_suffix: str,
     random_seed: int,
     allowed_aas: Optional[str] = None,
-    permeability_version: Optional[int] = None,
+    objective_profile: str = "",
 ) -> Esm3Strategy:
     log_path = Path(temp_dir) / "proposals.log"
 
@@ -3470,7 +3495,7 @@ def _build_esm3_strategy(
         fixed_prefix=proposer_prefix,
         fixed_suffix=proposer_suffix,
         allowed_aas=list(allowed_aas) if allowed_aas else None,
-        permeability_version=permeability_version,
+        objective_profile=objective_profile,
         min_entropy=peptide_oral.MIN_ENTROPY if allowed_aas else None,
         seed=random_seed,
         task_queue=str(predict_args.get("esm3_task_queue") or ""),
@@ -3528,6 +3553,14 @@ def run_peptide_design_backend(
     if peptide_chirality not in ("l", "d"):
         raise ValueError(f"Invalid peptide chirality '{peptide_chirality}'. Must be 'l' or 'd'.")
     oral = peptide_oral.requested(options)
+    solubility = options.get("peptideSolubility") is True
+    objectives = ["binding"]
+    if oral:
+        objectives.append("permeability")
+    if solubility:
+        objectives.append("solubility")
+    if not oral and not solubility:
+        objectives = []
     structure_mode = str(
         options.get("peptideStructureMode")
         or options.get("structure_mode") or "env").strip().lower()
@@ -3786,6 +3819,7 @@ def run_peptide_design_backend(
                 "elite_population": elite_population,
                 "all_results": all_results,
                 "permeability_version": permeability_version,
+                **({"pareto_objectives": objectives} if objectives or not oral else {}),
             })
             _tmp_ckpt = _ckpt_path.with_suffix(".json.tmp")
             _tmp_ckpt.write_text(payload)
@@ -3797,6 +3831,10 @@ def run_peptide_design_backend(
     if _ckpt_path.is_file():
         try:
             _saved = json.loads(_ckpt_path.read_text())
+            if _saved.get("pareto_objectives", [] if solubility else objectives) != objectives:
+                raise RuntimeError("Checkpoint objectives differ from the requested peptide objectives")
+            if "pareto_objectives" not in _saved and oral and not solubility:
+                objectives = []
             _start_generation = int(_saved.get("generation", 1)) + 1
             completed_tasks = int(_saved.get("completed_tasks", 0))
             evaluated_sequences = set(_saved.get("evaluated", []))
@@ -3869,14 +3907,18 @@ def run_peptide_design_backend(
     finally:
         sys.path.remove(_esm3_sys_path)
 
-    if oral and fixed_modifications and design_mode == "bicyclic":
-        pinned = {item["position"] - 1 for item in fixed_modifications}
+    fixed_indices = {item["position"] - 1 for item in fixed_modifications}
+    if len(fixed_indices) != len(fixed_modifications):
+        raise ValueError("Fixed residue positions must be unique.")
+    if any(index >= (_length_lo or binder_length) for index in fixed_indices):
+        raise ValueError("Fixed residues must fit the shortest peptide.")
+    if fixed_modifications and design_mode == "bicyclic":
         fixed_mask = {i: aa for i, aa in enumerate(sequence_mask or "") if aa != "X"}
         for length in range(_length_lo or binder_length, binder_length + 1):
             anchors = _resolve_bicyclic_anchors(
                 length, fixed_mask, tuple(design_params.get("cys_positions") or ()), cys_layout_spec)
-            if anchors and pinned.intersection(anchors):
-                position = min(pinned.intersection(anchors)) + 1
+            if anchors and fixed_indices.intersection(anchors):
+                position = min(fixed_indices.intersection(anchors)) + 1
                 raise ValueError(f"长度 {length} 的第 {position} 位是双环 Cys 锚点，不能固定非天然残基。")
 
     proposer_prefix, proposer_suffix = _mask_fixed_edges(sequence_mask)
@@ -3916,7 +3958,7 @@ def run_peptide_design_backend(
             proposer_suffix=proposer_suffix,
             random_seed=random_seed,
             allowed_aas=oral_alphabet,
-            permeability_version=permeability_version,
+            objective_profile="-".join(objectives[1:]),
         )
     pocket_constraint_blueprint: Optional[Dict[str, Any]] = (
         {"contacts": [[c, n] for c, n in pocket_author_contacts]}
@@ -4014,6 +4056,9 @@ def run_peptide_design_backend(
                     "permeability_version": row.get("permeability_version"),
                     "composition": row.get("composition"),
                     "pareto_rank": row.get("pareto_rank"),
+                    "pareto_objectives": row.get("pareto_objectives"),
+                    "solubility_basis": row.get("solubility_basis"),
+                    "solubility_value": row.get("solubility_value"),
                     "pareto_third_objective": row.get("pareto_third_objective"),
                     "pareto_third_value": row.get("pareto_third_value"),
                     "liability_penalty": row.get("liability_penalty"),
@@ -4124,7 +4169,7 @@ def run_peptide_design_backend(
                             unnatural_pool,
                             nonnatural_min,
                             nonnatural_max,
-                            list(design_params.get("cys_positions") or []),
+                            sorted(fixed_indices.union(lm_anchors or [])),
                             random.Random(random_seed + generation * 1000
                                           + len(lm_sequence)),
                         )
@@ -4251,7 +4296,10 @@ def run_peptide_design_backend(
                 elif pos > len(candidate_sequence):
                     continue
                 candidate_fixed_modifications.append({**m, "position": pos})
-            product_modifications = candidate_fixed_modifications + candidate_modifications
+            pinned_positions = {item["position"] for item in candidate_fixed_modifications}
+            product_modifications = candidate_fixed_modifications + [
+                item for item in candidate_modifications if item["position"] not in pinned_positions
+            ]
             anchors = candidate.get("cys_positions") if isinstance(candidate.get("cys_positions"), list) else []
             candidate_yaml = _build_peptide_candidate_yaml(
                 candidate_base_yaml_data,
@@ -4277,6 +4325,8 @@ def run_peptide_design_backend(
             composition = peptide_composition(
                 candidate_sequence, design_mode, linker_ccd, product_modifications, custom_molecules, anchors,
                 chirality=peptide_chirality)
+            if solubility and composition is None:
+                raise ValueError(f"Cannot compute solubility for candidate {idx}. Check residue and linker definitions.")
             if permeability_version and composition is None:
                 raise ValueError(f"Cannot compute permeability for candidate {idx}. Check residue and linker definitions.")
             generation_jobs.append(
@@ -4285,7 +4335,7 @@ def run_peptide_design_backend(
                     "generation": generation,
                     "candidate_index": idx,
                     "sequence": candidate_sequence,
-                    "modifications": candidate_modifications,
+                    "modifications": product_modifications,
                     "cys_positions": candidate.get("cys_positions") if isinstance(candidate.get("cys_positions"), list) else [],
                     "candidate_yaml": candidate_yaml,
                     "composition": composition,
@@ -4762,6 +4812,8 @@ def run_peptide_design_backend(
                 result_row.update(permeability_score=oral_score, permeability_version=permeability_version)
             elif oral:
                 result_row["design_reward"] = math.sqrt(max(0.0, composite_score or 0.0) * (oral_score or 0.0))
+            if objectives:
+                result_row["pareto_objectives"] = objectives
             all_results.append(result_row)
             all_results.sort(key=_peptide_rank_score, reverse=True)
             completed_tasks += 1
@@ -5344,6 +5396,7 @@ def run_peptide_design_backend(
                 "chirality": peptide_chirality,
                 "design_mode": design_mode,
                 "oral_delivery": oral,
+                **({"pareto_objectives": objectives} if objectives or not oral else {}),
                 "binder_length": binder_length,
                 "iterations": iterations,
                 "population_size": population_size,
@@ -5356,6 +5409,7 @@ def run_peptide_design_backend(
                 "backend": peptide_backend,
                 "design_mode": design_mode,
                 "oral_delivery": oral,
+                **({"pareto_objectives": objectives} if objectives or not oral else {}),
                 "binder_length": binder_length,
                 "iterations": iterations,
                 "population_size": population_size,

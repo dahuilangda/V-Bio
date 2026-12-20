@@ -173,3 +173,38 @@ def test_unmatched_measurements_and_missing_chemistry_apply_to_the_whole_pool(va
     rows.append(_oral_row("LLLLLL", .1, None))
     peptide_design_backend._select_nsga2_peptide_elites(rows, 2)
     assert all(row["pareto_third_objective"] == "none" and row["pareto_third_value"] is None for row in rows)
+
+
+@pytest.mark.parametrize("objectives,ranks", [
+    (["binding", "permeability"], [1, 1, 2]),
+    (["binding", "solubility"], [1, 2, 1]),
+    (["binding", "permeability", "solubility"], [1, 1, 1]),
+])
+def test_selected_properties_control_dominance(objectives, ranks):
+    rows = []
+    for sequence, binding, permeability, carbon in [
+        ("AAAAAA", .9, .5, 30), ("LLLLLL", .8, .8, 40), ("GGGGGG", .7, .4, 20)
+    ]:
+        row = _oral_row(sequence, binding, None)
+        row.update(pareto_objectives=objectives, permeability_score=permeability)
+        row["composition"]["balance"] = {"other_carbons": carbon, "polar_atoms": 10}
+        rows.append(row)
+    peptide_design_backend._select_nsga2_peptide_elites(rows, 3)
+    assert [row["pareto_rank"] for row in rows] == ranks
+    if "solubility" not in objectives:
+        assert all("solubility_basis" not in row for row in rows)
+
+
+def test_solubility_uses_one_scale_across_the_pool():
+    rows = [_oral_row("AAAAAA", .9, .2, [("x", "a", 7.4, 1)]),
+            _oral_row("GGGGGG", .8, .3, [("x", "a", 7.4, 10)])]
+    for row in rows:
+        row.update(pareto_objectives=["binding", "solubility"], oral_score=None)
+        row["composition"]["balance"].update(other_carbons=30, polar_atoms=10)
+    peptide_design_backend._select_nsga2_peptide_elites(rows, 2)
+    assert [row["pareto_rank"] for row in rows] == [1, 1]
+    assert [row["solubility_value"] for row in rows] == [1, 10]
+    rows[1]["composition"]["solubility"] = {}
+    peptide_design_backend._select_nsga2_peptide_elites(rows, 2)
+    assert [row["pareto_rank"] for row in rows] == [1, 2]
+    assert all(row["solubility_basis"] == "carbon_polar_ratio" for row in rows)

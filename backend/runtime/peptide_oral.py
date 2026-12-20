@@ -109,6 +109,13 @@ def _fixed_mask_residues(options: Dict[str, Any]) -> int:
 
 def request_error(options: Dict[str, Any], design_mode: str, chirality: str, proposer: str) -> Optional[str]:
     """Why a request cannot run under the profile, or None when it can."""
+    if not isinstance(options.get("peptideSolubility", False), bool):
+        return "peptideSolubility must be a boolean."
+    if options.get("peptideSolubility"):
+        if design_mode not in ("cyclic", "bicyclic"):
+            return "Solubility ranking requires cyclic or bicyclic peptides."
+        if proposer != "esm3":
+            return "Solubility ranking requires ESM3."
     if not requested(options):
         return None
     if design_mode not in ("cyclic", "bicyclic"):
@@ -356,7 +363,7 @@ def structure_backbone_hbonds(structure_path: Any, sequence: str, chain_id: str,
 
 def permeability_score(composition: dict, version: int = PERMEABILITY_VERSION) -> float:
     if version == 1:
-        return _permeability_v1(composition)
+        return _carbon_fraction_score(composition)
     if version != 2:
         raise ValueError("Unsupported permeability version")
     polar = composition["balance"]["polar_atoms"]
@@ -370,7 +377,7 @@ def permeability_score(composition: dict, version: int = PERMEABILITY_VERSION) -
     return round(max(0.0, min(1.0, value)), 6)
 
 
-def _permeability_v1(composition: dict) -> float:
+def _carbon_fraction_score(composition: dict) -> float:
     balance = composition["balance"]
     polar = balance["polar_atoms"]
     carbon = balance["other_carbons"]

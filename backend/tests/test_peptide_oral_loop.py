@@ -23,7 +23,6 @@ for path in (REPO_ROOT, REPO_ROOT / "capabilities" / "peptide_lm"):
 from peplm.integrate.esm3_proposer import ESM3Proposer  # noqa: E402
 from peplm.loop.constraints import choose_bicyclic_anchors  # noqa: E402
 
-THREE_LETTER = {"A": "ALA", "V": "VAL", "L": "LEU", "I": "ILE", "F": "PHE", "P": "PRO", "C": "CYS"}
 TARGET_YAML = "version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: " + "NLYIQWLKDGGPSSGRPPPS" * 3 + "\n"
 BINDER_LENGTH = 8
 ALPHABET = ["A", "F", "I", "L", "P", "V"]
@@ -82,7 +81,7 @@ def write_candidate_archive(target: Path, sequence: str) -> None:
     binder = gemmi.Chain("B")
     for index, letter in enumerate(sequence):
         residue = gemmi.Residue()
-        residue.name, residue.seqid, residue.subchain = THREE_LETTER[letter], gemmi.SeqId(str(index + 1), " "), "B"
+        residue.name, residue.seqid, residue.subchain = gemmi.expand_one_letter(letter, gemmi.ResidueKind.AA), gemmi.SeqId(str(index + 1), " "), "B"
         for name, point in (("N", (0.0, 0.0, 1.2)), ("CA", (0.0, 0.0, 0.0)), ("C", (1.2, 0.0, -0.8)),
                             ("O", (2.2, 0.0, -0.2))):
             atom = gemmi.Atom()
@@ -188,7 +187,7 @@ def test_an_oral_run_keeps_every_candidate_in_the_profile_and_exports_a_binding_
     assert all(row["oral_profile"]["backbone_hbonds"] == OUTCOMES[item][2] for row, item in zip(top, sequences))
     rewards = {row["sequence"]: row["composite_score"] for row in top}
     updates = [item for item in service.esm3 if item["mode"] == "learn"]
-    assert updates and all(item["adapter_key"].endswith(f"-permeability-v2-{design_mode}") for item in updates)
+    assert updates and all(item["adapter_key"].endswith(f"-permeability-{design_mode}") for item in updates)
     learned = [row for item in updates for row in item["rollouts"] if row["sequence"] in rewards]
     assert learned and all(row["reward"] == pytest.approx(rewards[row["sequence"]]) for row in learned)
     assert all(row["binder_avg_plddt"] == 90.0 for row in top)
@@ -213,15 +212,17 @@ def test_a_reference_sequence_seeds_the_first_generation_in_the_profile_alphabet
 @pytest.mark.parametrize("mode", ["cyclic", "bicyclic"])
 def test_custom_oral_modifications_reach_the_product(tmp_path, service, mode):
     custom = [{"ccd": "XAA", "kind": "residue", "smiles": "CN[C@@H](CC)C(=O)O", "base_residue": "A"}]
-    summary, _ = run(tmp_path, mode, custom=custom,
+    summary, _ = run(tmp_path, mode, custom=custom, peptideSolubility=True,
                      peptideFixedModifications=[{"position": 2, "ccd": "XAA"}],
                      peptideResiduePool=[{"kind": "preset", "code": "NLE"}],
                      peptideNonNaturalMin=1, peptideNonNaturalMax=1)
     assert summary["top_results"]
     assert service.donors[1] is False
     for row in summary["top_results"]:
-        assert row["pareto_third_objective"] == "polar_floor"
-        assert row["pareto_third_value"] == min(0.214, row["composition"]["balance"]["polar_fraction"])
+        assert row["pareto_objectives"] == ["binding", "permeability", "solubility"]
+        assert row["solubility_basis"] == "carbon_polar_ratio"
+        balance = row["composition"]["balance"]
+        assert row["solubility_value"] == balance["other_carbons"] / balance["polar_atoms"]
         mods = row["modifications"]
         assert len(mods) == 2
         assert {item["ccd"] for item in mods} == {"NLE", "XAA"}
@@ -242,3 +243,26 @@ def test_oral_missing_custom_definition_is_rejected(tmp_path, service):
     with pytest.raises(ValueError, match="XAA"):
         run(tmp_path, "cyclic", peptideFixedModifications=[{"position": 3, "ccd": "XAA"}])
     assert not service.dispatched
+
+
+@pytest.mark.parametrize("mode", ["cyclic", "bicyclic"])
+def test_solubility_without_permeability(tmp_path, service, mode):
+    summary, _ = run(tmp_path, mode, peptideOralDelivery=False, peptideSolubility=True)
+    assert summary["top_results"]
+    for row in summary["top_results"]:
+        assert row["pareto_objectives"] == ["binding", "solubility"]
+        assert row["solubility_basis"] == "carbon_polar_ratio"
+        assert row["pareto_rank"] >= 1
+        assert row.get("permeability_score") is None
+        assert row["oral_score"] is None
+
+
+@pytest.mark.parametrize("mode", ["cyclic", "bicyclic"])
+@pytest.mark.parametrize("permeability,solubility", [(False, False), (True, False), (False, True), (True, True)])
+def test_custom_fixed_residue_outside_sampling_pool(tmp_path, service, mode, permeability, solubility):
+    custom = [{"ccd": "U123456", "kind": "residue", "smiles": "CN[C@@H](CC)C(=O)O", "base_residue": "A"}]
+    summary, _ = run(tmp_path, mode, custom=custom, peptideOralDelivery=permeability,
+                     peptideSolubility=solubility, peptideFixedModifications=[{"position": 2, "ccd": "U123456"}])
+    assert summary["top_results"]
+    for row in summary["top_results"]:
+        assert [(item["position"], item["ccd"]) for item in row["modifications"]] == [(2, "U123456")]
