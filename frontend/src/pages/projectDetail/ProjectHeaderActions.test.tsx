@@ -37,14 +37,15 @@ function headerProps(overrides: Partial<ProjectHeaderActionsProps> = {}): Projec
 
 function downloadTrigger(overrides: Partial<ProjectHeaderActionsProps> = {}): string {
   const html = renderToString(<ProjectHeaderActions {...headerProps(overrides)} />);
-  const start = html.indexOf('<button type="button" class="task-row-action-btn task-row-action-btn-menu"');
-  return html.slice(start, html.indexOf('>', start) + 1);
+  const start = html.lastIndexOf('<button', html.indexOf('aria-label="Download'));
+  return html.slice(start, html.indexOf('</button>', start));
 }
 
 describe('ProjectHeaderActions download trigger', () => {
   it('is an enabled menu trigger labelled Download', () => {
     const trigger = downloadTrigger();
     expect(trigger).toContain('aria-label="Download"');
+    expect(trigger).not.toContain('chevron-down');
     expect(trigger).toContain('aria-haspopup="menu"');
     expect(trigger).toContain('aria-expanded="false"');
     expect(trigger).not.toContain('disabled');

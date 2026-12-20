@@ -1,3 +1,4 @@
+import { taskModeLabel } from './taskRuntimeUiUtils';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type { ProjectTask } from '../../types/models';
@@ -520,6 +521,7 @@ export function useTaskListFiltering(
         row.workflowLabel,
         backendLabel(row.backendValue),
         row.modeValue,
+        taskModeLabel(row.modeValue),
         task.status_text,
         task.error_text,
         task.structure_name,
@@ -558,10 +560,6 @@ export function useTaskListFiltering(
       }
       if (sortKey === 'seed') {
         return compareNullableNumber(a.task.seed, b.task.seed, sortDirection === 'asc');
-      }
-      if (sortKey === 'mode') {
-        const result = a.modeValue.localeCompare(b.modeValue);
-        return sortDirection === 'asc' ? result : -result;
       }
       const result = a.backendValue.localeCompare(b.backendValue);
       return sortDirection === 'asc' ? result : -result;

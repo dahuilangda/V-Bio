@@ -7,7 +7,7 @@ import { canEditTask } from '../../utils/accessControl';
 import { formatDateTime } from '../../utils/date';
 import { TaskLigandSequencePreview } from './TaskLigandSequencePreview';
 import type { TaskListRow } from './taskListTypes';
-import { inferTaskStateFromStatusPayload, taskModeLabel } from './taskRuntimeUiUtils';
+import { inferTaskStateFromStatusPayload } from './taskRuntimeUiUtils';
 import {
   backendLabel,
   formatMetric,
@@ -320,7 +320,6 @@ function ProjectTaskRowImpl({
         </td>
       ) : null}
       {mode === 'default' ? <td className="task-col-seed">{task.seed ?? '-'}</td> : null}
-      {mode === 'default' ? <td className="task-col-mode">{row.modeValue ? taskModeLabel(row.modeValue) : '-'}</td> : null}
       <td className="project-col-actions">
         <div className="row gap-6 project-action-row">
           <button

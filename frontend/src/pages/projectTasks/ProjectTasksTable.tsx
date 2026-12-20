@@ -173,7 +173,7 @@ export function ProjectTasksTable({
 
   useEffect(() => {
     if (compactMetricsView) return;
-    if (sortKey === 'submitted' || sortKey === 'backend' || sortKey === 'seed' || sortKey === 'mode') return;
+    if (sortKey === 'submitted' || sortKey === 'backend' || sortKey === 'seed') return;
     if (visibleMetricColumns.includes(sortKey as TaskMetricColumnKey)) return;
     onNormalizeSortKey('submitted');
   }, [compactMetricsView, onNormalizeSortKey, sortKey, visibleMetricColumns]);
@@ -284,13 +284,6 @@ export function ProjectTasksTable({
                   <th className="task-th-seed">
                     <button type="button" className={`task-th-sort ${sortKey === 'seed' ? 'active' : ''}`} onClick={() => onSort('seed')}>
                       <span className="project-th">Seed <span className="task-th-arrow">{sortMark('seed')}</span></span>
-                    </button>
-                  </th>
-                )}
-                {!isLeadOptMode && !isPeptideMode && (
-                  <th className="task-th-mode">
-                    <button type="button" className={`task-th-sort ${sortKey === 'mode' ? 'active' : ''}`} onClick={() => onSort('mode')}>
-                      <span className="project-th">Mode <span className="task-th-arrow">{sortMark('mode')}</span></span>
                     </button>
                   </th>
                 )}

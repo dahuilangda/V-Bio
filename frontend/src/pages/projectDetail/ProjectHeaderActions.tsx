@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { MouseEvent, RefObject } from 'react';
-import { ArrowLeft, ChevronDown, Download, LoaderCircle, RefreshCcw, Save, Square } from 'lucide-react';
+import { ArrowLeft, Download, LoaderCircle, RefreshCcw, Save, Square } from 'lucide-react';
 import { RunPlayIcon } from './RunPlayIcon';
 import { RunOptionsMenu } from './RunOptionsMenu';
 import { useMenuKeyboard } from './useMenuKeyboard';
@@ -130,7 +130,7 @@ export function ProjectHeaderActions({
         <button
           ref={downloadTriggerRef}
           type="button"
-          className="task-row-action-btn task-row-action-btn-menu"
+          className="task-row-action-btn"
           onClick={(event) => {
             downloadMenu.onTriggerClick(event);
             setDownloadMenuOpen((open) => !open);
@@ -146,10 +146,7 @@ export function ProjectHeaderActions({
           {isDownloadingResult ? (
             <LoaderCircle size={14} className="spin" />
           ) : (
-            <>
-              <Download size={14} />
-              <ChevronDown size={12} className="download-action-chevron" />
-            </>
+            <Download size={14} />
           )}
         </button>
         {downloadMenuOpen && (

@@ -36,15 +36,20 @@
   --task-submitted-col-w: 188px;
   --task-backend-col-w: 104px;
   --task-seed-col-w: 74px;
-  --task-mode-col-w: 80px;
-  --task-actions-col-w: 184px;
+  --task-actions-col-w: 132px;
   --task-table-min-w: calc(
     var(--task-ligand-col-w) + 4 * var(--task-metric-col-w) + var(--task-submitted-col-w) +
-    var(--task-backend-col-w) + var(--task-seed-col-w) + var(--task-mode-col-w) + var(--task-actions-col-w)
+    var(--task-backend-col-w) + var(--task-seed-col-w) + var(--task-actions-col-w)
   );
   table-layout: fixed;
   width: 100%;
   min-width: var(--task-table-min-w);
+}
+.task-table:has(.project-action-row > :nth-child(4)) {
+  --task-actions-col-w: 168px;
+}
+.task-table:has(.project-action-row > :nth-child(5)) {
+  --task-actions-col-w: 204px;
 }
 .task-table:not(.task-table--leadopt):not(.task-table--peptide) thead th:first-child {
   width: var(--task-ligand-col-w);
@@ -60,9 +65,6 @@
 }
 .task-table:not(.task-table--leadopt):not(.task-table--peptide) .task-th-seed {
   width: var(--task-seed-col-w);
-}
-.task-table:not(.task-table--leadopt):not(.task-table--peptide) .task-th-mode {
-  width: var(--task-mode-col-w);
 }
 .task-table:not(.task-table--leadopt):not(.task-table--peptide) .task-th-sort {
   white-space: nowrap;

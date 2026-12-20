@@ -31,7 +31,7 @@ import '../styles/project-metrics.css';
 import { readCopilotText, readCopilotNumber, isOneOf } from '../utils/copilotPayload';
 
 const TASK_STATE_FILTER_OPTIONS = ['all', 'DRAFT', 'QUEUED', 'RUNNING', 'SUCCESS', 'FAILURE', 'REVOKED'] as const;
-const TASK_SORT_OPTIONS = ['submitted', 'plddt', 'ipsae', 'iptm', 'pae', 'backend', 'seed', 'mode'] as const;
+const TASK_SORT_OPTIONS = ['submitted', 'plddt', 'ipsae', 'iptm', 'pae', 'backend', 'seed'] as const;
 const TASK_SORT_DIRECTION_OPTIONS = ['asc', 'desc'] as const;
 const TASK_SUBMITTED_WITHIN_OPTIONS = ['all', '1', '7', '30', '90'] as const;
 const TASK_SEED_FILTER_OPTIONS = ['all', 'with_seed', 'without_seed'] as const;

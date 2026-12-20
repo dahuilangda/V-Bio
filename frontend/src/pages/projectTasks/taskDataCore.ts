@@ -421,7 +421,7 @@ export function normalizeProbability(value: number | null): number | null {
 }
 
 const TASKS_PAGE_FILTERS_STORAGE_KEY = 'vbio:tasks-page-filters:v1';
-const TASK_SORT_KEYS: SortKey[] = ['plddt', 'ipsae', 'iptm', 'pae', 'submitted', 'backend', 'seed', 'mode'];
+const TASK_SORT_KEYS: SortKey[] = ['plddt', 'ipsae', 'iptm', 'pae', 'submitted', 'backend', 'seed'];
 const TASK_SORT_DIRECTIONS: SortDirection[] = ['asc', 'desc'];
 const TASK_SUBMITTED_WINDOW_OPTIONS: SubmittedWithinDaysOption[] = ['all', '1', '7', '30', '90'];
 const TASK_SEED_FILTER_OPTIONS: SeedFilterOption[] = ['all', 'with_seed', 'without_seed'];

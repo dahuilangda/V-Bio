@@ -10,7 +10,7 @@ export interface ExportProgressInfo {
   done: number;
   total: number;
 }
-export type SortKey = 'plddt' | 'ipsae' | 'iptm' | 'pae' | 'submitted' | 'backend' | 'seed' | 'mode';
+export type SortKey = 'plddt' | 'ipsae' | 'iptm' | 'pae' | 'submitted' | 'backend' | 'seed';
 export type SortDirection = 'asc' | 'desc';
 export type TaskTableMode = 'default' | 'lead_opt' | 'peptide';
 export type TaskMetricColumnKey = 'plddt' | 'ipsae' | 'iptm' | 'pae';
