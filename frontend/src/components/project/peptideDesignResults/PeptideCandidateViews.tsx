@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, type KeyboardEvent, type MouseEvent } from 'react';
+import { memo, useCallback, useMemo, type MouseEvent } from 'react';
 import {
   buildPeptideLigandViewTokens,
   confidenceTone,
@@ -9,12 +9,15 @@ import {
   toneForPlddtValue,
   type PeptideDesignCandidate
 } from './parseHelpers';
+import { polarBand, type MetricBand } from './metricBands';
+import { MetricHelp } from './MetricHelp';
 import './PeptideCandidateViews.css';
 
-export const POLAR_FRACTION_DESCRIPTION = 'Adjusted (N + O) / (N + O + C). Excludes non-donor peptide amide N and peptide carbonyl C. Composition only, on a 0–1 scale.';
+const POLAR_FRACTION_DESCRIPTION = 'Adjusted (N + O) / (N + O + C). Excludes non-donor peptide amide N and peptide carbonyl C. Composition only, on a 0–1 scale.';
 
 interface PeptideCandidateTableRowProps {
   candidate: PeptideDesignCandidate;
+  oralBand?: MetricBand;
   isSelected: boolean;
   isCardMode: boolean;
   scoreMin: number | null;
@@ -28,6 +31,7 @@ interface PeptideCandidateTableRowProps {
 
 export const PeptideCandidateTableRow = memo(function PeptideCandidateTableRow({
   candidate,
+  oralBand,
   isSelected,
   isCardMode,
   scoreMin,
@@ -42,7 +46,6 @@ export const PeptideCandidateTableRow = memo(function PeptideCandidateTableRow({
   const plddtTone = confidenceTone(candidate.plddt);
   const iptmTone = confidenceTone(candidate.iptm === null ? null : candidate.iptm * 100);
   const ipsaeTone = confidenceTone(candidate.ipsae === null ? null : candidate.ipsae * 100);
-  const oralTone = confidenceTone(candidate.oralScore === null ? null : candidate.oralScore * 100);
   const sequenceRows = useMemo(() => {
     const sequenceTokens = buildPeptideLigandViewTokens(candidate.sequence, candidate.modifications);
     return Array.from(
@@ -122,15 +125,15 @@ export const PeptideCandidateTableRow = memo(function PeptideCandidateTableRow({
       </td>
       {showOral ? (
         <td className="col-insights peptide-col-metric">
-          <span className={`peptide-table-value conf-tone-${oralTone}`}>
-            {candidate.oralScore === null ? '-' : formatInterfaceMetric(candidate.oralScore)}
+          <span className="peptide-band">
+            {candidate.oralScore === null ? '—' : oralBand ?? 'Unranked'}
           </span>
           {candidate.paretoRank === 1 ? <span className="peptide-pareto-tag">Front</span> : null}
         </td>
       ) : null}
       {showPolarFraction ? (
         <td className="col-insights peptide-col-metric" title={POLAR_FRACTION_DESCRIPTION}>
-          <span className="peptide-table-value">{candidate.polarFraction?.toFixed(3) ?? '—'}</span>
+          <span className="peptide-table-value">{candidate.polarFraction === null ? '—' : polarBand(candidate.polarFraction)}</span>
         </td>
       ) : null}
       {showSolubility ? (
@@ -144,6 +147,7 @@ export const PeptideCandidateTableRow = memo(function PeptideCandidateTableRow({
 
 interface PeptideCandidateCardProps {
   candidate: PeptideDesignCandidate;
+  oralBand?: MetricBand;
   isSelected: boolean;
   scoreMin: number | null;
   scoreMax: number | null;
@@ -152,6 +156,7 @@ interface PeptideCandidateCardProps {
 
 export const PeptideCandidateCard = memo(function PeptideCandidateCard({
   candidate,
+  oralBand,
   isSelected,
   scoreMin,
   scoreMax,
@@ -161,7 +166,6 @@ export const PeptideCandidateCard = memo(function PeptideCandidateCard({
   const plddtTone = confidenceTone(candidate.plddt);
   const iptmTone = confidenceTone(candidate.iptm === null ? null : candidate.iptm * 100);
   const ipsaeTone = confidenceTone(candidate.ipsae === null ? null : candidate.ipsae * 100);
-  const oralTone = confidenceTone(candidate.oralScore === null ? null : candidate.oralScore * 100);
   const sequenceTokens = useMemo(
     () => buildPeptideLigandViewTokens(candidate.sequence, candidate.modifications),
     [candidate.modifications, candidate.sequence]
@@ -169,23 +173,15 @@ export const PeptideCandidateCard = memo(function PeptideCandidateCard({
   const handleSelect = useCallback(() => {
     onSelect(candidate.id);
   }, [candidate.id, onSelect]);
-  const handleKeyDown = useCallback((event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== 'Enter' && event.key !== ' ') return;
-    event.preventDefault();
-    onSelect(candidate.id);
-  }, [candidate.id, onSelect]);
-
   return (
     <article
       className={`lead-opt-result-card peptide-result-card${isSelected ? ' selected' : ''}`}
       onClick={handleSelect}
-      onKeyDown={handleKeyDown}
-      role="button"
-      tabIndex={0}
-      aria-label={`Open peptide card ${candidate.rank}`}
     >
       <div className="peptide-card-heading">
-        <strong>#{candidate.rank}</strong>
+        <button type="button" className="peptide-card-rank" aria-label={`Open peptide card ${candidate.rank}`}>
+          #{candidate.rank}
+        </button>
         {candidate.generation !== null && <span>Gen {candidate.generation}</span>}
         <span>{sequenceTokens.length} aa</span>
         {candidate.paretoRank === 1 && <span className="peptide-pareto-tag">Front</span>}
@@ -215,10 +211,13 @@ export const PeptideCandidateCard = memo(function PeptideCandidateCard({
         <div><dt>ipTM</dt><dd className={`peptide-table-value conf-tone-${iptmTone}`}>{formatInterfaceMetric(candidate.iptm)}</dd></div>
         <div><dt>ipSAE</dt><dd className={`peptide-table-value conf-tone-${ipsaeTone}`}>{formatInterfaceMetric(candidate.ipsae)}</dd></div>
         {candidate.oralScore !== null && (
-          <div className="peptide-card-property"><dt>Oral</dt><dd className={`peptide-table-value conf-tone-${oralTone}`}>{formatInterfaceMetric(candidate.oralScore)}</dd></div>
+          <div className="peptide-card-property"><dt><span className="polar-help-label">Oral<MetricHelp oral /></span></dt><dd className="peptide-band">{oralBand ?? 'Unranked'}</dd></div>
         )}
         {candidate.polarFraction !== null && (
-          <div className="peptide-card-property" title={POLAR_FRACTION_DESCRIPTION}><dt>Polar fraction</dt><dd>{candidate.polarFraction.toFixed(3)}</dd></div>
+          <div className="peptide-card-property">
+            <dt><span className="polar-help-label">Polar fraction<MetricHelp /></span></dt>
+            <dd title={POLAR_FRACTION_DESCRIPTION}>{polarBand(candidate.polarFraction)}</dd>
+          </div>
         )}
         {candidate.solubility && (
           <div className="peptide-solubility" title={candidate.solubility.detail}>

@@ -201,7 +201,7 @@
   color: var(--muted);
 }
 
-.peptide-card-heading > strong,
+.peptide-card-heading > .peptide-card-rank,
 .peptide-card-properties dd {
   color: #193f33;
   font-size: 14px;
@@ -277,4 +277,97 @@
   justify-content: space-between;
   align-items: baseline;
   flex-wrap: wrap;
+}
+
+.peptide-card-heading > .peptide-card-rank,
+.polar-help-label > .polar-help-trigger {
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.peptide-result-table.lead-opt-result-table .col-insights.peptide-polar-column {
+  width: 152px !important;
+  min-width: 152px !important;
+  text-align: center;
+}
+
+.polar-help-label {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.polar-help-label > .polar-help-trigger {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  margin: -5px -4px;
+  border-radius: 50%;
+  color: #54796b;
+}
+
+.polar-help-trigger:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: #e1f1e9;
+  color: #185a45;
+}
+
+.polar-help-panel {
+  position: fixed;
+  z-index: 10000;
+  box-sizing: border-box;
+  width: min(316px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  padding: 16px;
+  background: #fff;
+  border: 1px solid #d2e3db;
+  border-radius: 14px;
+  box-shadow: 0 10px 32px #153c2d24, 0 2px 6px #153c2d0a;
+  color: #324b40;
+  font: 13px/1.5 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.polar-help-panel strong {
+  font-size: 15px;
+  color: #193f33;
+}
+
+.polar-help-panel p {
+  margin: 8px 0;
+}
+
+.polar-help-comparison {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 10px;
+  align-items: center;
+  padding: 10px;
+  background: #f5f8f6;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.peptide-band {
+  font-weight: 600;
+  color: #245e50;
+}
+
+.polar-help-panel small {
+  display: block;
+  padding-top: 8px;
+  border-top: 1px solid #e5ebe8;
+  font-size: 11px;
+  color: #5c7369;
+}
+
+.polar-help-label > .polar-help-trigger:focus-visible,
+.peptide-card-heading > .peptide-card-rank:focus-visible {
+  outline: 2px solid #6a9d87;
+  outline-offset: 1px;
 }

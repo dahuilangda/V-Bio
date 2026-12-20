@@ -19,7 +19,9 @@ import {
   type PeptideDesignResultsWorkspaceProps,
   type PeptideSortKey,
 } from './peptideDesignResults/parseHelpers';
-import { POLAR_FRACTION_DESCRIPTION, PeptideCandidateCard, PeptideCandidateTableRow } from './peptideDesignResults/PeptideCandidateViews';
+import { oralBands } from './peptideDesignResults/metricBands';
+import { MetricHelp } from './peptideDesignResults/MetricHelp';
+import { PeptideCandidateCard, PeptideCandidateTableRow } from './peptideDesignResults/PeptideCandidateViews';
 export function PeptideDesignResultsWorkspace({
   projectTaskId,
   resultsGridRef,
@@ -110,6 +112,7 @@ export function PeptideDesignResultsWorkspace({
   const [requestingStructure, setRequestingStructure] = useState(false);
   const [structureRequestError, setStructureRequestError] = useState('');
   const requestedStructureKeyRef = useRef('');
+  const bands = useMemo(() => oralBands(candidates), [candidates]);
   const showOral = useMemo(() => candidates.some((candidate) => candidate.oralScore !== null), [candidates]);
   const showSolubility = candidates.some((candidate) => candidate.solubility !== null);
   const showPolarFraction = candidates.some((candidate) => candidate.polarFraction !== null);
@@ -343,17 +346,22 @@ export function PeptideDesignResultsWorkspace({
               ))}
               {showOral ? (
                 <th className="col-insights peptide-col-metric">
-                  <button type="button" className="peptide-sort-btn" onClick={() => onSort('oral')}
-                    title="Structural proxy for permeability. Front marks the best trade-offs with predicted binding.">
-                    Oral{sortMark('oral')}
-                  </button>
+                  <span className="polar-help-label">
+                    <button type="button" className="peptide-sort-btn" onClick={() => onSort('oral')}>
+                      Oral{sortMark('oral')}
+                    </button>
+                    <MetricHelp oral />
+                  </span>
                 </th>
               ) : null}
               {showPolarFraction ? (
-                <th className="col-insights peptide-col-metric">
-                  <button type="button" className="peptide-sort-btn" onClick={() => onSort('polarFraction')} title={POLAR_FRACTION_DESCRIPTION}>
-                    Polar fraction{sortMark('polarFraction')}
-                  </button>
+                <th className="col-insights peptide-polar-column">
+                  <span className="polar-help-label">
+                    <button type="button" className="peptide-sort-btn" onClick={() => onSort('polarFraction')}>
+                      Polar fraction{sortMark('polarFraction')}
+                    </button>
+                    <MetricHelp />
+                  </span>
                 </th>
               ) : null}
               {showSolubility ? (
@@ -366,6 +374,7 @@ export function PeptideDesignResultsWorkspace({
               <PeptideCandidateTableRow
                 key={candidate.id}
                 candidate={candidate}
+                oralBand={candidate.oralScore === null ? undefined : bands.get(candidate.oralScore)}
                 isSelected={candidate.id === selectedCandidateStableId}
                 isCardMode={cardMode}
                 scoreMin={scoreRange.min}
@@ -503,6 +512,7 @@ export function PeptideDesignResultsWorkspace({
               <PeptideCandidateCard
                 key={candidate.id}
                 candidate={candidate}
+                oralBand={candidate.oralScore === null ? undefined : bands.get(candidate.oralScore)}
                 isSelected={candidate.id === selectedCandidateStableId}
                 scoreMin={scoreRange.min}
                 scoreMax={scoreRange.max}
