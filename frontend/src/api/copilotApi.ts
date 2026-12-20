@@ -307,19 +307,19 @@ export function validateCopilotTurnPayload(payload: Record<string, unknown>): Co
   const content = String(payload.content || '').trim();
   const state = String(payload.state || '').trim();
   const planId = String(payload.plan_id || '').trim();
-  if (!content) throw new Error('Copilot returned an empty response. Try again.');
-  if (!COPILOT_TURN_STATES.has(state)) throw new Error('Copilot returned an invalid response. Try again.');
-  if (!planId) throw new Error('Copilot returned an invalid response. Try again.');
+  if (!content) throw new Error('vbio returned an empty response. Try again.');
+  if (!COPILOT_TURN_STATES.has(state)) throw new Error('vbio returned an invalid response. Try again.');
+  if (!planId) throw new Error('vbio returned an invalid response. Try again.');
   const rawQuestions = payload.questions;
   const questions = parseCopilotQuestions(rawQuestions);
   const rawActions = payload.actions;
   if (!Array.isArray(rawActions)) {
-    throw new Error('Copilot returned an invalid response. Try again.');
+    throw new Error('vbio returned an invalid response. Try again.');
   }
   const operationKeys = new Set<string>();
   const actions = rawActions.map((item) => {
     if (!item || typeof item !== 'object') {
-      throw new Error('Copilot returned an invalid response. Try again.');
+      throw new Error('vbio returned an invalid response. Try again.');
     }
     const action = item as CopilotPlanAction;
     const operationId = String(action.operation_id || '').trim();
@@ -345,7 +345,7 @@ export function validateCopilotTurnPayload(payload: Record<string, unknown>): Co
       action.needs_confirmation !== true ||
       action.execute_now !== false
     ) {
-      throw new Error('Copilot returned an invalid response. Try again.');
+      throw new Error('vbio returned an invalid response. Try again.');
     }
     operationKeys.add(operationKey);
     return action;
@@ -405,7 +405,7 @@ export async function requestCopilotTurn(input: {
   );
   const payload = (await res.json()) as Record<string, unknown> & { error?: string };
   if (!res.ok) {
-    throw new Error(payload.error || `Copilot request failed (HTTP ${res.status}).`);
+    throw new Error(payload.error || `vbio request failed (HTTP ${res.status}).`);
   }
   return validateCopilotTurnPayload(payload);
 }
@@ -527,7 +527,7 @@ export async function streamCopilotTurn(
     signal?.removeEventListener('abort', onAbort);
     if (error instanceof DOMException && error.name === 'AbortError') {
       if (signal?.aborted) throw new DOMException('Aborted by user', 'AbortError');
-      throw new Error('Copilot did not respond in time. Try again.');
+      throw new Error('vbio did not respond in time. Try again.');
     }
     throw error;
   }
@@ -535,11 +535,11 @@ export async function streamCopilotTurn(
   if (!res.ok) {
     signal?.removeEventListener('abort', onAbort);
     const payload = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(payload.error || `Copilot request failed (HTTP ${res.status}).`);
+    throw new Error(payload.error || `vbio request failed (HTTP ${res.status}).`);
   }
   if (!res.body) {
     signal?.removeEventListener('abort', onAbort);
-    throw new Error('Copilot returned an empty response. Try again.');
+    throw new Error('vbio returned an empty response. Try again.');
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -584,7 +584,7 @@ export async function streamCopilotTurn(
         break;
       } else if (parsed.event === 'error') {
         const errorPayload = (parseJsonSafe(parsed.data) as { error?: string }) || {};
-        throw new Error(errorPayload.error || 'Copilot could not complete the request.');
+        throw new Error(errorPayload.error || 'vbio could not complete the request.');
       }
     }
     if (result) break;
@@ -602,7 +602,7 @@ export async function streamCopilotTurn(
   }
   if (!result) {
     if (idleExpired) {
-      throw new Error('Copilot stopped responding. Try again.');
+      throw new Error('vbio stopped responding. Try again.');
     }
     throw new Error('The response was interrupted. Try again.');
   }

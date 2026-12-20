@@ -370,7 +370,7 @@ export function ProjectsPage() {
     if (action.id === 'projects:open') {
       const projectId = String(action.payload?.projectId || '').trim();
       const target = projects.find((p) => p.id === projectId);
-      if (!target) throw new Error('Could not find the project referenced by Copilot.');
+      if (!target) throw new Error('Project not found.');
       navigate(`/projects/${target.id}`);
       return;
     }
@@ -378,21 +378,21 @@ export function ProjectsPage() {
       const projectId = String(action.payload?.projectId || '').trim();
       const newName = String(action.payload?.projectName || '').trim();
       if (!projectId) throw new Error('No project ID was provided.');
-      if (!newName) throw new Error('No new project name was provided.');
+      if (!newName) throw new Error('Enter a project name.');
       await patchProject(projectId, { name: newName });
       return;
     }
     if (action.id === 'projects:cancel_active') {
       const projectId = String(action.payload?.projectId || '').trim();
       const target = projects.find((p) => p.id === projectId);
-      if (!target) throw new Error('Could not find the project referenced by Copilot.');
+      if (!target) throw new Error('Project not found.');
       await cancelProjectRuntimeTasks(projectId);
       return;
     }
     if (action.id === 'projects:delete') {
       const projectId = String(action.payload?.projectId || '').trim();
       const target = projects.find((p) => p.id === projectId);
-      if (!target) throw new Error('Could not find the project referenced by Copilot.');
+      if (!target) throw new Error('Project not found.');
       const canRemove = canDeleteProject(target, session?.userId || null);
       if (!canRemove) throw new Error('Only the owner can delete this project.');
       await softDeleteProject(projectId);
@@ -871,7 +871,7 @@ export function ProjectsPage() {
                 </button>
               </>
             ) : (
-              <span>No projects match current filters.</span>
+              <span>No matching projects.</span>
             )}
           </div>
         ) : (
@@ -1290,7 +1290,7 @@ export function ProjectsPage() {
         <Suspense fallback={null}>
         <ProjectCopilotModal
           isOpen={copilotOpen}
-          title="Copilot"
+          title="vbio"
           subtitle={`Projects · ${projects.length} shown`}
           contextType="project_list"
           currentUserId={session.userId}

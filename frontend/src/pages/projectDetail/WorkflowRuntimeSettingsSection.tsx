@@ -74,9 +74,9 @@ function normalizeCustomResidueCode(value: string): string {
 }
 
 const PEPTIDE_EFFORT_PRESETS = [
-  { id: 'quick', label: 'Quick screen', iterations: 6, populationSize: 8, eliteSize: 3 },
-  { id: 'balanced', label: 'Balanced', iterations: 12, populationSize: 16, eliteSize: 5 },
-  { id: 'thorough', label: 'Thorough', iterations: 24, populationSize: 32, eliteSize: 8 }
+  { id: 'quick', label: 'Quick', iterations: 6, populationSize: 8, eliteSize: 3 },
+  { id: 'balanced', label: 'Standard', iterations: 12, populationSize: 16, eliteSize: 5 },
+  { id: 'thorough', label: 'Extended', iterations: 24, populationSize: 32, eliteSize: 8 }
 ] as const;
 
 const CUSTOM_BACKBONE_SLOTS = ['n', 'ca', 'c', 'o', 'oxt'] as const;
@@ -806,7 +806,7 @@ export function WorkflowRuntimeSettingsSection({
   const allowsAmidation = (position: number) =>
     peptideDesignMode === 'linear' && lengthLocked && position === effectiveDesignLength;
   const fixedResidueError = customFixedPosition !== null && customDraftAmidated && !allowsAmidation(customFixedPosition)
-    ? 'An amidated residue requires the last position of a fixed-length linear peptide.'
+    ? 'Amidation requires the last position of a fixed-length linear peptide.'
     : undefined;
 
   const setFixedResidue = (position: number, ccd: string, custom?: CustomCcdMoleculeInput) => {
@@ -969,9 +969,9 @@ export function WorkflowRuntimeSettingsSection({
               : <>Backend <span className="required-mark">*</span></>}
             hint={isPeptideDesignWorkflow
               ? (isRfd4Strategy
-                ? "Engine that co-folds each RFD4 candidate against the target — one verification task is dispatched per candidate automatically."
-                : "Conformation prediction and scoring engine for each designed candidate: Protenix (L), Protenix2Dock (L/D), Mol-1 (L, linear), AlphaFold3 (L, linear).")
-              : "Prediction engine for the submitted components."}
+                ? "Each RFD4 candidate runs as a separate co-folding task."
+                : "Protenix supports L-peptides, Protenix2Dock supports L and D. Mol-1 and AlphaFold3 require linear L-peptides.")
+              : "Predicts the structure of the selected components."}
           >
             <select
               required
@@ -1022,7 +1022,7 @@ export function WorkflowRuntimeSettingsSection({
         }).length > 0 && (
           <Field
             label="Design Strategy"
-            hint="Two design strategies: ESM3 + RL proposes candidates each generation inside the evolution loop (L/D); RFD4-Proteina (L, linear) runs one-shot motif-conditioned generation and auto-dispatches each candidate to the chosen Predict & Score engine."
+            hint="ESM3 refines L- or D-peptides over generations. RFD4 generates linear L-peptides from a motif in one pass."
           >
             <select
               value={peptideProposerBackend}
@@ -1051,7 +1051,7 @@ export function WorkflowRuntimeSettingsSection({
           <div className="runtime-seed-row">
             <Field
               label="Seed (optional)"
-              hint="Reproducibility seed. Protenix defaults to 42; AlphaFold3 draws a random seed when unset."
+              hint="Default seed is 42 for Protenix and random for AlphaFold3."
             >
               <input
                 type="number"
@@ -1083,7 +1083,7 @@ export function WorkflowRuntimeSettingsSection({
         {isRfd4Strategy && (
           <Field
             label="RFD4 binder spec (optional)"
-            hint="Motif-conditioning JSON spec for binder generation. Leave empty to let the engine derive one from the components."
+            hint="Binder motif in JSON. Leave blank to infer it from the components."
           >
             <textarea
               rows={5}
@@ -1125,7 +1125,7 @@ export function WorkflowRuntimeSettingsSection({
                     </Field>
                     <Field
                       label="Peptide Chirality"
-                      hint="D-design runs the mirror workflow; available on docking backends."
+                      hint="D-peptides require a docking engine and use mirrored structures."
                     >
                       <select
                         value={peptideChirality}
@@ -1139,7 +1139,7 @@ export function WorkflowRuntimeSettingsSection({
                           value="d"
                           disabled={!dChiralityAvailable || isPeptideOralDelivery}
                           title={!dChiralityAvailable
-                            ? 'D-design requires a proposer and scorer that declare D support'
+                            ? 'Both engines must support D-peptides'
                             : isPeptideOralDelivery
                               ? 'Permeability supports L-peptides only'
                               : 'D-design runs the mirror workflow'}
@@ -1150,7 +1150,7 @@ export function WorkflowRuntimeSettingsSection({
                     </Field>
                     <Field
                       label="Structure Mode"
-                      hint="Secondary-structure bias: helix, hairpin, strand-loop, or Auto (model decides)."
+                      hint="Choose a structural bias or let the model decide."
                     >
                       <select
                         value={peptideStructureMode}
@@ -1235,7 +1235,7 @@ export function WorkflowRuntimeSettingsSection({
                     />
                     <span>Seed from reference</span>
                     <span className="peptide-seed-info" onClick={(e) => e.preventDefault()}>
-                      <InfoTip text="Use the reference sequence as the starting point for generation 1." align="start" />
+                      <InfoTip text="Start the first generation from this sequence." align="start" />
                     </span>
                 </label>
                   {isPeptideOralDelivery && isPeptideUseInitialSequence ? (
@@ -1251,7 +1251,7 @@ export function WorkflowRuntimeSettingsSection({
                     <div className="peptide-length-group">
                       <span className="peptide-length-label">
                         Peptide Length
-                        <InfoTip text="Design length window. Set min = max for a fixed length; an open range lets each generation adapt candidate lengths within it." align="start" />
+                        <InfoTip text="Set Min and Max to the same value for a fixed length." align="start" />
                         {lengthLocked ? ' (fixed)' : ''}
                       </span>
                       <div className="peptide-range-pair">
@@ -1281,7 +1281,7 @@ export function WorkflowRuntimeSettingsSection({
                     <div className="peptide-residue-usage">
                       <span className="peptide-residue-usage-title">
                         Non-natural residue count
-                        <InfoTip text="Additional substitutions per candidate. Fixed modifications are separate. Set Max to 0 for fixed positions only in permeability mode." align="start" />
+                        <InfoTip text="Extra substitutions per candidate. Set Max to 0 to use only fixed modifications." align="start" />
                       </span>
                       <div className="peptide-range-pair">
                         <label className={`peptide-range-box${residuePoolControlsDisabled || selectedNonNaturalCount === 0 ? ' is-disabled' : ''}`}>
@@ -1324,7 +1324,7 @@ export function WorkflowRuntimeSettingsSection({
                     <span className="peptide-residue-config-chevron" aria-hidden="true">
                       {residuePoolOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                     </span>
-                    <strong>Residues used for design</strong>
+                    <strong>Residue library</strong>
                     <span className="peptide-residue-selection-summary">
                       {!isPeptideOralDelivery && `${selectedNaturalCount} natural / `}{selectedNonNaturalCount} non-natural selected
                     </span>
@@ -1441,7 +1441,7 @@ export function WorkflowRuntimeSettingsSection({
                           </div>
                         ) : (
                           <div className="peptide-residue-section-empty">
-                            {section.kind === 'custom' ? 'Add a custom residue to show it here.' : 'No saved residues.'}
+                            {section.kind === 'custom' ? 'No custom residues yet.' : 'No saved residues.'}
                           </div>
                         )}
                         </section>
@@ -1481,9 +1481,9 @@ export function WorkflowRuntimeSettingsSection({
                 />
                 </div>
                 <div className="peptide-settings-block">
-                  <div className="peptide-settings-block-head">Sampling effort</div>
+                  <div className="peptide-settings-block-head">Sampling</div>
                   <div className="peptide-effort-row">
-                    <div className="peptide-preset-row" role="group" aria-label="Sampling effort presets">
+                    <div className="peptide-preset-row" role="group" aria-label="Sampling presets">
                   {PEPTIDE_EFFORT_PRESETS.map((preset) => {
                     const isActive =
                       peptideIterations === preset.iterations
@@ -1494,6 +1494,7 @@ export function WorkflowRuntimeSettingsSection({
                         key={preset.id}
                         type="button"
                         className={`peptide-preset-chip${isActive ? ' active' : ''}`}
+                        aria-pressed={isActive}
                         disabled={!isEditable}
                         title={`${preset.iterations} generations × ${preset.populationSize} candidates (elite ${preset.eliteSize}) ≈ ${preset.iterations * preset.populationSize} predictions`}
                         onClick={() => {
@@ -1508,14 +1509,13 @@ export function WorkflowRuntimeSettingsSection({
                   })}
                 </div>
                   <p className="muted small peptide-effort-estimate">
-                    ≈ {peptideIterations * peptidePopulationSize} candidate predictions total
-                    (generations × population).
+                    ≈ {peptideIterations * peptidePopulationSize} predictions
                   </p>
                 </div>
                 <div className="peptide-settings-columns peptide-settings-columns-3">
                   <Field
-                    label="Iterations"
-                    hint="Evolution generations. Each generation evaluates one population of candidates and breeds the next from the elites."
+                    label="Generations"
+                    hint="Number of generations to run."
                   >
                     <CommitNumberInput
                       min={2}
@@ -1526,8 +1526,8 @@ export function WorkflowRuntimeSettingsSection({
                     />
                   </Field>
                   <Field
-                    label="Population Size"
-                    hint="Candidates evaluated per generation. Larger populations explore more sequence space per generation."
+                    label="Population"
+                    hint="Candidates evaluated per generation."
                   >
                     <CommitNumberInput
                       min={2}
@@ -1538,8 +1538,8 @@ export function WorkflowRuntimeSettingsSection({
                     />
                   </Field>
                   <Field
-                    label="Elite Size"
-                    hint="Top candidates carried into the next generation's breeding pool."
+                    label="Elites"
+                    hint="Parents selected for the next generation."
                   >
                     <CommitNumberInput
                       min={1}
@@ -1561,7 +1561,7 @@ export function WorkflowRuntimeSettingsSection({
                     value={normalizedInitialSequence}
                     onChange={(e) => onPeptideInitialSequenceChange(e.target.value)}
                     disabled={!isEditable}
-                    placeholder={lengthLocked ? `Reference sequence, length ${effectiveDesignLength}` : `Reference sequence, up to ${effectiveDesignLength} aa (design range ${peptideLengthMin}–${peptideLengthMax})`}
+                    placeholder={lengthLocked ? `${effectiveDesignLength} residues` : `Up to ${effectiveDesignLength} residues`}
                     spellCheck={false}
                   />
                   {maskZones ? (
@@ -1579,7 +1579,7 @@ export function WorkflowRuntimeSettingsSection({
                         ) : null}
                         <div
                           className={`mask-zone-seg mask-zone-free${maskZones.locked ? ' locked' : ''}`}
-                          title="Free positions — dashed cells fill only beyond the minimum length"
+                          title="Dashed positions are optional"
                         >
                           {Array.from({ length: maskZones.freeMax }, (_, i) => {
                             const position = maskZones.prefixLen + i + 1;
@@ -1628,9 +1628,9 @@ export function WorkflowRuntimeSettingsSection({
                       </div>
                       <p className="mask-zone-caption">
                         {maskZones.locked
-                          ? `Layout pinned: ${normalizedSequenceMask.length} aa total.`
-                          : `Total ${peptideLengthMin}–${peptideLengthMax} aa → free segment ${maskZones.freeMin}–${maskZones.freeMax} (dashed cells fill only beyond ${peptideLengthMin} aa).`}
-                        {' '}Shown at max length. Head/tail stay fixed; click a free cell to pin a residue from the reference sequence.
+                          ? `Fixed length · ${normalizedSequenceMask.length} aa`
+                          : `${maskZones.freeMin}–${maskZones.freeMax} free positions · Dashed positions are optional.`}
+                        {' '}Select a position to pin its reference residue.
                       </p>
                     </div>
                   ) : (
@@ -1665,13 +1665,12 @@ export function WorkflowRuntimeSettingsSection({
                   )}
                   {!maskZones && stretchVisual ? (
                     <p className="muted small">
-                      Length {peptideLengthMin}–{peptideLengthMax} aa → {stretchVisual.freeMin}–{stretchVisual.freeMax} free positions; layout {stretchVisual.fixedNote} stays fixed. Dashed dots fill only
-                      beyond {peptideLengthMin} aa.
+                      {stretchVisual.freeMin}–{stretchVisual.freeMax} free positions · Dashed positions are optional.
                     </p>
                   ) : null}
                 </label>
                 <div className="peptide-settings-columns">
-                <Field label="Excluded Amino Acids">
+                <Field label="Excluded residues">
                   <div className="peptide-mask-rail peptide-excluded-rail" role="group" aria-label="Excluded amino acids">
                     {PEPTIDE_AA_LETTERS.filter((letter) => !isPeptideOralDelivery || ORAL_DELIVERY_RESIDUES.includes(letter)).map((letter) => {
                       const excluded = peptideExcludedAAs.includes(letter);
@@ -1691,10 +1690,10 @@ export function WorkflowRuntimeSettingsSection({
                     })}
                   </div>
                   <p className="muted small">
-                    Selected residues never appear at free positions; fixed mask positions keep their residues.
+                    Exclusions apply only to free positions.
                   </p>
                 </Field>
-                <Field label="Fixed Non-natural Residue Modifications">
+                <Field label="Fixed modifications">
                   <div className="peptide-fixed-mod-list">
                     {(peptideFixedModifications || []).map((mod, idx) => (
                       <div key={idx} className="peptide-fixed-mod-row">
@@ -1762,17 +1761,14 @@ export function WorkflowRuntimeSettingsSection({
                         + Custom residue
                       </button>
                     </div>
-                    <p className="muted small">
-                      Fixed residues apply to every candidate.
-                    </p>
                   </div>
                 </Field>
                 </div>
                 </div>
               </div>
-              {!isPeptideOralDelivery && normalizedInitialSequence.length !== effectiveDesignLength && (
+              {!isPeptideOralDelivery && normalizedInitialSequence.length > effectiveDesignLength && (
                 <p className="muted small">
-                  Reference sequence length is {normalizedInitialSequence.length}. Expected {effectiveDesignLength} to fix every desired position.
+                  {normalizedInitialSequence.length} residues entered · Maximum {effectiveDesignLength}
                 </p>
               )}
             </section>
@@ -1782,7 +1778,7 @@ export function WorkflowRuntimeSettingsSection({
                 <div className="peptide-runtime-group-headline">
                   <div className="peptide-runtime-group-head">
                     Bicyclic Specific
-                    <InfoTip text="Linker and cysteine topology for bicyclic designs." align="start" />
+                    <InfoTip text="Choose a linker and three Cys positions." align="start" />
                   </div>
                   <span className="peptide-runtime-chip">Bicyclic</span>
                 </div>
@@ -1818,16 +1814,16 @@ export function WorkflowRuntimeSettingsSection({
                         <span>
                           Cys Layout
                           <InfoTip
-                            text="How the three Cys anchors follow the peptide length range."
+                            text="Position the three Cys anchors across lengths."
                             align="start"
                           />
                         </span>
                         <div className="peptide-cys-mode-seg" role="group" aria-label="Cys layout mode">
                           {([
-                            { key: 'auto' as CysLayoutMode, label: 'Auto', title: 'Engine places Cys at first / middle / last of every candidate.' },
-                            { key: 'ring' as CysLayoutMode, label: 'Ring sizes', title: 'Pin the two ring sizes - the anchor block rides the C-terminus; the N-flank absorbs the length range.' },
-                            { key: 'ratio' as CysLayoutMode, label: 'Ratio', title: 'Anchors scale with each candidate length; ring sizes flex.' },
-                            { key: 'absolute' as CysLayoutMode, label: 'Absolute', title: 'Literal positions - requires a fixed length (min = max).' }
+                            { key: 'auto' as CysLayoutMode, label: 'Auto', title: 'Place Cys at the start, middle and end.' },
+                            { key: 'ring' as CysLayoutMode, label: 'Ring sizes', title: 'Keep both rings fixed and vary the N-terminal flank.' },
+                            { key: 'ratio' as CysLayoutMode, label: 'Ratio', title: 'Scale anchor positions with peptide length.' },
+                            { key: 'absolute' as CysLayoutMode, label: 'Absolute', title: 'Set exact positions at a fixed length.' }
                           ]).map((mode) => (
                             <button
                               key={mode.key}
@@ -2013,20 +2009,20 @@ export function WorkflowRuntimeSettingsSection({
                       <p className="peptide-cys-feedback is-notice">{cysLayoutNotice}</p>
                     )}
                     {cysPositionAuto && (
-                      <p className="muted small">Auto mode will optimize Cys positions during design.</p>
+                      <p className="muted small">Cys positions are optimized during design.</p>
                     )}
                     {peptideBicyclicCysLayout === 'ring' && (
                       <p className="muted small">
-                        Ring sizes stay fixed at every candidate length; the N-terminal flank absorbs the range.
+                        Only the N-terminal flank varies.
                       </p>
                     )}
                     {peptideBicyclicCysLayout === 'ratio' && (
                       <p className="muted small">
-                        Cys positions scale with each candidate length; ring sizes flex between candidates.
+                        Ring sizes scale with length.
                       </p>
                     )}
                     {!cysPositionAuto && isPeptideBicyclicFixTerminalCys && peptideBicyclicCysLayout !== 'ring' && (
-                      <p className="muted small">Cys 3 is anchored to terminal residue.</p>
+                      <p className="muted small">Cys 3 stays at the C-terminus.</p>
                     )}
                   </div>
                 </div>

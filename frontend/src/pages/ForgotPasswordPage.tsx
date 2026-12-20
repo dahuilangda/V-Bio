@@ -36,9 +36,7 @@ export function ForgotPasswordPage() {
         {sent ? (
           <div className="auth-footer">
             <p className="muted">
-              <MailQuestion size={14} /> If the account exists, a reset link has been
-              emailed to the account's address. The link is valid for 30 minutes
-              and can be used once.
+              <MailQuestion size={14} /> If the account exists, we sent a single-use reset link. It expires in 30 minutes.
             </p>
             <p>
               <Link to="/login">Back to sign in</Link>

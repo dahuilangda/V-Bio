@@ -59,6 +59,14 @@
   min-width: 0;
 }
 
+.copilot-chat-window .copilot-title > svg {
+  flex-shrink: 0;
+}
+
+.copilot-chat-window .copilot-title > div {
+  min-width: 0;
+}
+
 .copilot-chat-window .copilot-title h2 {
   font-size: var(--text-lg);
 }
@@ -134,28 +142,44 @@
   font-size: var(--text-sm);
 }
 
-/* 空会话能力卡：紧凑摘要，不喧宾夺主。 */
-.copilot-capability-card {
-  align-self: stretch;
-  margin-block: auto;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+.copilot-chat-window .copilot-messages:has(> .copilot-suggestions) {
+  scrollbar-gutter: auto;
+  margin-right: 0;
+  padding: 0;
 }
 
-.copilot-capability-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+.copilot-suggestions {
+  margin-top: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 8px;
 }
 
-.copilot-capability-chip {
-  padding: 4px 10px;
-  border: 1px solid #d7e4dc;
-  border-radius: 999px;
+.copilot-suggestions button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+  padding: 8px 12px;
+  border: 1px solid #e3ece6;
+  border-radius: 10px;
   background: #f8fbf9;
-  color: #2e4c3d;
-  font-size: var(--text-xs);
+  color: #284b3d;
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.copilot-suggestions button svg {
+  color: #537666;
+}
+
+.copilot-suggestions button:is(:hover, :focus-visible) {
+  background: #edf6f0;
+  border-color: #96bfaa;
 }
 
 .copilot-chat-window .copilot-message {
@@ -267,7 +291,7 @@
 }
 
 .copilot-floating-panel.copilot-suppressed::after {
-  content: 'Copilot';
+  content: 'vbio';
   display: inline-flex;
   align-items: center;
   gap: 6px;

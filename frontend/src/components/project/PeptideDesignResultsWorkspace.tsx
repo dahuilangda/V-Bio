@@ -260,7 +260,7 @@ export function PeptideDesignResultsWorkspace({
     setRequestingStructure(true);
     Promise.resolve(onRequestStructure?.({ preferredStructureName }))
       .catch((error) => {
-        setStructureRequestError(error instanceof Error ? error.message : 'Failed to load the requested peptide structure.');
+        setStructureRequestError(error instanceof Error ? error.message : 'Couldn’t load the peptide structure.');
       })
       .finally(() => setRequestingStructure(false));
   }, [canRequestSelectedStructure, cardMode, hasCandidateRows, onRequestStructure, projectTaskId, selectedCandidate?.id, selectedStructureName, viewerStructureText]);
@@ -389,7 +389,7 @@ export function PeptideDesignResultsWorkspace({
             {sortedCandidates.length === 0 ? (
               <tr>
                 <td colSpan={8 + Number(showOral) + Number(showSolubility)}>
-                  <div className="ligand-preview-empty">No designed peptide records yet.</div>
+                  <div className="ligand-preview-empty">No candidates yet.</div>
                 </td>
               </tr>
             ) : null}
@@ -552,7 +552,7 @@ export function PeptideDesignResultsWorkspace({
           />
         ) : (
           <div className={structureRequestError ? 'alert error' : 'ligand-preview-empty'}>
-            <span>{structureRequestError || (requestingStructure ? 'Loading structure...' : canRequestSelectedStructure ? 'Preparing structure...' : 'No structure is available for this peptide.')}</span>
+            <span>{structureRequestError || (requestingStructure ? 'Loading structure...' : canRequestSelectedStructure ? 'Preparing structure...' : 'No structure available.')}</span>
           </div>
         )}
       </section>

@@ -844,13 +844,13 @@ export function VirtualScreeningResultsSection({
               </label>
             </div>
           ) : (
-            <p className="muted small">No hits match the current filters.</p>
+            <p className="muted small">No matching hits.</p>
           )}
         </>
       ) : (
         <p className="muted small">
           {projectTaskState === 'SUCCESS'
-            ? 'No ranked compounds were found in this result archive.'
+            ? 'No ranked compounds in this archive.'
             : `Task is ${projectTaskState || 'not started'}${progressPercent > 0 ? ` (${Math.round(progressPercent)}%)` : ''}.`}
         </p>
       )}

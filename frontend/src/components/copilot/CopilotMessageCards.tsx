@@ -30,7 +30,7 @@ export function PlanProgressList({ plan }: { plan: CopilotPlanProgress }) {
 }
 
 function author(message: ProjectCopilotMessage): string {
-  if (message.role === 'assistant') return 'V-Bio Copilot';
+  if (message.role === 'assistant') return 'vbio';
   return message.user_name || message.username || 'User';
 }
 
@@ -198,7 +198,7 @@ function CopilotQuestionCard({
   };
   const remaining = questions.length - Object.keys(answers).filter((index) => answers[Number(index)]).length;
   return (
-    <div className="copilot-question-stack" aria-label="Copilot questions">
+    <div className="copilot-question-stack" aria-label="vbio questions">
       {questions.map((question, questionIndex) => {
         const answeredValue = answers[questionIndex];
         const isAnswered = Boolean(answeredValue);

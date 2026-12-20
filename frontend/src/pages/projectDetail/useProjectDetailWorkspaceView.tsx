@@ -524,7 +524,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       const roleEntries = attachments.map((attachment) => {
         const application = applicationsById.get(attachment.id);
         if (application && application.fileName !== attachment.name) {
-          throw new Error('Copilot attachment declaration does not match the selected file.');
+          throw new Error('vbio attachment declaration does not match the selected file.');
         }
         return {
           attachment,
@@ -559,12 +559,12 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
         if (!template) return;
         const targetProteinComponent = draft.inputConfig.components.find((component) => component.type === 'protein') || null;
         if (!targetProteinComponent) {
-          setError('Copilot could not attach the template because the current prediction task has no protein component.');
+          setError('Add a protein before attaching a template.');
           return;
         }
         const format = detectStructureFormat(template.name);
         if (!format) {
-          setError('Copilot template upload supports .pdb, .ent, .cif, or .mmcif files.');
+          setError('vbio template upload supports .pdb, .ent, .cif, or .mmcif files.');
           return;
         }
         try {
@@ -572,7 +572,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
           const chainSequences = extractProteinChainSequences(contentText, format);
           const chainIds = Object.keys(chainSequences).sort((a, b) => a.localeCompare(b));
           if (chainIds.length === 0) {
-            setError('Copilot could not parse a protein chain from the uploaded template.');
+            setError('vbio could not parse a protein chain from the uploaded template.');
             return;
           }
           const upload: ProteinTemplateUpload = {
@@ -586,7 +586,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
           setError(null);
           setWorkspaceTab('components');
         } catch (err) {
-          setError(err instanceof Error ? err.message : 'Failed to read Copilot template upload.');
+          setError(err instanceof Error ? err.message : 'Failed to read vbio template upload.');
         }
       }
     },
@@ -1667,7 +1667,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       if (affinityBinding && typeof affinityBinding.enabled === 'boolean') {
         const wantEnabled = affinityBinding.enabled === true;
         if (wantEnabled && !canEnableAffinityFromWorkspace) {
-          throw new Error('Cannot enable affinity: the task needs at least two components (a receptor and a ligand) before binding can be computed.');
+          throw new Error('Affinity requires a receptor and a ligand.');
         }
         setAffinityEnabledFromWorkspace(wantEnabled);
         if (wantEnabled) {
@@ -1872,7 +1872,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       onAffinityTargetFileChange(file);
       if (ligandSmilesBefore) setAffinityLigandSmiles(ligandSmilesBefore);
       setWorkspaceTab('components');
-      return 'Docking target structure applied. Switched to the Components tab — the 3D preview is being prepared.';
+      return 'Target loaded. Preparing the 3D preview.';
     }
     if (action.id === 'task_detail:apply_docking_ligand_smiles') {
       if (!canEdit) throw new Error('This project is read-only for your account.');
@@ -1974,7 +1974,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       navigate(`/projects/${project.id}/tasks`, { replace: true });
       return 'Task deleted.';
     }
-    throw new Error(`Unsupported Copilot task-detail action: ${action.id}`);
+    throw new Error(`Unsupported vbio task-detail action: ${action.id}`);
   }, [
     affinityDockPocket,
     affinityLigandSmiles,
@@ -2271,8 +2271,8 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       <Suspense fallback={null}>
       <ProjectCopilotModal
         isOpen={copilotOpen}
-        title="Copilot"
-        subtitle={`${workflow.shortTitle} · ${project.name}`}
+        title="vbio"
+        subtitle={project.name}
         contextType="task_detail"
         projectId={project.id}
         projectTaskId={readText((activeResultTask || statusContextTaskRow)?.id).trim() || null}

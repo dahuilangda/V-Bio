@@ -45,11 +45,11 @@ export function CopilotHeader(p: CopilotHeaderProps) {
           <MessageSquarePlus size={15} />
         </button>
         {p.isAdmin ? (
-          <button className="task-row-action-btn" type="button" onClick={p.onOpenSettings} aria-label="Copilot settings" title="Copilot settings">
+          <button className="task-row-action-btn" type="button" onClick={p.onOpenSettings} aria-label="vbio settings" title="vbio settings">
             <Settings size={15} />
           </button>
         ) : null}
-        <button className="task-row-action-btn" type="button" onClick={p.onClose} aria-label="Close Copilot" title="Close Copilot">
+        <button className="task-row-action-btn" type="button" onClick={p.onClose} aria-label="Close vbio" title="Close vbio">
           <X size={15} />
         </button>
       </div>

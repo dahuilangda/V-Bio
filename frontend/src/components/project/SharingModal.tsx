@@ -458,11 +458,11 @@ export function SharingModal({
 
         <div className="share-modal-foot muted small">
           <Share2 size={14} />
-          <span>Viewer = read-only · Editor = can edit</span>
+          <span>Viewer · Editor</span>
           <InfoTip
             text={mode === 'task'
-              ? 'Task viewers can open the shared task; task editors can update that task entry without managing the whole project.'
-              : 'Project viewers can browse the project; project editors can collaborate on project content and task runs.'}
+              ? 'Viewers can open this task. Editors can also update it. Project access stays unchanged.'
+              : 'Viewers can browse. Editors can change project content and run tasks.'}
             align="end"
           />
         </div>

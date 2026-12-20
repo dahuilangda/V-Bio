@@ -24,7 +24,7 @@ export function CopilotSettingsPanel(p: CopilotSettingsPanelProps) {
               <div className="copilot-settings-head">
                 <span className="copilot-settings-title">
                   <Settings size={15} />
-                  Copilot settings
+                  vbio settings
                 </span>
                 <button type="button" className="copilot-settings-close" onClick={() => p.onClose()} aria-label="Close settings" title="Close settings">
                   <X size={16} />

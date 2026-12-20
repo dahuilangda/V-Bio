@@ -115,7 +115,7 @@ export function ApiCommandRightColumn({
           isDisabled={!isSupportedSubmitWorkflow}
         >
           {!isSupportedSubmitWorkflow && (
-            <p className="muted small">Select a Prediction, Virtual Screening, or Affinity project to generate submit command.</p>
+            <p className="muted small">Choose a supported project to build a command.</p>
           )}
         </CommandItem>
 

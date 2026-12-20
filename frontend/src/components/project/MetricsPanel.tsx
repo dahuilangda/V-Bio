@@ -216,7 +216,7 @@ function BindingPanel({ data }: { data: Record<string, unknown> }) {
     <div className="confidence-grid">
       <div className="metric-item">
         <div className="metric-key">
-          {renderHelp('IC50 (uM)', 'Estimated inhibitory concentration. Lower values indicate stronger predicted binding.')}
+          {renderHelp('IC50 (uM)', 'Predicted IC50. Lower values indicate stronger inhibition.')}
         </div>
         <div className={`metric-value metric-value-${toneForIc50(ic50Um)}`}>{formatIc50(ic50Um)}</div>
         {ic50Plus !== null && ic50Minus !== null && (
@@ -225,7 +225,7 @@ function BindingPanel({ data }: { data: Record<string, unknown> }) {
       </div>
       <div className="metric-item">
         <div className="metric-key">
-          {renderHelp('Binding Probability', 'Predicted chance of target-ligand binding. Higher values are better.')}
+          {renderHelp('Binding Probability', 'Predicted binding probability.')}
         </div>
         <div className={`metric-value metric-value-${toneForScale(bindingProbability, 'probability')}`}>
           {bindingProbability === null ? '-' : `${(bindingProbability * 100).toFixed(1)}%`}
@@ -398,7 +398,7 @@ function ConfidencePanel({
           ? 'Selected ligand chain per-atom confidence (0-100). >=80 is the usual design gate (BindCraft); <50 indicates a wrong model. Measures geometry confidence, not affinity.'
           : ligandMeanPlddt !== null
             ? 'Ligand per-atom confidence (0-100). For ligand atoms the engine scores error against the protein pocket, so this doubles as pocket-placement confidence: >90 high, 70-90 confident, <50 probably wrong. Geometry confidence, not affinity.'
-            : 'Per-residue confidence from 0 to 100. Blue is higher confidence.',
+            : 'Residue confidence (0–100). Blue indicates high confidence.',
       value: meanPlddt,
       display: meanPlddt === null ? '-' : `${meanPlddt.toFixed(2)}`,
       scale: 'plddt' as const
@@ -414,7 +414,7 @@ function ConfidencePanel({
               : 'Interface ipSAE of the selected complex; fixes ipTM chain/interface conflation. >=0.8 very high, 0.7-0.8 confident, 0.6-0.7 cautious, <0.6 unreliable.'
             : selectedPairIptm !== null
               ? 'Interface confidence (ipTM) of the selected target-ligand pair (0-1). >0.8 confident, 0.6-0.8 gray zone, <0.6 likely failed.'
-              : 'Interface confidence between chains (0 to 1). Higher is better.'
+              : 'Interface confidence (0–1). Higher is better.'
           ,
       value: preferredInterfaceMetric.value,
       display: formatMetricValue(preferredInterfaceMetric.value, 4),
@@ -424,7 +424,7 @@ function ConfidencePanel({
       ? [
           {
             label: 'pTM',
-            help: 'Global fold confidence (0-1) over all tokens. When chain sizes differ strongly it follows the larger chain - prefer the interface metric for binder calls.',
+            help: 'Fold confidence (0–1). Larger chains can dominate. Use interface scores to assess binding.',
             value: ptm,
             display: formatMetricValue(ptm, 4),
             scale: 'iptm' as const
@@ -458,7 +458,7 @@ function ConfidencePanel({
             help:
               preferredInterfaceMetric.kind === 'ligand_ipsae'
                 ? 'Domain-level ipSAE for the selected complex. >=0.8 very high, 0.7-0.8 confident, <0.6 unreliable.'
-                : 'Strongest ligand-contact ipSAE signal. Higher values indicate more confident local ligand contacts.',
+                : 'Highest ipSAE for ligand contacts. Higher indicates greater confidence.',
             value: preferredInterfaceMetric.kind === 'ligand_ipsae' ? ipsaeDom : ligandIpsaeMax,
             display: formatMetricValue(preferredInterfaceMetric.kind === 'ligand_ipsae' ? ipsaeDom : ligandIpsaeMax, 4),
             scale: 'ipsae' as const
@@ -469,7 +469,7 @@ function ConfidencePanel({
       ? [
           {
             label: 'Ranking Score',
-            help: 'Engine-native composite for ranking samples within one task (ipTM/pLDDT terms, -100 clash penalty). Do not compare across engines.',
+            help: 'Ranks samples within one task using ipTM, pLDDT and a −100 clash penalty. Scores differ across engines.',
             value: rankingScore,
             display: formatMetricValue(rankingScore, 4),
             scale: 'probability' as const
@@ -491,7 +491,7 @@ function ConfidencePanel({
       ? [
           {
             label: 'MSA depth',
-            help: 'Sequences in the self-MSA. Informational only - no consensus threshold; designed binders are expected to have shallow MSA. Shallow MSA on the TARGET lowers fold reliability; judge that via target pLDDT instead.',
+            help: 'Self-MSA depth. Designed binders often have few matches. For shallow target MSAs, check target pLDDT.',
             value: msaDepth,
             display: String(Math.round(msaDepth)),
             scale: 'fraction' as const
@@ -502,7 +502,7 @@ function ConfidencePanel({
       ? [
           {
             label: 'Clash',
-            help: 'Engine steric-clash flag. AF3 penalizes its ranking score by -100 when set; treat clash-positive predictions as rejected.',
+            help: 'Steric clash detected by the engine. AF3 subtracts 100 points. Exclude flagged predictions.',
             value: 1,
             display: 'detected',
             scale: 'fraction' as const
@@ -520,7 +520,7 @@ function ConfidencePanel({
           },
           {
             label: 'ipSAE (Ligand → Protein)',
-            help: 'Binder-anchored ipSAE: aligned on the designed binder, scoring the target. Asymmetric by construction - the reverse direction need not agree.',
+            help: 'ipSAE aligned on the binder and scored on the target. Reversing the chains can change the score.',
             value: l2pIpsae,
             display: formatMetricValue(l2pIpsae, 4),
             scale: 'ipsae' as const

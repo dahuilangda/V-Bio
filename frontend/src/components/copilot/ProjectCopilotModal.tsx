@@ -26,7 +26,7 @@ import {
 } from './copilotInputHistory';
 import './ProjectCopilotModal.css';
 import { createCopilotDraftStore } from './copilotDraftStore';
-import { buildCopilotConversationContext, type CopilotActiveGoal } from './copilotConversationContext';
+import { buildCopilotConversationContext } from './copilotConversationContext';
 import { panelArea, placePanel, resolvePanel, samePanel, type PanelGeometry, type PanelPosition, type StoredPanelGeometry } from './copilotPanelGeometry';
 import { CopilotComposer } from './CopilotComposer';
 import { CopilotPanelShell } from './CopilotPanelShell';
@@ -591,38 +591,6 @@ export function ProjectCopilotModal({
   const activeSessionIdRef = useRef(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
 
-  const [activeGoal, setActiveGoal] = useState<CopilotActiveGoal | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    const session = String(activeSessionId || '').trim();
-    if (!currentUserId || !session) {
-      setActiveGoal(null);
-      return () => { cancelled = true; };
-    }
-    void (async () => {
-      try {
-        const persisted = await getProjectCopilotState(
-          currentUserId,
-          `copilot-goal:${session}`
-        );
-        if (cancelled) return;
-        const goalText = String(persisted?.goal_text || '').trim();
-        setActiveGoal(goalText
-          ? {
-              goal_text: goalText,
-              outline: Array.isArray(persisted?.outline) ? persisted.outline.map(String) : [],
-              plan_id: String(persisted?.plan_id || '').trim(),
-              state: String(persisted?.state || '').trim()
-            }
-          : null);
-      } catch {
-        if (!cancelled) setActiveGoal(null);
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [currentUserId, activeSessionId, messages.length]);
-  const activeGoalRef = useRef<CopilotActiveGoal | null>(activeGoal);
-  activeGoalRef.current = activeGoal;
 
   useEffect(() => {
     messagesLoadedAtRef.current = 0;
@@ -957,7 +925,7 @@ export function ProjectCopilotModal({
         const uploaded = await Promise.all(images.map((attachment) => uploadCopilotImage(attachment.file, controller.signal)));
         images.forEach((attachment, index) => storedImageIds.set(attachment.id, uploaded[index].id));
       } catch (err) {
-        if (!controller.signal.aborted) setError(describeCopilotError(err, 'The image could not be uploaded.'));
+        if (!controller.signal.aborted) setError(describeCopilotError(err, 'Image upload failed.'));
         if (!isMobileViewport) focusComposer();
         setSending(false);
         return;
@@ -979,7 +947,7 @@ export function ProjectCopilotModal({
         return typeof row?.id === 'string' && String(row?.type || '').startsWith('image/') ? [row.id] : [];
       })
       .slice(-COPILOT_PRIOR_IMAGES);
-    const conversationContext = buildCopilotConversationContext(sessionMessages, activeGoalRef.current);
+    const conversationContext = buildCopilotConversationContext(sessionMessages);
     const copilotMemory = collectCopilotMemory(sessionMessages, activeSessionId);
     setStreamStartedAt(new Date().toISOString());
     setError(null);
@@ -1092,7 +1060,7 @@ export function ProjectCopilotModal({
             planner_plan: turn.plan
           }
         };
-        setError('The reply could not be saved to your history.');
+        setError('Couldn’t save this reply.');
       }
       setMessages((prev) => [...prev, assistantMessage]);
       setPendingActions((prev) => {
@@ -1564,7 +1532,7 @@ export function ProjectCopilotModal({
           () => persistActionResolutions([action], 'applied', detailMessage)
         );
       } catch (persistErr) {
-        setError(persistErr instanceof Error ? persistErr.message : 'Applied, but the confirmation could not be recorded.');
+        setError(persistErr instanceof Error ? persistErr.message : 'Action completed. Confirmation wasn’t saved.');
         return false;
       }
       return true;
@@ -1599,7 +1567,7 @@ export function ProjectCopilotModal({
 
   if (!isOpen) {
     return (
-      <button className="copilot-launcher" type="button" onClick={onOpen} aria-label="Open Copilot" title="Open Copilot">
+      <button className="copilot-launcher" type="button" onClick={onOpen} aria-label="Open vbio" title="Open vbio">
         <Bot size={20} />
       </button>
     );
@@ -1663,7 +1631,12 @@ export function ProjectCopilotModal({
         streamStartedAt,
         steeredTurnTexts,
         liveTrace,
-        capabilityChips
+        capabilityChips,
+        onSuggestion: (prompt) => {
+          const text = draftStore.get().trimEnd();
+          draftStore.set(text ? `${text}\n${prompt}` : prompt);
+          focusComposer(true);
+        }
       }}
       turn={{
         isSending: sending,

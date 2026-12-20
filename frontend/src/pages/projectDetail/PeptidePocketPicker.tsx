@@ -45,7 +45,7 @@ function PeptidePocketSequencePicker({
   const letters = String(sequence || '').replace(/\s+/g, '').toUpperCase().split('');
 
   if (letters.length === 0) {
-    return <div className="muted small">Target sequence is empty — add a protein target first.</div>;
+    return <div className="muted small">Add a target protein first.</div>;
   }
 
   return (
@@ -90,7 +90,7 @@ function PeptidePocketSequencePicker({
           ))}
         </div>
       ) : (
-        <div className="muted small">No pocket residues selected — empty = design over the whole target surface.</div>
+        <div className="muted small">No pocket selected. Using the whole target surface.</div>
       )}
       <div className="peptide-pocket-rail" role="list" aria-label="Target sequence pocket residues">
         {letters.map((letter, index) => {
@@ -248,8 +248,8 @@ export function PeptidePocketPicker({
         </button>
         <InfoTip
           text={hasStructure
-            ? 'Optional soft constraint — the co-folding model folds the peptide toward this site. Leave empty to design over the whole surface. Defined on the uploaded target structure.'
-            : 'Optional soft constraint — the co-folding model folds the peptide toward this site. Leave empty to design over the whole surface. Defined on the target sequence.'}
+            ? 'Select a site on the structure to guide folding. Leave blank to search the entire surface.'
+            : 'Select sequence positions to guide folding. Leave blank to search the entire surface.'}
           align="end"
         />
       </div>
@@ -261,7 +261,7 @@ export function PeptidePocketPicker({
               className={`btn pocket-box-btn ${drawerOpen ? 'active' : ''}`}
               onClick={() => setDrawerOpen((v) => !v)}
               disabled={!isEditable}
-              title="Show the box controls (center/size sliders, ligand presets)"
+              title="Show pocket controls"
             >
               <Box size={12} />
               {drawerOpen ? 'Hide box' : 'Box'}
@@ -271,7 +271,7 @@ export function PeptidePocketPicker({
               className="btn btn-ghost btn-compact"
               onClick={handleClearPocket}
               disabled={!isEditable}
-              title="Remove the pocket — design over the whole target surface"
+              title="Clear pocket and use the whole target"
             >
               <RotateCcw size={11} />
               Clear
@@ -335,7 +335,7 @@ export function PeptidePocketPicker({
             title={
               hasStructure
                 ? "Pocket residues in the uploaded structure's author numbering ('A:152,A:153')"
-                : 'Target sequence positions acting as the pocket (1-based)'
+                : 'Pocket positions (numbered from 1)'
             }
             onChange={(e) => onPocketFieldChange('peptidePocketResidues', e.target.value)}
             disabled={!isEditable}
@@ -346,7 +346,7 @@ export function PeptidePocketPicker({
             max={40}
             value={pocketBox ?? 6}
             aria-label="Pocket box radius"
-            title="Pocket radius in Å around the center (box size / 2)"
+            title="Radius in Å (half the box width)"
             onChange={(e) => {
               const next = Number(e.target.value);
               if (Number.isFinite(next) && e.target.value.trim() !== '') {

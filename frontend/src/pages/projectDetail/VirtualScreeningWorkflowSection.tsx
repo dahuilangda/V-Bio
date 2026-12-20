@@ -233,7 +233,7 @@ export function VirtualScreeningWorkflowSection({
     if (
       screeningInput.trim()
       && typeof window !== 'undefined'
-      && !window.confirm('Switching the ligand-library source clears the current library. Continue?')
+      && !window.confirm('Switch sources and clear the current library?')
     ) {
       return false;
     }
@@ -248,7 +248,7 @@ export function VirtualScreeningWorkflowSection({
       onScreeningLibraryChange({ value: await file.text(), mode: 'upload', fileName: file.name });
       setLibraryError('');
     } catch {
-      setLibraryError('Unable to read this ligand-library file.');
+      setLibraryError('Couldn’t read the library file.');
     }
   };
 
@@ -408,7 +408,7 @@ export function VirtualScreeningWorkflowSection({
             {parsed.errors[0] ? (
               <span className="text-error">{parsed.errors[0]}</span>
             ) : parsed.compounds.length > VIRTUAL_SCREENING_VALIDATION_LIMIT ? (
-              <span className="text-warning">Batch limit is 200 ligands; the first 200 were checked.</span>
+              <span className="text-warning">Limit reached. Only the first 200 ligands were checked.</span>
             ) : validationState === 'checking' ? (
               <span className="muted">Checking SMILES…</span>
             ) : validationState === 'ready' && invalidIndexes.size ? (

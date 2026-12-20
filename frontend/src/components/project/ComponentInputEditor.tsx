@@ -444,7 +444,7 @@ function CustomResiduePreview({
           className="peptide-custom-backbone-reset"
           disabled={isDisabled}
           onClick={() => void runAutoDetect()}
-          title="Re-detect the backbone from the current structure"
+          title="Detect backbone again"
         >
           Auto
         </button>
@@ -462,7 +462,7 @@ function CustomResiduePreview({
         {!valid ? <span className="small custom-residue-preview-status">Missing amino-acid backbone.</span> : null}
         {autoStatus === 'failed' ? (
           <span className="small custom-residue-preview-status">
-            Auto could not identify the full backbone. Click atoms to set N/CA/C/O/OXT manually — for a C-terminal amide, enable amidation first.
+            Assign N, CA, C, O and OXT manually. For C-terminal amides, enable amidation first.
           </span>
         ) : null}
       </div>
@@ -748,7 +748,7 @@ export function ComponentInputEditor({
     if (!format) {
       setTemplateErrors((prev) => ({
         ...prev,
-        [componentId]: 'Only .pdb, .cif or .mmcif files are supported.'
+        [componentId]: 'Use a PDB, CIF or mmCIF file.'
       }));
       patchTemplate(componentId, null);
       return;
@@ -759,7 +759,7 @@ export function ComponentInputEditor({
       const chainSequences = extractProteinChainSequences(content, format);
       const chainIds = Object.keys(chainSequences).sort((a, b) => a.localeCompare(b));
       if (!chainIds.length) {
-        throw new Error('No protein chain could be parsed from the uploaded structure.');
+        throw new Error('No protein chain found.');
       }
       const chainId = chainIds[0];
       const upload: ProteinTemplateUpload = {
@@ -779,7 +779,7 @@ export function ComponentInputEditor({
       setTemplateErrors((prev) => ({
         ...prev,
         [componentId]:
-          error instanceof Error ? error.message : 'Failed to parse structure file. Please check the file content.'
+          error instanceof Error ? error.message : 'Check the structure file format.'
       }));
       patchTemplate(componentId, null);
     }
@@ -1008,7 +1008,7 @@ export function ComponentInputEditor({
                         />
                         {comp.type === 'protein' && comp.sequence.trim() && !PROTEIN_REGEX.test(comp.sequence) ? (
                           <div className="alert error" role="alert">
-                            Invalid characters — standard amino acids only (ACDEFGHIKLMNPQRSTVWY). Non-natural residues go through Residue Modifications.
+                            Use one-letter amino acid codes. Add non-natural residues under Residue modifications.
                           </div>
                         ) : null}
                       </Field>
@@ -1088,7 +1088,7 @@ export function ComponentInputEditor({
                                     max={Math.max(1, comp.sequence.replace(/\s+/g, '').length || 1)}
                                     value={numberDrafts[`mod-position:${mod.id}`] ?? String(mod.position)}
                                     disabled={isDisabled || Boolean(mod.cTerminalAmidated)}
-                                    title={mod.cTerminalAmidated ? 'Amidated residue is locked to the C-terminus' : undefined}
+                                    title={mod.cTerminalAmidated ? 'Amidation requires the C-terminus' : undefined}
                                     onChange={(e) => setNumberDraft(`mod-position:${mod.id}`, e.target.value)}
                                     onBlur={() => commitModificationPositionDraft(comp, mod)}
                                     onKeyDown={(e) => {
@@ -1105,7 +1105,7 @@ export function ComponentInputEditor({
                                   <select
                                     value={terminal}
                                     disabled={isDisabled || Boolean(mod.cTerminalAmidated)}
-                                    title={mod.cTerminalAmidated ? 'Amidated residue is locked to the C-terminus' : undefined}
+                                    title={mod.cTerminalAmidated ? 'Amidation requires the C-terminus' : undefined}
                                     onChange={(e) => {
                                       const nextTerminal = e.target.value as ProteinModificationTerminal;
                                       const position = positionForTerminal(nextTerminal, mod.position, comp.sequence);

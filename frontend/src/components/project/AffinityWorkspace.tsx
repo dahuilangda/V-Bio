@@ -182,7 +182,7 @@ export function AffinityBasicsWorkspace({
               />
             </div>
           ) : (
-            <div className="field affinity-upload-field affinity-upload-field--docked" title="Dock mode takes the ligand from the SMILES editor below">
+            <div className="field affinity-upload-field affinity-upload-field--docked" title="Enter the ligand SMILES below.">
               <span className="affinity-field-title">
                 <FlaskConical size={13} />
                 Ligand via SMILES
@@ -225,8 +225,8 @@ export function AffinityBasicsWorkspace({
                 className="switch-field affinity-inline-toggle"
                 title={
                   backend === 'protenix'
-                    ? 'Blind docking: no pocket conditioning — the ligand searches the whole surface.'
-                    : 'Blind docking requires the Protenix backend (Boltz requires a pocket).'
+                    ? 'Search the entire protein surface.'
+                    : 'Blind docking requires Protenix. Boltz needs a pocket.'
                 }
               >
                 <input

@@ -230,7 +230,7 @@ export function LigandFragmentSketcher({
   }, [smiles, renderWidth, height, atomDisplayMap]);
 
   if (!smiles.trim()) {
-    return <div className="ligand-preview-empty">No ligand SMILES available. Upload a small-molecule reference ligand (SDF/MOL2) or provide ligand SMILES.</div>;
+    return <div className="ligand-preview-empty">Enter ligand SMILES or upload an SDF or MOL2 file.</div>;
   }
 
   if (renderError) {

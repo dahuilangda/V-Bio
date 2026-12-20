@@ -94,13 +94,13 @@ export function SettingsPage() {
 
     try {
       if (!currentPassword || !newPassword) {
-        throw new Error('Current password and new password are required.');
+        throw new Error('Enter your current and new passwords.');
       }
       if (newPassword.length < 8) {
-        throw new Error('New password must be at least 8 characters.');
+        throw new Error('Use at least 8 characters.');
       }
       if (newPassword !== confirmPassword) {
-        throw new Error('New password confirmation does not match.');
+        throw new Error('Passwords don’t match.');
       }
 
       const updated = toAppUser(await updateProfile({ password: newPassword, current_password: currentPassword }));

@@ -11,24 +11,21 @@ const NAMES = [
 const CAPABILITIES: CopilotCapabilityHint[] = NAMES.map((name) => ({ name, short: '中文', summary: `About ${name}` }));
 
 describe('copilotCapabilityChips', () => {
-  it('shows list capabilities on the project list and nothing from task pages', () => {
-    expect(copilotCapabilityChips('project_list', {}, CAPABILITIES).map((chip) => chip.label))
-      .toEqual(['Discuss · interpret · summarize', 'Project stats', 'Filter projects']);
-  });
+  const labels = (state: string) => copilotCapabilityChips('task_detail', {
+    page: { workflowKey: 'peptide_design' }, runtime: { authoritativeTaskState: state }
+  }, CAPABILITIES).map((item) => item.label);
 
-  it('shows task list capabilities without workflow-specific ones', () => {
-    expect(copilotCapabilityChips('task_list', {}, CAPABILITIES).map((chip) => chip.label))
-      .toEqual(['Discuss · interpret · summarize', 'Task insights', 'Filter tasks', 'Interpret results', 'Plan a task', 'Rerun & submit']);
-  });
-
-  it('adds only the current workflow capability on a task page', () => {
-    const payload = { page: { workflowKey: 'affinity' } };
-    expect(copilotCapabilityChips('task_detail', payload, CAPABILITIES).map((chip) => chip.label))
-      .toEqual(['Discuss · interpret · summarize', 'Interpret results', 'Rerun & submit', 'Run docking']);
-  });
-
-  it('takes labels from the frontend and tooltips from the server', () => {
-    expect(copilotCapabilityChips('project_list', {}, CAPABILITIES)[1]).toEqual({ label: 'Project stats', summary: 'About project_list_analysis' });
+  it('limits suggestions to available page skills', () => {
+    expect(copilotCapabilityChips('project_list', {}, CAPABILITIES).map((item) => item.label))
+      .toEqual(['Review projects', 'Find a project']);
     expect(copilotCapabilityChips('task_list', {}, [])).toEqual([]);
+    expect(copilotCapabilityChips('task_list', {}, CAPABILITIES)).toHaveLength(3);
+  });
+
+  it('matches the current run state', () => {
+    expect(labels('DRAFT')).toEqual(['Check inputs', 'Review settings']);
+    expect(labels('STARTED')).toEqual(['Check progress']);
+    expect(labels('FAILURE')).toEqual(['Diagnose failure', 'Review settings']);
+    expect(labels('SUCCESS')).toEqual(['Review results', 'Review settings']);
   });
 });

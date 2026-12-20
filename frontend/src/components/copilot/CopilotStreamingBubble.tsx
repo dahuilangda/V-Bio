@@ -15,7 +15,7 @@ export function CopilotStreamingBubble(p: CopilotStreamingBubbleProps) {
   return (
     <article className="copilot-message is-assistant">
       <div className="copilot-message-meta">
-        <strong>V-Bio Copilot</strong>
+        <strong>vbio</strong>
         <span>{formatDateTime(p.streamStartedAt)}</span>
       </div>
       <div className="copilot-message-body copilot-thinking" />

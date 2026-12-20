@@ -31,11 +31,11 @@ export function ResetPasswordPage() {
     e.preventDefault();
     setError(null);
     if (password.length < 8) {
-      setError('The new password must be at least 8 characters.');
+      setError('Use at least 8 characters.');
       return;
     }
     if (password !== confirm) {
-      setError('The two passwords do not match.');
+      setError('Passwords don’t match.');
       return;
     }
     setSubmitting(true);
@@ -62,7 +62,7 @@ export function ResetPasswordPage() {
 
         {!token ? (
           <div className="auth-footer">
-            <p className="muted">This link is missing its reset token.</p>
+            <p className="muted">Reset token missing.</p>
             <p>
               <Link to="/forgot-password">Request a new reset link</Link>
             </p>

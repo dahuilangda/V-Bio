@@ -530,7 +530,7 @@ export function ApiAccessPage() {
       setAllowSubmit(true);
       setAllowDelete(true);
       setAllowCancel(true);
-      setSuccess('API token created. Copy it now; it will not be shown again.');
+      setSuccess('Copy your token now. It won’t appear again.');
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to create API token.';
       setError(message);
@@ -555,7 +555,7 @@ export function ApiAccessPage() {
   };
 
   const removeToken = async (tokenId: string) => {
-    const confirmed = window.confirm('Delete this token permanently? Usage records are kept but detached from the token.');
+    const confirmed = window.confirm('Delete this token permanently? Usage records remain without the token ID.');
     if (!confirmed) return;
 
     setTokenDeletingId(tokenId);
@@ -1474,7 +1474,7 @@ ${submitTaskIdCapture}`;
     : isPeptideDesignWorkflow && bicyclic && !builderPocketResidues.trim()
     ? '# Enter pocket residues to generate a bicyclic design command.'
     : !isSupportedSubmitWorkflow
-    ? `# Workflow "${selectedWorkflow.title}" is not supported in Command Builder.\n# Use project workflows: Prediction, Virtual Screening, or Affinity.`
+    ? `# Workflow "${selectedWorkflow.title}" is not supported in Command Builder.\n# Choose Prediction, Peptide Design, Virtual Screening or Docking.`
     : (builderWorkflowKey === 'affinity'
       ? commandSubmitAffinity
       : commandSubmitPrediction);
@@ -1587,7 +1587,7 @@ ${submitTaskIdCapture}`;
 
   const applyCommandHistory = (entry: CommandHistoryEntry) => {
     if (isProjectScoped && entry.projectId && entry.projectId !== scopedProjectId) {
-      setError('This command history entry belongs to another project.');
+      setError('This command belongs to another project.');
       return;
     }
     if (entry.projectId) {
@@ -1836,7 +1836,7 @@ ${submitTaskIdCapture}`;
       <section className="panel api-command-panel" ref={commandPanelRef}>
         <div className="api-section-head">
           <h2><KeyRound size={16} /> Command Builder</h2>
-          <p className="muted small">Select token, then copy the generated command set.</p>
+          <p className="muted small">Select a token to copy commands.</p>
         </div>
         <div
           ref={builderGridRef}
@@ -1875,14 +1875,14 @@ ${submitTaskIdCapture}`;
 
             {!isSupportedSubmitWorkflow && (
               <div className="api-builder-note muted small">
-                Command Builder currently supports Prediction, Virtual Screening, and Affinity projects.
+                Choose a Prediction, Peptide Design, Virtual Screening or Docking project.
               </div>
             )}
 
             {(isPredictionWorkflow || isVirtualScreeningWorkflow || (LEAD_OPT_API_ACCESS_ENABLED && isLeadOptimizationWorkflow)) && (
               <>
                 {isPeptideDesignWorkflow && (
-                  <Field label="Design Engine" hint="RFD4: motif-conditioned generation from the seed and target complex. ESM3: an evolutionary loop with reinforcement learning.">
+                  <Field label="Design Engine" hint="RFD4 uses a seed motif and target complex. ESM3 refines candidates over successive generations.">
                     <select
                       value={builderDesignStrategy}
                       onChange={(e) => {
@@ -1969,7 +1969,7 @@ ${submitTaskIdCapture}`;
                         placeholder="AARFKVWW"
                       />
                     </Field>
-                    <Field label="NCAA CCDs" hint="comma-separated; one design variant each (e.g. NLE,AIB,HYP)">
+                    <Field label="NCAA CCDs" hint="One variant per code, e.g. NLE,AIB,HYP">
                       <input
                         value={builderNcaaCcds}
                         onChange={(e) => setBuilderNcaaCcds(e.target.value)}
@@ -1986,7 +1986,7 @@ ${submitTaskIdCapture}`;
                         <option value="29N">29N</option>
                       </select>
                     </Field>
-                    <Field label="Pocket Residues" hint="required: author-numbered pocket on the uploaded structure, e.g. A:41,D:92,D:93">
+                    <Field label="Pocket Residues" hint="Use author residue numbers, e.g. A:41,D:92,D:93">
                       <input
                         value={builderPocketResidues}
                         onChange={(e) => setBuilderPocketResidues(e.target.value)}
@@ -2119,7 +2119,7 @@ ${submitTaskIdCapture}`;
               <>
                 <Field
                   label="YAML file path"
-                  hint="The YAML Builder keeps ligand SMILES as smiles; choose CCD input only for known CCD codes."
+                  hint="Use SMILES for structures or CCD for known codes."
                   hintAlign="end"
                 >
                   <input value={builderYamlPath} onChange={(e) => setBuilderYamlPath(e.target.value)} placeholder="./config.yaml" />
@@ -2188,7 +2188,7 @@ ${submitTaskIdCapture}`;
                     <span className="muted small">Target + ligand are required.</span>
                   )}
                   {predictionPairReady && !predictionAffinityAvailable && (
-                    <span className="muted small">Not a small molecule — pair metrics still computed.</span>
+                    <span className="muted small">Pair metrics only. Affinity requires a small molecule.</span>
                   )}
                 </section>
               </>
@@ -2222,7 +2222,7 @@ ${submitTaskIdCapture}`;
                     disabled={vsLibraryFileMode}
                   />
                 </Field>
-                <Field label="Load library from file (.smi / .csv / .txt)">
+                <Field label="Import library (.smi, .csv, .txt)">
                   <FileUploadInput
                     accept=".smi,.smiles,.csv,.tsv,.txt"
                     placeholder="Choose library file"
@@ -2238,7 +2238,7 @@ ${submitTaskIdCapture}`;
                 </Field>
                 <Field
                   label="Library file path"
-                  hint="Uploads a compounds_file part; provide the library inline or as a file, never both."
+                  hint="Paste a library or upload a file."
                   hintAlign="end"
                 >
                   <input

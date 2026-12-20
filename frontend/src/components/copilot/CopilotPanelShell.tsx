@@ -1,5 +1,5 @@
 import type { Dispatch, PointerEvent as ReactPointerEvent, ReactNode, RefObject, SetStateAction } from 'react';
-import { LoaderCircle } from 'lucide-react';
+import { ArrowUpRight, LoaderCircle } from 'lucide-react';
 import type { CopilotPlanAction, CopilotTraceStep, ProjectCopilotMessage, Session } from '../../types/models';
 import type { CopilotTestResult } from '../../api/copilotApi';
 import type { CopilotCapabilityChip } from './copilotCapabilities';
@@ -76,6 +76,7 @@ export interface CopilotPanelShellMessagesProps {
   steeredTurnTexts: string[];
   liveTrace: CopilotTraceStep[];
   capabilityChips: CopilotCapabilityChip[];
+  onSuggestion: (prompt: string) => void;
 }
 
 export interface CopilotPanelShellTurnProps {
@@ -102,17 +103,19 @@ interface CopilotPanelShellProps {
   children: ReactNode;
 }
 
-function CopilotCapabilityCard({ chips }: { chips: CopilotCapabilityChip[] }) {
-  if (chips.length === 0) return null;
+export function CopilotSuggestions({ items, onSelect }: {
+  items: CopilotCapabilityChip[];
+  onSelect: (prompt: string) => void;
+}) {
+  if (!items.length) return null;
   return (
-    <div className="copilot-capability-card">
-      <div className="copilot-capability-chips">
-        {chips.map((chip) => (
-          <span className="copilot-capability-chip" key={chip.label} title={chip.summary}>
-            {chip.label}
-          </span>
-        ))}
-      </div>
+    <div className="copilot-suggestions" role="group" aria-label="Suggestions">
+      {items.map(({ label, prompt }) => (
+        <button type="button" key={label} onClick={() => onSelect(prompt)}>
+          {label}
+          <ArrowUpRight size={16} aria-hidden="true" />
+        </button>
+      ))}
     </div>
   );
 }
@@ -285,7 +288,7 @@ export function CopilotPanelShell({
               Loading messages…
             </div>
           ) : sessionMessages.length === 0 ? (
-            <CopilotCapabilityCard chips={capabilityChips} />
+            <CopilotSuggestions items={capabilityChips} onSelect={messages.onSuggestion} />
           ) : (
             <>
               {sessionMessages.length > visibleMessageCount ? (

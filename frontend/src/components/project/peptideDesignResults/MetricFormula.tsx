@@ -12,9 +12,9 @@ export default function MetricFormula({ oral, version }: { oral: boolean; versio
       <>
         <Equation tex="R = \frac{C'}{P}" />
         <Equation tex="P = n_{\mathrm N} + n_{\mathrm O} - n_{\mathrm{N,0}}" />
-        <p>Count all nitrogen and oxygen atoms, then subtract peptide amide nitrogens with no attached hydrogen.</p>
+        <p>Count N and O, excluding peptide amide nitrogens without hydrogen.</p>
         <Equation tex="C' = n_{\mathrm C} - n_{\mathrm{C=O,pep}}" />
-        <p>Count carbon atoms except peptide carbonyl carbons. A higher ratio means more carbon per polar atom.</p>
+        <p>Exclude peptide carbonyl carbons from the carbon count.</p>
       </>
     );
   }
@@ -23,11 +23,11 @@ export default function MetricFormula({ oral, version }: { oral: boolean; versio
     return (
       <>
         <Equation tex="W = \min(L-K/2,\,5-L)" />
-        <p>L is RDKit Crippen cLogP. K counts all rings, including the macrocycle. The preferred cLogP shifts with ring count.</p>
+        <p>L is RDKit Crippen cLogP. K counts all rings, including the macrocycle.</p>
         <Equation tex="S = 0.5 + \frac{W-P/4}{H}" />
-        <p>H counts heavy atoms. P counts nitrogen and oxygen atoms except peptide amide nitrogens without hydrogen. The score is clipped to [0, 1].</p>
+        <p>H counts heavy atoms. P counts N and O except peptide amide N without hydrogen. S is clipped to [0, 1].</p>
         <Equation tex="r = \frac{n_{<} + n_{=}/2}{n}" />
-        <p>Count lower scores plus half the ties, divided by the number scored. Low below ⅓, High above ⅔, Medium otherwise. All tied is Unranked.</p>
+        <p>Rank uses half credit for ties. Low below ⅓, High above ⅔, Medium otherwise. All tied is Unranked.</p>
       </>
     );
   }
@@ -40,7 +40,7 @@ export default function MetricFormula({ oral, version }: { oral: boolean; versio
         <p>P counts N and O except peptide amide N without H. C′ counts carbons except peptide carbonyls.</p>
         <p>A counts aromatic rings. Each adds one empirical penalty. Extra carbon earns no credit below a polar fraction of 0.214.</p>
         <Equation tex="r = \frac{n_{<} + n_{=}/2}{n}" />
-        <p>Count lower scores plus half the ties, divided by the number scored. Low below ⅓, High above ⅔, Medium otherwise. All tied is Unranked.</p>
+        <p>Rank uses half credit for ties. Low below ⅓, High above ⅔, Medium otherwise. All tied is Unranked.</p>
       </>
     );
   }

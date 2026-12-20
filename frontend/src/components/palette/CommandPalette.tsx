@@ -147,7 +147,7 @@ export function CommandPalette({ initialOpen = false }: { initialOpen?: boolean 
       },
       {
         id: 'action:open-copilot',
-        label: 'Open Copilot',
+        label: 'Open vbio',
         hint: 'AI assistant',
         group: 'Actions',
         order: 40,

@@ -10,34 +10,34 @@ interface DocStep {
 const DOC_STEPS: DocStep[] = [
   {
     title: 'Create project in V-Bio web',
-    body: 'The API submits into an existing project — it never creates one. Set up the project (workflow, backend, components) in the web UI first, then pick it in the command builder.'
+    body: 'Create a project in the web app before submitting via API.'
   },
   {
     title: 'Create token and bind project',
-    body: 'Tokens are per-user. Bind a token to a project and grant submit / cancel / delete permissions; the gateway checks every request against them.',
+    body: 'Each token belongs to one user. Choose a project and grant submit, cancel or delete access.',
     code: 'POST /vbio-api/tokens\n{ "project_id": "<id>", "allow_submit": true }'
   },
   {
     title: 'Use generated submit command',
-    body: 'The builder generates a ready-to-run curl. The workflow is fixed by the project type; select the backend where applicable before copying.'
+    body: 'Choose a backend if available, then copy the curl command. The project sets the workflow.'
   },
   {
     title: 'YAML format (prediction)',
-    body: 'Use version + sequences as the skeleton. Ligand entries accept smiles or ccd codes; add constraints, properties, and templates only when needed.'
+    body: 'Start with version and sequences. Use smiles or ccd for ligands. Constraints, properties and templates are optional.'
   },
   {
     title: 'Track and download',
-    body: 'Poll status, then fetch the result ZIP with the result command — same project_id and token as the submit call.',
+    body: 'Check status, then download the ZIP with the same project_id and token.',
     code: 'GET /vbio-api/status/<task_id>\nGET /vbio-api/results/<task_id>'
   },
   {
     title: 'Cancel or delete safely',
-    body: 'Cancel stops a running task and keeps its row; delete removes the record. Both use operation_mode and are permission-checked per token.',
+    body: 'Cancel stops a run. Delete removes its record. Both require token permissions.',
     code: 'DELETE /vbio-api/tasks/<task_id>?project_id=<project_id>&operation_mode=cancel'
   },
   {
     title: 'Reuse from history',
-    body: 'Recently copied commands are kept under the builder for one-click reuse, so repeat submissions need only a sequence edit.'
+    body: 'Reuse copied commands from history.'
   }
 ];
 

@@ -40,8 +40,7 @@ const TASK_METRIC_COLUMN_OPTIONS = ['plddt', 'ipsae', 'iptm', 'pae'] as const;
 const WORKFLOW_FILTER_OPTIONS = ['all', 'prediction', 'virtual_screening', 'affinity', 'peptide_design', 'lead_optimization'] as const;
 
 const COPILOT_TASK_NOT_FOUND_ERROR =
-  'Could not find the task Copilot referenced — it may have been deleted or is no longer in this list. ' +
-  'Refresh the task list and pick again, or ask Copilot to create a new task.';
+  'Task not found. Refresh the list and select a task.';
 
 function summarizeTaskStates(rows: ProjectTask[]): Record<string, number> {
   return rows.reduce<Record<string, number>>((acc, row) => {
@@ -286,7 +285,7 @@ export function ProjectTasksPage() {
 
       const completeFilteredRows = filteredRowsRef.current;
       if (completeFilteredRows.length === 0) {
-        setError('No tasks match the current filters.');
+        setError('No matching tasks.');
         return;
       }
       let completionWarning = '';
@@ -486,12 +485,12 @@ export function ProjectTasksPage() {
       return;
     }
     if (action.id === 'tasks:create') {
-      if (!canEdit) throw new Error('This project is read-only for your account.');
+      if (!canEdit) throw new Error('This project is read-only.');
       navigate(createTaskHref);
       return;
     }
     if (action.id === 'tasks:create_with_sequence') {
-      if (!canEdit) throw new Error('This project is read-only for your account.');
+      if (!canEdit) throw new Error('This project is read-only.');
       const sequence = String(action.payload?.protein_sequence || '').trim();
       const components = Array.isArray(action.payload?.components) ? action.payload.components : [];
       const url = new URL(createTaskHref, window.location.origin);
@@ -504,7 +503,7 @@ export function ProjectTasksPage() {
       return;
     }
     if (action.id === 'tasks:create_virtual_screening') {
-      if (!canEdit) throw new Error('This project is read-only for your account.');
+      if (!canEdit) throw new Error('This project is read-only.');
       const components = Array.isArray(action.payload?.components) ? action.payload.components : [];
       const compounds = Array.isArray(action.payload?.screeningCompounds) ? action.payload.screeningCompounds : [];
       const url = new URL(createTaskHref, window.location.origin);
@@ -527,7 +526,7 @@ export function ProjectTasksPage() {
       return;
     }
     if (action.id === 'tasks:create_docking') {
-      if (!canEdit) throw new Error('This project is read-only for your account.');
+      if (!canEdit) throw new Error('This project is read-only.');
       const targetPdbId = String(action.payload?.targetPdbId || '').trim();
       const rawUrl = String(action.payload?.targetStructureUrl || '').trim();
       const targetStructureUrl = targetPdbId ? rcsbCifUrl(targetPdbId) : rawUrl;
@@ -550,7 +549,7 @@ export function ProjectTasksPage() {
       return;
     }
     if (action.id === 'tasks:copy') {
-      if (!canEdit) throw new Error('This project is read-only for your account.');
+      if (!canEdit) throw new Error('This project is read-only.');
       if (!project) throw new Error('Project is not loaded.');
       const taskRowId = String(action.payload?.taskRowId || '').trim();
       const task = taskRows.find((row) => row.task.id === taskRowId)?.task;
@@ -569,7 +568,7 @@ export function ProjectTasksPage() {
       return;
     }
     if (action.id === 'tasks:delete') {
-      if (!canEdit) throw new Error('This project is read-only for your account.');
+      if (!canEdit) throw new Error('This project is read-only.');
       const taskRowId = String(action.payload?.taskRowId || '').trim();
       const task = taskRows.find((row) => row.task.id === taskRowId)?.task;
       if (!task) throw new Error(COPILOT_TASK_NOT_FOUND_ERROR);
@@ -577,7 +576,7 @@ export function ProjectTasksPage() {
       return;
     }
     if (action.id === 'tasks:rename') {
-      if (!canEdit) throw new Error('This project is read-only for your account.');
+      if (!canEdit) throw new Error('This project is read-only.');
       const taskRowId = String(action.payload?.taskRowId || '').trim();
       const task = taskRows.find((row) => row.task.id === taskRowId)?.task;
       if (!task) throw new Error(COPILOT_TASK_NOT_FOUND_ERROR);
@@ -587,7 +586,7 @@ export function ProjectTasksPage() {
       return;
     }
     if (action.id === 'tasks:cancel') {
-      if (!canEdit) throw new Error('This project is read-only for your account.');
+      if (!canEdit) throw new Error('This project is read-only.');
       const taskRowId = String(action.payload?.taskRowId || '').trim();
       const task = taskRows.find((row) => row.task.id === taskRowId)?.task;
       if (!task) throw new Error(COPILOT_TASK_NOT_FOUND_ERROR);
@@ -601,7 +600,7 @@ export function ProjectTasksPage() {
       await openTask(task);
       return;
     }
-    throw new Error(`Unsupported Copilot task-list action: ${action.id}`);
+    throw new Error(`Unsupported vbio task-list action: ${action.id}`);
   }, [
     canEdit,
     clearAdvancedFilters,
@@ -814,7 +813,7 @@ export function ProjectTasksPage() {
         <Suspense fallback={null}>
         <ProjectCopilotModal
           isOpen={copilotOpen}
-          title="Copilot"
+          title="vbio"
           subtitle={`Task list · ${taskRows.length} task${taskRows.length === 1 ? "" : "s"}`}
           contextType="task_list"
           projectId={project.id}

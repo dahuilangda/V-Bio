@@ -1240,8 +1240,14 @@
     width: 100%;
   }
 
+  .peptide-effort-row .peptide-preset-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+  }
+
   .peptide-preset-chip {
-    flex: 1 1 auto;
+    padding-inline: 2px;
   }
 
   .peptide-linker-card {

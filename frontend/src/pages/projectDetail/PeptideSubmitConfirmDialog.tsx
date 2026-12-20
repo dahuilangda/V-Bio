@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { InfoTip } from '../../components/common/InfoTip';
 import { useModalDialog } from '../../components/ui/useModalDialog';
 import { backendLabel } from '../../config/engineCapabilities';
 import { isValidNotifyEmail } from '../../utils/projectInputs';
@@ -83,20 +82,17 @@ export function PeptideSubmitConfirmDialog({
             </tr>
             <tr>
               <td className="muted">Estimated time</td>
-              <td>~2–15 min per candidate; total time depends on queue load</td>
+              <td>~2–15 min per candidate, plus queue time</td>
             </tr>
           </tbody>
         </table>
         {hasInvalidEmail ? (
           <p className="muted small" style={{ color: 'var(--danger)' }}>
-            Enter a valid email, or leave it empty for no notification.
+            Enter a valid email or leave blank.
           </p>
         ) : null}
         <label className="field peptide-submit-confirm-email">
-          <span>
-            Email me when finished (optional)
-            <InfoTip text="Sends one email when the run completes." align="start" />
-          </span>
+          <span>Email when complete (optional)</span>
           <input
             type="email"
             value={notifyEmail}

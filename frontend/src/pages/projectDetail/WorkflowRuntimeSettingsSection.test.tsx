@@ -117,7 +117,7 @@ describe('permeability switch', () => {
     expect(TEXT(html)).toContain('Cyclic · 6–12 residues · A V L I F P');
     expect(html).toContain('aria-label="Permeability guide"');
     expect(html).toContain('aria-label="Solubility guide"');
-    expect(html).toContain('Fixed Non-natural Residue Modifications');
+    expect(html).toContain('Fixed modifications');
     expect(html).toContain('Non-natural residue count');
     expect(html).not.toContain('Initial peptide structure');
     expect(html).not.toContain('20 natural');

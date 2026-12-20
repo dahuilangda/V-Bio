@@ -654,7 +654,7 @@ export function SharesPage() {
         {loading ? (
           <LoadingLine>Loading shares…</LoadingLine>
         ) : groupedProjects.length === 0 ? (
-          <div className="empty-state">No share records match the current filters.</div>
+          <div className="empty-state">No matching shares.</div>
         ) : (
           <>
             <div className="project-list shares-project-list">
