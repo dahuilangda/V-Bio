@@ -1,16 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { parseCandidateRows } from './parseHelpers';
+import { buildCandidateRows, dedupeRawCandidateRows, parseCandidateRows } from './parseHelpers';
 
 describe('peptide candidate oral fields', () => {
   it('read the oral score and Pareto rank of an oral run and stay empty otherwise', () => {
     const candidates = parseCandidateRows([
-      { peptide_sequence: 'VLPLVLPL', oral_score: 0.82, pareto_rank: 1 },
+      { peptide_sequence: 'VLPLVLPL', oral_score: 0.82, pareto_rank: 1, pareto_third_objective: 'polar_floor' },
       { peptide_sequence: 'AAAAAPAA' }
     ], 'result', 'UNSCORED', 'model');
+    expect(candidates.map((candidate) => candidate.paretoAxis)).toEqual(['polar_floor', undefined]);
     expect(candidates.map((candidate) => [candidate.oralScore, candidate.paretoRank])).toEqual([
       [0.82, 1],
       [null, null]
     ]);
+  });
+
+  it('preserves distinct modifications and the exported front ahead of higher scores', () => {
+    const rows = ['XAA', 'NLE'].map((ccd, index) => ({
+      rank: index + 1, generation: 2, peptide_sequence: 'AVLFIP', modifications: [{ position: 2, ccd }],
+      score: 0.5 + 0.3 * index, pareto_rank: index + 1, oral_score: 0.7
+    }));
+    const candidates = buildCandidateRows(dedupeRawCandidateRows([...rows, ...rows]), rows, 'SUCCESS', 'model');
+    expect(candidates.map((row) => row.modifications[0].ccd)).toEqual(['XAA', 'NLE']);
+    expect(candidates.map((row) => row.paretoRank)).toEqual([1, 2]);
   });
 
   it('normalizes legacy polarity and leaves unsupported reports empty', () => {

@@ -350,7 +350,7 @@ export function PeptideDesignResultsWorkspace({
                     <button type="button" className="peptide-sort-btn" onClick={() => onSort('oral')}>
                       Oral{sortMark('oral')}
                     </button>
-                    <MetricHelp oral />
+                    <MetricHelp oral axis={candidates[0]?.paretoAxis} />
                   </span>
                 </th>
               ) : null}

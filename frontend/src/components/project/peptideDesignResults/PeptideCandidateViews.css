@@ -413,3 +413,16 @@
   background: #f5f8f6;
   color: #385e50;
 }
+
+.peptide-equation .katex-display {
+  margin: 0;
+  padding: 6px 0;
+  overflow-x: auto;
+  color: #193f33;
+  background: #f5f8f6;
+  border-radius: 8px;
+}
+
+.peptide-equation + .peptide-equation {
+  margin-top: 4px;
+}

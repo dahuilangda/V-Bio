@@ -211,7 +211,7 @@ export const PeptideCandidateCard = memo(function PeptideCandidateCard({
         <div><dt>ipTM</dt><dd className={`peptide-table-value conf-tone-${iptmTone}`}>{formatInterfaceMetric(candidate.iptm)}</dd></div>
         <div><dt>ipSAE</dt><dd className={`peptide-table-value conf-tone-${ipsaeTone}`}>{formatInterfaceMetric(candidate.ipsae)}</dd></div>
         {candidate.oralScore !== null && (
-          <div className="peptide-card-property"><dt><span className="polar-help-label">Oral<MetricHelp oral /></span></dt><dd className="peptide-band">{oralBand ?? 'Unranked'}</dd></div>
+          <div className="peptide-card-property"><dt><span className="polar-help-label">Oral<MetricHelp oral axis={candidate.paretoAxis} /></span></dt><dd className="peptide-band">{oralBand ?? 'Unranked'}</dd></div>
         )}
         {candidate.polarFraction !== null && (
           <div className="peptide-card-property">

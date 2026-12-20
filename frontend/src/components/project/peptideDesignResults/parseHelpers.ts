@@ -77,6 +77,7 @@ export interface PeptideDesignCandidate {
   polarFraction: number | null;
   solubility: { label: string; detail: string } | null;
   paretoRank: number | null;
+  paretoAxis?: 'polar_floor' | 'solubility_um_ph74';
   generation: number | null;
   modelLabel: string;
   structureText: string;
@@ -950,6 +951,12 @@ export function extractRawCandidates(snapshotConfidence: Record<string, unknown>
   return dedupeRawCandidateRows(rows);
 }
 
+function peptideIdentity(sequence: string, generation: number | null, modifications: PeptideDesignCandidateModification[]) {
+  const key = generation === null ? `seq:${sequence}` : `seq:${sequence}|gen:${Math.floor(generation)}`;
+  if (!modifications.length) return key;
+  return key + '|mods:' + JSON.stringify(modifications.map(({ position, ccd }) => [position, ccd]));
+}
+
 export function rawCandidateIdentity(row: Record<string, unknown>, index: number): string {
   const sequence = firstNonEmptyText(row, [
     'peptide_sequence',
@@ -963,7 +970,7 @@ export function rawCandidateIdentity(row: Record<string, unknown>, index: number
     .toUpperCase();
   const generation = firstFiniteMetric(row, ['generation', 'iteration', 'iter']);
   if (sequence) {
-    return generation === null ? `seq:${sequence}` : `seq:${sequence}|gen:${Math.floor(generation)}`;
+    return peptideIdentity(sequence, generation, parsePeptideCandidateModifications(row, sequence.length));
   }
   const structureName = readCandidateStructureName(row);
   if (structureName) return `structure:${structureName}`;
@@ -1000,8 +1007,7 @@ export function dedupeRawCandidateRows(rows: Array<Record<string, unknown>>): Ar
 
 export function candidateIdentity(row: PeptideDesignCandidate): string {
   if (row.sequence) {
-    if (row.generation !== null) return `seq:${row.sequence}|gen:${row.generation}`;
-    return `seq:${row.sequence}`;
+    return peptideIdentity(row.sequence, row.generation, row.modifications);
   }
   if (row.structureName) return `structure:${row.structureName}`;
   return row.id;
@@ -1069,6 +1075,9 @@ export function mergeCandidateRows(rows: PeptideDesignCandidate[]): PeptideDesig
           : prev.interfaceMetricSource !== 'none'
             ? prev.interfaceMetricSource
             : row.interfaceMetricSource,
+      oralScore: prev.oralScore ?? row.oralScore,
+      paretoRank: row.source === 'result' ? row.paretoRank ?? prev.paretoRank : prev.paretoRank ?? row.paretoRank,
+      paretoAxis: row.source === 'result' ? row.paretoAxis : prev.paretoAxis ?? row.paretoAxis,
       polarFraction: prev.polarFraction ?? row.polarFraction,
       solubility: prev.solubility ?? row.solubility,
       iptm: prev.iptm ?? row.iptm,
@@ -1222,6 +1231,8 @@ export function parseCandidateRows(
         oralScore,
         polarFraction,
         solubility: formatSolubility(composition.version === 1 ? composition.solubility : null),
+        paretoAxis: row.pareto_third_objective === 'polar_floor' || row.pareto_third_objective === 'solubility_um_ph74'
+          ? row.pareto_third_objective : undefined,
         paretoRank: paretoRank === null ? null : Math.max(1, Math.floor(paretoRank)),
         generation: generation === null ? null : Math.max(0, Math.floor(generation)),
         modelLabel,
@@ -1444,6 +1455,11 @@ export function buildCandidateRows(
   }
   return mergeCandidateRows(parsed)
     .sort((a, b) => {
+      if (a.paretoRank !== null || b.paretoRank !== null) {
+        if (a.paretoRank === null) return 1;
+        if (b.paretoRank === null) return -1;
+        return a.paretoRank - b.paretoRank || a.rank - b.rank;
+      }
       if (a.score !== null && b.score !== null && a.score !== b.score) return b.score - a.score;
       if (a.plddt !== null && b.plddt !== null && a.plddt !== b.plddt) return b.plddt - a.plddt;
       if (a.generation !== null && b.generation !== null && a.generation !== b.generation) return b.generation - a.generation;
