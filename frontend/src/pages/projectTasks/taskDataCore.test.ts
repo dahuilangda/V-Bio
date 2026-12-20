@@ -1,3 +1,4 @@
+import { readTaskConfidenceMetrics, readTaskLigandResiduePlddts } from './taskDataConfidence';
 import { describe, expect, it } from 'vitest';
 import type { InputComponent, ProjectTask } from '../../types/models';
 import { resolveTaskSelectionContext } from './taskDataCore';
@@ -64,4 +65,30 @@ describe('resolveTaskSelectionContext binding ligand default', () => {
     expect(selection.ligandSmiles).toBe('');
     expect(selection.ligandChainId).toBeNull();
   });
+});
+
+it('maps a nonconsecutive peptide chain to both its confidence series and pair matrix', () => {
+  const task = taskWith([protein('yaml-protein-1', 'A'.repeat(165)), protein('yaml-protein-2', 'ALLVTAGLVLA')], {});
+  const values = Array.from({ length: 11 }, (_, i) => 98 - i);
+  Object.assign(task, {
+    backend: 'esmfold2',
+    confidence: {
+      chain_ids: ['A', 'C'],
+      chain_pair_iptm: [[.98, .967], [.987, .99]],
+      residue_plddt_by_chain: { A: Array(165).fill(80), C: values }
+    }
+  });
+  const selection = resolveTaskSelectionContext(task, undefined, 'prediction');
+  expect(selection.ligandChainId).toBe('C');
+  expect(readTaskLigandResiduePlddts(task, selection.ligandChainId)).toEqual(values);
+  expect(readTaskConfidenceMetrics(task, selection).iptm).toBe(.987);
+});
+
+it('leaves ambiguous equal-length chains unmapped', () => {
+  const task = taskWith([protein('c1', 'AAAAAA'), protein('c2', 'LLLLLL')], {});
+  Object.assign(task, { confidence: {
+    chain_ids: ['X', 'Y'], residue_plddt_by_chain: { X: Array(6).fill(80), Y: Array(6).fill(95) }
+  } });
+  const selection = resolveTaskSelectionContext(task, undefined, 'prediction');
+  expect(readTaskLigandResiduePlddts(task, selection.ligandChainId)).toBeNull();
 });
