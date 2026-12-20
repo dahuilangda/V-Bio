@@ -6,15 +6,28 @@ function Equation({ tex }: { tex: string }) {
   return <div className="peptide-equation" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
-export default function MetricFormula({ oral }: { oral: boolean }) {
+export default function MetricFormula({ oral, version }: { oral: boolean; version?: number }) {
   if (!oral) {
     return (
       <>
-        <Equation tex="f_{\mathrm{polar}} = \frac{P}{P+C'}" />
+        <Equation tex="R = \frac{C'}{P}" />
         <Equation tex="P = n_{\mathrm N} + n_{\mathrm O} - n_{\mathrm{N,0}}" />
         <p>Count all nitrogen and oxygen atoms, then subtract peptide amide nitrogens with no attached hydrogen.</p>
         <Equation tex="C' = n_{\mathrm C} - n_{\mathrm{C=O,pep}}" />
-        <p>Count carbon atoms except peptide carbonyl carbons. This fraction measures composition. Surface exposure can vary with conformation.</p>
+        <p>Count carbon atoms except peptide carbonyl carbons. A higher ratio means more carbon per polar atom.</p>
+      </>
+    );
+  }
+
+  if (version === 1) {
+    return (
+      <>
+        <Equation tex="S = \frac{C_*}{C_*+P+A}" />
+        <Equation tex="C_* = \min\!\left(C',\frac{0.786}{0.214}P\right)" />
+        <p>P counts N and O except peptide amide N without H. C′ counts carbons except peptide carbonyls.</p>
+        <p>A counts aromatic rings. Each adds one empirical penalty. Extra carbon earns no credit below a polar fraction of 0.214.</p>
+        <Equation tex="r = \frac{n_{<} + n_{=}/2}{n}" />
+        <p>Count lower scores plus half of all ties, then divide by the number scored. Both cutoffs belong to Medium.</p>
       </>
     );
   }

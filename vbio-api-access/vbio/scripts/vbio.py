@@ -176,12 +176,12 @@ def validate_peptide_design(fields):
             raise ValueError("Bicyclic length must allow seven residues beyond the seed.")
     if oral:
         if fields["backend"] not in ("protenix", "protenix2dock"):
-            raise ValueError("Oral delivery requires a Protenix scoring backend.")
+            raise ValueError("Permeability requires a Protenix scoring backend.")
         minimum = 8 if mode == "bicyclic" else 6
         if mode == "linear" or not minimum <= low <= high <= 12:
-            raise ValueError("Oral delivery requires cyclic (6–12) or bicyclic (8–12) design.")
+            raise ValueError("Permeability requires cyclic (6–12) or bicyclic (8–12) design.")
         if options.get("peptideProposerBackend", "esm3") != "esm3" or options.get("peptideChirality", "l") != "l":
-            raise ValueError("Oral delivery requires ESM3 and L chirality.")
+            raise ValueError("Permeability requires ESM3 and L chirality.")
         fixed_mods = options.get("peptideFixedModifications", [])
         if not isinstance(fixed_mods, list):
             raise ValueError("peptideFixedModifications must be a list.")

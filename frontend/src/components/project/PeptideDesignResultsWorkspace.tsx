@@ -114,8 +114,7 @@ export function PeptideDesignResultsWorkspace({
   const requestedStructureKeyRef = useRef('');
   const bands = useMemo(() => oralBands(candidates), [candidates]);
   const showOral = useMemo(() => candidates.some((candidate) => candidate.oralScore !== null), [candidates]);
-  const showSolubility = candidates.some((candidate) => candidate.solubility !== null);
-  const showPolarFraction = candidates.some((candidate) => candidate.polarFraction !== null);
+  const showSolubility = candidates.some((candidate) => candidate.solubility !== null || candidate.polarFraction !== null);
   const sortKey = sort?.key ?? (showOral ? 'rank' : 'score');
   const sortDirection = sort?.direction ?? (showOral ? 'asc' : 'desc');
   const sortedCandidates = useMemo(() => {
@@ -130,6 +129,7 @@ export function PeptideDesignResultsWorkspace({
       if (sortKey === 'length') diff = score(a.sequence?.length ?? null) - score(b.sequence?.length ?? null);
       if (sortKey === 'score') diff = score(a.score) - score(b.score);
       if (sortKey === 'polarFraction') {
+        if (a.solubility || b.solubility) return Number(Boolean(b.solubility)) - Number(Boolean(a.solubility)) || a.rank - b.rank;
         if (a.polarFraction === null || b.polarFraction === null) return Number(a.polarFraction === null) - Number(b.polarFraction === null) || a.rank - b.rank;
         diff = a.polarFraction - b.polarFraction;
       }
@@ -348,24 +348,21 @@ export function PeptideDesignResultsWorkspace({
                 <th className="col-insights peptide-col-metric">
                   <span className="polar-help-label">
                     <button type="button" className="peptide-sort-btn" onClick={() => onSort('oral')}>
-                      Oral{sortMark('oral')}
+                      Permeability{sortMark('oral')}
                     </button>
-                    <MetricHelp oral axis={candidates[0]?.paretoAxis} />
-                  </span>
-                </th>
-              ) : null}
-              {showPolarFraction ? (
-                <th className="col-insights peptide-polar-column">
-                  <span className="polar-help-label">
-                    <button type="button" className="peptide-sort-btn" onClick={() => onSort('polarFraction')}>
-                      Polar fraction{sortMark('polarFraction')}
-                    </button>
-                    <MetricHelp />
+                    <MetricHelp oral version={candidates[0]?.permeabilityVersion} axis={candidates[0]?.paretoAxis} />
                   </span>
                 </th>
               ) : null}
               {showSolubility ? (
-                <th className="col-insights peptide-solubility">Solubility</th>
+                <th className="col-insights peptide-polar-column">
+                  <span className="polar-help-label">
+                    <button type="button" className="peptide-sort-btn" onClick={() => onSort('polarFraction')}>
+                      Solubility{sortMark('polarFraction')}
+                    </button>
+                    <MetricHelp />
+                  </span>
+                </th>
               ) : null}
             </tr>
           </thead>
@@ -380,7 +377,6 @@ export function PeptideDesignResultsWorkspace({
                 scoreMin={scoreRange.min}
                 scoreMax={scoreRange.max}
                 showOral={showOral}
-                showPolarFraction={showPolarFraction}
                 showSolubility={showSolubility}
                 onOpen={openCandidateCard}
                 onSelect={selectCandidateCard}
@@ -388,7 +384,7 @@ export function PeptideDesignResultsWorkspace({
             ))}
             {sortedCandidates.length === 0 ? (
               <tr>
-                <td colSpan={8 + Number(showOral) + Number(showPolarFraction) + Number(showSolubility)}>
+                <td colSpan={8 + Number(showOral) + Number(showSolubility)}>
                   <div className="ligand-preview-empty">No designed peptide records yet.</div>
                 </td>
               </tr>

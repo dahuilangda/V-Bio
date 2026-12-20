@@ -4,9 +4,10 @@ import { buildCandidateRows, dedupeRawCandidateRows, parseCandidateRows } from '
 describe('peptide candidate oral fields', () => {
   it('read the oral score and Pareto rank of an oral run and stay empty otherwise', () => {
     const candidates = parseCandidateRows([
-      { peptide_sequence: 'VLPLVLPL', oral_score: 0.82, pareto_rank: 1, pareto_third_objective: 'polar_floor' },
+      { peptide_sequence: 'VLPLVLPL', permeability_version: 1, permeability_score: 0.82, pareto_rank: 1, pareto_third_objective: 'polar_floor' },
       { peptide_sequence: 'AAAAAPAA' }
     ], 'result', 'UNSCORED', 'model');
+    expect(candidates[0].permeabilityVersion).toBe(1);
     expect(candidates.map((candidate) => candidate.paretoAxis)).toEqual(['polar_floor', undefined]);
     expect(candidates.map((candidate) => [candidate.oralScore, candidate.paretoRank])).toEqual([
       [0.82, 1],

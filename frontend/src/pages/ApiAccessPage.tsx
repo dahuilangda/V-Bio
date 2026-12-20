@@ -1932,7 +1932,7 @@ ${submitTaskIdCapture}`;
                           if (builderPeptideDesignMode === 'linear') setBuilderPeptideDesignMode('cyclic');
                         }
                       }} />
-                      <span>Consider oral delivery</span>
+                      <span>Permeability</span>
                     </label>
                     {oralDesign && (
                       <Field label="Reference sequence (optional)" hint={`L-peptide · ${oralMin}–${ORAL_DELIVERY_MAX_LENGTH} residues · ESM3`}>

@@ -6,7 +6,7 @@ File paths are relative to the manifest directory. Except for the design options
 
 ## Peptide Design
 
-Use a Peptide Design project. The target chain must match the uploaded YAML. This example enables the oral profile for a head-to-tail macrocycle.
+Use a Peptide Design project. The target chain must match the uploaded YAML. This example enables the permeability profile for a head-to-tail macrocycle.
 
 ```json
 {
@@ -29,7 +29,7 @@ Use a Peptide Design project. The target chain must match the uploaded YAML. Thi
 
 For bicyclic design set `peptideDesignMode` to `bicyclic`, raise the minimum to 8 and provide `peptideSequenceMask` (e.g. `XXXXXXXXXXXX` for free positions) and either `peptidePocketResidues` in author numbering or `peptidePocketCenter`. Allow seven extra residues beyond the fixed seed. Cysteines at linker anchors are handled separately.
 
-For a reference, set `peptideUseInitialSequence` to true and provide `peptideInitialSequence`. The oral profile maps the seed to A V L I F P, trims or pads it to the requested nominal length and can change pinned residues. Review substitutions with the user. The structural score does not establish activity or oral bioavailability. Omit `peptideOralDelivery` for standard design.
+For a reference, set `peptideUseInitialSequence` to true and provide `peptideInitialSequence`. The permeability profile maps the seed to A V L I F P, trims or pads it to the requested nominal length and can change pinned residues. Review substitutions with the user. The permeability index does not establish activity or oral bioavailability. Omit `peptideOralDelivery` for standard design.
 
 ## Prediction
 

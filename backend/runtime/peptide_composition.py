@@ -55,7 +55,8 @@ def peptide_composition(sequence: str, mode: str, linker: str, modifications: li
             return None
         comparable = mode == "cyclic" and 6 <= len(sequence) <= 12 and 6 <= balance["peptide_carbonyls"] <= 12
         evidence = solubility(mol, balance["index"], comparable, chirality == "l")
-        return {"version": 1, "balance": balance, "solubility": evidence, "tpsa": round(tpsa, 4), "exact_mass": round(mass, 6),
+        return {"version": 1, "aromatic_rings": rdMolDescriptors.CalcNumAromaticRings(mol),
+                "balance": balance, "solubility": evidence, "tpsa": round(tpsa, 4), "exact_mass": round(mass, 6),
                 "polar_density": round(100 * tpsa / mass, 6)}
     except (ValueError, KeyError, TypeError, RuntimeError):
         return None

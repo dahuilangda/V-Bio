@@ -189,9 +189,8 @@ def _init_task_parameter_schema() -> Dict[str, Dict[str, Any]]:
     "peptideOralDelivery": {
         "type": "bool",
         "description": (
-            "Design a 6-12 residue macrocycle, head-to-tail cyclic or bicyclic, for oral availability after "
-            "Bhardwaj et al. (Cell 2022): residues A V L I F P only, binding and "
-            "oral suitability ranked as a Pareto front. L-peptide, ESM3 proposer."
+            "Permeability screening for cyclic (6–12) and bicyclic (8–12) L-peptides. "
+            "ESM3 proposes a base sequence. The index includes residue modifications and the linker."
         ),
     },
     "peptideBicyclicCys1Pos": {"type": "int", "min": 1, "max": 200},

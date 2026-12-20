@@ -74,6 +74,7 @@ export interface PeptideDesignCandidate {
   iptm: number | null;
   ipsae: number | null;
   oralScore: number | null;
+  permeabilityVersion?: number;
   polarFraction: number | null;
   solubility: { label: string; detail: string } | null;
   paretoRank: number | null;
@@ -1076,6 +1077,7 @@ export function mergeCandidateRows(rows: PeptideDesignCandidate[]): PeptideDesig
             ? prev.interfaceMetricSource
             : row.interfaceMetricSource,
       oralScore: prev.oralScore ?? row.oralScore,
+      permeabilityVersion: prev.oralScore === null ? row.permeabilityVersion : prev.permeabilityVersion,
       paretoRank: row.source === 'result' ? row.paretoRank ?? prev.paretoRank : prev.paretoRank ?? row.paretoRank,
       paretoAxis: row.source === 'result' ? row.paretoAxis : prev.paretoAxis ?? row.paretoAxis,
       polarFraction: prev.polarFraction ?? row.polarFraction,
@@ -1191,7 +1193,8 @@ export function parseCandidateRows(
       const iptm = normalizeIptm(firstFiniteMetric(row, ['pair_iptm', 'iptm', 'ligand_iptm', 'protein_iptm']));
       const composition = asRecord(row.composition);
       const polarFraction = readPolarFraction(composition);
-      const oralScore = normalizeIptm(firstFiniteMetric(row, ['oral_score', 'oralScore']));
+      const permeabilityVersion = firstFiniteMetric(row, ['permeability_version', 'permeabilityVersion']) ?? undefined;
+      const oralScore = normalizeIptm(firstFiniteMetric(row, ['permeability_score', 'permeabilityScore', 'oral_score', 'oralScore']));
       const paretoRank = firstFiniteMetric(row, ['pareto_rank', 'paretoRank']);
       const score = storedScore ?? computePeptideCompositeScore(row, plddt, interfaceMetric.value);
       const generation = firstFiniteMetric(row, ['generation', 'iteration', 'iter']);
@@ -1229,6 +1232,7 @@ export function parseCandidateRows(
         iptm,
         ipsae,
         oralScore,
+        permeabilityVersion,
         polarFraction,
         solubility: formatSolubility(composition.version === 1 ? composition.solubility : null),
         paretoAxis: row.pareto_third_objective === 'polar_floor' || row.pareto_third_objective === 'solubility_um_ph74'

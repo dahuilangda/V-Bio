@@ -1,7 +1,9 @@
 export type MetricBand = 'Low' | 'Medium' | 'High';
 
-export function polarBand(value: number): MetricBand {
-  return value < 0.214 ? 'Low' : value > 0.247 ? 'High' : 'Medium';
+export function solubilityBand(fraction: number | null): MetricBand | '—' {
+  if (fraction === null || !Number.isFinite(fraction) || fraction <= 0 || fraction >= 1) return '—';
+  const ratio = Math.round((1 / fraction - 1) * 1e6) / 1e6;
+  return ratio > 3.25 ? 'Low' : ratio < 3 ? 'High' : 'Medium';
 }
 
 export function oralBands(candidates: ReadonlyArray<{ oralScore: number | null }>) {

@@ -84,10 +84,10 @@ function settings(overrides: Partial<Props> = {}): string {
   return renderToString(<WorkflowRuntimeSettingsSection {...props} {...overrides} />);
 }
 
-const SWITCH = /<input type="checkbox"([^>]*)\/><span>Consider oral delivery<\/span>/;
+const SWITCH = /<input type="checkbox"([^>]*)\/><span>Permeability<\/span>/;
 const TEXT = (html: string): string => html.split('<!-- -->').join('');
 
-describe('oral delivery switch', () => {
+describe('permeability switch', () => {
   it('is an unchecked switch of the peptide settings until it is turned on', () => {
     const html = settings();
     expect(SWITCH.exec(html)?.[1]).toBe('');
@@ -95,7 +95,7 @@ describe('oral delivery switch', () => {
     expect(html).not.toContain('residues · residues');
   });
 
-  it('keeps a selected custom residue available for fixed placement in oral mode', () => {
+  it('keeps a selected custom residue available for fixed placement in permeability mode', () => {
     const html = settings({
       isPeptideOralDelivery: true,
       peptideResiduePool: [{ kind: 'custom', code: 'XAA', smiles: 'N[C@@H](CCCC)C(=O)O', label: 'Custom XAA' }],
@@ -110,10 +110,10 @@ describe('oral delivery switch', () => {
     const html = settings({ isPeptideOralDelivery: true });
     expect(SWITCH.exec(html)?.[1]).toBe(' checked=""');
     expect(html).toContain('<option value="linear" disabled="">Linear');
-    expect(html).toContain('(turn off oral delivery)');
-    expect(html).toContain('title="Oral delivery supports L-peptides only"');
+    expect(html).toContain('(turn off permeability)');
+    expect(html).toContain('title="Permeability supports L-peptides only"');
     expect(TEXT(html)).toContain('Cyclic · 6–12 residues · A V L I F P');
-    expect(html).toContain('Bhardwaj et al. (Cell 2022)');
+    expect(html).toContain('including modifications and the linker');
     expect(html).toContain('Fixed Non-natural Residue Modifications');
     expect(html).toContain('Non-natural residue count');
     expect(html).not.toContain('Initial peptide structure');
@@ -134,6 +134,6 @@ describe('oral delivery switch', () => {
   });
 
   it('is not offered outside the peptide workflow', () => {
-    expect(settings({ isPeptideDesignWorkflow: false })).not.toContain('Consider oral delivery');
+    expect(settings({ isPeptideDesignWorkflow: false })).not.toContain('Permeability');
   });
 });

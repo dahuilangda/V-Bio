@@ -499,7 +499,7 @@ def oral_residue_donors(options: Dict[str, Any], custom_molecules: List[Dict[str
     donors = {}
     for code in sorted(codes):
         if definitions.get(code, {}).get("cTerminalAmidated") or PEPTIDE_PRESET_PLACEMENT_RULES.get(code) in {"n_term", "c_term"}:
-            raise ValueError(f"{code} 仅限末端，不能作为口服环肽的内部残基。")
+            raise ValueError(f"{code} 仅限末端，不能作为环肽的内部残基。")
         donors[code] = residue_amide_donor(code, definitions)
     return donors
 
@@ -849,9 +849,6 @@ def _measured_solubilities(composition: dict) -> dict:
     return {key: median(values) for key, values in groups.items()}
 
 
-POLAR_FLOOR = 0.214
-
-
 def _oral_third_objective(results: list) -> tuple[str, list[float]]:
     compositions = [row.get("composition") or {} for row in results]
     measurements = [_measured_solubilities(item) for item in compositions]
@@ -861,7 +858,7 @@ def _oral_third_objective(results: list) -> tuple[str, list[float]]:
             return "solubility_um_ph74", [median(items[key] for key in shared) for items in measurements]
     fractions = [_peptide_float(item.get("balance") or {}, "polar_fraction", -1) for item in compositions]
     if fractions and all(0 <= value <= 1 for value in fractions):
-        return "polar_floor", [min(value, POLAR_FLOOR) for value in fractions]
+        return "polar_floor", [min(value, peptide_oral.POLAR_FLOOR) for value in fractions]
     return "none", []
 
 
@@ -3440,6 +3437,7 @@ def _build_esm3_strategy(
     proposer_suffix: str,
     random_seed: int,
     allowed_aas: Optional[str] = None,
+    permeability_version: Optional[int] = None,
 ) -> Esm3Strategy:
     log_path = Path(temp_dir) / "proposals.log"
 
@@ -3472,6 +3470,7 @@ def _build_esm3_strategy(
         fixed_prefix=proposer_prefix,
         fixed_suffix=proposer_suffix,
         allowed_aas=list(allowed_aas) if allowed_aas else None,
+        permeability_version=permeability_version,
         min_entropy=peptide_oral.MIN_ENTROPY if allowed_aas else None,
         seed=random_seed,
         task_queue=str(predict_args.get("esm3_task_queue") or ""),
@@ -3603,7 +3602,7 @@ def run_peptide_design_backend(
         excluded_aas = sorted(set(excluded_aas) | set(peptide_oral.excluded_residues()))
         oral_alphabet = peptide_oral.allowed_residues(excluded_aas)
         if not oral_alphabet:
-            raise ValueError("口服模式的可用残基为空：peptideExcludedAAs 不能排除全部 A V L I F P。")
+            raise ValueError("渗透性模式的可用残基为空：peptideExcludedAAs 不能排除全部 A V L I F P。")
     linker_ccd = str(options.get("peptideBicyclicLinkerCcd") or "SEZ").strip().upper() or "SEZ"
     fixed_mods_raw = options.get("peptideFixedModifications")
     fixed_modifications: List[Dict[str, Any]] = []
@@ -3775,6 +3774,7 @@ def run_peptide_design_backend(
     _ckpt_root = task_storage().scratch.path("peptide_checkpoints")
     _ckpt_path = _ckpt_root / f"{os.environ.get('VBIO_TASK_ID') or 'local'}.json"
     _start_generation = 1
+    permeability_version = peptide_oral.PERMEABILITY_VERSION if oral else None
 
     def _save_generation_checkpoint(gen: int) -> None:
         try:
@@ -3785,6 +3785,7 @@ def run_peptide_design_backend(
                 "evaluated": sorted(evaluated_sequences),
                 "elite_population": elite_population,
                 "all_results": all_results,
+                "permeability_version": permeability_version,
             })
             _tmp_ckpt = _ckpt_path.with_suffix(".json.tmp")
             _tmp_ckpt.write_text(payload)
@@ -3801,6 +3802,8 @@ def run_peptide_design_backend(
             evaluated_sequences = set(_saved.get("evaluated", []))
             elite_population = list(_saved.get("elite_population", []))
             all_results = list(_saved.get("all_results", []))
+            if oral:
+                permeability_version = _saved.get("permeability_version")
             if _start_generation > 1:
                 print(
                     f"[peptide-design] resumed from checkpoint: "
@@ -3913,6 +3916,7 @@ def run_peptide_design_backend(
             proposer_suffix=proposer_suffix,
             random_seed=random_seed,
             allowed_aas=oral_alphabet,
+            permeability_version=permeability_version,
         )
     pocket_constraint_blueprint: Optional[Dict[str, Any]] = (
         {"contacts": [[c, n] for c, n in pocket_author_contacts]}
@@ -4006,6 +4010,8 @@ def run_peptide_design_backend(
                     "pair_iptm_confidence": row.get("pair_iptm_confidence"),
                     "developability_score": row.get("developability_score"),
                     "oral_score": row.get("oral_score"),
+                    "permeability_score": row.get("permeability_score"),
+                    "permeability_version": row.get("permeability_version"),
                     "composition": row.get("composition"),
                     "pareto_rank": row.get("pareto_rank"),
                     "pareto_third_objective": row.get("pareto_third_objective"),
@@ -4268,9 +4274,13 @@ def run_peptide_design_backend(
             if isinstance(seed, int):
                 per_candidate_args["seed"] = int(seed) + generation_completed_base + idx
 
+            composition = peptide_composition(
+                candidate_sequence, design_mode, linker_ccd, product_modifications, custom_molecules, anchors,
+                chirality=peptide_chirality)
+            if permeability_version and composition is None:
+                raise ValueError(f"Cannot compute permeability for candidate {idx}. Check residue and linker definitions.")
             generation_jobs.append(
                 {
-
                     "proposal_group": candidate.get("proposal_group") or "ungrouped",
                     "generation": generation,
                     "candidate_index": idx,
@@ -4278,8 +4288,7 @@ def run_peptide_design_backend(
                     "modifications": candidate_modifications,
                     "cys_positions": candidate.get("cys_positions") if isinstance(candidate.get("cys_positions"), list) else [],
                     "candidate_yaml": candidate_yaml,
-                    "composition": peptide_composition(
-                        candidate_sequence, design_mode, linker_ccd, product_modifications, custom_molecules, anchors, chirality=peptide_chirality),
+                    "composition": composition,
                     "candidate_dir": candidate_dir,
                     "pocket_sequence_contacts": candidate_pocket_sequence,
                     "archive_path": archive_path,
@@ -4673,6 +4682,10 @@ def run_peptide_design_backend(
                     donors={m["position"] - 1: oral_donors[m["ccd"]] for m in candidate_modifications})
                 if oral else None)
             oral_score = oral_profile.pop("score") if oral_profile else None
+            if permeability_version:
+                if oral_profile is not None:
+                    oral_profile["geometry_score"] = oral_score if "backbone_hbonds" in oral_profile else None
+                oral_score = peptide_oral.permeability_score(job["composition"])
             degeneracy_flags = (
                 [] if oral else _seq_quality.degeneracy_flags(
                     candidate_sequence,
@@ -4745,7 +4758,9 @@ def run_peptide_design_backend(
                 "plddts": _extract_peptide_plddts(structure_file)
                 if structure_file else [],
             }
-            if oral:
+            if permeability_version:
+                result_row.update(permeability_score=oral_score, permeability_version=permeability_version)
+            elif oral:
                 result_row["design_reward"] = math.sqrt(max(0.0, composite_score or 0.0) * (oral_score or 0.0))
             all_results.append(result_row)
             all_results.sort(key=_peptide_rank_score, reverse=True)

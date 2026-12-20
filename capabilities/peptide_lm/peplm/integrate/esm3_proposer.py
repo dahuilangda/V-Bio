@@ -123,6 +123,7 @@ class ESM3Proposer:
         fixed_prefix: str = "",
         fixed_suffix: str = "",
         allowed_aas: list[str] | None = None,
+        permeability_version: int | None = None,
         min_entropy: float | None = None,
         task_queue: str = "",
         owner: str = "",
@@ -157,7 +158,9 @@ class ESM3Proposer:
         target_tag = f"{self.project_id}-{target_tag}"
         self.adapter_key = f"peptide-{chir}-{target_tag}"
         if self._allowed_aas is not None:
-            self.adapter_key += "-oral-cyclic" if self._cyclic else "-oral-bicyclic"
+            profile = f"permeability-v{permeability_version}" if permeability_version else "oral"
+            topology = "cyclic" if self._cyclic else "bicyclic"
+            self.adapter_key += f"-{profile}-{topology}"
         self.adapter_dir = esm3_adapter_dir(self.project_id, self.adapter_key)
         self.structure_mode = normalize_mode(structure_mode)
         self._cond = {

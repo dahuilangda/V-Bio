@@ -8,3 +8,10 @@ it.each([[true, 4], [false, 3]] as const)('renders accessible equations for oral
   expect(markup.match(/application\/x-tex/g)).toHaveLength(count);
   expect(markup).not.toContain('katex-error');
 });
+
+it('renders the permeability index separately from the legacy score', () => {
+  const markup = renderToStaticMarkup(<MetricFormula oral version={1} />);
+  expect(markup.match(/<math /g)).toHaveLength(3);
+  expect(markup).toContain('0.214');
+  expect(markup).not.toContain('0.55');
+});

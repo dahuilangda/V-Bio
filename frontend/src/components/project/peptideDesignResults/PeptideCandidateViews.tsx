@@ -9,11 +9,15 @@ import {
   toneForPlddtValue,
   type PeptideDesignCandidate
 } from './parseHelpers';
-import { polarBand, type MetricBand } from './metricBands';
+import { solubilityBand, type MetricBand } from './metricBands';
 import { MetricHelp } from './MetricHelp';
 import './PeptideCandidateViews.css';
 
-const POLAR_FRACTION_DESCRIPTION = 'Adjusted (N + O) / (N + O + C). Excludes non-donor peptide amide N and peptide carbonyl C. Composition only, on a 0–1 scale.';
+function SolubilityValue({ candidate }: { candidate: PeptideDesignCandidate }) {
+  const measurement = candidate.solubility;
+  if (measurement) return <span title={measurement.detail}>{measurement.label}</span>;
+  return <span title="Estimated solubility band from molecular composition">{solubilityBand(candidate.polarFraction)}</span>;
+}
 
 interface PeptideCandidateTableRowProps {
   candidate: PeptideDesignCandidate;
@@ -23,7 +27,6 @@ interface PeptideCandidateTableRowProps {
   scoreMin: number | null;
   scoreMax: number | null;
   showOral: boolean;
-  showPolarFraction: boolean;
   showSolubility: boolean;
   onOpen: (candidateId: string) => void;
   onSelect: (candidateId: string) => void;
@@ -37,7 +40,6 @@ export const PeptideCandidateTableRow = memo(function PeptideCandidateTableRow({
   scoreMin,
   scoreMax,
   showOral,
-  showPolarFraction,
   showSolubility,
   onOpen,
   onSelect
@@ -131,14 +133,9 @@ export const PeptideCandidateTableRow = memo(function PeptideCandidateTableRow({
           {candidate.paretoRank === 1 ? <span className="peptide-pareto-tag">Front</span> : null}
         </td>
       ) : null}
-      {showPolarFraction ? (
-        <td className="col-insights peptide-col-metric" title={POLAR_FRACTION_DESCRIPTION}>
-          <span className="peptide-table-value">{candidate.polarFraction === null ? '—' : polarBand(candidate.polarFraction)}</span>
-        </td>
-      ) : null}
       {showSolubility ? (
-        <td className="col-insights peptide-solubility" title={candidate.solubility?.detail}>
-          <span className="peptide-table-value">{candidate.solubility?.label ?? '—'}</span>
+        <td className="col-insights peptide-solubility">
+          <span className="peptide-table-value"><SolubilityValue candidate={candidate} /></span>
         </td>
       ) : null}
     </tr>
@@ -211,17 +208,12 @@ export const PeptideCandidateCard = memo(function PeptideCandidateCard({
         <div><dt>ipTM</dt><dd className={`peptide-table-value conf-tone-${iptmTone}`}>{formatInterfaceMetric(candidate.iptm)}</dd></div>
         <div><dt>ipSAE</dt><dd className={`peptide-table-value conf-tone-${ipsaeTone}`}>{formatInterfaceMetric(candidate.ipsae)}</dd></div>
         {candidate.oralScore !== null && (
-          <div className="peptide-card-property"><dt><span className="polar-help-label">Oral<MetricHelp oral axis={candidate.paretoAxis} /></span></dt><dd className="peptide-band">{oralBand ?? 'Unranked'}</dd></div>
+          <div className="peptide-card-property"><dt><span className="polar-help-label">Permeability<MetricHelp oral version={candidate.permeabilityVersion} axis={candidate.paretoAxis} /></span></dt><dd className="peptide-band">{oralBand ?? 'Unranked'}</dd></div>
         )}
-        {candidate.polarFraction !== null && (
+        {(candidate.polarFraction !== null || candidate.solubility) && (
           <div className="peptide-card-property">
-            <dt><span className="polar-help-label">Polar fraction<MetricHelp /></span></dt>
-            <dd title={POLAR_FRACTION_DESCRIPTION}>{polarBand(candidate.polarFraction)}</dd>
-          </div>
-        )}
-        {candidate.solubility && (
-          <div className="peptide-solubility" title={candidate.solubility.detail}>
-            <dt>Solubility</dt><dd>{candidate.solubility.label}</dd>
+            <dt><span className="polar-help-label">Solubility<MetricHelp /></span></dt>
+            <dd><SolubilityValue candidate={candidate} /></dd>
           </div>
         )}
       </dl>

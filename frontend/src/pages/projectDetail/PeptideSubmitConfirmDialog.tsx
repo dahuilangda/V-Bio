@@ -52,7 +52,7 @@ export function PeptideSubmitConfirmDialog({
     ['Predict & score', backendLabel(summary.backend)],
     ['Design mode', designMode],
     ['Chirality', summary.chirality === 'd' ? 'D-peptide' : 'L-peptide'],
-    ['Oral delivery', summary.oralDelivery ? 'Pareto front with binding' : 'Off'],
+    ['Permeability', summary.oralDelivery ? 'Pareto front with binding' : 'Off'],
     ['Binder length', summary.binderLengthLabel],
     ['Generations × population', `${summary.iterations} × ${summary.populationSize} (elite ${summary.eliteSize})`],
     ['Pocket guidance', summary.hasPocket ? 'Enabled' : 'None']

@@ -15,7 +15,7 @@ def test_cyclic_product_uses_exact_mass_and_closed_backbone():
         "index": 100, "polar_fraction": 0.5, "polar_atoms": 12, "other_carbons": 12, "peptide_carbonyls": 6, "non_donor_amide_n": 0}
     report.pop("solubility")
     assert report == {
-        "version": 1, "tpsa": 174.6, "exact_mass": 426.222683, "polar_density": 40.964502}
+        "version": 1, "aromatic_rings": 0, "tpsa": 174.6, "exact_mass": 426.222683, "polar_density": 40.964502}
 
 
 @pytest.mark.parametrize("linker, mass, tpsa", [

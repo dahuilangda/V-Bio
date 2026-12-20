@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest';
-import { oralBands, polarBand } from './metricBands';
+import { oralBands, solubilityBand } from './metricBands';
 
-it('keeps the polar fraction boundaries inside the middle band', () => {
-  expect([0, 0.214, 0.247, 1].map(polarBand)).toEqual(['Low', 'Medium', 'Medium', 'High']);
+it('keeps the solubility boundaries inside the middle band', () => {
+  expect([null, 0, 1, NaN].map(solubilityBand)).toEqual(['—', '—', '—', '—']);
+  expect([0.21, 0.235294118, 0.25, 0.3].map(solubilityBand)).toEqual(['Low', 'Medium', 'Medium', 'High']);
 });
 
 it('groups ties across the whole result and omits missing scores', () => {

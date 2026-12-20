@@ -140,13 +140,13 @@ def test_a_bicyclic_request_needs_room_around_its_fixed_seed_and_an_overlapping_
     assert peptide_oral.request_error(base, "bicyclic", "l", "esm3") is None
     seeded = {**base, "peptideSequenceMask": "XXXXXXXXAVLF"}
     assert peptide_oral.request_error(seeded, "bicyclic", "l", "esm3") == (
-        "双环口服设计的最短长度须不小于固定残基数 + 7（4 + 7 = 11），当前 Min=8。")
+        "双环渗透性设计的最短长度须不小于固定残基数 + 7（4 + 7 = 11），当前 Min=8。")
     assert peptide_oral.request_error({**seeded, "peptideLengthMin": 11}, "bicyclic", "l", "esm3") is None
     assert peptide_oral.request_error({**base, "peptideLengthMin": 6, "peptideLengthMax": 7},
-                                      "bicyclic", "l", "esm3") == "口服模式的肽长度窗口须与 8–12 有交集，当前为 6–7。"
+                                      "bicyclic", "l", "esm3") == "渗透性模式的肽长度窗口须与 8–12 有交集，当前为 6–7。"
     assert peptide_oral.request_error(
         {"peptideOralDelivery": True, "peptideDesignMode": "linear"}, "linear", "l", "esm3") == (
-        "口服模式支持头尾环化（cyclic）与双环（bicyclic）肽，不支持直链肽。")
+        "渗透性模式支持头尾环化（cyclic）与双环（bicyclic）肽，不支持直链肽。")
     pinned = {**base, "peptideFixedModifications": [{"position": 2, "ccd": "NLE"}]}
     assert peptide_oral.request_error(pinned, "cyclic", "l", "esm3") is None
     for position in (0, 2, 9, 1.5, True):
@@ -223,3 +223,17 @@ def test_candidates_outside_the_profile_have_no_report_and_structureless_reports
     report = peptide_oral.candidate_report("VLPLVLPL")
     assert (report["score"], report["mean_hydropathy"], report["min_backbone_hbonds"]) == (0.0, 2.55, 2)
     assert "backbone_hbonds" not in report
+
+
+def test_permeability_uses_adjusted_counts_and_caps_carbon_credit():
+    def value(carbon, rings):
+        return peptide_oral.permeability_score({
+            "balance": {"other_carbons": carbon, "polar_atoms": 10}, "aromatic_rings": rings,
+        })
+
+    assert value(30, 0) == .75
+    assert value(30, 1) == pytest.approx(30 / 41, abs=1e-6)
+    assert value(40, 0) == value(80, 0) == .786
+    assert value(40, 1) == value(80, 1) < .786
+    with pytest.raises(ValueError):
+        value(0, 0)

@@ -7,6 +7,8 @@ import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+POLAR_FLOOR = 0.214
+PERMEABILITY_VERSION = 1
 ORAL_OPTION = "peptideOralDelivery"
 MIN_LENGTH = 6
 MAX_LENGTH = 12
@@ -67,7 +69,7 @@ def min_length_for(design_mode: str) -> int:
 def fixed_length(length: int, min_length: int = MIN_LENGTH) -> int:
     """A single requested length, which the profile cannot leave."""
     if not min_length <= int(length) <= MAX_LENGTH:
-        raise ValueError(f"口服模式的肽长度须在 {min_length}–{MAX_LENGTH} 之间，当前为 {int(length)}。")
+        raise ValueError(f"渗透性模式的肽长度须在 {min_length}–{MAX_LENGTH} 之间，当前为 {int(length)}。")
     return int(length)
 
 
@@ -78,7 +80,7 @@ def length_window(low: Optional[int], high: Optional[int],
         return min_length, MAX_LENGTH
     window = max(min_length, int(low)), min(MAX_LENGTH, int(high))
     if window[0] > window[1]:
-        raise ValueError(f"口服模式的肽长度窗口须与 {min_length}–{MAX_LENGTH} 有交集，当前为 {low}–{high}。")
+        raise ValueError(f"渗透性模式的肽长度窗口须与 {min_length}–{MAX_LENGTH} 有交集，当前为 {low}–{high}。")
     return window
 
 
@@ -110,15 +112,15 @@ def request_error(options: Dict[str, Any], design_mode: str, chirality: str, pro
     if not requested(options):
         return None
     if design_mode not in ("cyclic", "bicyclic"):
-        return "口服模式支持头尾环化（cyclic）与双环（bicyclic）肽，不支持直链肽。"
+        return "渗透性模式支持头尾环化（cyclic）与双环（bicyclic）肽，不支持直链肽。"
     if chirality != "l":
-        return "口服模式目前只支持 L 型肽。"
+        return "渗透性模式目前只支持 L 型肽。"
     if proposer != "esm3":
-        return "口服模式目前只支持 ESM3 提议器。"
+        return "渗透性模式目前只支持 ESM3 提议器。"
     if options.get("peptideUseInitialSequence") is True:
         reference = str(options.get("peptideInitialSequence") or "").strip().upper()
         if not reference or not set(reference) <= set(AMINO_ACIDS):
-            return "口服模式的参考序列须由标准氨基酸组成。"
+            return "渗透性模式的参考序列须由标准氨基酸组成。"
     window = "peptideLengthMin" in options or "peptide_length_min" in options
     try:
         low, _, nominal = resolve_length(
@@ -157,7 +159,7 @@ def request_error(options: Dict[str, Any], design_mode: str, chirality: str, pro
         return "可替换位点不足，请降低非天然残基最小数量。"
     fixed = _fixed_mask_residues(options)
     if design_mode == "bicyclic" and low is not None and fixed and low < fixed + BICYCLIC_SEED_SLACK:
-        return (f"双环口服设计的最短长度须不小于固定残基数 + {BICYCLIC_SEED_SLACK}"
+        return (f"双环渗透性设计的最短长度须不小于固定残基数 + {BICYCLIC_SEED_SLACK}"
                 f"（{fixed} + {BICYCLIC_SEED_SLACK} = {fixed + BICYCLIC_SEED_SLACK}），当前 Min={low}。")
     return None
 
@@ -226,7 +228,7 @@ def random_sequence(alphabet: str, length: int, rng: random.Random) -> str:
         sequence = "".join(rng.choice(alphabet) for _ in range(length))
         if assess(sequence).compliant:
             return sequence
-    raise ValueError(f"无法从残基集合 {alphabet} 中得到符合口服模式的 {length} 肽。")
+    raise ValueError(f"无法从残基集合 {alphabet} 中得到符合渗透性模式的 {length} 肽。")
 
 
 def seed_sequences(alphabet: str, lengths: Sequence[int], rng: random.Random) -> List[str]:
@@ -350,6 +352,17 @@ def structure_backbone_hbonds(structure_path: Any, sequence: str, chain_id: str,
         geometry = residues_from_chain(residues, cyclic, donors)
         return backbone_hbonds(geometry, cyclic) if geometry else None
     return None
+
+
+def permeability_score(composition: dict) -> float:
+    balance = composition["balance"]
+    polar = balance["polar_atoms"]
+    carbon = balance["other_carbons"]
+    rings = composition["aromatic_rings"]
+    if polar <= 0 or carbon <= 0 or rings < 0:
+        raise ValueError("Invalid peptide composition for permeability scoring")
+    effective_carbon = min(carbon, polar * (1 - POLAR_FLOOR) / POLAR_FLOOR)
+    return round(effective_carbon / (effective_carbon + polar + rings), 6)
 
 
 def score(length: int, bonds: Dict[str, Any]) -> float:

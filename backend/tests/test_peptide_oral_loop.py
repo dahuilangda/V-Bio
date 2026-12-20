@@ -177,15 +177,18 @@ def test_an_oral_run_keeps_every_candidate_in_the_profile_and_exports_a_binding_
     sequences = [row["sequence"] for row in top]
 
     assert (summary["summary"]["oral_delivery"], summary["peptide_design"]["oral_delivery"]) == (True, True)
-    assert sequences == [present(item) for item in FRONT + DOMINATED]
+    expected = FRONT + (DOMINATED if head_to_tail else DOMINATED[::-1])
+    assert sequences == [present(item) for item in expected]
     assert all(row["composition"]["polar_density"] > 0 for row in top)
-    assert [row["pareto_rank"] for row in top] == [1, 1, 1, 2, 2]
-    assert [row["oral_score"] for row in top] == [peptide_oral.score(BINDER_LENGTH, bond_table(item)) for item in sequences]
+    assert [row["pareto_rank"] for row in top] == ([1, 1, 2, 3, 3] if head_to_tail else [1, 1, 2, 2, 3])
+    assert all(row["permeability_version"] == 1 for row in top)
+    assert all(row["permeability_score"] == row["oral_score"] == peptide_oral.permeability_score(row["composition"]) for row in top)
+    assert [row["oral_profile"]["geometry_score"] for row in top] == [peptide_oral.score(BINDER_LENGTH, bond_table(item)) for item in sequences]
     assert all(peptide_oral.assess(item, head_to_tail).compliant for item in sequences)
     assert all(row["oral_profile"]["backbone_hbonds"] == OUTCOMES[item][2] for row, item in zip(top, sequences))
-    rewards = {row["sequence"]: (row["composite_score"] * row["oral_score"]) ** 0.5 for row in top}
+    rewards = {row["sequence"]: row["composite_score"] for row in top}
     updates = [item for item in service.esm3 if item["mode"] == "learn"]
-    assert updates and all(item["adapter_key"].endswith(f"-oral-{design_mode}") for item in updates)
+    assert updates and all(item["adapter_key"].endswith(f"-permeability-v1-{design_mode}") for item in updates)
     learned = [row for item in updates for row in item["rollouts"] if row["sequence"] in rewards]
     assert learned and all(row["reward"] == pytest.approx(rewards[row["sequence"]]) for row in learned)
     assert all(row["binder_avg_plddt"] == 90.0 for row in top)

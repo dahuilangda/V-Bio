@@ -711,7 +711,7 @@ export function WorkflowRuntimeSettingsSection({
         const key = `${section.kind}:${entry.ccd}`;
         const rule = residuePlacementRule(entry);
         if (isPeptideOralDelivery && (rule !== 'any' || entry.cTerminalAmidated)) {
-          status.set(key, { selectable: false, allowedPositions: [], reason: 'Terminal-only residues are unavailable in oral mode.', placement: placementLabel(rule) });
+          status.set(key, { selectable: false, allowedPositions: [], reason: 'Terminal-only residues are unavailable in permeability mode.', placement: placementLabel(rule) });
           return;
         }
         let candidatePositions = positions;
@@ -1062,7 +1062,7 @@ export function WorkflowRuntimeSettingsSection({
                         disabled={!isEditable}
                       >
                         <option value="linear" disabled={isPeptideOralDelivery}>
-                          Linear{isPeptideOralDelivery ? ' (turn off oral delivery)' : ''}
+                          Linear{isPeptideOralDelivery ? ' (turn off permeability)' : ''}
                         </option>
                         <option value="cyclic" disabled={normalizedBackend === 'alphafold3'}>
                           Cyclic{normalizedBackend === 'alphafold3' ? ' (Protenix2Dock only)' : ''}
@@ -1090,7 +1090,7 @@ export function WorkflowRuntimeSettingsSection({
                           title={!dChiralityAvailable
                             ? 'D-design requires a proposer and scorer that declare D support'
                             : isPeptideOralDelivery
-                              ? 'Oral delivery supports L-peptides only'
+                              ? 'Permeability supports L-peptides only'
                               : 'D-design runs the mirror workflow'}
                         >
                           D-peptide
@@ -1124,9 +1124,9 @@ export function WorkflowRuntimeSettingsSection({
                       onChange={(e) => onPeptideOralDeliveryChange(e.target.checked)}
                       disabled={!isEditable}
                     />
-                    <span>Consider oral delivery</span>
+                    <span>Permeability</span>
                     <span className="peptide-seed-info" onClick={(e) => e.preventDefault()}>
-                      <InfoTip text={`Bhardwaj et al. (Cell 2022) inspired this ESM3 profile for L-peptides. It balances predicted binding with internal backbone hydrogen bonds and ring size. The score does not predict oral bioavailability.`} align="start" />
+                      <InfoTip text={`Adds an experimental permeability index to Pareto ranking, including modifications and the linker. It performed poorly on independent scaffolds.`} align="start" />
                     </span>
                   </label>
                   {isPeptideOralDelivery ? (
@@ -1224,7 +1224,7 @@ export function WorkflowRuntimeSettingsSection({
                     <div className="peptide-residue-usage">
                       <span className="peptide-residue-usage-title">
                         Non-natural residue count
-                        <InfoTip text="Additional substitutions per candidate. Fixed modifications are separate. Set Max to 0 for fixed positions only in oral mode." align="start" />
+                        <InfoTip text="Additional substitutions per candidate. Fixed modifications are separate. Set Max to 0 for fixed positions only in permeability mode." align="start" />
                       </span>
                       <div className="peptide-range-pair">
                         <label className={`peptide-range-box${residuePoolControlsDisabled || selectedNonNaturalCount === 0 ? ' is-disabled' : ''}`}>

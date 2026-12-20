@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 
 const MetricFormula = lazy(() => import('./MetricFormula'));
 
-export function MetricHelp({ oral = false, axis }: { oral?: boolean; axis?: PeptideDesignCandidate['paretoAxis'] }) {
+export function MetricHelp({ oral = false, axis, version }: { oral?: boolean; version?: number; axis?: PeptideDesignCandidate['paretoAxis'] }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -61,7 +61,7 @@ export function MetricHelp({ oral = false, axis }: { oral?: boolean; axis?: Pept
         type="button"
         className="polar-help-trigger"
         ref={trigger}
-        aria-label={oral ? "Oral guide" : "Polar fraction guide"}
+        aria-label={oral ? "Permeability guide" : "Solubility guide"}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         aria-haspopup="dialog"
@@ -82,7 +82,7 @@ export function MetricHelp({ oral = false, axis }: { oral?: boolean; axis?: Pept
         <CircleAlert size={15} strokeWidth={1.8} aria-hidden="true" />
       </button>
       {open && createPortal(
-        <div ref={panel} id={id} className="polar-help-panel" role="dialog" aria-label={oral ? 'Oral ranking' : 'Polar fraction bands'}
+        <div ref={panel} id={id} className="polar-help-panel" role="dialog" aria-label={oral ? 'Permeability ranking' : 'Solubility bands'}
           onKeyDown={(event) => {
             if (event.key !== 'Tab') return;
             const buttons = event.currentTarget.querySelectorAll('button');
@@ -95,24 +95,26 @@ export function MetricHelp({ oral = false, axis }: { oral?: boolean; axis?: Pept
           onClick={(event) => event.stopPropagation()}>
           {oral ? (
             <>
-              <strong>Oral · relative rank</strong>
+              <strong>Permeability · relative rank</strong>
               <p>Low, Medium and High mark the bottom, middle and top thirds of the current results. Ties share a rank.</p>
-              <p>The score reflects backbone hydrogen bonds and size. It does not predict oral bioavailability.</p>
-              <small>Unranked means all scores are tied. Front compares binding and Oral
+              <p>{version === 1
+                ? 'Experimental ranking by composition. It performed poorly on independent scaffolds.'
+                : 'Legacy score based on backbone hydrogen bonds and length. It does not estimate absorption.'}</p>
+              <small>Unranked means all scores are tied. Front compares binding and permeability
                 {axis === 'polar_floor' ? ' with polar fraction capped at 0.214. This limit does not predict solubility.'
                   : axis === 'solubility_um_ph74' ? ' with measured solubility from shared assays at pH 7.4.' : '.'}</small>
             </>
           ) : (
             <>
-              <strong>Polar fraction</strong>
-              <p>Approximate thirds of 6,829 cyclic peptides in CycPeptMPDB, 6–12 residues long.</p>
+              <strong>Solubility</strong>
+              <p>Values in µM are measured. High, Medium and Low are exploratory estimates based on the adjusted carbon-to-polar ratio.</p>
               <div className="polar-help-comparison">
-                <b>Low</b><span>Below 0.214</span>
-                <b>Medium</b><span>0.214–0.247</span>
-                <b>High</b><span>Above 0.247</span>
+                <b>High</b><span>Below 3.00</span>
+                <b>Medium</b><span>3.00–3.25</span>
+                <b>Low</b><span>Above 3.25</span>
               </div>
-              <p>High means a larger share of polar atoms. It does not imply better absorption.</p>
-              <small>Exploratory bands. No validated cutoff for bicyclic peptides or custom residues.</small>
+              <p>Lower ratios indicate more polar groups per carbon. These bands cannot determine a concentration or account for pH.</p>
+              <small>Unvalidated for bicyclic peptides and custom residues.</small>
             </>
           )}
           {(['formula', 'validation'] as const).map((key) => (
@@ -124,15 +126,15 @@ export function MetricHelp({ oral = false, axis }: { oral?: boolean; axis?: Pept
                 aria-controls={id + key}
                 onClick={() => setSection(section === key ? null : key)}
               >
-                {key === 'formula' ? 'Formula' : oral ? 'Oral validation' : 'Solubility validation'}
+                {key === 'formula' ? 'Formula' : oral ? 'Permeability validation' : 'Solubility validation'}
                 <ChevronDown size={15} aria-hidden="true" />
               </button>
               <section id={id + key} hidden={section !== key}>
                 {section === key && (key === 'formula' ? (
                   <Suspense fallback={<p>Loading formula…</p>}>
-                    <MetricFormula oral={oral} />
+                    <MetricFormula oral={oral} version={version} />
                   </Suspense>
-                ) : <Validation oral={oral} />)}
+                ) : <Validation oral={oral} version={version} />)}
               </section>
             </div>
           ))}
@@ -143,7 +145,24 @@ export function MetricHelp({ oral = false, axis }: { oral?: boolean; axis?: Pept
   );
 }
 
-function Validation({ oral }: { oral: boolean }) {
+function Validation({ oral, version }: { oral: boolean; version?: number }) {
+  if (oral && version === 1) {
+    return (
+      <>
+        <p>Development · CycPeptMPDB 1.2, P ≥ 10⁻⁶ cm/s.</p>
+        <table className="polar-validation-table">
+          <thead><tr><th>Assay</th><th>Count</th><th>AUC</th><th>EF25</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">PAMPA</th><td>3,104</td><td>0.724</td><td>1.30</td></tr>
+            <tr><th scope="row">Caco-2</th><td>137</td><td>0.749</td><td>1.34</td></tr>
+            <tr><th scope="row">RRCK</th><td>142</td><td>0.571</td><td>1.00</td></tr>
+          </tbody>
+        </table>
+        <p>EF25 compares the top quarter’s hit rate with the full set.</p>
+        <p>Independent ChEMBL scaffolds · AUC 0.150 for Caco-2 (28) and 0.375 for PAMPA (10). No reliable separation. Bicyclic peptides remain unvalidated.</p>
+      </>
+    );
+  }
   if (oral) {
     return (
       <>
@@ -163,15 +182,15 @@ function Validation({ oral }: { oral: boolean }) {
 
   return (
     <>
-      <p>ROC AUC for detecting solubility below 30 µM. Lower fractions were tested as a signal of low solubility.</p>
+      <p>ROC AUC for detecting solubility below 30 µM. Higher ratios indicate greater risk.</p>
       <table className="polar-validation-table">
         <thead><tr><th>ChEMBL 37</th><th>Raw value</th><th>Bands</th></tr></thead>
         <tbody>
-          <tr><th scope="row">Initial · 97</th><td>0.866</td><td>0.793</td></tr>
-          <tr><th scope="row">Additional · 27</th><td>0.730</td><td>0.618</td></tr>
+          <tr><th scope="row">Initial · 97</th><td>0.866</td><td>0.814</td></tr>
+          <tr><th scope="row">Additional · 27</th><td>0.730</td><td>0.615</td></tr>
         </tbody>
       </table>
-      <p>Low solubility affected 29 of 97 and 8 of 27. Conditions varied. Capping at 0.214 reduced AUC to 0.612 and 0.516.</p>
+      <p>Low solubility affected 29 of 97 and 8 of 27. Conditions varied. These exploratory cutoffs reflect both datasets.</p>
       <p>In a separate linear peptide check, all 2,628 sequence–solvent pairs fell in High (band AUC 0.500).</p>
     </>
   );

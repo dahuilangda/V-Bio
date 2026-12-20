@@ -252,8 +252,7 @@
   grid-column: span 3;
 }
 
-.peptide-card-properties > .peptide-card-property:nth-child(4):last-child,
-.peptide-card-properties > .peptide-card-property:nth-child(4):has(+ .peptide-solubility) {
+.peptide-card-properties > .peptide-card-property:nth-child(4):last-child {
   grid-column: 1 / -1;
 }
 
@@ -271,12 +270,8 @@
   margin: 2px 0 0;
 }
 
-.peptide-card-properties .peptide-solubility {
-  grid-column: 1 / -1;
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  flex-wrap: wrap;
+.peptide-card-property dd {
+  overflow-wrap: anywhere;
 }
 
 .peptide-card-heading > .peptide-card-rank,
