@@ -248,3 +248,22 @@
   color: var(--muted);
   border: 1px solid var(--line);
 }
+
+.peptide-result-table.lead-opt-result-table .col-insights.peptide-solubility {
+  width: 176px !important;
+  min-width: 176px !important;
+  text-align: center;
+}
+
+.peptide-card-metric-strip .peptide-solubility {
+  grid-column: 1 / -1;
+  order: 1;
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.peptide-solubility small {
+  flex-basis: 100%;
+  display: block;
+  font-weight: 400;
+}

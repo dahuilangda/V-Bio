@@ -19,7 +19,7 @@ import {
   type PeptideDesignResultsWorkspaceProps,
   type PeptideSortKey,
 } from './peptideDesignResults/parseHelpers';
-import { PeptideCandidateCard, PeptideCandidateTableRow } from './peptideDesignResults/PeptideCandidateViews';
+import { BALANCE_DESCRIPTION, PeptideCandidateCard, PeptideCandidateTableRow } from './peptideDesignResults/PeptideCandidateViews';
 export function PeptideDesignResultsWorkspace({
   projectTaskId,
   resultsGridRef,
@@ -115,6 +115,7 @@ export function PeptideDesignResultsWorkspace({
     [candidates]
   );
   const showOral = useMemo(() => candidates.some((candidate) => candidate.oralScore !== null), [candidates]);
+  const showBalance = candidates.some((candidate) => candidate.peptideBalance !== null);
   const sortKey = sort?.key ?? (showOral ? 'rank' : 'score');
   const sortDirection = sort?.direction ?? (showOral ? 'asc' : 'desc');
   const interfaceMetricHeaderLabel = useMemo(() => {
@@ -135,6 +136,10 @@ export function PeptideDesignResultsWorkspace({
       if (sortKey === 'generation') diff = score(a.generation) - score(b.generation);
       if (sortKey === 'length') diff = score(a.sequence?.length ?? null) - score(b.sequence?.length ?? null);
       if (sortKey === 'score') diff = score(a.score) - score(b.score);
+      if (sortKey === 'peptideBalance') {
+        if (a.peptideBalance === null || b.peptideBalance === null) return Number(a.peptideBalance === null) - Number(b.peptideBalance === null) || a.rank - b.rank;
+        diff = a.peptideBalance - b.peptideBalance;
+      }
       if (sortKey === 'oral') diff = score(a.oralScore) - score(b.oralScore);
       if (sortKey === 'plddt') diff = score(a.plddt) - score(b.plddt);
       if (sortKey === 'interface') diff = score(a.interfaceMetric) - score(b.interfaceMetric);
@@ -273,7 +278,7 @@ export function PeptideDesignResultsWorkspace({
   }, []);
 
   const onSort = (key: PeptideSortKey) => {
-    const ascending = key === sortKey ? sortDirection === 'desc' : key === 'rank';
+    const ascending = key === sortKey ? sortDirection === 'desc' : key === 'rank' || key === 'peptideBalance';
     setSort({ key, direction: ascending ? 'asc' : 'desc' });
   };
 
@@ -352,6 +357,16 @@ export function PeptideDesignResultsWorkspace({
                   </button>
                 </th>
               ) : null}
+              {showBalance ? (
+                <>
+                  <th className="col-insights peptide-col-metric">
+                    <button type="button" className="peptide-sort-btn" onClick={() => onSort('peptideBalance')} title={BALANCE_DESCRIPTION}>
+                      Balance{sortMark('peptideBalance')}
+                    </button>
+                  </th>
+                  <th className="col-insights peptide-solubility" title="Ref. shows the middle 50% of similar-index compounds at pH 7.4, not a prediction.">Solubility</th>
+                </>
+              ) : null}
             </tr>
           </thead>
           <tbody>
@@ -364,13 +379,14 @@ export function PeptideDesignResultsWorkspace({
                 scoreMin={scoreRange.min}
                 scoreMax={scoreRange.max}
                 showOral={showOral}
+                showBalance={showBalance}
                 onOpen={openCandidateCard}
                 onSelect={selectCandidateCard}
               />
             ))}
             {sortedCandidates.length === 0 ? (
               <tr>
-                <td colSpan={showOral ? 8 : 7}>
+                <td colSpan={7 + Number(showOral) + 2 * Number(showBalance)}>
                   <div className="ligand-preview-empty">No designed peptide records yet.</div>
                 </td>
               </tr>

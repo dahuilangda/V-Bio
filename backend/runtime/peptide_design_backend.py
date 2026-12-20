@@ -87,6 +87,7 @@ from backend.runtime.linker_measurement import (
 )
 from backend.runtime import candidate_pool
 from backend.runtime import peptide_oral
+from backend.runtime.peptide_composition import peptide_composition
 from backend.runtime.design_strategy import (
     Esm3Strategy,
     Rfd4Strategy,
@@ -3924,6 +3925,7 @@ def run_peptide_design_backend(
                     "pair_iptm_confidence": row.get("pair_iptm_confidence"),
                     "developability_score": row.get("developability_score"),
                     "oral_score": row.get("oral_score"),
+                    "composition": row.get("composition"),
                     "pareto_rank": row.get("pareto_rank"),
                     "liability_penalty": row.get("liability_penalty"),
                     "target_chain_id": row.get("target_chain_id"),
@@ -4152,6 +4154,8 @@ def run_peptide_design_backend(
                 elif pos > len(candidate_sequence):
                     continue
                 candidate_fixed_modifications.append({**m, "position": pos})
+            product_modifications = candidate_fixed_modifications + candidate_modifications
+            anchors = candidate.get("cys_positions") if isinstance(candidate.get("cys_positions"), list) else []
             candidate_yaml = _build_peptide_candidate_yaml(
                 candidate_base_yaml_data,
                 binder_chain_id=binder_chain_id,
@@ -4160,11 +4164,9 @@ def run_peptide_design_backend(
                 linker_ccd=linker_ccd,
                 linker_chain_id=linker_chain_id,
                 linker_atom_map=linker_atom_map,
-                modifications=(
-                    candidate_fixed_modifications + candidate_modifications
-                ) if candidate_fixed_modifications else candidate_modifications,
+                modifications=product_modifications,
                 amidated_ccds=amidated_ccds,
-                cys_positions=candidate.get("cys_positions") if isinstance(candidate.get("cys_positions"), list) else None,
+                cys_positions=anchors or None,
                 pocket_constraint=candidate_pocket_constraint,
                 binder_only=(peptide_chirality == 'd'),
                 binder_msa=generation_binder_msa.get(candidate_sequence, "empty"),
@@ -4185,6 +4187,8 @@ def run_peptide_design_backend(
                     "modifications": candidate_modifications,
                     "cys_positions": candidate.get("cys_positions") if isinstance(candidate.get("cys_positions"), list) else [],
                     "candidate_yaml": candidate_yaml,
+                    "composition": peptide_composition(
+                        candidate_sequence, design_mode, linker_ccd, product_modifications, custom_molecules, anchors, chirality=peptide_chirality),
                     "candidate_dir": candidate_dir,
                     "pocket_sequence_contacts": candidate_pocket_sequence,
                     "archive_path": archive_path,
@@ -4614,6 +4618,7 @@ def run_peptide_design_backend(
                 "developability_score": developability_score,
                 "oral_score": oral_score,
                 "oral_profile": oral_profile,
+                "composition": job.get("composition"),
                 "liability_penalty": liability_penalty,
                 "degeneracy_flags": degeneracy_flags,
                 "degeneracy_penalty": degeneracy_penalty,

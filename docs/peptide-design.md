@@ -201,3 +201,13 @@ de novo 序列，其界面置信度天然低于共晶姿态（肽侧无共进化
 侧链塌陷/clash 的残余噪声由交付门禁把关（键长带、锚点自碰撞、主链完整性、
 界面深度），不合格样本被淘汰而非发货。对照实验可用 `PROTENIX_DISABLE_TFG=1`
 关闭引导。
+
+## 环肽组成与溶解度
+
+可还原完整产物的候选在结果中提供 `composition.version = 1`。Balance 按产物结构计数，分子为 N、O 原子总数扣除不带氢的肽键氮，分母为碳原子总数扣除肽键羰基碳，再乘 100。按 N–C(sp³)–C(=O)–N 匹配，每类原子按索引去重。自定义残基和双环连接子按实际结构计入。该值描述组成，无法区分同组成异构体，也没有计算 pH 电离、构象遮蔽或聚集。仅用于比较和排序，不参与生成奖励。
+
+`composition.solubility` 使用 µM。计算服务进程从 `VBIO_SOLUBILITY_REFERENCE` 或默认的 `~/.local/share/vbio/solubility/chembl-37.json` 加载独立参考包。替换数据时原子更新文件并保留版本。参考包由 [ChEMBL 37](https://www.ebi.ac.uk/chembl/) 的水溶解度记录筛选、换算并添加结构统计，衍生数据按 [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) 提供。
+
+- `measured` 要求规范异构 SMILES 相同且立体化学明确。保留逐条实验条件和来源。镜像 D 肽不以原始 L 肽查值。
+- `reference` 仅供 6–12 位首尾环肽在索引范围内比较。pH 7.4 下按结构取中位数，按 Balance 绝对差选最近 20 个结构，保留边界并列，要求至少两篇文献。返回实验四分位数和样本量。实验方法可能不同，参照组区间不能用作候选预测区间。
+- `unavailable`、`out_of_scope`、`insufficient_sources` 分别表示参考文件不可用、超出适用范围、来源不足。结构无法还原时整个 `composition` 为空。双环产物没有专用参照组。

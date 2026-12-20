@@ -25,7 +25,7 @@ export {
 export type { ResultsGridStyle };
 
 export type RuntimeState = 'SUCCESS' | 'RUNNING' | 'QUEUED' | 'FAILURE' | 'UNSCORED';
-export type PeptideSortKey = 'rank' | 'generation' | 'length' | 'score' | 'plddt' | 'interface' | 'oral';
+export type PeptideSortKey = 'rank' | 'generation' | 'length' | 'score' | 'plddt' | 'interface' | 'oral' | 'peptideBalance';
 export type ConfidenceTone = 'vhigh' | 'high' | 'low' | 'vlow' | 'na';
 export const PEPTIDE_RESULTS_PAGE_SIZE_OPTIONS = [8, 20, 50, 100] as const;
 export const EMPTY_RECORD_ROWS: Array<Record<string, unknown>> = [];
@@ -74,6 +74,8 @@ export interface PeptideDesignCandidate {
   iptm: number | null;
   ipsae: number | null;
   oralScore: number | null;
+  peptideBalance: number | null;
+  solubility: { label: string; detail: string; context?: string };
   paretoRank: number | null;
   generation: number | null;
   modelLabel: string;
@@ -1067,6 +1069,8 @@ export function mergeCandidateRows(rows: PeptideDesignCandidate[]): PeptideDesig
           : prev.interfaceMetricSource !== 'none'
             ? prev.interfaceMetricSource
             : row.interfaceMetricSource,
+      peptideBalance: prev.peptideBalance ?? row.peptideBalance,
+      solubility: prev.peptideBalance === null ? row.solubility : prev.solubility,
       iptm: prev.iptm ?? row.iptm,
       ipsae: prev.ipsae ?? row.ipsae,
       generation: prev.generation ?? row.generation,
@@ -1113,6 +1117,36 @@ export function parsePeptideCandidateModifications(row: Record<string, unknown>,
   return rows.sort((a, b) => a.position - b.position);
 }
 
+function formatSolubility(value: unknown) {
+  const data = asRecord(value);
+  const positive = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x > 0;
+  const format = (x: number) => Number(x.toPrecision(3)).toString();
+  const source = asString(data.source);
+  if (data.status === 'measured') {
+    const values = asRecordArray(data.observations).flatMap(({ um, ph, assay }) =>
+      positive(um) && positive(ph) ? [format(um) + ' µM at pH ' + ph + ' (' + asString(assay) + ')'] : []
+    );
+    if (values.length) {
+      return {
+        label: values.length > 1 ? values.length + ' readings' : values[0].split(' at')[0] + ' measured',
+        context: values.length === 1 ? values[0].split(' at ')[1] : source,
+        detail: [source, ...values].join(' · ')
+      };
+    }
+  }
+  const { q25_um: low, median_um: mid, q75_um: high, n, documents, ph } = data;
+  if (data.status === 'reference' && positive(low) && positive(mid) && positive(high) && low <= mid && mid <= high &&
+      positive(n) && n >= 20 && positive(documents) && documents >= 2 && ph === 7.4) {
+    return {
+      label: 'Ref. ' + format(low) + '–' + format(high) + ' µM',
+      context: 'pH 7.4 · n = ' + n + ' · IQR',
+      detail: source + ' · pH 7.4 · Middle 50% of ' + n + ' cyclic peptides with similar balance across ' + documents +
+        ' studies. Median ' + format(mid) + ' µM. Not a prediction for this peptide.'
+    };
+  }
+  return { label: 'Unknown', detail: data.status === 'out_of_scope' ? 'Outside reference coverage' : 'Insufficient solubility data' };
+}
+
 export function parseCandidateRows(
   rows: Array<Record<string, unknown>>,
   source: 'result' | 'live',
@@ -1153,6 +1187,9 @@ export function parseCandidateRows(
         ipsaeRaw ?? (interfaceMetric.source === 'ipsae' ? interfaceMetric.value : null)
       );
       const iptm = normalizeIptm(firstFiniteMetric(row, ['pair_iptm', 'iptm', 'ligand_iptm', 'protein_iptm']));
+      const composition = asRecord(row.composition);
+      const balanceIndex = asRecord(composition.balance).index;
+      const peptideBalance = composition.version === 1 && typeof balanceIndex === 'number' && Number.isFinite(balanceIndex) && balanceIndex > 0 ? balanceIndex : null;
       const oralScore = normalizeIptm(firstFiniteMetric(row, ['oral_score', 'oralScore']));
       const paretoRank = firstFiniteMetric(row, ['pareto_rank', 'paretoRank']);
       const score = storedScore ?? computePeptideCompositeScore(row, plddt, interfaceMetric.value);
@@ -1191,6 +1228,8 @@ export function parseCandidateRows(
         iptm,
         ipsae,
         oralScore,
+        peptideBalance,
+        solubility: formatSolubility(peptideBalance === null ? null : composition.solubility),
         paretoRank: paretoRank === null ? null : Math.max(1, Math.floor(paretoRank)),
         generation: generation === null ? null : Math.max(0, Math.floor(generation)),
         modelLabel,

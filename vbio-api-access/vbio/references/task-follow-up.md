@@ -50,3 +50,9 @@ For a result summary, inspect the full ZIP for structures and engine outputs. Us
 - For applicable complexes, look for `interface_sc` (shape complementarity) and `pair_ipsae` or the related directional ipSAE fields. Report the evaluated interface and direction when available. Use the server-computed values for the selected result and avoid attaching them to every sample. Distinguish a missing value from zero and from a metric that does not apply.
 - A cyclic chain that the platform completed into one molecule is reported as a single entity. Its per-residue confidence is the mean over the atoms of each residue; judge the ring from the structure, where its first and last residues are bonded.
 - Summarize only the fields that help the user interpret the outcome. Use a Markdown table when comparing samples. Present confidence and interface geometry as computational measures. Similar confidence values alone do not establish structural agreement or experimental accuracy.
+
+### Peptide candidate properties
+
+Read optional `composition.version = 1` from each candidate. Report `balance.index` as the N and O count excluding non-donor peptide amide nitrogens per 100 carbons excluding peptide carbonyl carbons. This composition descriptor has no validated target range.
+
+For `composition.solubility.status = measured`, report each observation with `um` (µM), `ph`, `assay` and `document`. For `reference`, identify the source, pH, sample size and `q25_um` to `q75_um` as the middle half of a comparison group. Never assign its median or interval to the candidate. Treat other statuses and missing fields as unknown. Preserve these distinctions in exports. The reference data are adapted from [ChEMBL 37](https://www.ebi.ac.uk/chembl/) under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).

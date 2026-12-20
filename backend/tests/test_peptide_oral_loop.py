@@ -177,6 +177,7 @@ def test_an_oral_run_keeps_every_candidate_in_the_profile_and_exports_a_binding_
 
     assert (summary["summary"]["oral_delivery"], summary["peptide_design"]["oral_delivery"]) == (True, True)
     assert sequences == [present(item) for item in FRONT + DOMINATED]
+    assert all(row["composition"]["polar_density"] > 0 for row in top)
     assert [row["pareto_rank"] for row in top] == [1, 1, 1, 2, 2]
     assert [row["oral_score"] for row in top] == [peptide_oral.score(BINDER_LENGTH, bond_table(item)) for item in sequences]
     assert all(peptide_oral.assess(item, head_to_tail).compliant for item in sequences)

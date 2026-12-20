@@ -51,7 +51,8 @@ def residue_definition(letter: str, ccd: str | None, custom_by_code: Mapping[str
         f"无法还原 CCD 残基 {ccd}，首尾环化需要整条链的完整分子；请改用自定义残基 SMILES。")
 
 
-def build_cyclic_peptide(protein: Mapping[str, Any], custom_molecules: list[dict]) -> tuple[str, list[int]]:
+def assemble_peptide(protein: Mapping[str, Any], custom_molecules: list[dict], *,
+                     cyclic: bool) -> tuple[Chem.Mol, list[int]]:
     custom_by_code = {
         str(m["ccd"]).upper(): m for m in custom_molecules if m.get("kind", "residue") == "residue"}
     positions = {int(m["position"]): str(m["ccd"]).upper() for m in protein.get("modifications") or []}
@@ -71,8 +72,16 @@ def build_cyclic_peptide(protein: Mapping[str, Any], custom_molecules: list[dict
         combo.InsertMol(mol)
         ends.append(tuple(offset + topology[key] for key in ("n_idx", "c_idx", "oxt_idx")))
         sizes.append(mol.GetNumAtoms() - 1)
-    for previous, current in zip(ends, ends[1:] + [ends[0]]):
+    links = ends if cyclic else ends[:-1]
+    for previous, current in zip(links, ends[1:] + ends[:1]):
         combo.AddBond(previous[1], current[0], Chem.BondType.SINGLE)
-    for end in sorted(ends, key=lambda end: end[2], reverse=True):
+    for end in sorted(links, key=lambda end: end[2], reverse=True):
         combo.RemoveAtom(end[2])
-    return Chem.MolToSmiles(Chem.Mol(combo.GetMol()), canonical=False), sizes
+    if not cyclic and sizes:
+        sizes[-1] += 1
+    return combo.GetMol(), sizes
+
+
+def build_cyclic_peptide(protein: Mapping[str, Any], custom_molecules: list[dict]) -> tuple[str, list[int]]:
+    mol, sizes = assemble_peptide(protein, custom_molecules, cyclic=True)
+    return Chem.MolToSmiles(mol, canonical=False), sizes

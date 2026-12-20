@@ -11,6 +11,8 @@ import {
 } from './parseHelpers';
 import './PeptideCandidateViews.css';
 
+export const BALANCE_DESCRIPTION = 'N and O atoms excluding non-donor peptide amide N per 100 carbons excluding peptide carbonyl C. Compare similar scaffolds only.';
+
 interface PeptideCandidateTableRowProps {
   candidate: PeptideDesignCandidate;
   isSelected: boolean;
@@ -18,6 +20,7 @@ interface PeptideCandidateTableRowProps {
   scoreMin: number | null;
   scoreMax: number | null;
   showOral: boolean;
+  showBalance: boolean;
   onOpen: (candidateId: string) => void;
   onSelect: (candidateId: string) => void;
 }
@@ -29,6 +32,7 @@ export const PeptideCandidateTableRow = memo(function PeptideCandidateTableRow({
   scoreMin,
   scoreMax,
   showOral,
+  showBalance,
   onOpen,
   onSelect
 }: PeptideCandidateTableRowProps) {
@@ -121,6 +125,17 @@ export const PeptideCandidateTableRow = memo(function PeptideCandidateTableRow({
           </span>
           {candidate.paretoRank === 1 ? <span className="peptide-pareto-tag">Front</span> : null}
         </td>
+      ) : null}
+      {showBalance ? (
+        <>
+          <td className="col-insights peptide-col-metric" title={BALANCE_DESCRIPTION}>
+            <span className="peptide-table-value">{candidate.peptideBalance?.toFixed(2) ?? '—'}</span>
+          </td>
+          <td className="col-insights peptide-solubility" title={candidate.solubility.detail}>
+            <span className="peptide-table-value" aria-label={candidate.solubility.detail}>{candidate.solubility.label}</span>
+            {candidate.solubility.context && <small>{candidate.solubility.context}</small>}
+          </td>
+        </>
       ) : null}
     </tr>
   );
@@ -229,6 +244,19 @@ export const PeptideCandidateCard = memo(function PeptideCandidateCard({
             <span className="lead-opt-card-pill-key">ipSAE</span>
             <strong>{formatInterfaceMetric(candidate.ipsae)}</strong>
           </span>
+        ) : null}
+        {candidate.peptideBalance !== null ? (
+          <>
+            <span className="lead-opt-card-pill" title={BALANCE_DESCRIPTION}>
+              <span className="lead-opt-card-pill-key">Balance</span>
+              <strong>{candidate.peptideBalance.toFixed(2)}</strong>
+            </span>
+            <span className="lead-opt-card-pill peptide-solubility" title={candidate.solubility.detail}>
+              <span className="lead-opt-card-pill-key">Solubility</span>
+              <strong aria-label={candidate.solubility.detail}>{candidate.solubility.label}</strong>
+              {candidate.solubility.context && <small>{candidate.solubility.context}</small>}
+            </span>
+          </>
         ) : null}
         {candidate.oralScore !== null ? (
           <span className={`lead-opt-card-pill conf-tone-${oralTone}`}>
