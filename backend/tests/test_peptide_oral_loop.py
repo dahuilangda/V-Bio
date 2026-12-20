@@ -217,6 +217,8 @@ def test_custom_oral_modifications_reach_the_product(tmp_path, service, mode):
     assert summary["top_results"]
     assert service.donors[1] is False
     for row in summary["top_results"]:
+        assert row["pareto_third_objective"] == "polar_floor"
+        assert row["pareto_third_value"] == min(0.214, row["composition"]["balance"]["polar_fraction"])
         mods = row["modifications"]
         assert len(mods) == 2
         assert {item["ccd"] for item in mods} == {"NLE", "XAA"}

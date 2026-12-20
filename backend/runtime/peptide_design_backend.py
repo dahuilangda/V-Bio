@@ -16,6 +16,7 @@ import time
 import zipfile
 from collections import Counter
 from pathlib import Path
+from statistics import median
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import yaml
@@ -833,51 +834,73 @@ def _peptide_objectives(row: Dict[str, Any]) -> Tuple[float, ...]:
     )
 
 
-def _peptide_dominates(
-    row_a: Dict[str, Any],
-    row_b: Dict[str, Any],
-    objectives: Callable[[Dict[str, Any]], Tuple[float, ...]] = _peptide_objectives,
-) -> bool:
-    obj_a = objectives(row_a)
-    obj_b = objectives(row_b)
-    return all(a >= b for a, b in zip(obj_a, obj_b)) and any(a > b for a, b in zip(obj_a, obj_b))
-
-
 def _peptide_binding_oral_objectives(row: Dict[str, Any]) -> Tuple[float, float]:
     return _peptide_rank_score(row), _peptide_float(row, "oral_score")
 
 
-def _rank_on_binding_oral_front(results: List[Dict[str, Any]]) -> None:
-    """Pareto rank of each result on binding against oral suitability, the front ordered by binding."""
-    fronts = _peptide_non_dominated_fronts(results, objectives=_peptide_binding_oral_objectives)
-    for rank, front in enumerate(fronts, start=1):
-        for row in front:
-            row["pareto_rank"] = rank
-    results.sort(key=lambda row: (row["pareto_rank"], -_peptide_rank_score(row)))
+def _measured_solubilities(composition: dict) -> dict:
+    evidence = composition.get("solubility") or {}
+    groups = {}
+    if evidence.get("status") == "measured":
+        for obs in evidence.get("observations") or []:
+            value = _peptide_float(obs, "um")
+            if value > 0 and obs.get("ph") == 7.4 and obs.get("assay") and obs.get("document"):
+                groups.setdefault((obs["document"], obs["assay"]), []).append(value)
+    return {key: median(values) for key, values in groups.items()}
 
 
-def _peptide_non_dominated_fronts(
-    results: List[Dict[str, Any]],
-    objectives: Callable[[Dict[str, Any]], Tuple[float, ...]] = _peptide_objectives,
-) -> List[List[Dict[str, Any]]]:
-    candidates = [row for row in results if str(row.get("sequence") or "")]
-    domination_counts: Dict[int, int] = {}
-    dominated_by_index: Dict[int, List[int]] = {}
-    first_front: List[int] = []
-    for idx, row in enumerate(candidates):
-        dominated: List[int] = []
-        domination_count = 0
-        for other_idx, other in enumerate(candidates):
-            if idx == other_idx:
+POLAR_FLOOR = 0.214
+
+
+def _oral_third_objective(results: list) -> tuple[str, list[float]]:
+    compositions = [row.get("composition") or {} for row in results]
+    measurements = [_measured_solubilities(item) for item in compositions]
+    if measurements and all(measurements):
+        shared = sorted(set.intersection(*(set(items) for items in measurements)))
+        if shared:
+            return "solubility_um_ph74", [median(items[key] for key in shared) for items in measurements]
+    fractions = [_peptide_float(item.get("balance") or {}, "polar_fraction", -1) for item in compositions]
+    if fractions and all(0 <= value <= 1 for value in fractions):
+        return "polar_floor", [min(value, POLAR_FLOOR) for value in fractions]
+    return "none", []
+
+
+def _peptide_fronts(results: list, *, oral: bool) -> tuple[list, dict]:
+    if oral:
+        axis, values = _oral_third_objective(results)
+        vectors = {}
+        for i, row in enumerate(results):
+            row["pareto_third_objective"] = axis
+            row["pareto_third_value"] = values[i] if values else None
+            vectors[id(row)] = _peptide_binding_oral_objectives(row) + ((values[i],) if values else ())
+    else:
+        vectors = {id(row): _peptide_objectives(row) for row in results}
+    fronts = _peptide_non_dominated_fronts(results, vectors)
+    if oral:
+        for rank, front in enumerate(fronts, start=1):
+            for row in front:
+                row["pareto_rank"] = rank
+    return fronts, vectors
+
+
+def _peptide_non_dominated_fronts(candidates: list, vectors: dict) -> list:
+    domination_counts = [0] * len(candidates)
+    dominated_by_index = [[] for _ in candidates]
+    for i, row in enumerate(candidates):
+        left = vectors[id(row)]
+        for j in range(i):
+            right = vectors[id(candidates[j])]
+            if left == right:
                 continue
-            if _peptide_dominates(row, other, objectives):
-                dominated.append(other_idx)
-            elif _peptide_dominates(other, row, objectives):
-                domination_count += 1
-        dominated_by_index[idx] = dominated
-        domination_counts[idx] = domination_count
-        if domination_count == 0:
-            first_front.append(idx)
+            if all(a >= b for a, b in zip(left, right, strict=True)):
+                winner, loser = i, j
+            elif all(a <= b for a, b in zip(left, right, strict=True)):
+                winner, loser = j, i
+            else:
+                continue
+            dominated_by_index[winner].append(loser)
+            domination_counts[loser] += 1
+    first_front = [i for i, count in enumerate(domination_counts) if not count]
 
     fronts: List[List[Dict[str, Any]]] = []
     current = first_front
@@ -885,21 +908,21 @@ def _peptide_non_dominated_fronts(
         fronts.append([candidates[idx] for idx in current])
         next_front: List[int] = []
         for idx in current:
-            for dominated_idx in dominated_by_index.get(idx, []):
-                domination_counts[dominated_idx] = domination_counts.get(dominated_idx, 0) - 1
+            for dominated_idx in dominated_by_index[idx]:
+                domination_counts[dominated_idx] -= 1
                 if domination_counts[dominated_idx] == 0:
                     next_front.append(dominated_idx)
         current = next_front
     return fronts
 
 
-def _peptide_crowding_distance(front: List[Dict[str, Any]]) -> Dict[int, float]:
+def _peptide_crowding_distance(front: List[Dict[str, Any]], vectors: dict) -> Dict[int, float]:
     distances = {idx: 0.0 for idx in range(len(front))}
     if len(front) <= 2:
         return {idx: float("inf") for idx in range(len(front))}
-    objective_count = len(_peptide_objectives(front[0])) if front else 0
+    objective_count = len(vectors[id(front[0])]) if front else 0
     for objective_idx in range(objective_count):
-        values = [_peptide_objectives(row)[objective_idx] for row in front]
+        values = [vectors[id(row)][objective_idx] for row in front]
         order = sorted(range(len(front)), key=lambda idx: values[idx])
         min_value = values[order[0]]
         max_value = values[order[-1]]
@@ -916,13 +939,15 @@ def _peptide_crowding_distance(front: List[Dict[str, Any]]) -> Dict[int, float]:
 
 
 def _select_nsga2_peptide_elites(results: List[Dict[str, Any]], elite_size: int) -> List[Dict[str, Any]]:
-    fronts = _peptide_non_dominated_fronts(results)
+    results = [row for row in results if row.get("sequence")]
+    oral = any(row.get("oral_score") is not None for row in results)
+    fronts, vectors = _peptide_fronts(results, oral=oral)
     selected: List[Dict[str, Any]] = []
     for front in fronts:
         if len(selected) + len(front) <= elite_size:
             selected.extend(sorted(front, key=_peptide_rank_score, reverse=True))
             continue
-        distances = _peptide_crowding_distance(front)
+        distances = _peptide_crowding_distance(front, vectors)
         ranked_front = sorted(
             enumerate(front),
             key=lambda item: (distances.get(item[0], 0.0), _peptide_rank_score(item[1])),
@@ -3983,6 +4008,8 @@ def run_peptide_design_backend(
                     "oral_score": row.get("oral_score"),
                     "composition": row.get("composition"),
                     "pareto_rank": row.get("pareto_rank"),
+                    "pareto_third_objective": row.get("pareto_third_objective"),
+                    "pareto_third_value": row.get("pareto_third_value"),
                     "liability_penalty": row.get("liability_penalty"),
                     "target_chain_id": row.get("target_chain_id"),
                     "binder_chain_id": row.get("binder_chain_id"),
@@ -5121,9 +5148,7 @@ def run_peptide_design_backend(
              and r["binder_avg_plddt"] >= _PLDDT_GATE]
     elite_pool = gated if gated else all_results
     top_results = _select_nsga2_peptide_elites(elite_pool, min(24, len(elite_pool)))
-    top_results.sort(key=_peptide_rank_score, reverse=True)
-    if oral:
-        _rank_on_binding_oral_front(top_results)
+    top_results.sort(key=lambda row: (row.get("pareto_rank", 1), -_peptide_rank_score(row)))
     if not top_results:
         raise RuntimeError("Peptide design produced no valid candidates.")
 

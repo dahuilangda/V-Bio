@@ -114,7 +114,7 @@ def test_binding_and_oral_suitability_rank_a_pareto_front_ordered_by_binding():
         {"sequence": "DDDDDDDD", "composite_score": 0.60, "oral_score": 0.60},
         {"sequence": "EEEEEEEE", "composite_score": 0.55, "oral_score": 0.50},
     ]
-    peptide_design_backend._rank_on_binding_oral_front(rows)
+    rows = peptide_design_backend._select_nsga2_peptide_elites(rows, len(rows))
     assert [(row["sequence"], row["pareto_rank"]) for row in rows] == [
         ("CCCCCCCC", 1), ("DDDDDDDD", 1), ("AAAAAAAA", 1), ("EEEEEEEE", 2)]
 
@@ -129,3 +129,47 @@ def test_masks_and_references_are_carried_into_the_profile_alphabet():
     assert peptide_oral.mask_from_reference("KXCP") == "LXCP"
     seeds = peptide_oral.seed_sequences("AVLFIP", [6, 12], __import__("random").Random(3))
     assert len(seeds) == 2 and all(peptide_oral.assess(seed).compliant for seed in seeds)
+
+
+def _oral_row(sequence, score, fraction, measurements=()):
+    return {
+        "sequence": sequence, "composite_score": score, "oral_score": score,
+        "composition": {
+            "balance": {"polar_fraction": fraction},
+            "solubility": {
+                "status": "measured",
+                "observations": [
+                    {"document": doc, "assay": assay, "ph": ph, "um": value}
+                    for doc, assay, ph, value in measurements
+                ],
+            },
+        },
+    }
+
+
+def test_polar_floor_keeps_a_tradeoff_without_rewarding_excess_polarity():
+    rows = [_oral_row("AAAAAA", .9, .19), _oral_row("PPPPPP", .8, .214), _oral_row("LLLLLL", .7, .4)]
+    assert peptide_design_backend._select_nsga2_peptide_elites(rows, 2) == rows[:2]
+    assert [row["pareto_rank"] for row in rows] == [1, 1, 2]
+    assert [row["pareto_third_value"] for row in rows] == [.19, .214, .214]
+
+
+def test_shared_assays_take_priority_over_composition():
+    rows = [
+        _oral_row("AAAAAA", .9, .3, [("d", "a", 7.4, 10), ("d", "a", 7.4, 20), ("d", "b", 7.4, 500)]),
+        _oral_row("PPPPPP", .6, .2, [("d", "a", 7.4, 70), ("d", "b", 7, 5)]),
+    ]
+    peptide_design_backend._select_nsga2_peptide_elites(rows, 2)
+    assert [row["pareto_rank"] for row in rows] == [1, 1]
+    assert [row["pareto_third_value"] for row in rows] == [15, 70]
+    assert all(row["pareto_third_objective"] == "solubility_um_ph74" for row in rows)
+
+
+@pytest.mark.parametrize("value", [("d", "b", 7.4, 90), ("x", "a", 7.4, 90), ("d", "a", 7, 90)])
+def test_unmatched_measurements_and_missing_chemistry_apply_to_the_whole_pool(value):
+    rows = [_oral_row("AAAAAA", .9, .3, [("d", "a", 7.4, 10)]), _oral_row("PPPPPP", .6, .2, [value])]
+    peptide_design_backend._select_nsga2_peptide_elites(rows, 2)
+    assert all(row["pareto_third_objective"] == "polar_floor" for row in rows)
+    rows.append(_oral_row("LLLLLL", .1, None))
+    peptide_design_backend._select_nsga2_peptide_elites(rows, 2)
+    assert all(row["pareto_third_objective"] == "none" and row["pareto_third_value"] is None for row in rows)
