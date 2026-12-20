@@ -1,6 +1,6 @@
 ---
 name: vbio
-description: Prepare, validate, submit and track V-Bio structure prediction, virtual screening and docking jobs (API name affinity) through API Access, download their results, and move them as .vbio workspace archives. Use when a user mentions V-Bio, the Command Builder, an API token, a project, a draft, a task ID or its status, a result ZIP, or a .vbio file. Not for rendering structures (use the pymol skill) or for submitting Peptide Design and Lead Optimization jobs (web app only).
+description: Prepare, validate, submit and track V-Bio structure prediction, peptide design, virtual screening and docking jobs (API name affinity) through API Access, download their results, and move them as .vbio workspace archives. Use when a user mentions V-Bio, the Command Builder, an API token, a project, a draft, a task ID or its status, a result ZIP, or a .vbio file. Not for rendering structures (use the pymol skill) or for submitting Lead Optimization jobs (web app only).
 license: Apache-2.0
 metadata:
   version: "1.1.0"
@@ -54,7 +54,7 @@ Every command prints JSON on stdout and diagnostics on stderr, except `results` 
 
 ## Capability boundary
 
-API Access through this skill covers Prediction, Virtual Screening and Docking in existing projects, plus task status, cancel, delete, results and workspace transfer. Docking appears as `affinity` in the API. Peptide Design and Lead Optimization are submitted in the web app. Project access comes from the user's token: it is bound to one project and carries Submit, Cancel and Delete permissions separately. A local preview validates the manifest only. Acceptance is proven by a task ID from the gateway, and completion by the server's terminal state.
+API Access through this skill covers Prediction, Peptide Design, Virtual Screening and Docking in existing projects, plus task status, cancel, delete, results and workspace transfer. Docking appears as `affinity` in the API. Lead Optimization is submitted in the web app. Project access comes from the user's token: it is bound to one project and carries Submit, Cancel and Delete permissions separately. A local preview validates the manifest only. Acceptance is proven by a task ID from the gateway, and completion by the server's terminal state.
 
 ## Draft and submit
 

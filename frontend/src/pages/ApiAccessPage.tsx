@@ -1,3 +1,4 @@
+import { ORAL_DELIVERY_BICYCLIC_MIN_LENGTH, ORAL_DELIVERY_MAX_LENGTH, ORAL_DELIVERY_MIN_LENGTH } from '../utils/peptideOralDelivery';
 import {
   createApiToken as createApiTokenServer,
   deleteApiToken as deleteApiTokenServer,
@@ -210,6 +211,8 @@ export function ApiAccessPage() {
   const [builderPeptideDesignMode, setBuilderPeptideDesignMode] = useState<'linear' | 'cyclic' | 'bicyclic'>('bicyclic');
   const [builderPeptideChirality, setBuilderPeptideChirality] = useState<'l' | 'd'>('l');
   const [builderDesignStrategy, setBuilderDesignStrategy] = useState<'esm3' | 'rfd4'>('esm3');
+  const [builderOral, setBuilderOral] = useState(false);
+  const [builderReference, setBuilderReference] = useState('');
   const [builderSeedMask, setBuilderSeedMask] = useState('AARFKVWW');
   const [builderNcaaCcds, setBuilderNcaaCcds] = useState('NLE,AIB,HYP');
   const [builderBicyclicLinkerCcd, setBuilderBicyclicLinkerCcd] = useState('ZBR');
@@ -608,7 +611,10 @@ export function ApiAccessPage() {
   const isLeadOptimizationWorkflow = selectedWorkflow.key === 'lead_optimization';
   const isSupportedSubmitWorkflow = isPredictionWorkflow || isVirtualScreeningWorkflow || isAffinityWorkflow;
   const selectedPredictionBackend = normalizePredictionBackend(builderPredictionBackend);
-  const effectivePredictionBackend: PredictionBackend = isVirtualScreeningWorkflow
+  const oralDesign = isPeptideDesignWorkflow && builderOral && builderDesignStrategy === 'esm3';
+  const effectivePredictionBackend: PredictionBackend = oralDesign
+    ? 'protenix2dock'
+    : isVirtualScreeningWorkflow
     ? 'nesso'
     : selectedPredictionBackend === 'nesso'
       ? 'boltz'
@@ -1409,11 +1415,31 @@ else
   echo "TASK_ID=$TASK_ID"
 fi
 `;
-  const peptideDesignCurlFlags = selectedWorkflow.key !== 'peptide_design'
-    ? ''
-    : builderDesignStrategy === 'rfd4' && builderPeptideDesignMode === 'bicyclic'
-    ? ` \\\n  -F 'peptide_design_options={"peptideDesignMode":"bicyclic","peptideChirality":"l","peptideProposerBackend":"rfd4","peptideScorerBackend":"${effectivePredictionBackend}","peptideBicyclicLinkerCcd":"${builderBicyclicLinkerCcd}","peptideSequenceMask":"${builderSeedMask.trim() || 'AARFKVWW'}","peptideNcaaCcds":"${builderNcaaCcds.trim()}","peptideLengthMin":${builderPeptideLenMin},"peptideLengthMax":${builderPeptideLenMax}${builderPocketResidues.trim() ? `,"peptidePocketResidues":"${builderPocketResidues.trim()}"` : ''}}' \\\n  -F "peptide_design_target_chain=A"`
-    : ` \\\n  -F 'peptide_design_options={"peptideDesignMode":"${builderPeptideDesignMode}","peptideChirality":"${builderPeptideChirality}","peptideProposerBackend":"${builderDesignStrategy}","peptideScorerBackend":"${effectivePredictionBackend}","peptideLengthMin":16,"peptideLengthMax":20,"peptideIterations":6,"peptidePopulationSize":16,"peptideEliteSize":4}' \\\n  -F "peptide_design_target_chain=A"`;
+  const bicyclic = builderPeptideDesignMode === 'bicyclic';
+  const oralMin = bicyclic ? ORAL_DELIVERY_BICYCLIC_MIN_LENGTH : ORAL_DELIVERY_MIN_LENGTH;
+  const peptideOptions = {
+    peptideDesignMode: builderPeptideDesignMode,
+    peptideChirality: builderDesignStrategy === 'rfd4' ? 'l' : builderPeptideChirality,
+    peptideProposerBackend: builderDesignStrategy,
+    peptideScorerBackend: effectivePredictionBackend,
+    ...(builderDesignStrategy === 'rfd4' && bicyclic
+      ? { peptideLengthMin: builderPeptideLenMin, peptideLengthMax: builderPeptideLenMax,
+          peptideNcaaCcds: builderNcaaCcds.trim() }
+      : { peptideLengthMin: oralDesign ? oralMin : 16, peptideLengthMax: oralDesign ? ORAL_DELIVERY_MAX_LENGTH : 20,
+          peptideIterations: 6, peptidePopulationSize: 16, peptideEliteSize: 4 }),
+    ...(bicyclic ? {
+      peptideBicyclicLinkerCcd: builderBicyclicLinkerCcd,
+      peptideSequenceMask: builderDesignStrategy === 'rfd4'
+        ? builderSeedMask.trim() || 'AARFKVWW'
+        : 'X'.repeat(oralDesign ? ORAL_DELIVERY_MAX_LENGTH : 20),
+      peptidePocketResidues: builderPocketResidues.trim()
+    } : {}),
+    ...(oralDesign ? { peptideOralDelivery: true } : {}),
+    ...(oralDesign && builderReference ? { peptideUseInitialSequence: true, peptideInitialSequence: builderReference } : {})
+  };
+  const peptideDesignCurlFlags = isPeptideDesignWorkflow
+    ? ` \\\n  --form-string "peptide_design_options=${escapeForDoubleQuotedShell(JSON.stringify(peptideOptions))}" \\\n  -F "peptide_design_target_chain=A"`
+    : '';
 
   const msaBackendForFlags = isPeptideDesignWorkflow ? effectivePredictionBackend : effectiveSubmitBackend;
   const msaSubmitFlags = engineSupportsFeature(msaBackendForFlags, 'msa')
@@ -1439,7 +1465,11 @@ ${submitTaskIdCapture}`;
   -F "use_msa_server=true" \\\n  -F "msa_mode=${builderMsaMode}" \\
   -F "priority=${builderPriority}"${affinitySeedFlag}${affinityActivityFlags})
 ${submitTaskIdCapture}`;
-  const commandSubmit = !isSupportedSubmitWorkflow
+  const commandSubmit = oralDesign && /[^ACDEFGHIKLMNPQRSTVWY]/.test(builderReference)
+    ? '# Use standard amino acid letters in the reference sequence.'
+    : isPeptideDesignWorkflow && bicyclic && !builderPocketResidues.trim()
+    ? '# Enter pocket residues to generate a bicyclic design command.'
+    : !isSupportedSubmitWorkflow
     ? `# Workflow "${selectedWorkflow.title}" is not supported in Command Builder.\n# Use project workflows: Prediction, Virtual Screening, or Affinity.`
     : (builderWorkflowKey === 'affinity'
       ? commandSubmitAffinity
@@ -1851,7 +1881,10 @@ ${submitTaskIdCapture}`;
                   <Field label="Design Engine" hint="RFD4: motif-conditioned generation from the seed and target complex. ESM3: an evolutionary loop with reinforcement learning.">
                     <select
                       value={builderDesignStrategy}
-                      onChange={(e) => setBuilderDesignStrategy(e.target.value as 'esm3' | 'rfd4')}
+                      onChange={(e) => {
+                        setBuilderDesignStrategy(e.target.value as 'esm3' | 'rfd4');
+                        setBuilderOral(false);
+                      }}
                     >
                       <option value="rfd4">RFD4-Proteina</option>
                       <option value="esm3">ESM3 + RL</option>
@@ -1865,7 +1898,7 @@ ${submitTaskIdCapture}`;
                         value={builderPeptideDesignMode}
                         onChange={(e) => setBuilderPeptideDesignMode(e.target.value as 'linear' | 'cyclic' | 'bicyclic')}
                       >
-                        <option value="linear">linear</option>
+                        <option value="linear" disabled={oralDesign}>linear</option>
                         <option value="cyclic">cyclic</option>
                         <option value="bicyclic">bicyclic</option>
                       </select>
@@ -1883,8 +1916,34 @@ ${submitTaskIdCapture}`;
                           onChange={(e) => setBuilderPeptideChirality(e.target.value as 'l' | 'd')}
                         >
                           <option value="l">L (natural)</option>
-                          <option value="d">D (mirror)</option>
+                          <option value="d" disabled={oralDesign}>D (mirror)</option>
                         </select>
+                      </Field>
+                    )}
+                  </>
+                )}
+                {isPeptideDesignWorkflow && builderDesignStrategy === 'esm3' && (
+                  <>
+                    <label className="switch-field">
+                      <input type="checkbox" checked={builderOral} onChange={(event) => {
+                        setBuilderOral(event.target.checked);
+                        if (event.target.checked) {
+                          setBuilderPeptideChirality('l');
+                          if (builderPeptideDesignMode === 'linear') setBuilderPeptideDesignMode('cyclic');
+                        }
+                      }} />
+                      <span>Consider oral delivery</span>
+                    </label>
+                    {oralDesign && (
+                      <Field label="Reference sequence (optional)" hint={`L-peptide · ${oralMin}–${ORAL_DELIVERY_MAX_LENGTH} residues · ESM3`}>
+                        <input value={builderReference} maxLength={ORAL_DELIVERY_MAX_LENGTH}
+                          onChange={(event) => setBuilderReference(event.target.value.toUpperCase().replace(/\s/g, ''))} />
+                      </Field>
+                    )}
+                    {bicyclic && (
+                      <Field label="Pocket residues" hint="Required for bicyclic design">
+                        <input value={builderPocketResidues} placeholder="A:41,A:92"
+                          onChange={(event) => setBuilderPocketResidues(event.target.value)} />
                       </Field>
                     )}
                   </>
@@ -1944,9 +2003,9 @@ ${submitTaskIdCapture}`;
                 <select
                   value={effectivePredictionBackend}
                   onChange={(e) => setBuilderPredictionBackend(normalizePredictionBackend(e.target.value))}
-                  disabled={isVirtualScreeningWorkflow}
+                  disabled={isVirtualScreeningWorkflow || oralDesign}
                 >
-                  {isVirtualScreeningWorkflow ? (
+                  {oralDesign ? <option value="protenix2dock">protenix2dock</option> : isVirtualScreeningWorkflow ? (
                     <option value="nesso">nesso</option>
                   ) : isPeptideDesignWorkflow ? (
                     peptideEngineOptionsFor({

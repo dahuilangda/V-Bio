@@ -25,7 +25,8 @@
 | 结构预测 | 支持 | 支持 | `.zip` 或 `.vbio` |
 | 虚拟筛选 | 支持 | 支持 | `.zip` 或 `.vbio`，排名为 JSON |
 | 分子对接 | 支持 | 支持 | `.zip` 或 `.vbio` |
-| 多肽设计、先导优化 | 仅网页 | 支持 | `.zip` 或 `.vbio` |
+| 多肽设计 | 支持，含[口服模式](vbio/references/examples.md#peptide-design) | 支持 | `.zip` 或 `.vbio` |
+| 先导优化 | 仅网页 | 支持 | `.zip` 或 `.vbio` |
 
 任何工作流都可以从 `.vbio` 归档导入到项目中。
 

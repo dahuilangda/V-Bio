@@ -27,4 +27,4 @@ Use a separate draft for each alternative. Keep the source files intact and give
 3. Submit the reviewed manifest with `--approved-preview <preview_id>`. The ID covers the gateway, project, form fields, upload paths and file contents. A stale ID fails locally. Show what changed before asking again.
 4. If a submission might have reached the gateway, follow the [task follow-up guidance](task-follow-up.md) to read the original job before retrying.
 
-Changing the workflow requires verifying that the selected project supports it. Peptide Design uses the V-Bio web app.
+Changing the workflow requires verifying that the selected project supports it. For Peptide Design, confirm the target chain, topology, reference and whether oral delivery is requested.

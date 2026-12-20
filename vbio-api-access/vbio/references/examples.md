@@ -2,7 +2,34 @@
 
 Minimal manifests for every workflow. Save one as `draft.json` next to its input files and run `submit draft.json --dry-run`. The client adds the project, the route and the Prediction field `workflow`.
 
-File paths are relative to the manifest directory. Fields are strings, numbers or booleans; a JSON-valued field such as `custom_ccd_molecules` is written as a JSON string.
+File paths are relative to the manifest directory. Except for the design options object, fields are strings, numbers or booleans; a JSON-valued field such as `custom_ccd_molecules` is written as a JSON string.
+
+## Peptide Design
+
+Use a Peptide Design project. The target chain must match the uploaded YAML. This example enables the oral profile for a head-to-tail macrocycle.
+
+```json
+{
+  "workflow": "peptide_design",
+  "fields": {
+    "backend": "protenix2dock",
+    "peptide_design_target_chain": "A",
+    "peptide_design_options": {
+      "peptideDesignMode": "cyclic",
+      "peptideProposerBackend": "esm3",
+      "peptideChirality": "l",
+      "peptideOralDelivery": true,
+      "peptideLengthMin": 6,
+      "peptideLengthMax": 12
+    }
+  },
+  "files": {"yaml_file": "target.yaml"}
+}
+```
+
+For bicyclic design set `peptideDesignMode` to `bicyclic`, raise the minimum to 8 and provide `peptideSequenceMask` (e.g. `XXXXXXXXXXXX` for free positions) and either `peptidePocketResidues` in author numbering or `peptidePocketCenter`. Allow seven extra residues beyond the fixed seed. Cysteines at linker anchors are handled separately.
+
+For a reference, set `peptideUseInitialSequence` to true and provide `peptideInitialSequence`. The oral profile maps the seed to A V L I F P, trims or pads it to the requested nominal length and can change pinned residues. Review substitutions with the user. The structural score does not establish activity or oral bioavailability. Omit `peptideOralDelivery` for standard design.
 
 ## Prediction
 

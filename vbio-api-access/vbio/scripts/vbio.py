@@ -29,6 +29,8 @@ PREDICTION_FILES = {"yaml_file", "template_files"}
 COMMON_FIELDS = {"backend", "priority", "task_name", "task_summary", "use_msa_server", "msa_mode"}
 AFFINITY_MODES = ("score", "pose", "refine", "interface", "dock")
 WORKFLOWS = {
+    "peptide_design": ("/predict", PREDICTION_FILES, {"yaml_file"},
+                       {"peptide_design_options", "peptide_design_target_chain"}),
     "prediction": ("/predict", PREDICTION_FILES, {"yaml_file"}, {"low_vram", "custom_ccd_molecules"}),
     "virtual_screening": ("/predict", PREDICTION_FILES | {"compounds_file"}, {"yaml_file"}, set()),
     "affinity": (
@@ -137,15 +139,60 @@ def curl_upload(path):
     return '@"' + str(path).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def validate_peptide_design(fields):
+    options = fields.get("peptide_design_options")
+    if not isinstance(options, dict) or not options:
+        raise ValueError("Provide peptide_design_options as a JSON object.")
+    chain = fields.get("peptide_design_target_chain")
+    if not isinstance(chain, str) or not chain.strip():
+        raise ValueError("Set peptide_design_target_chain to the target chain in the YAML.")
+    mode = options.get("peptideDesignMode")
+    if mode not in ("linear", "cyclic", "bicyclic"):
+        raise ValueError("Select a peptideDesignMode of linear, cyclic or bicyclic.")
+    oral = options.get("peptideOralDelivery", False)
+    if not isinstance(oral, bool):
+        raise ValueError("peptideOralDelivery must be a boolean.")
+    reference = options.get("peptideInitialSequence")
+    use_reference = options.get("peptideUseInitialSequence", False)
+    if not isinstance(use_reference, bool):
+        raise ValueError("peptideUseInitialSequence must be a boolean.")
+    if use_reference:
+        if not isinstance(reference, str) or not reference.strip():
+            raise ValueError("Provide peptideInitialSequence for reference design.")
+        if oral and set(reference.strip().upper()) - set("ACDEFGHIKLMNPQRSTVWY"):
+            raise ValueError("Provide a standard amino acid sequence for oral design.")
+    elif reference:
+        raise ValueError("Enable peptideUseInitialSequence or remove peptideInitialSequence.")
+    low, high = options.get("peptideLengthMin"), options.get("peptideLengthMax")
+    if oral or mode == "bicyclic" or low is not None or high is not None:
+        if type(low) is not int or type(high) is not int or not 0 < low <= high:
+            raise ValueError("Set positive integer peptideLengthMin and peptideLengthMax in order.")
+    if mode == "bicyclic":
+        mask = str(options.get("peptideSequenceMask") or "").strip().upper()
+        if not mask or not (options.get("peptidePocketResidues") or options.get("peptidePocketCenter")):
+            raise ValueError("Bicyclic design requires a sequence mask and pocket residues or center.")
+        fixed = len(mask.replace("X", "")) if oral else len(mask)
+        if fixed and low < fixed + 7:
+            raise ValueError("Bicyclic length must allow seven residues beyond the seed.")
+    if oral:
+        if fields["backend"] not in ("protenix", "protenix2dock"):
+            raise ValueError("Oral delivery requires a Protenix scoring backend.")
+        minimum = 8 if mode == "bicyclic" else 6
+        if mode == "linear" or not minimum <= low <= high <= 12:
+            raise ValueError("Oral delivery requires cyclic (6–12) or bicyclic (8–12) design.")
+        if options.get("peptideProposerBackend", "esm3") != "esm3" or options.get("peptideChirality", "l") != "l":
+            raise ValueError("Oral delivery requires ESM3 and L chirality.")
+        if options.get("peptideFixedModifications"):
+            raise ValueError("Oral delivery does not support fixed modifications.")
+
+
 def load_submission(path, project_id):
     spec = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(spec, dict) or set(spec) - {"workflow", "fields", "files"}:
         raise ValueError("Expected a manifest object with workflow, fields and files.")
     workflow = spec.get("workflow")
-    if workflow == "peptide_design":
-        raise ValueError("Peptide Design uses the V-Bio web workflow in this skill. Keep this plan as a draft.")
     if not isinstance(workflow, str) or workflow not in WORKFLOWS:
-        raise ValueError("Select prediction, virtual_screening or affinity.")
+        raise ValueError("Select prediction, peptide_design, virtual_screening or affinity.")
     endpoint, file_keys, required_files, field_keys = WORKFLOWS[workflow]
     fields, files = spec.get("fields"), spec.get("files")
     if not isinstance(fields, dict) or not isinstance(files, dict):
@@ -166,12 +213,16 @@ def load_submission(path, project_id):
         validate_affinity(fields, files)
 
     fields = dict(fields)
+    if workflow == "peptide_design":
+        validate_peptide_design(fields)
     if project_id:
         fields["project_id"] = project_id
     if endpoint == "/predict":
         fields["workflow"] = workflow
     form = []
     for name, value in fields.items():
+        if name == "peptide_design_options":
+            value = json.dumps(value, allow_nan=False, separators=(",", ":"))
         if type(value) not in (str, int, float, bool):
             raise ValueError(f"{name} must be a string, number or boolean.")
         if isinstance(value, float) and not math.isfinite(value):

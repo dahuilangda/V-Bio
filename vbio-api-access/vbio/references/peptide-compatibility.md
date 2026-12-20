@@ -1,6 +1,6 @@
 # Peptide compatibility
 
-First determine whether the user wants to predict an existing peptide, evaluate an existing pose, or generate new candidates. Use the matching project workflow. The client prepares supported existing inputs for Prediction or Affinity. Direct new design requests to Peptide Designer in the web app.
+First determine whether the user wants to predict an existing peptide, evaluate an existing pose, or generate new candidates. Use the matching project workflow. The client prepares supported existing inputs for Prediction or Affinity. For new candidates use [Peptide Design](examples.md#peptide-design).
 
 ## What has to be established
 

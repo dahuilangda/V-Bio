@@ -26,7 +26,7 @@ Every route except `healthz` takes `X-API-Token: <project token>`. A token is bo
 | `GET /project` | `project_id` | `project_id`, `workflow`, `backend`, `can_submit`. |
 | `GET /capabilities` | `project_id` | `engines`: the active engines with `label`, `workflows`, `features`, `constraints` and the delivery modes. |
 | `POST /ccd/resolve` | `project_id`; JSON `{backend, molecules}` | Residue definitions with `ccd`, `backbone` and `kind`. |
-| `POST /predict` | multipart; Prediction and Virtual Screening documents | `task_id`. |
+| `POST /predict` | multipart; Prediction, Peptide Design and Virtual Screening documents | `task_id`. |
 | `POST /api/boltz2score` | multipart; Docking inputs | `task_id`. |
 | `GET /status/<task_id>` | `project_id` | `state`, `info` with `message`, `status`, `exc_message`, `progress_percent`, `estimated_remaining_seconds`, `completed_at`. |
 | `POST /status/batch` | `project_id`; JSON `{task_ids}` with at most 2000 IDs | `statuses`, one status document per task. A read that fails comes back as `UNKNOWN`. The whole batch is refused when one task is outside the token's project. |

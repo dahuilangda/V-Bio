@@ -25,7 +25,8 @@ The client is a single Python script. It validates a job manifest locally, sends
 | Prediction | yes | yes | `.zip` or `.vbio` |
 | Virtual Screening | yes | yes | `.zip` or `.vbio`, ranking as JSON |
 | Docking | yes | yes | `.zip` or `.vbio` |
-| Peptide Design, Lead Optimization | web app only | yes | `.zip` or `.vbio` |
+| Peptide Design | yes, including [oral delivery](vbio/references/examples.md#peptide-design) | yes | `.zip` or `.vbio` |
+| Lead Optimization | web app only | yes | `.zip` or `.vbio` |
 
 Any workflow can also be imported into a project from a `.vbio` archive.
 

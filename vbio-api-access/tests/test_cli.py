@@ -196,7 +196,54 @@ class ClientTest(unittest.TestCase):
     def test_peptide_design_does_not_fall_back_to_prediction(self):
         self.manifest("peptide_design")
         error = self.cli("submit", "job.json", "--dry-run", code=1).stderr
-        self.assertIn("V-Bio web workflow", error)
+        self.assertIn("peptide_design_options", error)
+        self.assertFalse(self.gateway.requests)
+
+    def test_oral_design_preview_and_multipart(self):
+        options = {"peptideOralDelivery": True, "peptideDesignMode": "cyclic",
+                   "peptideLengthMin": 6, "peptideLengthMax": 10,
+                   "peptideUseInitialSequence": True, "peptideInitialSequence": "ALPFAVIL"}
+        fields = {"backend": "protenix2dock", "peptide_design_options": options, "peptide_design_target_chain": "A"}
+        self.manifest("peptide_design", fields)
+        preview = json.loads(self.cli("submit", "job.json", "--dry-run").stdout)
+        self.assertEqual(preview["fields"]["peptide_design_options"], options)
+        self.assertFalse(self.gateway.requests)
+        self.cli("submit", "job.json")
+        path, _, parts = self.gateway.requests[-1]
+        self.assertTrue(path.endswith("/predict"))
+        form = dict(parts)
+        self.assertEqual(form["workflow"], b"peptide_design")
+        self.assertEqual(form["peptide_design_target_chain"], b"A")
+        self.assertEqual(json.loads(form["peptide_design_options"]), options)
+
+    def test_bicyclic_oral_design_requires_a_pocket_and_seed_space(self):
+        options = {"peptideOralDelivery": True, "peptideDesignMode": "bicyclic",
+                   "peptideLengthMin": 8, "peptideLengthMax": 12, "peptideSequenceMask": "XXXXXXXXXXXX"}
+        fields = {"backend": "protenix2dock", "peptide_design_options": options,
+                  "peptide_design_target_chain": "A"}
+        self.manifest("peptide_design", fields)
+        self.assertIn("pocket", self.cli("submit", "job.json", "--dry-run", code=1).stderr)
+        options["peptidePocketResidues"] = "A:41,A:92"
+        self.manifest("peptide_design", fields)
+        preview = json.loads(self.cli("submit", "job.json", "--dry-run").stdout)
+        self.assertEqual(preview["fields"]["peptide_design_options"], options)
+        options["peptideSequenceMask"] = "AAXXXXXX"
+        self.manifest("peptide_design", fields)
+        self.assertIn("seed", self.cli("submit", "job.json", "--dry-run", code=1).stderr)
+        self.assertFalse(self.gateway.requests)
+
+    def test_invalid_oral_design_stays_offline(self):
+        for key, value in (("peptideOralDelivery", "false"), ("peptideLengthMax", 13),
+                           ("peptideDesignMode", "linear"), ("peptideDesignMode", "bicyclic"),
+                           ("peptideChirality", "d"), ("peptideProposerBackend", "rfd4"),
+                           ("peptideUseInitialSequence", True), ("peptideInitialSequence", "AALPIV"),
+                           ("peptideFixedModifications", [1])):
+            with self.subTest(key=key, value=value):
+                options = {"peptideDesignMode": "cyclic", "peptideLengthMin": 8,
+                           "peptideLengthMax": 12, "peptideOralDelivery": True, key: value}
+                self.manifest("peptide_design", {"backend": "protenix2dock", "peptide_design_options": options,
+                                                 "peptide_design_target_chain": "A"})
+                self.cli("submit", "job.json", code=1)
         self.assertFalse(self.gateway.requests)
 
     def test_rejection_and_uncertain_submission(self):
