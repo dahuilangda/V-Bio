@@ -1,3 +1,4 @@
+import { showCompleteModifiedPeptides } from '../modifiedPeptides';
 import {
   clearStructureComponents,
   tryApplyElementSymbolThemeToCurrentScene,
@@ -190,6 +191,8 @@ export async function applyStructureAppearancePipeline({
     await tryApplyElementSymbolThemeToCurrentScene(viewer);
     if (!isRequestCurrent()) return;
   }
+  await showCompleteModifiedPeptides(viewer);
+  if (!isRequestCurrent()) return;
   if (autoFocusLigand && !suppressAutoFocus) {
     focusLigandAnchor(viewer);
     if (resolvedColorMode !== 'alphafold') {
