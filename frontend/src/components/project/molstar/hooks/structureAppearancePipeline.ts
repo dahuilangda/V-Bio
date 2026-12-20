@@ -106,6 +106,8 @@ export async function applyStructureAppearancePipeline({
         if (!isRequestCurrent()) return;
         trySetElementSymbolStyle(viewer);
       }
+      await showCompleteModifiedPeptides(viewer);
+      if (!isRequestCurrent()) return;
       await tryApplyLeadOptSceneStyle(viewer, {
         polymerAlpha: resolvedColorMode === 'alphafold' ? LEAD_OPT_RESULTS_POLYMER_ALPHA_AF : LEAD_OPT_RESULTS_POLYMER_ALPHA,
         ligandAlpha: 1.0,
