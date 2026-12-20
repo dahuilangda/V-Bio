@@ -148,3 +148,15 @@ describe('buildCopilotConversationContext action resolutions', () => {
     expect(resolution.arguments).toEqual({ structurePdbId: '1FBJ', fileName: '1FBJ.cif' });
   });
 });
+
+it('keeps page provenance and the latest corrections before the recent window', () => {
+  const history = Array.from({ length: 1200 }, (_, i) => message({
+    role: 'user', content: `change ${i} ${'a'.repeat(200)}`,
+    metadata: { source_context_type: 'task_list', source_project_id: 'project' }
+  }));
+  const context = buildCopilotConversationContext(history);
+  expect(context.summary).toContain('change 999 ');
+  expect(context.omitted_messages).toBeGreaterThan(0);
+  expect(context.recent_messages).toHaveLength(200);
+  expect(context.recent_messages).toContainEqual(expect.objectContaining({ context_type: 'task_list', project_id: 'project' }));
+});

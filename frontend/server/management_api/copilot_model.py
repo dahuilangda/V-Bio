@@ -137,6 +137,10 @@ def render_transcript(messages: List[Mapping[str, Any]], *, tool: str = PLANNER_
     return rendered
 
 
+def schema_tokens(schema: Mapping[str, Any] | None) -> int:
+    return estimate_tokens(json.dumps(schema, ensure_ascii=False, separators=(",", ":"))) + 64 if schema else 0
+
+
 def transcript_tokens(rendered: List[Mapping[str, Any]]) -> int:
     total = 0
     for message in rendered:
@@ -176,13 +180,16 @@ class ModelChannel:
         self._session = session
         self._logger = logger
         self._enable_thinking = bool(enable_thinking)
-        self._limits = limits or ModelLimits()
+        self._defaults = limits or ModelLimits()
+        self._limits = self._defaults
 
     @property
     def limits(self) -> ModelLimits:
         return self._limits
 
     def configure(self, *, api_url: str, api_key: str, model: str) -> None:
+        if (api_url.strip().rstrip("/"), model.strip()) != (self._api_url, self._model):
+            self._limits = self._defaults
         self._api_url = api_url.strip().rstrip("/")
         self._api_key = api_key.strip()
         self._model = model.strip()
@@ -211,7 +218,7 @@ class ModelChannel:
     def submit(self, messages: List[Mapping[str, Any]], schema: Mapping[str, Any], *, tool: str = PLANNER_TOOL) -> ModelReply:
         """One planning round: the model is bound to call ``tool`` with ``schema`` as its arguments."""
         transcript = render_transcript(messages, tool=tool)
-        self._guard_budget(transcript)
+        self._guard_budget(transcript, schema)
         body = {
             "model": self._model,
             "messages": transcript,
@@ -232,7 +239,7 @@ class ModelChannel:
         if finish_reason == "length":
             raise ModelOutputError("model output truncated by token limit (finish_reason=length)")
         if not text.strip():
-            raise ModelOutputError("Copilot model returned an empty structured response.")
+            raise ModelOutputError("vbio model returned an empty structured response.")
         return ModelReply(text=text, usage=usage)
 
     def complete(self, messages: List[Mapping[str, Any]], *, max_tokens: int) -> ModelReply:
@@ -242,7 +249,7 @@ class ModelChannel:
         body = {
             "model": self._model,
             "messages": conversation,
-            "max_tokens": max_tokens,
+            "max_tokens": min(max_tokens, self._limits.output_tokens),
             "temperature": 0,
             "chat_template_kwargs": {"enable_thinking": False},
             "response_format": {"type": "text"},
@@ -250,10 +257,10 @@ class ModelChannel:
         message, finish_reason, usage = self._request(body)
         return ModelReply(text=extract_text_content(message.get("content")), usage=usage)
 
-    def _guard_budget(self, conversation: List[Mapping[str, Any]]) -> None:
-        tokens = transcript_tokens(conversation)
+    def _guard_budget(self, conversation: List[Mapping[str, Any]], schema: Mapping[str, Any] | None = None) -> None:
+        tokens = transcript_tokens(conversation) + schema_tokens(schema)
         if tokens > self._limits.context_tokens:
-            raise ValueError(f"Copilot context needs about {tokens} tokens; the model leaves room for {self._limits.context_tokens}.")
+            raise ValueError(f"vbio context needs about {tokens} tokens; the model leaves room for {self._limits.context_tokens}.")
 
     def _headers(self) -> Dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -274,17 +281,17 @@ class ModelChannel:
                     status,
                     str(getattr(response, "text", "") or "")[:1000],
                 )
-                raise ModelServiceError(f"Copilot model endpoint returned HTTP {status}.")
+                raise ModelServiceError(f"vbio model endpoint returned HTTP {status}.")
             delay = _retry_delay(response, attempt)
             self._logger.warning("Copilot model endpoint returned %s (attempt %d); retrying in %.1fs", status, attempt + 1, delay)
             time.sleep(delay)
         try:
             payload = response.json()
         except (TypeError, ValueError) as exc:
-            raise ModelServiceError("Copilot model endpoint returned an unreadable response.") from exc
+            raise ModelServiceError("vbio model endpoint returned an unreadable response.") from exc
         choices = payload.get("choices") if isinstance(payload, dict) else None
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-            raise ModelOutputError("Copilot model returned no planner choice.")
+            raise ModelOutputError("vbio model returned no planner choice.")
         choice = choices[0]
         message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
         usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}

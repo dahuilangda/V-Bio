@@ -46,19 +46,30 @@ export function buildCopilotConversationContext(
   const recent = visibleMessages.slice(-COPILOT_RECENT_CONTEXT_MESSAGES).map((message) => ({
     role: message.role,
     at: message.created_at,
+    context_type: message.metadata?.source_context_type || message.context_type,
+    project_id: message.metadata?.source_project_id ?? message.project_id,
+    project_task_id: message.metadata?.source_project_task_id ?? message.project_task_id,
     content: compactCopilotText(message.content, COPILOT_CONTEXT_MESSAGE_CHARS)
   }));
   const older = visibleMessages.slice(0, Math.max(0, visibleMessages.length - COPILOT_RECENT_CONTEXT_MESSAGES));
   const summarySource = older.slice(-COPILOT_SUMMARY_SOURCE_MESSAGES);
-  const olderSummary = summarySource
-    .map((message, index) => `${index + 1}. ${message.role}: ${compactCopilotText(message.content, 180)}`)
-    .join('\n');
+  const lines: string[] = [];
+  let remaining = COPILOT_CONTEXT_SUMMARY_CHARS;
+  for (let i = summarySource.length - 1; i >= 0; i -= 1) {
+    const message = summarySource[i];
+    const page = message.metadata?.source_context_type || message.context_type;
+    const line = `${page} · ${message.role}: ${compactCopilotText(message.content, 180)}`;
+    if (line.length > remaining) break;
+    lines.push(line);
+    remaining -= line.length + 1;
+  }
   return {
     compression: older.length > 0 ? 'summary_plus_recent' : 'recent_only',
     total_messages: visibleMessages.length,
-    summarized_messages: older.length,
+    summarized_messages: lines.length,
+    omitted_messages: older.length - lines.length,
     summary_source_messages: summarySource.length,
-    summary: older.length > 0 ? compactCopilotText(olderSummary, COPILOT_CONTEXT_SUMMARY_CHARS) : '',
+    summary: lines.reverse().join('\n'),
     recent_messages: recent,
     ...(activeGoal?.goal_text ? { active_goal: activeGoal } : {}),
     ...(actionResolutions.length > 0 ? { recent_action_resolutions: actionResolutions } : {})

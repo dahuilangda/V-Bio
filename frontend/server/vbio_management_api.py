@@ -185,9 +185,9 @@ def _copilot_body_cap():
     if request.path.startswith("/vbio-api/copilot/") and request.method in ("POST", "PUT", "PATCH"):
         declared = request.content_length
         if declared is None:
-            return jsonify({"error": "Copilot requests must declare their body length."}), 411
+            return jsonify({"error": "vbio requests must declare their body length."}), 411
         if declared > COPILOT_MAX_REQUEST_BYTES:
-            return jsonify({"error": "Copilot request is too large."}), 413
+            return jsonify({"error": "vbio request is too large."}), 413
     return None
 
 runtime_http = create_pooled_session(
@@ -254,6 +254,7 @@ def _task_reachable(user_id: str, task_id: str) -> bool:
 
 copilot_assistant = CopilotAssistant(
     goal_store=copilot_goal_store,
+    read_disclosure="summary",
     task_access=_task_reachable,
     chat_api_url=COPILOT_API_URL,
     chat_api_key=COPILOT_API_KEY,
@@ -559,7 +560,7 @@ def _require_copilot_session() -> Tuple[Tuple[Response, int] | None, str]:
     """要求登录会话；返回 (错误响应或 None, 已认证 user_id)。"""
     token = str(request.headers.get("X-VBio-Session") or "").strip()
     if not token:
-        return (jsonify({"error": "Copilot requires a signed-in session."}), 401), ""
+        return (jsonify({"error": "vbio requires a signed-in session."}), 401), ""
     try:
         claims = _verify_management_session(token, allow_refresh=True, require_super_admin=False)
         user = _find_user_by_id(str(claims.get("sub") or ""))
@@ -1111,9 +1112,9 @@ def copilot_turn() -> Tuple[Response, int]:
         return forbidden
     _check_settings_reload()
     if not _copilot_is_configured():
-        return jsonify({"error": "Copilot is not configured."}), 404
+        return jsonify({"error": "vbio is not configured."}), 404
     if _copilot_request_too_large():
-        return jsonify({"error": "Copilot request is too large. Attach files by reference instead of sending file content."}), 413
+        return jsonify({"error": "vbio request is too large. Attach files by reference instead of sending file content."}), 413
     payload = request.get_json(silent=True) or {}
     context_payload = payload.get("context_payload") if isinstance(payload.get("context_payload"), dict) else {}
     try:
@@ -1143,9 +1144,9 @@ def copilot_stream() -> Response:
         return forbidden
     _check_settings_reload()
     if not _copilot_is_configured():
-        return jsonify({"error": "Copilot is not configured."}), 404
+        return jsonify({"error": "vbio is not configured."}), 404
     if _copilot_request_too_large():
-        return jsonify({"error": "Copilot request is too large. Attach files by reference instead of sending file content."}), 413
+        return jsonify({"error": "vbio request is too large. Attach files by reference instead of sending file content."}), 413
     payload = request.get_json(silent=True) or {}
     context_type = str(payload.get("context_type") or "").strip()
     context_payload = payload.get("context_payload") if isinstance(payload.get("context_payload"), dict) else {}
@@ -1193,7 +1194,7 @@ def copilot_steer() -> Tuple[Response, int]:
     if forbidden:
         return forbidden
     if not _copilot_is_configured():
-        return jsonify({"error": "Copilot is not configured."}), 404
+        return jsonify({"error": "vbio is not configured."}), 404
     payload = request.get_json(silent=True) or {}
     turn_key = str(payload.get("turn_key") or "").strip()
     user_id = auth_user_id
@@ -1221,7 +1222,7 @@ def copilot_stop() -> Tuple[Response, int]:
     if forbidden:
         return forbidden
     if not _copilot_is_configured():
-        return jsonify({"error": "Copilot is not configured."}), 404
+        return jsonify({"error": "vbio is not configured."}), 404
     payload = request.get_json(silent=True) or {}
     turn_key = str(payload.get("turn_key") or "").strip()
     user_id = auth_user_id

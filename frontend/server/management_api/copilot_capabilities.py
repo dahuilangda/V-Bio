@@ -186,6 +186,10 @@ def _init_task_parameter_schema() -> Dict[str, Dict[str, Any]]:
     "peptideBicyclicCysPositionMode": {"type": "enum", "values": ["auto", "manual"]},
     "peptideBicyclicFixTerminalCys": {"type": "bool"},
     "peptideBicyclicIncludeExtraCys": {"type": "bool"},
+    "peptideSolubility": {
+        "type": "bool",
+        "description": "Rank cyclic or bicyclic ESM3 candidates by solubility, independently of permeability.",
+    },
     "peptideOralDelivery": {
         "type": "bool",
         "description": (
@@ -230,6 +234,7 @@ WORKFLOW_PARAMETER_KEYS: Dict[str, List[str]] = {
         "peptideBicyclicFixTerminalCys",
         "peptideBicyclicIncludeExtraCys",
         "peptideOralDelivery",
+        "peptideSolubility",
         "peptideBicyclicCys1Pos",
         "peptideBicyclicCys2Pos",
         "peptideBicyclicCys3Pos",

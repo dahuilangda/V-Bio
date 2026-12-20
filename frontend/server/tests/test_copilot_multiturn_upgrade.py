@@ -443,5 +443,57 @@ class ComputeSkillUpgradeTests(unittest.TestCase):
         self.assertIn("134", result["content"])
 
 
+def test_summary_mode_loads_only_requested_contracts_into_the_next_round():
+    session = SequenceModelSession([
+        json.dumps(turn("Checking the inputs.", [rop("schema", "skills.contract", {"skills": ["compute.aggregate"]})])),
+        json.dumps(turn("Ready."))
+    ])
+    assistant = CopilotAssistant(chat_api_url="http://model.invalid", chat_api_key="test", chat_model="test",
+                                 timeout_seconds=3, session=session, logger=NullLogger(), read_disclosure="summary")
+    assistant.plan_turn(context_type="project_list", context_payload={}, user_id="user", username="test",
+                        content="Check the arguments for computing the mean.")
+    messages = session.requests[1]["json"]["messages"]
+    feedback = next(msg["content"] for msg in messages if msg["role"] == "tool")
+    assert "compute.aggregate" in feedback
+    assert "minItems" in feedback
+    assert "compute.sequence_stats" not in feedback
+
+
+def test_rejected_read_returns_the_relevant_contract_and_recovers():
+    session = SequenceModelSession([
+        json.dumps(turn("Checking.", [rop("bad", "compute.aggregate", {"values": "invalid"})])),
+        json.dumps(turn("Calculating.", [rop("ok", "compute.aggregate", {"values": [1, 3]})])),
+        json.dumps(turn("The mean is 2.")),
+        "The mean is 2."
+    ])
+    assistant = CopilotAssistant(chat_api_url="http://model.invalid", chat_api_key="test", chat_model="test",
+                                 timeout_seconds=3, session=session, logger=NullLogger(), read_disclosure="summary")
+    result = assistant.plan_turn(context_type="project_list", context_payload={}, user_id="u", username="test",
+                                 content="Find the mean of 1 and 3.")
+    assert result["state"] == "complete"
+    feedback = session.requests[1]["json"]["messages"][-1]["content"]
+    assert "Read contracts" in feedback
+    assert "compute.aggregate" in feedback
+    assert "compute.sequence_stats" not in feedback
+
+
+def test_long_history_keeps_recent_corrections_and_the_live_environment():
+    from management_api.copilot_model import schema_tokens, transcript_tokens
+    assistant, session = make_assistant([turn("Draft."), "Draft."])
+    messages = [{"role": "user", "content": "旧" * 5950 + str(i)} for i in range(199)]
+    messages.append({"role": "user", "content": "改" * 5900 + "latest correction"})
+    payload = {
+        "active_goal": {"goal_text": "original objective"},
+        "runtime": {"authoritativeTaskState": "DRAFT"},
+        "copilot_conversation": {"recent_messages": messages, "recent_action_resolutions": [{"status": "failed"}]}
+    }
+    assistant.plan_turn(context_type="task_detail", context_payload=payload, user_id="u", username="test",
+                        content="What is the current status?")
+    body = session.requests[0]["json"]
+    system = body["messages"][0]["content"]
+    assert all(key in system for key in ("original objective", "latest correction", "DRAFT", "failed", "_truncated_items"))
+    assert transcript_tokens(body["messages"]) + schema_tokens(body["tools"][0]["function"]["parameters"]) <= assistant._channel.limits.context_tokens
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -113,3 +113,39 @@ def test_memory_records_keep_task_anchored_first_when_over_cap():
     assert trimmed[0] == {"source": "tasks.row", "taskId": "task-abc", "name": "my run"}
     assert len(trimmed) == 20
     assert out == []
+
+
+def test_session_goal_survives_short_answers_and_tracks_progress():
+    store = RecordingGoalStore()
+    store.get = MagicMock(return_value={"goal_text": "Compare the two projects", "outline": ["Find", "Compare"]})
+    assistant = _assistant_with_goal_store(store)
+    payload = {"copilot_session_id": "new", "copilot_conversation": {"active_goal": {"goal_text": "stale"}}}
+    context = assistant._session_context(payload, "user")
+    store.get.assert_called_once_with(user_id="user", session_id="new")
+    assert "active_goal" not in context["copilot_conversation"]
+    assert payload["copilot_conversation"]["active_goal"]["goal_text"] == "stale"
+    assistant._persist_session_goal(context_payload=context, user_id="user", content="yes", result={
+        "state": "await_confirmation", "plan": {"steps": ["Find", "Compare"], "current": 1}
+    })
+    saved = store.saved[-1][-1]
+    assert saved["goal_text"] == "Compare the two projects"
+    assert saved["current"] == 1
+    assert saved["outline"] == ["Find", "Compare"]
+    store.get.return_value = None
+    assert "active_goal" not in assistant._session_context(payload, "user")
+
+
+def test_history_budget_preserves_the_latest_messages_and_receipts():
+    payload = {
+        "active_goal": {"goal_text": "目标" * 500},
+        "copilot_conversation": {
+            "recent_messages": [{"content": str(i) * 300} for i in range(800)] + [{"content": "latest"}],
+            "recent_action_resolutions": [{"status": "applied"}] * 40 + [{"status": "failed"}],
+        }
+    }
+    context = copilot_module.sanitize_context_payload_budgeted(payload, token_budget=5000)
+    assert context["active_goal"] == payload["active_goal"]
+    recent = context["copilot_conversation"]
+    assert {"content": "latest"} in recent["recent_messages"]
+    assert {"status": "failed"} in recent["recent_action_resolutions"]
+    assert "_context_budget_note" in context

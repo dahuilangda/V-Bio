@@ -41,7 +41,7 @@ def _compact_input_schema(schema: Dict[str, Any]) -> Dict[str, Any]:
             if isinstance(value, dict):
                 compact_props[key] = {
                     probe: value[probe]
-                    for probe in ("type", "enum", "minimum", "maximum")
+                    for probe in ("type", "enum", "minimum", "maximum", "minItems", "maxItems")
                     if probe in value
                 }
             else:

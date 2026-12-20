@@ -171,7 +171,7 @@ def copilot_event_stream(
             LOGGER.exception("Copilot stream planner failed")
             event_queue.put((
                 "error",
-                {"error": safe_error_message(exc, default_msg="Copilot turn failed.")},
+                {"error": safe_error_message(exc, default_msg="vbio request failed.")},
             ))
         finally:
             event_queue.put(_STREAM_SENTINEL)

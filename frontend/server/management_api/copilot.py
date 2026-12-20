@@ -25,7 +25,10 @@ from management_api.copilot_prompts import build_system_prompt as build_planner_
 from management_api.copilot_skills.translation import register_translation_skills
 from management_api.copilot_skills.online_databases import OnlineDatabaseSkills, OnlineSkillDefinition
 from management_api.copilot_skills.workflows import infer_workflow_key
-from management_api.copilot_model import PLANNER_TOOL, ModelChannel, ModelServiceError
+from management_api.copilot_model import (
+    IMAGE_TOKENS, PLANNER_TOOL, ModelChannel, ModelServiceError, estimate_tokens,
+    render_transcript, schema_tokens, transcript_tokens,
+)
 from management_api.copilot_trace import (
     TRACE_WRITES_MATERIALIZED,
     TRACE_AUDIT_REJECTED,
@@ -492,10 +495,20 @@ def sanitize_context_payload(
         return value
 
     if isinstance(value, list):
-        safe_items = [
-            sanitize_context_payload(item, depth=depth + 1, parent=None, key=None, list_item_cap=list_item_cap, string_char_cap=string_char_cap, dict_key_cap=dict_key_cap)
-            for item in value[:list_item_cap]
-        ]
+        history = key in {"recent_messages", "recent_action_resolutions"}
+        items = value[-list_item_cap:] if history else value[:list_item_cap]
+        safe_items = []
+        for item in items:
+            if key == "recent_messages" and isinstance(item, dict) and not _looks_like_file_payload(item):
+                text = item.get("content")
+                if isinstance(text, str) and string_char_cap < len(text) <= 6000:
+                    half = (string_char_cap - 5) // 2
+                    if half > 0:
+                        item = {**item, "content": text[:half] + " […] " + text[-half:]}
+            safe_items.append(sanitize_context_payload(
+                item, depth=depth + 1, parent=None, key=None, list_item_cap=list_item_cap,
+                string_char_cap=string_char_cap, dict_key_cap=dict_key_cap,
+            ))
         if len(value) > list_item_cap:
             safe_items.append({"_truncated_items": len(value) - list_item_cap})
         return safe_items
@@ -536,7 +549,7 @@ def _largest_payload_paths(value: Any, top: int = 5) -> List[str]:
     return [f"{path} ({size} chars)" for path, size in scored[:top]]
 
 
-def sanitize_context_payload_budgeted(value: Any, logger: Any = None) -> Any:
+def sanitize_context_payload_budgeted(value: Any, logger: Any = None, *, token_budget: int | None = None) -> Any:
     """Sanitize under a TOTAL budget: tighten per-item caps in tiers until the payload fits."""
     tiers = (
         (MAX_CONTEXT_LIST_ITEMS, MAX_CONTEXT_STRING_CHARS),
@@ -548,9 +561,12 @@ def sanitize_context_payload_budgeted(value: Any, logger: Any = None) -> Any:
     safe: Any = value
     for list_cap, string_cap in tiers:
         safe = sanitize_context_payload(value, list_item_cap=list_cap, string_char_cap=string_cap)
-        if _payload_size(safe) <= MAX_CONTEXT_TOTAL_CHARS:
+        if isinstance(value, dict) and isinstance(value.get("active_goal"), dict):
+            safe["active_goal"] = sanitize_context_payload(value["active_goal"], list_item_cap=24, string_char_cap=2000)
+        serialized = json.dumps(safe, ensure_ascii=False, separators=(",", ":"), default=str)
+        if len(serialized) <= MAX_CONTEXT_TOTAL_CHARS and (token_budget is None or estimate_tokens(serialized) <= token_budget):
             if (list_cap, string_cap) != tiers[0]:
-                note = "[context reduced to fit the context budget — collections are head samples; counts in _truncated markers are authoritative]"
+                note = "[context reduced to fit the context budget — history keeps newest entries, other lists keep first entries. See _truncated counts]"
                 if isinstance(safe, dict):
                     safe = {**safe, "_context_budget_note": note}
                 else:
@@ -754,9 +770,12 @@ class CopilotAssistant:
                             "skills": {
                                 "type": "array",
                                 "items": {"type": "string"},
-                                "description": "Skill names; omit or empty for all read skills.",
+                                "description": "One to four read skill names.",
+                                "minItems": 1,
+                                "maxItems": 4,
                             }
                         },
+                        "required": ["skills"],
                         "additionalProperties": False,
                     },
                 ),
@@ -848,6 +867,11 @@ class CopilotAssistant:
 
     def _skill_contracts_handler(self, arguments: Dict[str, Any]) -> Dict[str, Any]:
         definitions = self.skill_harness._read_definitions()
+        names = arguments.get("skills")
+        if not isinstance(names, list) or not 1 <= len(names) <= 4 or any(
+            not isinstance(name, str) or name not in definitions or name == SKILLS_CONTRACT_SKILL for name in names
+        ):
+            raise ValueError("Choose one to four registered read skills.")
         return _read_skill_contracts(arguments, definitions)
 
     def update_runtime_overrides(
@@ -874,10 +898,11 @@ class CopilotAssistant:
         """Take the endpoint's published limits for the configured model."""
         self._channel.refresh_limits()
 
-    def _compact_for_send(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def _compact_for_send(self, messages: List[Dict[str, Any]], schema: Mapping[str, Any] | None = None) -> List[Dict[str, Any]]:
         """A copy of the planner conversation with the earlier rounds shortened once it outgrows the context budget."""
         total = sum(len(str(message.get("content") or "")) for message in messages)
-        if total <= CONTEXT_SOFT_LIMIT_CHARS:
+        budget = self._channel.limits.context_tokens - schema_tokens(schema)
+        if total <= CONTEXT_SOFT_LIMIT_CHARS and transcript_tokens(render_transcript(messages)) <= budget:
             return list(messages)
         notes = [index for index, message in enumerate(messages) if str(message.get("role") or "") == "system" and index > 0]
         keep_notes = set(notes[-2:])
@@ -906,10 +931,10 @@ class CopilotAssistant:
         response_schema: Dict[str, Any],
         schema_name: str = PLANNER_TOOL,
     ) -> Tuple[str, Dict[str, Any]]:
-        messages = self._compact_for_send(messages)
+        messages = self._compact_for_send(messages, response_schema)
         total_chars = sum(len(str(message.get("content") or "")) for message in messages)
         if total_chars > MAX_MODEL_MESSAGE_CHARS:
-            raise ValueError(f"Copilot context is too large after compaction ({total_chars} chars).")
+            raise ValueError(f"vbio context is too large after compaction ({total_chars} chars).")
         reply = self._channel.submit(messages, response_schema, tool=schema_name)
         return reply.text, reply.usage
 
@@ -1347,7 +1372,7 @@ class CopilotAssistant:
             raise ValueError("content is required.")
         attached_images = [str(url) for url in (images or []) if str(url)]
         if attached_images and not self._channel.limits.vision:
-            raise ValueError("The configured Copilot model does not accept images.")
+            raise ValueError("The configured vbio model does not accept images.")
         normalized_context = str(context_type or "").strip()
         safe_context_payload = sanitize_context_payload_budgeted(context_payload, logger=self.logger)
         workflow_key = infer_workflow_key(safe_context_payload, default="")
@@ -1357,6 +1382,27 @@ class CopilotAssistant:
             workflow_key=workflow_key,
         )
         definitions = self.skill_harness.definitions(host_definitions)
+        protocol = self.skill_harness.render_protocol_prompt(definitions, read_disclosure=self.read_disclosure)
+        response_schema = self.skill_harness.planner_output_schema_simple(definitions)
+        guidance_section_ids = select_planner_guidance_ids(
+            context_type=normalized_context,
+            copilot_conversation=(
+                safe_context_payload.get("copilot_conversation")
+                if isinstance(safe_context_payload.get("copilot_conversation"), dict)
+                else None
+            ),
+        )
+        system_prompt = build_planner_system_prompt(protocol, guidance_section_ids)
+        reserved = (
+            estimate_tokens(system_prompt) + schema_tokens(response_schema)
+            + estimate_tokens(normalized_content) + len(attached_images) * IMAGE_TOKENS
+            + estimate_tokens(json.dumps(WORKFLOW_INPUT_CONTRACT.get(workflow_key, {}), ensure_ascii=False))
+        )
+        payload_budget = max(1, int((self._channel.limits.context_tokens - reserved) * 0.8))
+        if _payload_size(safe_context_payload) > payload_budget:
+            safe_context_payload = sanitize_context_payload_budgeted(
+                context_payload, logger=self.logger, token_budget=payload_budget
+            )
         context_row_ids: frozenset[str] | None = None
         if normalized_context == "task_list":
             row_ids = {
@@ -1374,17 +1420,6 @@ class CopilotAssistant:
                 if current_id:
                     row_ids.add(current_id)
             context_row_ids = frozenset(row_ids)
-        protocol = self.skill_harness.render_protocol_prompt(definitions, read_disclosure=self.read_disclosure)
-        response_schema = self.skill_harness.planner_output_schema_simple(definitions)
-        guidance_section_ids = select_planner_guidance_ids(
-            context_type=normalized_context,
-            copilot_conversation=(
-                safe_context_payload.get("copilot_conversation")
-                if isinstance(safe_context_payload.get("copilot_conversation"), dict)
-                else None
-            ),
-        )
-        system_prompt = build_planner_system_prompt(protocol, guidance_section_ids)
         context_json = json.dumps(safe_context_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         active_goal = (
             safe_context_payload.get("active_goal")
@@ -1665,6 +1700,17 @@ class CopilotAssistant:
                     )[:300],
                     "; ".join(audit_issues)[:400],
                 )
+                repair_contracts = ""
+                if self.read_disclosure == "summary":
+                    requested = (
+                        str(op.get("skill")) for op in candidate.get("operations") or [] if isinstance(op, dict)
+                    )
+                    names = list(dict.fromkeys(
+                        name for name in requested if name in definitions and definitions[name].read_only
+                    ))[:4]
+                    if names:
+                        contracts = _read_skill_contracts({"skills": names}, definitions)["contracts"]
+                        repair_contracts = "\nRead contracts: " + json.dumps(contracts, ensure_ascii=False, separators=(",", ":"))
                 simplify_note = (
                     "\n\nYour outputs have been rejected several times this turn. Emit the SIMPLEST "
                     "legal round now: either ONE read operation (correct id / skill / arguments / "
@@ -1679,6 +1725,7 @@ class CopilotAssistant:
                             "content": (
                                 "Your previous output was rejected. Fix these issues and try again:\n"
                                 + "\n".join(f"- {issue}" for issue in audit_issues)
+                                + repair_contracts
                                 + simplify_note
                             ),
                         },
@@ -2577,6 +2624,7 @@ class CopilotAssistant:
         images: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """Goal-retention wrapper: run the turn, then persist/clear the session goal object at terminal boundaries (project_copilot_states via the injected goal_store)."""
+        context_payload = self._session_context(context_payload, user_id)
         result = self._plan_turn_impl(
             context_type=context_type,
             context_payload=context_payload,
@@ -2617,6 +2665,25 @@ class CopilotAssistant:
             return None
         return {"steps": steps, "current": min(current, len(steps)), "done": current >= len(steps)}
 
+    def _session_context(self, payload: Dict[str, Any], user_id: str) -> Dict[str, Any]:
+        context = dict(payload or {})
+        conversation = context.get("copilot_conversation")
+        if isinstance(conversation, dict) and "active_goal" in conversation:
+            conversation = dict(conversation)
+            context.setdefault("active_goal", conversation.pop("active_goal"))
+            context["copilot_conversation"] = conversation
+        session = str(context.get("copilot_session_id") or "").strip()
+        if session and self.goal_store is not None:
+            try:
+                goal = self.goal_store.get(user_id=user_id, session_id=session)
+            except Exception as exc:
+                self.logger.warning("Session goal unavailable (%s)", type(exc).__name__)
+            else:
+                context.pop("active_goal", None)
+                if isinstance(goal, dict) and goal.get("goal_text"):
+                    context["active_goal"] = goal
+        return context
+
     def _persist_session_goal(
         self,
         *,
@@ -2635,16 +2702,20 @@ class CopilotAssistant:
         state = str((result or {}).get("state") or "")
         try:
             if state in ("needs_input", "await_confirmation"):
+                previous = payload_ctx.get("active_goal")
+                previous = previous if isinstance(previous, dict) else {}
+                plan = result.get("plan") or {}
+                outline = plan.get("steps") or [
+                    str(step.get("description") or "")
+                    for step in (result.get("outline") or []) if isinstance(step, dict)
+                ]
                 store.save(
                     user_id=user_id,
                     session_id=session_id,
                     data={
-                        "goal_text": str(content or "").strip()[:2000],
-                        "outline": [
-                            str(step.get("description") or "")
-                            for step in (result.get("outline") or [])
-                            if isinstance(step, dict)
-                        ],
+                        "goal_text": str(previous.get("goal_text") or content or "").strip()[:2000],
+                        "outline": outline or previous.get("outline") or [],
+                        "current": plan.get("current", 0 if outline else previous.get("current", 0)),
                         "plan_id": str(result.get("plan_id") or ""),
                         "state": state,
                     },
@@ -2822,6 +2893,11 @@ class CopilotAssistant:
                 continue
 
             values = obs.get("values") or []
+            if skill == SKILLS_CONTRACT_SKILL:
+                for value in values:
+                    if isinstance(value, dict) and isinstance(value.get("contracts"), dict):
+                        lines.append(json.dumps(value["contracts"], ensure_ascii=False, separators=(",", ":")))
+                continue
             records: List[Dict[str, Any]] = []
             for val in values:
                 if not isinstance(val, dict):

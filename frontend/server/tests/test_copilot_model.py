@@ -151,6 +151,11 @@ class ChannelTests(unittest.TestCase):
             channel(_Session([]), limits).submit([{"role": "user", "content": "x" * 6_000}], SCHEMA)
         self.assertEqual(channel(_Session([]), limits).limits, limits)
 
+    def test_tool_schema_counts_against_the_input_limit(self):
+        model = channel(_Session([]), ModelLimits(input_tokens=2000, output_tokens=500))
+        with self.assertRaisesRegex(ValueError, "tokens"):
+            model.submit([{"role": "user", "content": "check"}], {"description": "描述" * 1500})
+
     def test_complete_requests_plain_text(self) -> None:
         session = _Session([_Response(payload={"choices": [{"finish_reason": "stop", "message": {"content": "full answer"}}]})])
         reply = channel(session).complete([{"role": "system", "content": "s"}, {"role": "user", "content": "u", "images": ["data:image/png;base64,AAAA"]}], max_tokens=99)
