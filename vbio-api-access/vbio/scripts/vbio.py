@@ -149,6 +149,11 @@ def validate_peptide_design(fields):
     mode = options.get("peptideDesignMode")
     if mode not in ("linear", "cyclic", "bicyclic"):
         raise ValueError("Select a peptideDesignMode of linear, cyclic or bicyclic.")
+    solubility = options.get("peptideSolubility", False)
+    if not isinstance(solubility, bool):
+        raise ValueError("peptideSolubility must be a boolean.")
+    if solubility and (mode == "linear" or options.get("peptideProposerBackend", "esm3") != "esm3"):
+        raise ValueError("Solubility ranking requires cyclic or bicyclic ESM3 design.")
     oral = options.get("peptideOralDelivery", False)
     if not isinstance(oral, bool):
         raise ValueError("peptideOralDelivery must be a boolean.")

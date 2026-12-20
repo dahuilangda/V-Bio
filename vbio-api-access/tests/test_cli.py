@@ -199,6 +199,17 @@ class ClientTest(unittest.TestCase):
         self.assertIn("peptide_design_options", error)
         self.assertFalse(self.gateway.requests)
 
+    def test_peptide_objectives_are_independent(self):
+        for permeability in (False, True):
+            for solubility in (False, True):
+                options = {"peptideOralDelivery": permeability, "peptideSolubility": solubility,
+                           "peptideDesignMode": "cyclic", "peptideLengthMin": 6, "peptideLengthMax": 12}
+                fields = {"backend": "protenix2dock", "peptide_design_options": options, "peptide_design_target_chain": "A"}
+                self.manifest("peptide_design", fields)
+                preview = json.loads(self.cli("submit", "job.json", "--dry-run").stdout)
+                self.assertEqual(preview["fields"]["peptide_design_options"], options)
+        self.assertFalse(self.gateway.requests)
+
     def test_oral_design_preview_and_multipart(self):
         options = {"peptideOralDelivery": True, "peptideDesignMode": "cyclic",
                    "peptideLengthMin": 6, "peptideLengthMax": 10,
@@ -228,6 +239,18 @@ class ClientTest(unittest.TestCase):
         self.cli("submit", "job.json")
         form = dict(self.gateway.requests[-1][2])
         self.assertEqual(json.loads(form["custom_ccd_molecules"]), fields["custom_ccd_molecules"])
+        self.assertEqual(json.loads(form["peptide_design_options"]), options)
+
+    def test_fixed_custom_residue_without_sampling(self):
+        options = {"peptideOralDelivery": True, "peptideSolubility": True, "peptideDesignMode": "cyclic",
+                   "peptideLengthMin": 6, "peptideLengthMax": 10,
+                   "peptideFixedModifications": [{"position": 3, "ccd": "U123456"}]}
+        definitions = [{"ccd": "U123456", "smiles": "N[C@@H](CC)C(=O)O", "kind": "residue"}]
+        self.manifest("peptide_design", {"backend": "protenix", "peptide_design_options": options,
+                                        "peptide_design_target_chain": "A", "custom_ccd_molecules": definitions})
+        self.cli("submit", "job.json")
+        form = dict(self.gateway.requests[-1][2])
+        self.assertEqual(json.loads(form["custom_ccd_molecules"]), definitions)
         self.assertEqual(json.loads(form["peptide_design_options"]), options)
 
     def test_bicyclic_oral_design_requires_a_pocket_and_seed_space(self):

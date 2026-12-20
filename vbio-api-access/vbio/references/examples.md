@@ -6,7 +6,7 @@ File paths are relative to the manifest directory. Except for the design options
 
 ## Peptide Design
 
-Use a Peptide Design project. The target chain must match the uploaded YAML. This example enables the permeability profile for a head-to-tail macrocycle.
+Use a Peptide Design project. The target chain must match the uploaded YAML. This example enables permeability and solubility ranking for a head-to-tail macrocycle.
 
 ```json
 {
@@ -19,6 +19,7 @@ Use a Peptide Design project. The target chain must match the uploaded YAML. Thi
       "peptideProposerBackend": "esm3",
       "peptideChirality": "l",
       "peptideOralDelivery": true,
+      "peptideSolubility": true,
       "peptideLengthMin": 6,
       "peptideLengthMax": 12
     }
@@ -29,7 +30,11 @@ Use a Peptide Design project. The target chain must match the uploaded YAML. Thi
 
 For bicyclic design set `peptideDesignMode` to `bicyclic`, raise the minimum to 8 and provide `peptideSequenceMask` (e.g. `XXXXXXXXXXXX` for free positions) and either `peptidePocketResidues` in author numbering or `peptidePocketCenter`. Allow seven extra residues beyond the fixed seed. Cysteines at linker anchors are handled separately.
 
-For a reference, set `peptideUseInitialSequence` to true and provide `peptideInitialSequence`. The permeability profile maps the seed to A V L I F P, trims or pads it to the requested nominal length and can change pinned residues. Review substitutions with the user. The permeability index does not establish activity or oral bioavailability. Omit `peptideOralDelivery` for standard design.
+Enable either property independently or both together. Solubility alone retains the standard cyclic or bicyclic ESM3 residue choices. Both switches default to false.
+
+For a fixed custom residue, set `peptideFixedModifications` to `[{"position":3,"ccd":"U123456"}]` and include the corresponding structure in `fields.custom_ccd_molecules`. Positions start at one and must fit the shortest peptide. Leave the residue out of `peptideResiduePool` to keep it restricted to that position.
+
+For a reference, set `peptideUseInitialSequence` to true and provide `peptideInitialSequence`. The permeability profile maps the seed to A V L I F P, trims or pads it to the requested nominal length and can change pinned residues. Review substitutions with the user. The permeability index does not establish activity or oral bioavailability. Omit both flags for standard design.
 
 ## Prediction
 
