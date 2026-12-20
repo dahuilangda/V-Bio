@@ -241,6 +241,22 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(json.loads(form["custom_ccd_molecules"]), fields["custom_ccd_molecules"])
         self.assertEqual(json.loads(form["peptide_design_options"]), options)
 
+    def test_fixed_residues_from_web_drafts(self):
+        custom = {"ccd": "U123456", "smiles": "N[C@@H](CC)C(=O)O"}
+        mods = [{"position": pos, "ccd": custom["ccd"], "custom": custom} for pos in (2, 4)]
+        options = {"peptideDesignMode": "cyclic", "peptideSolubility": True, "peptideFixedModifications": mods}
+        fields = {"backend": "protenix", "peptide_design_options": options, "peptide_design_target_chain": "A"}
+        self.manifest("peptide_design", fields)
+        preview = json.loads(self.cli("submit", "job.json", "--dry-run").stdout)
+        self.assertEqual(preview["fields"]["custom_ccd_molecules"], [custom])
+        mods[1]["custom"] = dict(custom, smiles="NCC(=O)O")
+        self.manifest("peptide_design", fields)
+        self.assertIn("Conflicting structures", self.cli("submit", "job.json", "--dry-run", code=1).stderr)
+        mods[1]["position"] = 2
+        self.manifest("peptide_design", fields)
+        self.assertIn("distinct fixed positions", self.cli("submit", "job.json", "--dry-run", code=1).stderr)
+        self.assertFalse(self.gateway.requests)
+
     def test_fixed_custom_residue_without_sampling(self):
         options = {"peptideOralDelivery": True, "peptideSolubility": True, "peptideDesignMode": "cyclic",
                    "peptideLengthMin": 6, "peptideLengthMax": 10,
@@ -264,6 +280,9 @@ class ClientTest(unittest.TestCase):
         self.manifest("peptide_design", fields)
         preview = json.loads(self.cli("submit", "job.json", "--dry-run").stdout)
         self.assertEqual(preview["fields"]["peptide_design_options"], options)
+        options.update(peptideSolubility=True, peptideOralDelivery=False)
+        self.manifest("peptide_design", fields)
+        self.cli("submit", "job.json", "--dry-run")
         options["peptideSequenceMask"] = "AAXXXXXX"
         self.manifest("peptide_design", fields)
         self.assertIn("seed", self.cli("submit", "job.json", "--dry-run", code=1).stderr)

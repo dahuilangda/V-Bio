@@ -32,7 +32,7 @@ For bicyclic design set `peptideDesignMode` to `bicyclic`, raise the minimum to 
 
 Enable either property independently or both together. Solubility alone retains the standard cyclic or bicyclic ESM3 residue choices. Both switches default to false.
 
-For a fixed custom residue, set `peptideFixedModifications` to `[{"position":3,"ccd":"U123456"}]` and include the corresponding structure in `fields.custom_ccd_molecules`. Positions start at one and must fit the shortest peptide. Leave the residue out of `peptideResiduePool` to keep it restricted to that position.
+For a fixed custom residue, set `peptideFixedModifications` to `[{"position":3,"ccd":"U123456"}]` and include the corresponding structure in `fields.custom_ccd_molecules`. Positions start at one and must fit the shortest peptide. Keep the residue out of `peptideResiduePool` to restrict it to that position. The CLI also accepts a saved web draft with an inline `custom` object on a fixed modification. It includes the structure once in `custom_ccd_molecules` and rejects conflicting structures.
 
 For a reference, set `peptideUseInitialSequence` to true and provide `peptideInitialSequence`. The permeability profile maps the seed to A V L I F P, trims or pads it to the requested nominal length and can change pinned residues. Review substitutions with the user. The permeability index does not establish activity or oral bioavailability. Omit both flags for standard design.
 

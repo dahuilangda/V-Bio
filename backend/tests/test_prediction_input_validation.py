@@ -181,6 +181,16 @@ class PredictRouteOralDeliveryTests(unittest.TestCase):
         self.assertIn("seed length + 7", response.get_json()["error"])
         predict_task.apply_async.assert_not_called()
 
+    def test_solubility_only_bicyclic_mask_counts_fixed_positions(self):
+        options = {"peptideDesignMode": "bicyclic", "peptideSolubility": True, "peptideBicyclicLinkerCcd": "SEZ",
+                   "peptideLengthMin": 8, "peptideLengthMax": 12, "peptidePocketResidues": "A:41"}
+        for mask, status in [("X" * 12, 202), ("AA" + "X" * 10, 400)]:
+            app, task = _app()
+            response = _post(app, workflow="peptide_design",
+                             peptide_design_options=json.dumps(dict(options, peptideSequenceMask=mask)))
+            self.assertEqual(response.status_code, status, response.get_json())
+            self.assertEqual(task.apply_async.called, status == 202)
+
     def test_requests_the_profile_cannot_honor_are_refused_before_dispatch(self):
         cases = (
             ({"peptideDesignMode": "linear"}, "不支持直链肽"),

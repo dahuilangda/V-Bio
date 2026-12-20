@@ -29,6 +29,7 @@ python3 <skill>/scripts/vbio.py wait <task_id> --format vbio
 | Help or first use | [Capability guide](references/capabilities.md). Explain what the user can do with their materials and what is needed to begin. |
 | A minimal manifest for a workflow | [Examples](references/examples.md). |
 | Prepare, edit, compare or confirm a draft | [Draft interaction](references/conversation.md) and [input mapping](references/command-builder.md). |
+| Peptide design, fixed custom residues or independent permeability and solubility objectives | [Design options](references/examples.md#peptide-design). For ranking and measurement units, read [result fields](references/task-follow-up.md). |
 | A non-standard residue, a modified or cyclic chain, stereochemistry | [Peptide compatibility](references/peptide-compatibility.md), then the [engine input contract](references/engine-inputs.md) for the fields. |
 | Choose an engine, or ask what an engine can do | Run `capabilities`. Read the [capability guide](references/capabilities.md) to interpret it. |
 | Connection, token or permission trouble | [Connection setup](references/connection.md). |

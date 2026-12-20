@@ -139,6 +139,49 @@ def curl_upload(path):
     return '@"' + str(path).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def validate_peptide_residues(fields, options, length):
+    fixed = options.get("peptideFixedModifications", [])
+    pool = options.get("peptideResiduePool", [])
+    if not isinstance(fixed, list):
+        raise ValueError("peptideFixedModifications must be a list.")
+    if not isinstance(pool, list) or not all(isinstance(row, dict) for row in pool):
+        raise ValueError("peptideResiduePool must be a list of residue definitions.")
+    definitions = fields.get("custom_ccd_molecules", [])
+    if isinstance(definitions, str):
+        definitions = json.loads(definitions)
+    if not isinstance(definitions, list) or not all(isinstance(row, dict) for row in definitions):
+        raise ValueError("custom_ccd_molecules must be a list.")
+    by_code = {str(row.get("ccd", "")).upper(): row for row in definitions if row.get("smiles")}
+    positions = set()
+    for item in fixed:
+        if not isinstance(item, dict) or not isinstance(item.get("ccd"), str) or not item["ccd"].strip():
+            raise ValueError("Each fixed modification requires a CCD and position.")
+        pos = item.get("position")
+        if type(length) is not int or type(pos) is not int or not 1 <= pos <= length or pos in positions:
+            raise ValueError("Use distinct fixed positions within the shortest peptide.")
+        positions.add(pos)
+        if "custom" not in item:
+            continue
+        custom = item["custom"]
+        code = item["ccd"].strip().upper()
+        if (not isinstance(custom, dict) or str(custom.get("ccd", "")).upper() != code
+                or not isinstance(custom.get("smiles"), str) or not custom["smiles"].strip()
+                or custom.get("kind", "residue") != "residue"):
+            raise ValueError(f"Invalid custom structure for {code}.")
+        if code in by_code:
+            existing = by_code[code]
+            if any(existing.get(key) != custom.get(key) for key in ("smiles", "backbone", "cTerminalAmidated")):
+                raise ValueError(f"Conflicting structures for {code}.")
+        else:
+            by_code[code] = custom
+            definitions.append(custom)
+            fields["custom_ccd_molecules"] = definitions
+    for row in pool:
+        if row.get("kind") == "custom" and str(row.get("code") or row.get("ccd") or "").upper() not in by_code:
+            raise ValueError("Supply custom_ccd_molecules with a structure for each selected custom residue.")
+    return pool
+
+
 def validate_peptide_design(fields):
     options = fields.get("peptide_design_options")
     if not isinstance(options, dict) or not options:
@@ -165,7 +208,7 @@ def validate_peptide_design(fields):
         if not isinstance(reference, str) or not reference.strip():
             raise ValueError("Provide peptideInitialSequence for reference design.")
         if oral and set(reference.strip().upper()) - set("ACDEFGHIKLMNPQRSTVWY"):
-            raise ValueError("Provide a standard amino acid sequence for oral design.")
+            raise ValueError("Provide a standard amino acid sequence for permeability screening.")
     elif reference:
         raise ValueError("Enable peptideUseInitialSequence or remove peptideInitialSequence.")
     low, high = options.get("peptideLengthMin"), options.get("peptideLengthMax")
@@ -176,9 +219,10 @@ def validate_peptide_design(fields):
         mask = str(options.get("peptideSequenceMask") or "").strip().upper()
         if not mask or not (options.get("peptidePocketResidues") or options.get("peptidePocketCenter")):
             raise ValueError("Bicyclic design requires a sequence mask and pocket residues or center.")
-        fixed = len(mask.replace("X", "")) if oral else len(mask)
+        fixed = len(mask.replace("X", "")) if oral or solubility else len(mask)
         if fixed and low < fixed + 7:
             raise ValueError("Bicyclic length must allow seven residues beyond the seed.")
+    pool = validate_peptide_residues(fields, options, low or options.get("peptideBinderLength", 20))
     if oral:
         if fields["backend"] not in ("protenix", "protenix2dock"):
             raise ValueError("Permeability requires a Protenix scoring backend.")
@@ -187,29 +231,6 @@ def validate_peptide_design(fields):
             raise ValueError("Permeability requires cyclic (6–12) or bicyclic (8–12) design.")
         if options.get("peptideProposerBackend", "esm3") != "esm3" or options.get("peptideChirality", "l") != "l":
             raise ValueError("Permeability requires ESM3 and L chirality.")
-        fixed_mods = options.get("peptideFixedModifications", [])
-        if not isinstance(fixed_mods, list):
-            raise ValueError("peptideFixedModifications must be a list.")
-        positions = set()
-        for item in fixed_mods:
-            if not isinstance(item, dict) or not isinstance(item.get("ccd"), str) or not item["ccd"].strip():
-                raise ValueError("Each fixed modification requires a CCD and position.")
-            pos = item.get("position")
-            if type(pos) is not int or not 1 <= pos <= low or pos in positions:
-                raise ValueError("Use distinct fixed positions within the shortest peptide.")
-            positions.add(pos)
-        pool = options.get("peptideResiduePool", [])
-        if not isinstance(pool, list) or not all(isinstance(row, dict) for row in pool):
-            raise ValueError("peptideResiduePool must be a list of residue definitions.")
-        definitions = fields.get("custom_ccd_molecules", [])
-        if isinstance(definitions, str):
-            definitions = json.loads(definitions)
-        if not isinstance(definitions, list) or not all(isinstance(row, dict) for row in definitions):
-            raise ValueError("custom_ccd_molecules must be a list.")
-        codes = {str(row.get("ccd", "")).upper() for row in definitions if row.get("smiles")}
-        for row in pool:
-            if row.get("kind") == "custom" and str(row.get("code") or row.get("ccd") or "").upper() not in codes:
-                raise ValueError("Supply custom_ccd_molecules with a structure for each selected custom residue.")
         lower = options.get("peptideNonNaturalMin", 0)
         upper = options.get("peptideNonNaturalMax", 0)
         if type(lower) is not int or type(upper) is not int or not 0 <= lower <= upper <= high:
