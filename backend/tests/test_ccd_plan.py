@@ -165,6 +165,12 @@ class PlanTests(unittest.TestCase):
         resolution = engine.resolve_ccd_codes(request, engine.validate_ccd_input(request, [dict(D_ARG, ccd="ZAC")]))
         self.assertEqual([m["ccd"] for m in resolution.molecules], ["ZAC"])
 
+    def test_generated_alias_cannot_supply_an_undefined_reference(self):
+        engine = Engine(StubCatalog({"GLA"}))
+        for request in (request_with((1, "GLA"), (2, "Z001")), request_with((1, "GLA"), ligand="Z001")):
+            with self.subTest(request=request), self.assertRaisesRegex(UserInputError, "Z001"):
+                engine.resolve_ccd_codes(request, engine.validate_ccd_input(request, [GLA]))
+
     def test_resolve_renames_collisions_and_rewrites_references(self):
         engine = Engine(StubCatalog({"ACE", "GLA"}))
         request = request_with((1, "ACE"), (3, "GLA"), ligand="GLA")
@@ -215,6 +221,19 @@ class PlanTests(unittest.TestCase):
 
 
 class RegistryTests(unittest.TestCase):
+    def test_nesso_checks_ligands_against_its_own_catalog(self):
+        engine = structure_backend("nesso")
+        catalog = engine.ccd_catalog()
+        self.assertIsInstance(catalog, ImageCcdCatalog)
+        self.assertEqual(catalog.image, config.NESSO_DOCKER_IMAGE)
+        self.assertEqual(catalog.volumes, ((config.NESSO_HOST_CACHE_DIR, config.NESSO_CONTAINER_CACHE_DIR),))
+        self.assertEqual(catalog.env["NESSO_MODEL_REVISION"], config.NESSO_MODEL_REVISION)
+        with mock.patch.object(engine, "_catalog", StubCatalog({"ATP"})):
+            result = resolve_ccd_before_gpu("nesso", request_with(ligand="ATP").source_yaml, [])
+            self.assertEqual(result, {"molecules": [], "remap": {}})
+            with self.assertRaisesRegex(UserInputError, "NLE"):
+                resolve_ccd_before_gpu("nesso", request_with(ligand="NLE").source_yaml, [])
+
     def test_each_engine_declares_its_own_catalog_source(self):
         protenix = structure_backend("protenix").ccd_catalog()
         self.assertIsInstance(protenix, MmcifCcdCatalog)

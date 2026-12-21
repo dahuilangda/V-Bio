@@ -31,6 +31,7 @@ from backend.core.config import (
     NESSO_RECYCLING_STEPS,
 )
 from backend.services.common_utils import coerce_bool
+from backend.runtime.backends.nesso import ligand_ccd
 from backend.runtime.backends.request import PredictionRequest
 
 
@@ -129,14 +130,14 @@ def normalize_nesso_input_yaml(yaml_content: str) -> tuple[str, dict[str, Any]]:
                 "use ligand SMILES or CCD."
             )
         ligand_key = "smiles" if entity.smiles else "ccd"
-        ligand_value = str(raw_block.get(ligand_key) or "").strip()
         if ligand_key == "smiles":
+            ligand_value = entity.smiles.strip()
             if len(ligand_value) > 4096:
                 raise ValueError(f"Nesso ligand chain {entity.chain_id} SMILES is too long.")
             if Chem.MolFromSmiles(ligand_value) is None:
                 raise ValueError(f"Nesso ligand chain {entity.chain_id} has invalid SMILES: {ligand_value}")
         else:
-            ligand_value = ligand_value.upper()
+            ligand_value = ligand_ccd(entity)
         normalized_sequences.append({"ligand": {"id": id_value, ligand_key: ligand_value}})
         ligand_chain_ids.extend(entity.ids)
         for chain_id in entity.ids:

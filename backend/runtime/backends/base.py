@@ -69,6 +69,7 @@ class StructureBackend(ABC):
     name: ClassVar[str] = ""
     ccd_code_pattern: ClassVar[str] = r"[A-Z0-9_-]{1,12}"
     serializes_ccd_blocks: ClassVar[bool] = True
+    accepts_platform_ccd: ClassVar[bool] = True
     injects_referenced_presets: ClassVar[bool] = False
     validates_ccd_mmcif: ClassVar[bool] = False
     cyclic_mode: ClassVar[CyclicMode]
@@ -174,13 +175,15 @@ class StructureBackend(ABC):
         if self._catalog is None:
             self._catalog = self.ccd_catalog()
         molecules = [dict(molecule) for molecule in resolution.molecules]
-        remap = self._catalog.rename_collisions(molecules)
-        defined = {str(m["ccd"]) for m in molecules} | set(remap) | _platform_ccd_codes()
+        defined = {str(m["ccd"]) for m in molecules}
+        if self.accepts_platform_ccd:
+            defined.update(_platform_ccd_codes())
         missing = self._catalog.missing(referenced - defined)
         if missing:
             raise UserInputError(
                 f"{self.name} 无法解析 CCD 编码: {', '.join(missing)}。"
-                "请将其加入 custom_ccd_molecules，或改用该引擎支持的标准编码。")
+                "请使用该引擎支持的 CCD 编码。")
+        remap = self._catalog.rename_collisions(molecules)
         return CcdResolution(molecules=molecules, remap=remap)
 
     def ccd_resolution(self, request: PredictionRequest, options: Mapping[str, Any]) -> CcdResolution:

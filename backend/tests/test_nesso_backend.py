@@ -239,6 +239,14 @@ virtual_screening:
                     yaml.safe_dump(value, sort_keys=False)
                 )
 
+    def test_ligand_ccd_is_one_normalized_code(self):
+        source = "sequences:\n  - protein: {id: A, sequence: ACDE}\n  - ligand: {id: B, ccd: [CCD_atp]}\n"
+        normalized, metadata = nesso_backend.normalize_nesso_input_yaml(source)
+        self.assertEqual(yaml.safe_load(normalized)["sequences"][1]["ligand"]["ccd"], "ATP")
+        self.assertEqual(metadata["ligand_source"], {"kind": "ccd", "value": "ATP"})
+        with self.assertRaisesRegex(ValueError, "single CCD"):
+            nesso_backend.normalize_nesso_input_yaml(source.replace("CCD_atp", "ATP, ADP"))
+
     def test_preserves_multi_protein_complex_and_context_ligands(self) -> None:
         source = """\
 version: 1
