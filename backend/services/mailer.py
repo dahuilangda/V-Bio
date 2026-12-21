@@ -6,6 +6,7 @@ import re
 from datetime import datetime, timezone
 
 from backend.core import config
+from backend.services.smtp_sender import send_smtp
 from backend.services.task_email import render_notification
 
 logger = logging.getLogger(__name__)
@@ -86,14 +87,12 @@ def flush_notification_digest(to_email: str) -> bool:
             logger.warning("dropping malformed digest event %r", row)
     if not events:
         return True
-    subject, body = render_notification(events, _DIGEST_MAX_ROWS)
-    return _send_plain(to_email, subject, body)
+    return _deliver(to_email, events)
 
 
-def _send_plain(to_email: str, subject: str, body: str) -> bool:
-    """SMTP send via the shared dependency-free leaf (see smtp_sender)."""
-    from backend.services.smtp_sender import send_plain_smtp
-    return send_plain_smtp(to_email, subject, body)
+def _deliver(to_email: str, events: list[dict]) -> bool:
+    message = render_notification(events, _DIGEST_MAX_ROWS)
+    return send_smtp(to_email, message.subject, message.text, message.html)
 
 
 def send_task_notification(
@@ -103,7 +102,6 @@ def send_task_notification(
     state: str,
     task_kind: str = "job",
     project_id: str | None = None,
-    detail: str = "",
     context: dict | None = None,
 ) -> bool:
     """Record a task terminal event for the recipient."""
@@ -122,7 +120,7 @@ def send_task_notification(
                          to_email, exc_info=True)
     return _send_task_email_direct(
         to_email=to_email, task_id=task_id, state=state,
-        task_kind=task_kind, project_id=project_id, detail=detail, context=context)
+        task_kind=task_kind, project_id=project_id, context=context)
 
 
 def _send_task_email_direct(
@@ -132,7 +130,6 @@ def _send_task_email_direct(
     state: str,
     task_kind: str = "job",
     project_id: str | None = None,
-    detail: str = "",
     context: dict | None = None,
 ) -> bool:
     """Send one completion/failure notification."""
@@ -147,6 +144,4 @@ def _send_task_email_direct(
         return False
 
     event = _event(task_id, state, task_kind, project_id, context)
-    event["detail"] = detail
-    subject, body = render_notification([event], _DIGEST_MAX_ROWS)
-    return _send_plain(to_email, subject, body)
+    return _deliver(to_email, [event])

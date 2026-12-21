@@ -66,11 +66,11 @@ class DigestWindowTests(unittest.TestCase):
         self.fake = FakeRedis()
         self.sent: list[tuple[str, str, str]] = []
         send_patch = mock.patch.object(
-            mailer, "_send_plain", side_effect=self._capture_send)
+            mailer, "send_smtp", side_effect=self._capture_send)
         send_patch.start()
         self.addCleanup(send_patch.stop)
 
-    def _capture_send(self, to, subject, body):
+    def _capture_send(self, to, subject, body, html):
         self.sent.append((to, subject, body))
         return True
 
@@ -135,7 +135,8 @@ class DigestWindowTests(unittest.TestCase):
             {"task_id": "ok", "state": "SUCCESS", "kind": "prediction"},
             {"task_id": "a&b", "state": "FAILURE", "project_id": "project one", "name": "Run B"},
         ]
-        subject, body = task_email.render_notification(events, 1)
+        message = task_email.render_notification(events, 1)
+        subject, body = message.subject, message.text
         self.assertEqual(subject, "[V-Bio] 2 tasks · 1 completed, 1 failed")
         self.assertIn("Run B", body)
         self.assertIn("/projects/project%20one?tab=components&task_id=a%26b", body)
@@ -164,9 +165,9 @@ class DigestWindowTests(unittest.TestCase):
     def test_names_are_bounded_and_legacy_rows_remain_readable(self):
         context = task_email.notification_context({"notify_task_name": "x" * 300})
         self.assertEqual(len(context["name"]), 100)
-        _, body = task_email.render_notification([{
+        body = task_email.render_notification([{
             "kind": "prediction", "task_id": "legacy-id", "state": "FAILURE", "time": "04:30:00"
-        }], 50)
+        }], 50).text
         self.assertIn("04:30:00 UTC", body)
         self.assertIn("legacy-id", body)
         self.assertNotIn("FAILURE", body)

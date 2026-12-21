@@ -1,6 +1,11 @@
+import logging
 from collections import Counter
-from typing import Any, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping
 from urllib.parse import quote, urlencode
+
+from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateError
 
 from backend.core import config
 
@@ -35,93 +40,155 @@ def describe_run(args: dict, kind: str) -> dict[str, str]:
     return {"workflow": workflow, "engine": _ENGINES.get(engine, "")}
 
 
-def _link(event: dict, base: str) -> list[str]:
-    if not base:
-        return []
-    project = event.get("project_id")
-    if not project or project in {".", ".."}:
-        return ["Open projects", f"{base}/projects"]
-    success = event["state"] == "SUCCESS"
-    query = urlencode({"tab": "results" if success else "components", "task_id": event["task_id"]})
-    return ["View results" if success else "Review task", f"{base}/projects/{quote(project, safe='')}?{query}"]
+_ACTIONS = {
+    "prediction": "View prediction",
+    "peptide_design": "Review peptide candidates",
+    "virtual_screening": "View ranked compounds",
+    "dock": "View docking poses",
+    "peptide": "View docking poses",
+    "score": "View scores",
+    "pose": "View poses",
+    "refine": "View refined structure",
+    "interface": "View interface analysis",
+}
+_FAILURES = {
+    "input": "V-Bio couldn’t process the inputs. Open the task to see what needs correcting before you resubmit.",
+    "timeout": "This run exceeded its time limit. Contact your V-Bio administrator with the task ID below to review the limit.",
+    "upload": "The calculation finished, but V-Bio couldn’t confirm the upload. Check for saved results before starting another run.",
+    "connection": "V-Bio lost contact with a service during this run. Check the task status before you retry.",
+}
+_TEMPLATES = Environment(
+    loader=FileSystemLoader(Path(__file__).parent / "templates"),
+    autoescape=True, undefined=StrictUndefined, trim_blocks=True, lstrip_blocks=True,
+)
 
 
-def _task_lines(event: dict, base: str) -> list[str]:
-    run = _WORKFLOWS.get(event.get("workflow") or event.get("kind"))
-    project = _label(event.get("project"))
-    reference = str(event["task_id"])[:8]
-    name = _label(event.get("name")) or f"{run or 'Task'} #{reference}"
-    info = [project, run if event.get("name") else "", event.get("engine")]
-    meta = []
+@dataclass(frozen=True)
+class Notification:
+    subject: str
+    text: str
+    html: str | None
+
+
+@dataclass(frozen=True)
+class Task:
+    name: str
+    description: str
+    timing: str
+    message: str
+    reference: str
+    action: str
+    url: str
+
+
+def _elapsed(seconds: int) -> str:
+    minutes, seconds = divmod(seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}h {minutes}m"
+    if minutes:
+        return f"{minutes}m {seconds}s"
+    return f"{seconds}s"
+
+
+def _task(event: dict, base: str, single: bool) -> Task:
+    state = event["state"]
+    task_id = str(event["task_id"])
+    workflow = event.get("workflow") or event.get("kind")
+    run = _WORKFLOWS.get(workflow, "Task")
+    name = _label(event.get("name")) or f"{run} #{task_id[:8]}"
+    info = [_label(event.get("project")), run if event.get("name") else "", event.get("engine")]
+    seed = event.get("seed")
+    if isinstance(seed, int):
+        info.append(f"Seed {seed}")
+    timing = []
     if event.get("time"):
-        meta.append(f"{event['time']} UTC")
-    if event.get("name"):
-        meta.append(f"#{reference}")
-    description = " · ".join(filter(None, info))
-    return [name, "\n".join(filter(None, [description, " · ".join(meta)])), *_link(event, base)]
+        timing.append(f"{event['time']} UTC")
+    if event.get("elapsed"):
+        timing.append(f"Elapsed {_elapsed(event['elapsed'])}")
+    if not single and state == "SUCCESS" and event.get("name") and event.get("project_id"):
+        timing.append(f"#{task_id[:8]}")
+
+    message = ""
+    if state == "FAILURE":
+        message = _FAILURES.get(event.get("reason"), "Review the error in the task details before you retry.")
+    elif state == "REVOKED":
+        message = "This run was cancelled."
+    success = state == "SUCCESS"
+    project = event.get("project_id")
+    direct = base and project and project not in {".", ".."}
+    url = ""
+    action = ""
+    if direct:
+        query = urlencode({"tab": "results" if success else "components", "task_id": task_id})
+        url = f"{base}/projects/{quote(project, safe='')}?{query}"
+        action = _ACTIONS.get(workflow, "View results") if success else "Review task"
+    elif base and single:
+        url, action = f"{base}/projects", "Open projects"
+    reference = f"Task ID  {task_id}" if not direct or state == "FAILURE" else ""
+    return Task(name, " · ".join(filter(None, info)), " · ".join(timing), message, reference, action, url)
 
 
-def render_notification(events: list[dict[str, Any]], limit: int) -> tuple[str, str]:
-    base = str(config.FRONTEND_URL or "").rstrip("/")
-    if len(events) == 1:
-        event = events[0]
-        name, info, *link = _task_lines(event, base)
-        state = event["state"]
-        status = _STATUS.get(state, "Task update")
-        subject = f"[V-Bio] {status} · {name}"
-        workflow = event.get("workflow") or event.get("kind")
-        result = {
-            "prediction": "Explore the predicted structure in 3D and check confidence scores by residue.",
-            "peptide_design": "Review the candidate peptides and compare their scores.",
-            "virtual_screening": "Review the ranked compounds and compare their scores.",
-            "dock": "Inspect the predicted binding poses in 3D.",
-            "score": "The scores for this run are ready to review.",
-        }.get(workflow, "Your results are available in V-Bio.")
-        message = {
-            "SUCCESS": result,
-            "FAILURE": "This run failed. Review the error and inputs before you retry.",
-            "REVOKED": "This task was cancelled.",
-        }.get(state, "Check the task for its latest status.")
-        lines = [name]
-        if info:
-            lines.append(info)
-        lines.extend(["", message])
-        if link:
-            lines.extend(["", *link])
-        if not base or not event.get("project_id") or state == "FAILURE":
-            lines.extend(["", f"Task ID  {event['task_id']}"])
-        if event.get("detail"):
-            lines.extend(["", _label(event["detail"], 500)])
-        return subject, "\n".join(lines)
-
-    counts = Counter(event["state"] for event in events)
+def _headline(counts: Counter, total: int) -> str:
     verbs = {"SUCCESS": "completed", "FAILURE": "failed", "REVOKED": "cancelled"}
     if len(counts) == 1:
-        verb = verbs.get(events[0]["state"], "updated")
-        headline = f"{len(events)} tasks {verb}"
-    else:
-        summary = [f"{counts[key]} {word}" for key, word in verbs.items() if counts[key]]
-        other = sum(counts[key] for key in counts.keys() - verbs.keys())
-        if other:
-            summary.append(f"{other} updated")
-        headline = f"{len(events)} tasks · {', '.join(summary)}"
-    subject = f"[V-Bio] {headline}"
-    lines = [headline]
+        return f"{total} tasks {verbs.get(next(iter(counts)), 'updated')}"
+    summary = [f"{counts[k]} {verb}" for k, verb in verbs.items() if counts[k]]
+    other = sum(counts[k] for k in counts.keys() - verbs.keys())
+    if other:
+        summary.append(f"{other} updated")
+    return f"{total} tasks · {', '.join(summary)}"
+
+
+def render_notification(events: list[dict], limit: int) -> Notification:
+    base = str(config.FRONTEND_URL or "").rstrip("/")
+    total = len(events)
+    single = total == 1
+    counts = Counter(e["state"] for e in events)
+    groups = []
     remaining = limit
     for state in dict.fromkeys(["FAILURE", "REVOKED", "SUCCESS", *counts]):
         if not counts[state] or not remaining:
             continue
-        lines.extend(["", f"{_STATUS.get(state, 'Updates')} ({counts[state]})"])
-        if state == "FAILURE":
-            lines.append("Review the errors and inputs before trying again.")
+        rows = []
         for event in events:
             if event["state"] == state:
-                lines.extend(["", *_task_lines(event, base)])
+                rows.append(_task(event, base, single))
                 remaining -= 1
                 if not remaining:
                     break
-    if len(events) > limit:
-        lines.extend(["", f"Showing {limit} of {len(events)} tasks."])
-        if base:
-            lines.extend(["Open all projects", f"{base}/projects"])
-    return subject, "\n".join(lines)
+        groups.append((_STATUS.get(state, "Task update"), counts[state], rows))
+
+    status, _, tasks = groups[0]
+    first = tasks[0]
+    headline = f"{status} · {first.name}" if single else _headline(counts, total)
+    preview = first.message or " · ".join(filter(None, [first.description, first.timing]))
+    if not single:
+        preview = " · ".join(task.name for _, _, rows in groups for task in rows[:2])[:120]
+    overflow = f"Showing {limit} of {total} tasks." if total > limit else ""
+    projects = f"{base}/projects" if base and (overflow or (not single and any(not e.get("project_id") for e in events))) else ""
+
+    lines = [status if single else headline]
+    for title, count, rows in groups:
+        if not single:
+            lines.extend(["", f"{title} ({count})"])
+        for task in rows:
+            lines.append("")
+            lines.extend(filter(None, (task.name, task.description, task.timing, task.message)))
+            if task.url:
+                lines.extend([task.action, task.url])
+            if task.reference:
+                lines.append(task.reference)
+    if overflow:
+        lines.extend(["", overflow])
+    if projects:
+        lines.extend(["", "Open projects", projects])
+    try:
+        html = _TEMPLATES.get_template("task_email.html").render(
+            headline=headline, preview=preview, single=single, groups=groups,
+            overflow=overflow, projects=projects,
+        )
+    except TemplateError:
+        logging.getLogger(__name__).exception("Task email template failed, sending plain text")
+        html = None
+    return Notification(f"[V-Bio] {headline}", "\n".join(lines), html)

@@ -21,7 +21,7 @@ import requests
 from celery.exceptions import Ignore
 
 from backend.core import config
-from backend.core.errors import DomainError
+from backend.core.errors import DomainError, UserInputError
 from backend.monitoring.event_transport import publish_task_heartbeat, publish_task_status
 from backend.runtime.docker_exec import remove_container
 from backend.runtime.storage import task_storage
@@ -419,7 +419,24 @@ def upload_result_to_central_api(task_id: str, local_file_path: str, filename: s
     ) from last_error
 
 
-def notify_task_terminal(args: dict, task_id: str, state: str, kind: str) -> None:
+def _failure_reason(error: Exception | None) -> str:
+    if isinstance(error, ResultUploadError):
+        return "upload"
+    if isinstance(error, UserInputError):
+        return "input"
+    if isinstance(error, (SubprocessHardTimeout, subprocess.TimeoutExpired)) or isinstance(
+        error.__cause__ if error else None, subprocess.TimeoutExpired
+    ):
+        return "timeout"
+    if isinstance(error, TRANSIENT_ERRORS):
+        return "connection"
+    return ""
+
+
+def notify_task_terminal(
+    args: dict, task_id: str, state: str, kind: str, *,
+    started: float | None = None, error: Exception | None = None,
+) -> None:
     """Optional completion email (notify_email at submit)."""
     email = str(args.get("notify_email") or "").strip()
     if not email:
@@ -427,12 +444,19 @@ def notify_task_terminal(args: dict, task_id: str, state: str, kind: str) -> Non
     try:
         from backend.services.mailer import send_task_notification
         from backend.services.task_email import describe_run
+        context = {**(args.get("notify_context") or {}), **describe_run(args, kind)}
+        if started is not None:
+            context["elapsed"] = max(1, round(time.monotonic() - started))
+        if isinstance(args.get("seed"), int):
+            context["seed"] = args["seed"]
+        if error is not None:
+            context["reason"] = _failure_reason(error)
         send_task_notification(
             to_email=email,
             task_id=task_id,
             state=state,
             task_kind=kind,
-            context={**(args.get("notify_context") or {}), **describe_run(args, kind)},
+            context=context,
             project_id=str(args.get("project_id") or "") or None,
         )
     except Exception:

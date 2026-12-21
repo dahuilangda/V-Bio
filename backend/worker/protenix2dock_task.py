@@ -10,6 +10,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import time
 import zipfile
 from typing import Any
 
@@ -236,6 +237,7 @@ def _write_dpeptide_contract(task_id: str, score_args: dict, output_dir: str, pe
     reject_on_worker_lost=True,
 )
 def protenix2dock_task(self, score_args: dict):
+    started = time.monotonic()
     task_id = self.request.id
     redis_client = get_redis_client()
     tracker = TaskProgressTracker(task_id, redis_client)
@@ -433,7 +435,7 @@ def protenix2dock_task(self, score_args: dict):
         }
         self.update_state(state="SUCCESS", meta=final_meta)
         tracker.update_status("completed", TASK_COMPLETED_STATUS, payload={"progress": {"progress_percent": 100.0}})
-        notify_task_terminal(score_args, task_id, "SUCCESS", f"protenix2dock {requested_mode}")
+        notify_task_terminal(score_args, task_id, "SUCCESS", f"protenix2dock {requested_mode}", started=started)
         return final_meta
 
     except Ignore:
@@ -443,7 +445,7 @@ def protenix2dock_task(self, score_args: dict):
         tracker.update_status("failed", truncate_text(e, MAX_STATUS_DETAILS_CHARS))
         will_retry = isinstance(e, TRANSIENT_ERRORS) and self.request.retries < self.max_retries
         if not will_retry:
-            notify_task_terminal(score_args, task_id, "FAILURE", "protenix2dock job")
+            notify_task_terminal(score_args, task_id, "FAILURE", "protenix2dock job", started=started, error=e)
         self.update_state(state="FAILURE", meta=build_failure_meta(e))
         raise
     finally:

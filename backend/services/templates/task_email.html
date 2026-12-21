@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ headline }}</title>
+</head>
+<body style="margin:0;background:#f3f6f4;color:#182e26;font:15px/1.5 Arial,sans-serif">
+<div style="display:none;max-height:0;overflow:hidden">{{ preview }}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+<tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;background:white;border:1px solid #d8e4dd;border-radius:14px">
+<tr><td style="padding:20px 24px;color:#24654f;font-size:19px;font-weight:bold">V-Bio</td></tr>
+{% if not single %}
+<tr><td style="padding:0 24px 20px;font-size:21px;font-weight:bold">{{ headline }}</td></tr>
+{% endif %}
+{% for title, count, tasks in groups %}
+{% set color = '#a23232' if title == 'Failed' else '#26644f' if title == 'Results ready' else '#495d55' %}
+<tr><td style="padding:12px 24px;color:{{ color }};background:#f6f9f7;border-top:1px solid #e4ebe7;font-weight:bold">{{ title }}{% if not single %} ({{ count }}){% endif %}</td></tr>
+{% for task in tasks %}
+<tr><td style="padding:20px 24px;border-top:1px solid #e4ebe7;overflow-wrap:anywhere;word-break:break-word">
+<div style="font-size:{{ 22 if single else 17 }}px;font-weight:bold;line-height:1.3">{{ task.name }}</div>
+{% if task.description %}<div style="margin-top:6px;color:#435b51">{{ task.description }}</div>{% endif %}
+{% if task.timing %}<div style="margin-top:4px;font-size:13px;color:#53695f">{{ task.timing }}</div>{% endif %}
+{% if task.message %}<p style="margin:14px 0 0">{{ task.message }}</p>{% endif %}
+{% if task.url %}
+<div style="margin-top:{{ 20 if single else 10 }}px">
+<a href="{{ task.url }}" style="font-weight:bold;{% if single %}display:inline-block;padding:11px 16px;border-radius:8px;background:#26644f;color:white;text-decoration:none{% else %}color:#26644f;text-decoration:underline{% endif %}">{{ task.action }}</a>
+</div>
+{% endif %}
+{% if task.reference %}<div style="margin-top:14px;color:#53695f;font-size:12px">{{ task.reference }}</div>{% endif %}
+</td></tr>
+{% endfor %}
+{% endfor %}
+{% if overflow or projects %}
+<tr><td style="padding:16px 24px;border-top:1px solid #e4ebe7">{{ overflow }} {% if projects %}<a href="{{ projects }}" style="color:#26644f">Open projects</a>{% endif %}</td></tr>
+{% endif %}
+</table>
+</td></tr>
+</table>
+</body>
+</html>

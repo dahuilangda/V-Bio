@@ -703,6 +703,7 @@ def predict_task(self, predict_args: dict):
     allocated_gpu_ids: list[int] = []
     reported_gpu_id = -1
     reported_gpu_ids: list[int] = []
+    started = time.monotonic()
     task_id = self.request.id
     task_temp_dir = None 
     output_archive_path = ""
@@ -949,7 +950,7 @@ def predict_task(self, predict_args: dict):
         self.update_state(state='SUCCESS', meta=final_meta)
         logger.info(f"Task {task_id}: Prediction completed and results uploaded successfully. Final status: SUCCESS.")
         tracker.update_status("completed", "Task completed successfully")
-        notify_task_terminal(predict_args, task_id, "SUCCESS", "prediction")
+        notify_task_terminal(predict_args, task_id, "SUCCESS", "prediction", started=started)
         return final_meta
 
     except Ignore:
@@ -973,7 +974,7 @@ def predict_task(self, predict_args: dict):
         if tracker:
             tracker.update_status("failed", truncate_text(e, MAX_STATUS_DETAILS_CHARS))
         self.update_state(state='FAILURE', meta=build_failure_meta(e))
-        notify_task_terminal(predict_args, task_id, "FAILURE", "prediction")
+        notify_task_terminal(predict_args, task_id, "FAILURE", "prediction", started=started, error=e)
         raise e
 
     finally:
@@ -1165,6 +1166,7 @@ def boltz2score_task(self, score_args: dict):
     gpu_id = -1
     reported_gpu_id = -1
     gpu_acquired_at = 0.0
+    started = time.monotonic()
     task_id = self.request.id
     task_temp_dir = None
     output_archive_path = ""
@@ -1532,7 +1534,7 @@ def boltz2score_task(self, score_args: dict):
             'result_file': os.path.basename(output_archive_path)
         }
         self.update_state(state='SUCCESS', meta=final_meta)
-        notify_task_terminal(score_args, task_id, "SUCCESS", "boltz2score job")
+        notify_task_terminal(score_args, task_id, "SUCCESS", "boltz2score job", started=started)
         tracker.update_status("completed", "Task completed successfully")
         logger.info(f"Task {task_id}: Boltz2Score completed and results uploaded successfully.")
         return final_meta
@@ -1547,7 +1549,7 @@ def boltz2score_task(self, score_args: dict):
         if tracker:
             tracker.update_status("failed", truncate_text(e, MAX_STATUS_DETAILS_CHARS))
         self.update_state(state='FAILURE', meta=build_failure_meta(e))
-        notify_task_terminal(score_args, task_id, "FAILURE", "boltz2score job")
+        notify_task_terminal(score_args, task_id, "FAILURE", "boltz2score job", started=started, error=e)
         raise e
 
     finally:

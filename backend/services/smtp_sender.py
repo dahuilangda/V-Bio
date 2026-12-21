@@ -1,10 +1,11 @@
-"""Dependency-free plain-text SMTP sender shared by the backend mailer and the frontend management API."""
+"""Dependency-free SMTP sender shared by the backend mailer and the frontend management API."""
 from __future__ import annotations
 
 import logging
 import os
 import smtplib
-from email.mime.text import MIMEText
+from email.message import EmailMessage
+from email.policy import SMTP
 from email.utils import formataddr
 
 logger = logging.getLogger(__name__)
@@ -25,11 +26,18 @@ def frontend_base_url() -> str:
 
 def send_plain_smtp(to_email: str, subject: str, body: str) -> bool:
     """Send one plain-text email."""
+    return send_smtp(to_email, subject, body)
+
+
+def send_smtp(to_email: str, subject: str, body: str, html: str | None = None) -> bool:
     if not smtp_configured():
         logger.warning("SMTP not configured; dropping email to %s", to_email)
         return False
     try:
-        msg = MIMEText(body, "plain", "utf-8")
+        msg = EmailMessage(policy=SMTP.clone(cte_type="7bit"))
+        msg.set_content(body, charset="utf-8")
+        if html:
+            msg.add_alternative(html, subtype="html", charset="utf-8")
         msg["Subject"] = subject
         msg["From"] = formataddr(
             (str(os.environ.get("SMTP_SENDER_NAME") or "V-Bio"),
@@ -49,9 +57,9 @@ def send_plain_smtp(to_email: str, subject: str, body: str) -> bool:
             server.login(str(os.environ["SMTP_USER"]),
                          str(os.environ.get("SMTP_PASS") or ""))
             server.sendmail(str(os.environ["SMTP_USER"]), [to_email.strip()],
-                            msg.as_string())
-        logger.info("email sent to %s (%s)", to_email, subject)
+                            msg.as_bytes())
+        logger.info("email sent, message ID %s", msg["Message-ID"])
         return True
     except Exception:
-        logger.error("email FAILED to %s (%s)", to_email, subject, exc_info=True)
+        logger.exception("email delivery failed")
         return False
