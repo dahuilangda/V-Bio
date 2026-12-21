@@ -9,7 +9,7 @@ numpy
 psutil>=5.9.0
 psycopg2-binary
 gemmi
-rdkit
+rdkit==2025.9.3
 openpyxl
 pillow
 shape-complementarity  # Lawrence-Colman Sc in result_archive interface metrics

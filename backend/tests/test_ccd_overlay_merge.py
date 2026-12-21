@@ -94,3 +94,12 @@ def test_overlay_files_are_mounted_over_the_shared_cache(tmp_path, monkeypatch) 
         f"{overlay / 'components.cif'}:/cache/common/components.cif:ro",
         f"{overlay / 'components.cif.rdkit_mol.pkl'}:/cache/common/components.cif.rdkit_mol.pkl:ro",
     ]
+
+
+def test_overlay_writer_uses_protenix_rdkit_version():
+    def rdkit_pin(path: Path) -> str:
+        return next(line for line in path.read_text().splitlines() if line.startswith("rdkit=="))
+
+    assert rdkit_pin(REPO_ROOT / "requirements.txt") == rdkit_pin(
+        REPO_ROOT / "vendor/protenix-source/requirements.txt"
+    )
