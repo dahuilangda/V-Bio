@@ -1272,6 +1272,10 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     readText(statusContextTaskRow?.task_id).trim() ||
     readText(activeResultTask?.task_id).trim() ||
     readText(project.task_id).trim();
+  const headerTask = statusContextTaskRow || activeResultTask;
+  const headerTaskName = headerTask?.task_id
+    ? readText(headerTask.name).trim() || `Task ${headerTask.task_id.slice(0, 8)}`
+    : draft.taskName.trim() || readText(headerTask?.name).trim();
   const viewerResult = runtime.viewerResult;
   const viewerConfidence = useMemo(() => {
     if (viewerResult?.taskId !== headerRuntimeTaskId || !Array.isArray(viewerResult.pae_matrix)) {
@@ -2174,6 +2178,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     <ProjectDetailLayout
       headerMetaProps={{
         projectName: project.name,
+        taskName: headerTaskName,
         displayTaskState,
         workflowShortTitle: workflow.shortTitle,
         isActiveRuntime,

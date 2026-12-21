@@ -721,3 +721,13 @@
   height: 30px;
   border-radius: 4px;
 }
+
+.project-detail-title {
+  overflow-wrap: anywhere;
+}
+
+.project-detail-title span {
+  color: var(--muted);
+  font-weight: 500;
+  margin-right: 0.45em;
+}

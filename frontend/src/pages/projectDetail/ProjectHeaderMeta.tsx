@@ -12,6 +12,7 @@ function toTaskState(value: string): TaskState {
 
 export interface ProjectHeaderMetaProps {
   projectName: string;
+  taskName: string;
   displayTaskState: string;
   workflowShortTitle: string;
   isActiveRuntime: boolean;
@@ -44,6 +45,7 @@ function ElapsedSecondsChip({ submittedAt, taskState }: { submittedAt: string; t
 
 export function ProjectHeaderMeta({
   projectName,
+  taskName,
   displayTaskState,
   workflowShortTitle,
   isActiveRuntime,
@@ -54,7 +56,15 @@ export function ProjectHeaderMeta({
 }: ProjectHeaderMetaProps) {
   return (
     <div className="page-header-left">
-      <h1>{projectName}</h1>
+      <h1 className="project-detail-title">
+        {taskName && taskName !== projectName ? (
+          <>
+            <span>{projectName}</span>
+            <span aria-hidden="true">/</span>
+            {taskName}
+          </>
+        ) : projectName}
+      </h1>
       <div className="project-compact-meta">
         <span className={`badge state-${displayTaskState.toLowerCase()}`}>{taskStateLabel(toTaskState(displayTaskState))}</span>
         <span className="meta-chip">{workflowShortTitle}</span>
