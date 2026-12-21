@@ -40,6 +40,7 @@ constraints:
     p = tmp_path / "t.yaml"
     p.write_text(yaml_text)
     job = yaml_to_mol_jobs(p)[0]
+    assert job["cyclic_lengths"] == {"B": 10}
     bonds = job["covalent_bonds"]
     assert {"entity1": "2", "copy1": 1, "position1": "1", "atom1": "N",
             "entity2": "2", "copy2": 1, "position2": "10", "atom2": "C"} in bonds
@@ -125,6 +126,7 @@ sequences:
     p.write_text(yaml_text)
     job = yaml_to_mol_jobs(p)[0]
 
+    assert job["cyclic_lengths"] == {"B": 10, "C": 10}
     assert [bond["entity1"] for bond in job["covalent_bonds"]] == ["1", "1"]
     assert sorted((bond["position1"], bond["position2"]) for bond in job["covalent_bonds"]) == [("1", "10")] * 2
 

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.runtime.backends.request import with_cyclic_bonds  # noqa: E402
+from backend.runtime.backends.request import cyclic_lengths, with_cyclic_bonds
 
 
 def _build_ccd_overlay(custom_molecules: list[dict], work_dir: Path) -> Path:
@@ -185,6 +185,23 @@ def _to_mol_bonds(bonds: list[dict] | None) -> list[dict]:
     return out
 
 
+def _cyclic_lengths(job: dict) -> dict[str, int]:
+    proteins = {
+        chain: len(entry["proteinChain"]["sequence"])
+        for entry in job["sequences"] if "proteinChain" in entry
+        for chain in entry["proteinChain"]["id"]
+    }
+
+    def endpoint(bond, side):
+        entry = job["sequences"][int(bond[f"entity{side}"]) - 1]
+        entity = next(iter(entry.values()))
+        chain = entity["id"][bond[f"copy{side}"] - 1]
+        return chain, int(bond[f"position{side}"]), bond[f"atom{side}"]
+
+    pairs = ((endpoint(b, 1), endpoint(b, 2)) for b in job["covalent_bonds"])
+    return cyclic_lengths(proteins, pairs)
+
+
 def yaml_to_mol_jobs(yaml_path: Path) -> list[dict]:
     """平台设计 yaml -> Mol-1 jobs。"""
     data = with_cyclic_bonds(yaml.safe_load(yaml_path.read_text()) or {})
@@ -258,6 +275,8 @@ def yaml_to_mol_jobs(yaml_path: Path) -> list[dict]:
         "sequences": _to_mol_sequences(sequences),
         "covalent_bonds": covalent,
     }
+    if lengths := _cyclic_lengths(job):
+        job["cyclic_lengths"] = lengths
     site = _pocket_site_from_yaml(data)
     if site:
         job["constraints"] = {"site": site}

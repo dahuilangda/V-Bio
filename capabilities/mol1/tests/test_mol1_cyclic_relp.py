@@ -70,3 +70,17 @@ class TestAF3Baseline:
             xi = {k: v[item] for k, v in x.items()}
             assert torch.equal(
                 out[item][..., :POS_WIDTH].argmax(-1), reference_bins(xi, "residue"))
+
+
+def test_cyclic_offsets_preserve_token_and_cross_chain_features():
+    model = RelativePositionEncoding(r_max=R_MAX, s_max=S_MAX)
+    x = feature_dict([(1, 3), (2, 7)])
+    x["residue_index"][3:] = torch.tensor([1, 1, 1, 2, 3, 4, 5])
+    original = model.generate_relp(dict(x))["relp"]
+    x["cyclic_period"] = torch.tensor([0] * 3 + [5] * 7)
+    actual = model.generate_relp(dict(x))["relp"]
+    assert torch.equal(actual[:3], original[:3])
+    assert torch.equal(actual[:, :3], original[:, :3])
+    assert torch.equal(actual[..., POS_WIDTH:], original[..., POS_WIDTH:])
+    assert actual[3, -1, :POS_WIDTH].argmax() == R_MAX + 1
+    assert actual[-1, 3, :POS_WIDTH].argmax() == R_MAX - 1

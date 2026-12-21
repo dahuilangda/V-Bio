@@ -149,10 +149,14 @@ class RelativePositionEncoding(nn.Module):
             b_same_entity = (
                 entity_id[..., :, None] == entity_id[..., None, :]
             ).long()  # [..., N_token, N_token]
+            delta = residue_index[..., :, None] - residue_index[..., None, :]
+            period = input_feature_dict.get("cyclic_period")
+            if period is not None:
+                period = period.unsqueeze(-1)
+                wrap = (period > 0) & (2 * delta.abs() > period) & b_same_chain.bool()
+                delta = torch.where(wrap, delta - delta.sign() * period, delta)
             d_residue = torch.clip(
-                input=residue_index[..., :, None]
-                - residue_index[..., None, :]
-                + self.r_max,
+                input=delta + self.r_max,
                 min=0,
                 max=2 * self.r_max,
             ) * b_same_chain + (1 - b_same_chain) * (

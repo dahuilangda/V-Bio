@@ -367,6 +367,16 @@ class SampleDictToFeatures:
             token_array, atom_array, include_discont_poly_poly_bonds=True
         )
         feature_dict = featurizer.get_all_input_features()
+        if lengths := self.single_sample_dict.get("cyclic_lengths"):
+            centres = token_array.get_annotation("centre_atom_index")
+            chains = atom_array.chain_id[centres]
+            periods = torch.zeros_like(feature_dict["residue_index"])
+            for chain, length in lengths.items():
+                mask = chains == chain
+                if len(np.unique(atom_array.res_id[centres][mask])) != length:
+                    raise ValueError(f"Invalid cyclic chain length for {chain}")
+                periods[mask] = length
+            feature_dict["cyclic_period"] = periods
 
         token_array_with_frame = featurizer.get_token_frame(
             token_array=token_array,
