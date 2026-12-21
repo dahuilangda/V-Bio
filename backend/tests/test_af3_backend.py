@@ -14,7 +14,8 @@ _DOCUMENT = "sequences:\n  - protein: {id: A, sequence: MMMM, msa: empty}\n"
 
 
 @pytest.fixture
-def af3_env(tmp_path, monkeypatch):
+def af3_env(tmp_path, monkeypatch, request):
+    document = getattr(request, "param", _DOCUMENT)
     for name in ("ALPHAFOLD3_MODEL_DIR", "ALPHAFOLD3_DATABASE_DIR", "ALPHAFOLD3_JAX_CACHE_DIR", "COLABFOLD_JOBS_DIR"):
         path = tmp_path / name.lower()
         path.mkdir()
@@ -43,13 +44,22 @@ def af3_env(tmp_path, monkeypatch):
     monkeypatch.setattr(run_single_prediction, "run_af3_affinity_pipeline", lambda *args, **kwargs: [])
     (tmp_path / "task").mkdir()
     structure_backend("alphafold3").execute(
-        PredictionRequest.from_yaml(_DOCUMENT),
-        BackendRunContext(temp_dir=str(tmp_path / "task"), yaml_content=_DOCUMENT,
+        PredictionRequest.from_yaml(document),
+        BackendRunContext(temp_dir=str(tmp_path / "task"), yaml_content=document,
                           output_archive_path=str(tmp_path / "task" / "results.zip"), seed=1, task_id="task-1"))
     return commands[0]
 
 
+@pytest.mark.parametrize("af3_env", [_DOCUMENT.replace("msa: empty", "msa: empty, cyclic: true")], indirect=True)
+def test_af3_installs_cyclic_features_for_closed_chains(af3_env):
+    entry = af3_env.index("python")
+    assert af3_env[entry + 1:entry + 3] == ["/workspace/af_input/af3_cyclic.py", "run_alphafold.py"]
+    mount = next(part for part in af3_env if part.endswith(":/workspace/af_input"))
+    assert (Path(mount.split(":")[0]) / "af3_cyclic.py").is_file()
+
+
 def test_af3_names_and_labels_its_container(af3_env):
+    assert af3_env[af3_env.index("python") + 1] == "run_alphafold.py"
     command = af3_env
 
     assert command[command.index("--name") + 1].startswith("vbio-alphafold3-task-1")

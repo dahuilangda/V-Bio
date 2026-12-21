@@ -12,12 +12,14 @@ from rdkit import Chem
 
 from backend.core.errors import UserInputError
 from backend.runtime.backends import structure_backend
+from backend.runtime.backends.af3 import Af3Backend
 from backend.runtime.backends.base import CyclicMode
 from backend.runtime.backends.request import PredictionRequest, with_cyclic_bonds
-from backend.runtime.af3_adapter import load_unpaired_msa, parse_yaml_for_af3
+from backend.runtime.af3_cyclic import cyclic_chains
+from backend.runtime.af3_adapter import build_af3_json, load_unpaired_msa, parse_yaml_for_af3
 from backend.runtime.cyclic_peptide import build_cyclic_peptide
 from backend.services.common_utils import ProteinMsaMode
-from backend.tests.test_ccd_plan import _register_predict_app
+from backend.tests.test_ccd_plan import StubCatalog, _register_predict_app
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -33,7 +35,6 @@ MOLECULES = [
     {"ccd": "MSO", "smiles": "N[C@@H](CS=O)C(=O)O", "base_residue": "C"},
     {"ccd": "HYPX", "smiles": "O=C(O)[C@@H]1C[C@@H](O)CN1", "base_residue": "P"},
 ]
-RESIDUE_SIZES = [10, 15, 4, 8, 4, 7, 8, 8]
 
 
 def cyclic_request(sequence: str = "IWGIGCNP", *, kind: str = "protein", chain="A", modifications=None, extra: str = ""):
@@ -79,7 +80,7 @@ class CyclicModeTests(unittest.TestCase):
             "protenix2dock": CyclicMode.BOND,
             "esmfold2": CyclicMode.BOND,
             "mol1": CyclicMode.BOND,
-            "alphafold3": CyclicMode.MOLECULE,
+            "alphafold3": CyclicMode.BOND,
         })
 
     def test_native_engine_keeps_the_cyclic_flag(self):
@@ -88,7 +89,7 @@ class CyclicModeTests(unittest.TestCase):
 
     def test_bond_engines_close_every_copy_of_the_chain(self):
         source = cyclic_request(chain=["A", "B"])
-        for name in ("protenix", "esmfold2", "mol1"):
+        for name in ("protenix", "esmfold2", "mol1", "alphafold3"):
             with self.subTest(name):
                 prepared = structure_backend(name).resolve_cyclic(PredictionRequest.from_yaml(source))
                 self.assertEqual(bond(prepared), [("A", 1, "N", "A", 8, "C"), ("B", 1, "N", "B", 8, "C")])
@@ -126,13 +127,16 @@ class CyclicModeTests(unittest.TestCase):
 
 
 class CompletedMoleculeTests(unittest.TestCase):
-    def test_molecule_engine_ships_the_completed_peptide_and_remembers_its_residues(self):
-        source = cyclic_request(modifications=[{"position": m["position"], "ccd": m["ccd"]} for m in MODIFICATIONS])
+    def test_af3_keeps_modified_residues_on_the_protein(self):
+        source = cyclic_request(modifications=MODIFICATIONS)
         prepared = structure_backend("alphafold3").resolve_cyclic(PredictionRequest.from_yaml(source), MOLECULES)
-        ligand = yaml.safe_load(prepared.source_yaml)["sequences"][0]
-        self.assertEqual(set(ligand), {"ligand"})
-        self.assertEqual(ligand["ligand"]["id"], "A")
-        self.assertEqual(prepared.molecule_residues, {"A": RESIDUE_SIZES})
+        document = build_af3_json(parse_yaml_for_af3(prepared.source_yaml), None, use_external_msa=False)
+        protein = document["sequences"][0]["protein"]
+        self.assertEqual(protein["sequence"], "IWGIGCNP")
+        self.assertEqual(protein["modifications"], [
+            {"ptmType": m["ccd"], "ptmPosition": m["position"]} for m in MODIFICATIONS
+        ])
+        self.assertEqual(cyclic_chains(document), {"A": 8})
 
     def test_residue_sizes_cover_every_heavy_atom_of_the_molecule_in_order(self):
         protein = {"sequence": "IWGIGCNP", "modifications": [{"position": 1, "ccd": "HTR"}]}
@@ -147,10 +151,22 @@ class CompletedMoleculeTests(unittest.TestCase):
         smiles, sizes = build_cyclic_peptide(protein, [])
         self.assertEqual(sizes, [4, 8])
 
+    def test_af3_uses_presets_only_for_missing_residues(self):
+        source = cyclic_request(modifications=[{"position": 1, "ccd": "DAL"}, {"position": 2, "ccd": "NLE"}])
+        backend = Af3Backend()
+        backend._catalog = StubCatalog({"DAL"})
+        request = backend.resolve_cyclic(PredictionRequest.from_yaml(source))
+        resolution = backend.ccd_resolution(request, {})
+        self.assertEqual([m["ccd"] for m in resolution.molecules], ["NLE"])
+        self.assertEqual(resolution.remap, {})
+
     def test_codes_without_a_structure_are_rejected(self):
         source = cyclic_request(modifications=[{"position": 3, "ccd": "ZZ999"}])
         with self.assertRaisesRegex(UserInputError, "ZZ999"):
-            structure_backend("alphafold3").resolve_cyclic(PredictionRequest.from_yaml(source), MOLECULES)
+            backend = Af3Backend()
+            backend._catalog = StubCatalog({"ALA"})
+            request = backend.resolve_cyclic(PredictionRequest.from_yaml(source))
+            backend.ccd_resolution(request, {})
 
     def test_a_closed_chain_cannot_take_another_bond(self):
         source = cyclic_request(chain=["A", "B"], extra="- bond:\n    atom1: [A, 1, N]\n    atom2: [B, 2, CA]\n")
@@ -203,6 +219,18 @@ class SubmitTests(unittest.TestCase):
 
 
 class Af3InputTests(unittest.TestCase):
+    def test_only_head_to_tail_bonds_enable_cyclic_features(self):
+        document = {
+            "sequences": [{"protein": {"id": ["A", "B"], "sequence": "AGGC"}}],
+            "bondedAtomPairs": [
+                [["A", 4, "C"], ["A", 1, "N"]],
+                [["A", 1, "N"], ["B", 4, "C"]],
+                [["B", 1, "N"], ["B", 3, "C"]],
+                [["B", 1, "N"], ["B", 4, "SG"]],
+            ],
+        }
+        self.assertEqual(cyclic_chains(document), {"A": 4})
+
     def test_a_completed_molecule_is_accepted_without_protein_chains(self):
         source = "version: 1\nsequences:\n  - ligand:\n      id: A\n      smiles: C1CCCCC1\n"
         prep = parse_yaml_for_af3(source)

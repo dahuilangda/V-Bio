@@ -31,7 +31,7 @@ class CapabilitiesTests(unittest.TestCase):
             "protenix2dock": (True, "bond", True, "payload", True, "payload", "postprocess"),
             "esmfold2": (True, "bond", False, "none", False, "none", "none"),
             "mol1": (True, "bond", True, "payload", True, "payload", "none"),
-            "alphafold3": (True, "molecule", True, "payload", True, "payload", "postprocess"),
+            "alphafold3": (True, "bond", True, "payload", True, "payload", "postprocess"),
             "esm3": (False, None, False, None, False, None, "none"),
             "rfd4": (False, None, False, None, False, None, "none"),
             "nesso": (False, "none", False, "none", False, "none", "none"),

@@ -207,7 +207,7 @@ def test_capabilities_report_each_engine_delivery_and_chain_id_requirement():
 
     af3 = engine_capabilities("alphafold3")
     assert af3["chain_id_requirement"] == "upper-case letters"
-    assert (af3["cyclic_mode"], af3["template_mode"], af3["msa_mode"]) == ("molecule", "payload", "payload")
+    assert (af3["cyclic_mode"], af3["template_mode"], af3["msa_mode"]) == ("bond", "payload", "payload")
     assert af3["features"]["affinity"] == "postprocess"
     assert engine_capabilities("protenix")["chain_id_requirement"] is None
     assert engine_capabilities("rfd4")["chain_id_requirement"] is None

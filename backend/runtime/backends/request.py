@@ -47,7 +47,6 @@ class PredictionRequest:
     source_yaml: str
     custom_ccd_molecules: list[dict] = field(default_factory=list)
     properties: list[dict] = field(default_factory=list)
-    molecule_residues: dict[str, list[int]] = field(default_factory=dict)
     templates: object | None = None
     alignments: object | None = None
 

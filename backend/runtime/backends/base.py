@@ -12,7 +12,6 @@ import yaml
 from backend.core.errors import UserInputError
 from backend.runtime.backends.request import (
     PredictionRequest,
-    cyclic_proteins,
     with_cyclic_bonds,
 )
 from backend.runtime.ccd import CcdCatalog, normalize_ccd_code
@@ -41,7 +40,6 @@ class CcdResolution:
 class CyclicMode(str, Enum):
     NATIVE = "native"
     BOND = "bond"
-    MOLECULE = "molecule"
     NONE = "none"
 
 
@@ -207,29 +205,8 @@ class StructureBackend(ABC):
 
         validate_amidated_terminal_constraints(request.source_yaml, custom_ccd_molecules)
         data = yaml.safe_load(request.source_yaml)
-        if self.cyclic_mode is CyclicMode.BOND:
-            return PredictionRequest.from_yaml(
-                yaml.safe_dump(with_cyclic_bonds(data), sort_keys=False, allow_unicode=True))
-
-        from backend.runtime.cyclic_peptide import build_cyclic_peptide
-
-        bonded_chains = {
-            str(atom[0])
-            for constraint in data.get("constraints") or []
-            if isinstance(constraint, dict) and isinstance(constraint.get("bond"), dict)
-            for atom in (constraint["bond"].get("atom1") or [], constraint["bond"].get("atom2") or [])
-            if atom}
-        residues = {}
-        for entity, protein, chain_ids, _length in cyclic_proteins(data):
-            if bonded_chains & set(map(str, chain_ids)):
-                raise UserInputError(f"{self.name} 的环肽链不能再参与其他共价键。")
-            smiles, sizes = build_cyclic_peptide(protein, custom_ccd_molecules or [])
-            residues.update((chain_id, sizes) for chain_id in chain_ids)
-            entity.clear()
-            entity["ligand"] = {"id": protein.get("id"), "smiles": smiles}
-        request = PredictionRequest.from_yaml(yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
-        request.molecule_residues = residues
-        return request
+        return PredictionRequest.from_yaml(
+            yaml.safe_dump(with_cyclic_bonds(data), sort_keys=False, allow_unicode=True))
 
     def validate_templates(self, request: PredictionRequest, template_inputs=()) -> None:
         from backend.runtime.constraints_pipeline import build_chain_sequence_map
@@ -250,7 +227,6 @@ class StructureBackend(ABC):
 
     def _document(self, request: PredictionRequest, yaml_text: str) -> PredictionRequest:
         document = PredictionRequest.from_yaml(yaml_text)
-        document.molecule_residues = request.molecule_residues
         document.templates = request.templates
         document.alignments = request.alignments
         return document

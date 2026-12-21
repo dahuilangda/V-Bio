@@ -3,11 +3,15 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
 import sys
 from pathlib import Path
 
+from backend.core.errors import UserInputError
+from backend.runtime import af3_cyclic
 from backend.runtime.backends.base import (
     BackendRunContext,
+    CcdResolution,
     CyclicMode,
     DeliveryMode,
     StructureBackend,
@@ -223,7 +227,7 @@ def _attach_templates(af3_json: dict, payloads: list[dict]) -> None:
 
 class Af3Backend(StructureBackend):
     name = "alphafold3"
-    cyclic_mode = CyclicMode.MOLECULE
+    cyclic_mode = CyclicMode.BOND
 
     template_mode = DeliveryMode.PAYLOAD
     msa_mode = DeliveryMode.PAYLOAD
@@ -236,6 +240,26 @@ class Af3Backend(StructureBackend):
     def ccd_catalog(self) -> CcdCatalog:
         from backend.core.config import ALPHAFOLD3_DOCKER_IMAGE
         return ImageCcdCatalog(self.name, ALPHAFOLD3_DOCKER_IMAGE, "python3", _AF3_CCD_READER)
+
+    def resolve_ccd_codes(self, request: PredictionRequest, resolution: CcdResolution) -> CcdResolution:
+        if request.bonds and any(entity.modifications for entity in request.entities):
+            from backend.runtime.peptide_design_backend import merge_referenced_preset_molecules
+
+            if self._catalog is None:
+                self._catalog = self.ccd_catalog()
+            molecules = resolution.molecules
+            merged = merge_referenced_preset_molecules(molecules, request.source_yaml)
+            missing = [m for m in merged[len(molecules):] if m["ccd"] not in self._catalog.codes()]
+            if missing:
+                self.build_ccd(missing)
+                resolution = CcdResolution(molecules=molecules + missing)
+        return super().resolve_ccd_codes(request, resolution)
+
+    def resolve_cyclic(self, request: PredictionRequest, custom_ccd_molecules=None) -> PredictionRequest:
+        rings = {chain for entity in request.entities if entity.cyclic for chain in entity.ids}
+        if any(b.chain1 in rings or b.chain2 in rings for b in request.bonds):
+            raise UserInputError("alphafold3 的环肽链不能再参与其他共价键。")
+        return super().resolve_cyclic(request, custom_ccd_molecules)
 
     def post_validate(self, request: PredictionRequest) -> PredictionRequest:
         from backend.runtime.run_single_prediction import (
@@ -296,7 +320,6 @@ class Af3Backend(StructureBackend):
             resolve_backend_work_root,
         )
         from backend.services.common_utils import ProteinMsaMode
-        from backend.services.result_archive import MOLECULE_RESIDUES_MEMBER
         from backend.worker import docker_cmd
         from backend.worker.docker_cmd import (
             collect_gpu_device_group_ids,
@@ -455,9 +478,11 @@ class Af3Backend(StructureBackend):
             )
 
         docker_command.extend(extra_args)
-        docker_command.append(image)
+        docker_command.extend([image, "python"])
+        if af3_cyclic.cyclic_chains(af3_json):
+            shutil.copyfile(af3_cyclic.__file__, Path(input_dir) / "af3_cyclic.py")
+            docker_command.append(f"{container_input_dir}/af3_cyclic.py")
         docker_command.extend([
-            "python",
             "run_alphafold.py",
             f"--json_path={container_input_dir}/fold_input.json",
             f"--model_dir={container_model_dir}",
@@ -502,12 +527,6 @@ class Af3Backend(StructureBackend):
         )
 
         append_custom_residues_ccd(extra_archive_files, user_ccd_text, ctx.temp_dir, "af3")
-        if request.molecule_residues:
-            residues_path = Path(input_dir) / "cyclic_residues.json"
-            residues_path.write_text(json.dumps({
-                prep.chain_id_label_map.get(chain_id, chain_id): sizes
-                for chain_id, sizes in request.molecule_residues.items()}))
-            extra_archive_files.append((residues_path, MOLECULE_RESIDUES_MEMBER))
 
         create_af3_archive(
             ctx.output_archive_path,
