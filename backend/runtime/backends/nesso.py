@@ -17,7 +17,7 @@ path = hf_hub_download(
     repo_id=HF_REPO_ID,
     filename="ccd.pkl",
     revision=resolve_model_revision(None),
-    cache_dir=Path(os.environ["NESSO_CACHE"]) / "huggingface",
+    cache_dir=Path(os.environ["NESSO_CONTAINER_CACHE_DIR"]) / "huggingface",
     local_files_only=True,
 )
 codes = load_ccd_mol_dict(Path(path))
@@ -46,7 +46,7 @@ class NessoBackend(StructureBackend):
         return ImageCcdCatalog(
             self.name, config.NESSO_DOCKER_IMAGE, "python", _NESSO_CCD_READER,
             volumes=[(config.NESSO_HOST_CACHE_DIR, cache)],
-            env={"NESSO_CACHE": cache, "NESSO_MODEL_REVISION": config.NESSO_MODEL_REVISION,
+            env={"NESSO_CONTAINER_CACHE_DIR": cache, "NESSO_MODEL_REVISION": config.NESSO_MODEL_REVISION,
                  "HF_HUB_OFFLINE": "1"},
         )
 

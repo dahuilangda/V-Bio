@@ -230,6 +230,7 @@ VBIO_MSA_GPU_IN_USE_KEY = ""
 
 # ---------------------------------------------------------------- 权重与数据源
 [assets]
+VBIO_SOLUBILITY_REFERENCE = ""
 # 模型/数据下载镜像（空 = 用内置回退地址链；离线机预下载后指定本地路径）
 BOLTZ1_MODEL_URL = ""
 BOLTZ2_MODEL_URL = ""

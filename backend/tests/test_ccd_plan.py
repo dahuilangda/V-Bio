@@ -238,6 +238,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(catalog.image, config.NESSO_DOCKER_IMAGE)
         self.assertEqual(catalog.volumes, ((config.NESSO_HOST_CACHE_DIR, config.NESSO_CONTAINER_CACHE_DIR),))
         self.assertEqual(catalog.env["NESSO_MODEL_REVISION"], config.NESSO_MODEL_REVISION)
+        self.assertEqual(catalog.env["NESSO_CONTAINER_CACHE_DIR"], config.NESSO_CONTAINER_CACHE_DIR)
         with mock.patch.object(engine, "_catalog", StubCatalog({"ATP"})):
             result = resolve_ccd_before_gpu("nesso", request_with(ligand="ATP").source_yaml, [])
             self.assertEqual(result, {"molecules": [], "remap": {}})
