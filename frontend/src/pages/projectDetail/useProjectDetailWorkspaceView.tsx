@@ -1268,6 +1268,19 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     statusContextTaskRow
   ]);
 
+  const headerRuntimeTaskId =
+    readText(statusContextTaskRow?.task_id).trim() ||
+    readText(activeResultTask?.task_id).trim() ||
+    readText(project.task_id).trim();
+  const viewerResult = runtime.viewerResult;
+  const viewerConfidence = useMemo(() => {
+    if (viewerResult?.taskId !== headerRuntimeTaskId || !Array.isArray(viewerResult.pae_matrix)) {
+      return snapshotConfidence;
+    }
+    const { pae_matrix, pae_chain_bounds } = viewerResult;
+    return { ...snapshotConfidence, pae_matrix, pae_chain_bounds };
+  }, [headerRuntimeTaskId, snapshotConfidence, viewerResult]);
+
   const {
     projectResultsSectionProps,
     affinityWorkflowSectionProps,
@@ -1284,10 +1297,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     workflowTitle: workflow.title,
     workflowShortTitle: workflow.shortTitle,
     projectTaskState: displayTaskState || project.task_state || '',
-    projectTaskId:
-      String(statusContextTaskRow?.task_id || '').trim() ||
-      String(activeResultTask?.task_id || '').trim() ||
-      String(project.task_id || '').trim(),
+    projectTaskId: headerRuntimeTaskId,
     statusInfo: statusInfo || null,
     progressPercent,
     onPeptideRequestStructure: handlePeptideRequestStructure,
@@ -1297,7 +1307,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     onResultsResizerPointerDown: handleResultsResizerPointerDown,
     onResultsResizerKeyDown: handleResultsResizerKeyDown,
     snapshotCards,
-    snapshotConfidence: snapshotConfidence || null,
+    snapshotConfidence: viewerConfidence || null,
     snapshotAffinity: snapshotAffinity || null,
     resultChainIds,
     selectedResultTargetChainId,
@@ -1535,10 +1545,6 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     runBlockedReasonRef.current = effectiveRunBlockedReason;
   }, [effectiveRunBlockedReason, effectiveRunDisabled, submitTask]);
 
-  const headerRuntimeTaskId =
-    readText(statusContextTaskRow?.task_id).trim() ||
-    readText(activeResultTask?.task_id).trim() ||
-    readText(project.task_id).trim();
   const headerRuntimeStateToken = readText(displayTaskState || project.task_state).trim().toUpperCase();
   useEffect(() => {
     if (peptideConfirmSubmitting && submitting) {

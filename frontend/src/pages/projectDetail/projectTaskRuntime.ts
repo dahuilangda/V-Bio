@@ -470,6 +470,14 @@ async function fetchResultBlobCached(
   return blob;
 }
 
+export interface ViewerResult {
+  taskId: string;
+  structureText: string;
+  structureFormat: 'cif' | 'pdb';
+  pae_matrix: unknown;
+  pae_chain_bounds: unknown;
+}
+
 export async function pullResultForViewerTask(params: {
   taskId: string;
   options?: { taskRowId?: string; persistProject?: boolean; resultMode?: DownloadResultMode; preferredStructureName?: string; projectId?: string | null };
@@ -484,9 +492,7 @@ export async function pullResultForViewerTask(params: {
       | null
       | ((prev: Record<string, unknown> | null) => Record<string, unknown> | null)
   ) => void;
-  setStructureText: (value: string) => void;
-  setStructureFormat: (value: 'cif' | 'pdb') => void;
-  setStructureTaskId: (value: string | null) => void;
+  setViewerResult: (value: ViewerResult | null) => void;
   setResultError: (value: string | null) => void;
 }): Promise<void> {
   const {
@@ -498,9 +504,7 @@ export async function pullResultForViewerTask(params: {
     patch,
     patchTask,
     setStatusInfo,
-    setStructureText,
-    setStructureFormat,
-    setStructureTaskId,
+    setViewerResult,
     setResultError,
   } = params;
 
@@ -523,31 +527,6 @@ export async function pullResultForViewerTask(params: {
     const baseTaskInputOptions = baseTaskProperties && hasStoredTaskInputOptions({ properties: baseTaskProperties })
       ? readTaskInputOptions({ properties: baseTaskProperties } as unknown as ProjectTask)
       : {};
-    try {
-      const paeMatrix = asRecord(parsedConfidence).pae_matrix;
-      const chainBounds = asRecord(parsedConfidence).pae_chain_bounds;
-      if (Array.isArray(paeMatrix) && paeMatrix.length > 0) {
-        const payload = JSON.stringify({
-          task_id: taskId,
-          pae_matrix: paeMatrix,
-          pae_chain_bounds: Array.isArray(chainBounds) ? chainBounds : []
-        });
-        if (payload.length <= 2 * 1024 * 1024) {
-          const write = () => {
-            try {
-              localStorage.setItem('vbio:pae:latest', payload);
-            } catch {
-            }
-          };
-          if (typeof requestIdleCallback === 'function') {
-            requestIdleCallback(write, { timeout: 2000 });
-          } else {
-            setTimeout(write, 0);
-          }
-        }
-      }
-    } catch {
-    }
     const persistedConfidence = derivePersistedResultConfidences({
       parsedConfidenceValue: parsedConfidence,
       baseProjectConfidenceValue: baseProjectConfidence,
@@ -583,9 +562,13 @@ export async function pullResultForViewerTask(params: {
       }
     }
 
-    setStructureText(parsed.structureText);
-    setStructureFormat(parsed.structureFormat);
-    setStructureTaskId(taskId);
+    setViewerResult({
+      taskId,
+      structureText: parsed.structureText,
+      structureFormat: parsed.structureFormat,
+      pae_matrix: parsedConfidence.pae_matrix,
+      pae_chain_bounds: parsedConfidence.pae_chain_bounds
+    });
 
     if (typeof setStatusInfo === 'function') {
       const effectiveRows = readPeptideCandidateRowsFromPayload(parsedConfidence);
@@ -639,7 +622,7 @@ export async function pullResultForViewerTask(params: {
       }
     }
   } catch (err) {
-    setStructureTaskId(null);
+    setViewerResult(null);
     setResultError(err instanceof Error ? err.message : 'Failed to parse downloaded result.');
   } finally {
     viewerPullInFlight.delete(inflightKey);

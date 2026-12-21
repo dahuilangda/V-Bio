@@ -18,7 +18,7 @@ import {
   resolveTerminalTaskRowIdFromContext,
 } from './projectDraftPersistence';
 import { saveProjectDraftFromWorkspace, type SaveDraftFields } from './projectDraftSave';
-import { pullResultForViewerTask, refreshTaskStatus } from './projectTaskRuntime';
+import { pullResultForViewerTask, refreshTaskStatus, type ViewerResult } from './projectTaskRuntime';
 
 interface UseProjectTaskActionsInput {
   project: Project | null;
@@ -75,9 +75,7 @@ interface UseProjectTaskActionsInput {
   setSavedAffinityUploadsFingerprint: (value: string) => void;
   setRunMenuOpen: (value: boolean) => void;
   navigate: (path: string, options?: { replace?: boolean }) => void;
-  setStructureText: (value: string) => void;
-  setStructureFormat: (value: 'cif' | 'pdb') => void;
-  setStructureTaskId: (value: string | null) => void;
+  setViewerResult: (value: ViewerResult | null) => void;
   setResultError: (value: string | null) => void;
   setStatusInfo: Dispatch<SetStateAction<Record<string, unknown> | null>>;
 }
@@ -148,9 +146,7 @@ export function useProjectTaskActions(input: UseProjectTaskActionsInput): UsePro
     setSavedAffinityUploadsFingerprint,
     setRunMenuOpen,
     navigate,
-    setStructureText,
-    setStructureFormat,
-    setStructureTaskId,
+    setViewerResult,
     setResultError,
     setStatusInfo
   } = input;
@@ -355,13 +351,11 @@ const saveDraft = useCallback(
         patch,
         patchTask,
         setStatusInfo,
-        setStructureText,
-        setStructureFormat,
-        setStructureTaskId,
+        setViewerResult,
         setResultError
       });
     },
-    [project, projectTasks, patch, patchTask, setStatusInfo, setStructureText, setStructureFormat, setStructureTaskId, setResultError]
+    [project, projectTasks, patch, patchTask, setStatusInfo, setViewerResult, setResultError]
   );
 
   const refreshStatus = useCallback(

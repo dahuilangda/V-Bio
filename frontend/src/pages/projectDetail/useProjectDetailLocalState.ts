@@ -1,3 +1,4 @@
+import type { ViewerResult } from './projectTaskRuntime';
 import { useCallback, useRef, useState } from 'react';
 import type { CustomCcdMoleculeInput, InputComponent, Project, ProjectTask, ProteinTemplateUpload } from '../../types/models';
 import type { ConstraintResiduePick } from '../../components/project/ConstraintEditor';
@@ -19,9 +20,7 @@ export function useProjectDetailLocalState() {
   const [runRedirectTaskId, setRunRedirectTaskId] = useState<string | null>(null);
   const [runNotice, setRunNotice] = useState<RunNotice | null>(null);
   const [showFloatingRunButton, setShowFloatingRunButton] = useState(false);
-  const [structureText, setStructureText] = useState('');
-  const [structureFormat, setStructureFormat] = useState<'cif' | 'pdb'>('cif');
-  const [structureTaskId, setStructureTaskId] = useState<string | null>(null);
+  const [viewerResult, setViewerResult] = useState<ViewerResult | null>(null);
   const [statusInfo, setStatusInfo] = useState<Record<string, unknown> | null>(null);
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('results');
   const [savedDraftFingerprint, setSavedDraftFingerprint] = useState('');
@@ -94,12 +93,11 @@ export function useProjectDetailLocalState() {
     setRunNotice,
     showFloatingRunButton,
     setShowFloatingRunButton,
-    structureText,
-    setStructureText,
-    structureFormat,
-    setStructureFormat,
-    structureTaskId,
-    setStructureTaskId,
+    viewerResult,
+    setViewerResult,
+    structureText: viewerResult?.structureText ?? '',
+    structureFormat: viewerResult?.structureFormat ?? ('cif' as const),
+    structureTaskId: viewerResult?.taskId ?? null,
     statusInfo,
     setStatusInfo,
     workspaceTab,

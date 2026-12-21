@@ -151,34 +151,11 @@ function observeOnce(el: HTMLElement, paint: () => void): () => void {
   return () => observer.disconnect();
 }
 
-function PaeMatrixSection({ snapshotConfidence, taskId }: { snapshotConfidence: Record<string, unknown> | null; taskId: string }) {
-  const conf = (snapshotConfidence || {}) as { pae_matrix?: number[][]; pae_chain_bounds?: PaeBounds[] };
-  const cachedEntry = useMemo(() => {
-    if (Array.isArray(conf.pae_matrix) && conf.pae_matrix.length > 0) return null;
-    try {
-      const cached = JSON.parse(localStorage.getItem('vbio:pae:latest') || 'null');
-      const cachedTaskId = String(cached?.task_id || '');
-      const activeTaskId = String(taskId || '');
-      if (
-        cached &&
-        Array.isArray(cached.pae_matrix) &&
-        cachedTaskId &&
-        cachedTaskId === activeTaskId
-      ) {
-        return { matrix: cached.pae_matrix as number[][], bounds: cached.pae_chain_bounds as PaeBounds[] | undefined };
-      }
-    } catch {
-    }
-    return null;
-  }, [taskId, conf.pae_matrix]);
-  let matrix = conf.pae_matrix;
-  let bounds = conf.pae_chain_bounds;
-  if (!Array.isArray(matrix) || matrix.length === 0) {
-    if (cachedEntry) {
-      matrix = cachedEntry.matrix;
-      bounds = cachedEntry.bounds;
-    }
-  }
+function PaeMatrixSection({ snapshotConfidence }: { snapshotConfidence: Record<string, unknown> }) {
+  const { pae_matrix: matrix, pae_chain_bounds: bounds } = snapshotConfidence as {
+    pae_matrix?: number[][];
+    pae_chain_bounds?: PaeBounds[];
+  };
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const n = Array.isArray(matrix) ? matrix.length : 0;
@@ -188,7 +165,7 @@ function PaeMatrixSection({ snapshotConfidence, taskId }: { snapshotConfidence: 
     return bounds.map((b) => ({
       chain: b.chain,
       start: Math.round((b.start / tokenTotal) * n),
-      end: Math.min(n - 1, Math.round((b.end / tokenTotal) * n))
+      end: Math.min(n - 1, Math.round(((b.end + 1) / tokenTotal) * n) - 1)
     }));
   }, [bounds, n]);
   useEffect(() => {
@@ -252,8 +229,12 @@ function PaeMatrixSection({ snapshotConfidence, taskId }: { snapshotConfidence: 
         }
       });
     };
-    return observeOnce(wrap, paint);
-  }, [matrix, bounds]);
+    const disconnect = observeOnce(wrap, paint);
+    return () => {
+      painted = true;
+      disconnect();
+    };
+  }, [matrix, scaledBounds]);
   if (!Array.isArray(matrix) || matrix.length === 0) return null;
   const cellTooltips = (event: ReactMouseEvent<HTMLDivElement>) => {
     const wrap = wrapRef.current;
@@ -537,7 +518,7 @@ export const ProjectResultsSection = memo(function ProjectResultsSection({
                   </div>
                 ))}
               </div>
-              <PaeMatrixSection snapshotConfidence={snapshotConfidence} taskId={projectTaskId} />
+              <PaeMatrixSection snapshotConfidence={snapshotConfidence} />
               <MsaCoverageSection snapshotConfidence={snapshotConfidence} />
             </section>
           </aside>

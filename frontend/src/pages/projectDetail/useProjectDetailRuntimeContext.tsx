@@ -142,10 +142,8 @@ export function useProjectDetailRuntimeContext() {
     setRunRedirectTaskId,
     setRunNotice,
     setShowFloatingRunButton,
-    setStructureText,
-    setStructureFormat,
     structureTaskId,
-    setStructureTaskId,
+    setViewerResult,
     statusInfo,
     setStatusInfo,
     workspaceTab,
@@ -1571,9 +1569,7 @@ export function useProjectDetailRuntimeContext() {
     setSavedAffinityUploadsFingerprint,
     setRunMenuOpen,
     navigate,
-    setStructureText,
-    setStructureFormat,
-    setStructureTaskId,
+    setViewerResult,
     setResultError,
     setStatusInfo
   });

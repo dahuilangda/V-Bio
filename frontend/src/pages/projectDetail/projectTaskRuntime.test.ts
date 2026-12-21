@@ -1,14 +1,19 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import type { Project, ProjectTask } from '../../types/models';
-import { refreshTaskStatus } from './projectTaskRuntime';
+import { pullResultForViewerTask, refreshTaskStatus } from './projectTaskRuntime';
 
 vi.mock('../../api/backendApi', () => ({
   downloadResultBlob: vi.fn(),
-  getTaskStatus: vi.fn(),
+  getTaskStatus: vi.fn()
+}));
+
+vi.mock('../../api/backendResultParserApi', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../api/backendResultParserApi')>(),
   parseResultBundle: vi.fn()
 }));
 
-import { getTaskStatus } from '../../api/backendApi';
+import { parseResultBundle } from '../../api/backendResultParserApi';
+import { downloadResultBlob, getTaskStatus } from '../../api/backendApi';
 
 const getTaskStatusMock = vi.mocked(getTaskStatus);
 const DONE_AT = '2026-11-24T23:15:31.658158+00:00';
@@ -235,4 +240,30 @@ describe('refreshTaskStatus DB write policy', () => {
       expect(changed).toBe(false);
     });
   });
+});
+
+it('keeps PAE with the loaded structure and out of persisted confidence', async () => {
+  const pae_matrix = [[0, 3], [2, 0]];
+  const pae_chain_bounds = [{ chain: 0, start: 0, end: 1 }];
+  const setViewerResult = vi.fn();
+  const patch = vi.fn(async (_payload: Partial<Project>) => null);
+  vi.mocked(downloadResultBlob).mockResolvedValue(new Blob());
+  vi.mocked(parseResultBundle).mockResolvedValue({
+    structureText: 'data_sample',
+    structureFormat: 'cif',
+    structureName: 'sample.cif',
+    confidence: { plddt: 90, pae_matrix, pae_chain_bounds },
+    affinity: {}
+  });
+
+  await pullResultForViewerTask({
+    taskId: 'sample', patch, patchTask: vi.fn(), setViewerResult, setResultError: vi.fn()
+  });
+
+  expect(setViewerResult).toHaveBeenCalledWith({
+    taskId: 'sample', structureText: 'data_sample', structureFormat: 'cif', pae_matrix, pae_chain_bounds
+  });
+  const stored = patch.mock.calls[0][0].confidence;
+  expect(stored).not.toHaveProperty('pae_matrix');
+  expect(stored).not.toHaveProperty('pae_chain_bounds');
 });
