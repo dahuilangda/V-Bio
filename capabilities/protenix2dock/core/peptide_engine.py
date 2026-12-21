@@ -347,6 +347,8 @@ def save_engine_channel(
 ) -> None:
     """Write the TFG channel of one job: distance rows, covalent graph and motion mask."""
     tfg_npz = work_dir / "tfg_constraints.npz"
+    if "planar_dihedral_index" not in constraints:
+        constraints = {**constraints, "planar_dihedral_index": np.empty((4, 0), dtype=np.int64)}
     np.savez(tfg_npz, **constraints, **(topology or {}), motion=motion,
              elements=np.char.upper(np.asarray(info["elements"]).astype(str)),
              atom_names=np.asarray(info["atom_names"]).astype(str),
@@ -358,7 +360,7 @@ def save_engine_channel(
              int(constraints["pairwise_distance_is_bond"].sum()),
              int(constraints["pairwise_distance_is_angle"].sum()),
              len(topology["bond_rotatable"]) if topology else 0,
-             constraints["planar_dihedral_index"].shape[1] if "planar_dihedral_index" in constraints else 0)
+             constraints["planar_dihedral_index"].shape[1])
 
 
 def _job_bond_refs(job: dict[str, Any]) -> list[tuple[BondRef, BondRef]]:

@@ -191,6 +191,8 @@ def test_engine_state_keeps_a_ring_seam_as_a_projected_bond(monkeypatch, tmp_pat
     _state(monkeypatch, tmp_path, cyclic=True, constraints=seam)
     assert os.environ["PROTENIX_TFG_CONSTRAINTS_PATH"] == str(tmp_path / "work" / "tfg_constraints.npz")
     graph = np.load(os.environ["PROTENIX_TFG_CONSTRAINTS_PATH"])
+    assert graph["planar_dihedral_index"].shape == (4, 0)
+    assert graph["planar_dihedral_index"].dtype == np.int64
     assert set(map(frozenset, graph["bond_index"].T.tolist())) == {
         frozenset({5, 6}), frozenset({6, 7}), frozenset({7, 8}), frozenset({5, 7})}
     assert graph["bond_rotatable"].tolist() == [False] * 4
