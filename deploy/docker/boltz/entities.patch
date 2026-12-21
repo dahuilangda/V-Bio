@@ -1,0 +1,13 @@
+diff --git a/boltz/data/parse/schema.py b/boltz/data/parse/schema.py
+--- a/boltz/data/parse/schema.py
++++ b/boltz/data/parse/schema.py
+@@ -1037 +1037,8 @@
+-        items_to_group.setdefault((entity_type, seq), []).append(item)
++        key = (entity_type, seq)
++        if entity_type == "protein":
++            protein = item[entity_type]
++            modifications = tuple(sorted(
++                (mod["position"], mod["ccd"]) for mod in protein.get("modifications", [])
++            ))
++            key += (modifications, protein.get("cyclic", False))
++        items_to_group.setdefault(key, []).append(item)

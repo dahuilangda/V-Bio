@@ -26,7 +26,7 @@ RUN ln -sf /usr/bin/python3 /usr/local/bin/python && \
 RUN python -m pip install --upgrade pip setuptools wheel
 
 RUN python -m pip install \
-    "boltz[cuda]" \
+    "boltz[cuda]==2.2.1" \
     torch \
     rdkit \
     gemmi \
@@ -42,6 +42,10 @@ RUN python -m pip install \
     click \
     plip \
     openbabel-wheel
+
+COPY deploy/docker/boltz/entities.patch /tmp/entities.patch
+RUN cd "$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" && \
+    git apply --unidiff-zero /tmp/entities.patch && rm /tmp/entities.patch
 
 WORKDIR /workspace/vbio
 
