@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 import yaml
 
@@ -201,6 +201,23 @@ def cyclic_proteins(data: dict) -> Iterator[tuple[dict, dict, list, int]]:
         if length < 2 or not all(chain_ids):
             raise ValueError("cyclic chain needs a sequence of at least two residues and a chain id")
         yield entity, protein, chain_ids, length
+
+
+BondEndpoint = tuple[str, int, str]
+
+
+def cyclic_lengths(
+    proteins: dict[str, int], pairs: Iterable[tuple[BondEndpoint, BondEndpoint]]
+) -> dict[str, int]:
+    lengths = {}
+    for first, last in pairs:
+        chain = first[0]
+        length = proteins.get(chain, 0)
+        if length < 2 or chain != last[0]:
+            continue
+        if {first[1:], last[1:]} == {(1, "N"), (length, "C")}:
+            lengths[chain] = length
+    return lengths
 
 
 def head_to_tail_bond(chain_id: str, length: int) -> dict:

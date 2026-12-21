@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.runtime.backends.request import PredictionRequest  # noqa: E402
+from backend.runtime.backends.request import PredictionRequest, cyclic_lengths
 
 
 def parse_args() -> argparse.Namespace:
@@ -217,6 +217,14 @@ def main() -> None:
 
     started = time.time()
     features, chain_infos = builder.prepare_input(spi, seed=seed, device=model.device)
+    proteins = {c: len(e.sequence) for c, e in request.polymer_chains().items() if e.kind == "protein"}
+    pairs = (((b.chain1, b.residue1, b.atom1), (b.chain2, b.residue2, b.atom2)) for b in request.bonds)
+    lengths = cyclic_lengths(proteins, pairs)
+    if lengths:
+        from capabilities.esmfold2.cyclic import CyclicRelativePosition
+
+        asym = {chain.chain_id: chain.asym_id for chain in chain_infos}
+        model.rel_pos = CyclicRelativePosition(model.rel_pos, {asym[c]: n for c, n in lengths.items()})
     from esm.models.esmfold2.processor import _seed_context
     with torch.no_grad(), _seed_context(seed):
         output = model(
