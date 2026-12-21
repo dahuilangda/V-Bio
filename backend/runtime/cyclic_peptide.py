@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any, Mapping
 
 from rdkit import Chem
@@ -9,6 +11,8 @@ from backend.runtime.custom_ccd_builder import (
     find_residue_backbone_topology,
     residue_topology_from_backbone_override,
 )
+
+CCD_RESIDUE_SMILES = json.loads(Path(__file__).with_name("peptide_ccd.json").read_text(encoding="utf-8"))
 
 STANDARD_RESIDUE_SMILES = {
     "A": "N[C@@H](C)C(=O)O",
@@ -47,6 +51,8 @@ def residue_definition(letter: str, ccd: str | None, custom_by_code: Mapping[str
     preset = PEPTIDE_PRESET_CUSTOM_CCD_MOLECULES.get(ccd)
     if preset:
         return str(preset["smiles"]), None
+    if ccd in CCD_RESIDUE_SMILES:
+        return CCD_RESIDUE_SMILES[ccd], None
     raise UserInputError(
         f"无法还原 CCD 残基 {ccd}，首尾环化需要整条链的完整分子；请改用自定义残基 SMILES。")
 

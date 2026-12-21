@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 import yaml
+from rdkit import Chem
 
 from backend.core.errors import UserInputError
 from backend.runtime.backends import structure_backend
@@ -47,6 +48,28 @@ def bond(request: PredictionRequest):
 
 
 class CyclicModeTests(unittest.TestCase):
+    def test_cyclic_chain_combines_dictionary_and_custom_residues(self):
+        codes = ["MLE", "MVA", "BMT", "ABA", "SAR", "MLE", "MSO"]
+        protein = {"sequence": "LVTAGLC", "modifications": [
+            {"position": i, "ccd": code} for i, code in enumerate(codes, 1)
+        ]}
+        smiles, sizes = build_cyclic_peptide(protein, [MOLECULES[2]])
+        mol = Chem.MolFromSmiles(smiles)
+        self.assertEqual(mol.GetNumAtoms(), sum(sizes))
+        self.assertEqual(sizes, [9, 8, 13, 6, 5, 9, 7])
+        self.assertEqual(len(Chem.GetMolFrags(mol)), 1)
+        self.assertEqual(mol.GetRingInfo().NumRings(), 1)
+
+    def test_explicit_definition_overrides_dictionary(self):
+        protein = {"sequence": "GLG", "modifications": [{"position": 2, "ccd": "MLE"}]}
+        _, sizes = build_cyclic_peptide(protein, [{"ccd": "MLE", "smiles": "NCC(=O)O"}])
+        self.assertEqual(sizes, [4, 4, 4])
+
+    def test_unknown_ccd_is_not_replaced_by_base_residue(self):
+        protein = {"sequence": "GLG", "modifications": [{"position": 2, "ccd": "UNKNOWN"}]}
+        with self.assertRaisesRegex(UserInputError, "UNKNOWN"):
+            build_cyclic_peptide(protein, [])
+
     def test_each_engine_declares_how_it_closes_a_ring(self):
         modes = {name: structure_backend(name).cyclic_mode for name in
                  ("boltz", "protenix", "esmfold2", "mol1", "alphafold3", "protenix2dock")}
@@ -112,8 +135,6 @@ class CompletedMoleculeTests(unittest.TestCase):
         self.assertEqual(prepared.molecule_residues, {"A": RESIDUE_SIZES})
 
     def test_residue_sizes_cover_every_heavy_atom_of_the_molecule_in_order(self):
-        from rdkit import Chem
-
         protein = {"sequence": "IWGIGCNP", "modifications": [{"position": 1, "ccd": "HTR"}]}
         smiles, sizes = build_cyclic_peptide(protein, [MOLECULES[1]])
         atoms = [a.GetSymbol() for a in Chem.MolFromSmiles(smiles).GetAtoms()]
