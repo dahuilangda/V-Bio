@@ -69,6 +69,7 @@ class StructureBackend(ABC):
     name: ClassVar[str] = ""
     ccd_code_pattern: ClassVar[str] = r"[A-Z0-9_-]{1,12}"
     serializes_ccd_blocks: ClassVar[bool] = True
+    ccd_alias_length: ClassVar[int | None] = None
     accepts_platform_ccd: ClassVar[bool] = True
     injects_referenced_presets: ClassVar[bool] = False
     validates_ccd_mmcif: ClassVar[bool] = False
@@ -183,7 +184,7 @@ class StructureBackend(ABC):
             raise UserInputError(
                 f"{self.name} 无法解析 CCD 编码: {', '.join(missing)}。"
                 "请使用该引擎支持的 CCD 编码。")
-        remap = self._catalog.rename_collisions(molecules)
+        remap = self._catalog.rename_collisions(molecules, alias_length=self.ccd_alias_length)
         return CcdResolution(molecules=molecules, remap=remap)
 
     def ccd_resolution(self, request: PredictionRequest, options: Mapping[str, Any]) -> CcdResolution:

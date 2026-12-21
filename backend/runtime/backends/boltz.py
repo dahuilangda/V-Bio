@@ -16,7 +16,7 @@ from backend.runtime.backends.base import (
 )
 from backend.runtime.backends.request import PredictionRequest
 from backend.runtime.backends.residues import ResidueNomenclature
-from backend.runtime.ccd import CcdCatalog, ImageCcdCatalog, apply_custom_ccd_code_remap
+from backend.runtime.ccd import BOLTZ_CCD_ALIAS_LENGTH, CcdCatalog, ImageCcdCatalog, apply_custom_ccd_code_remap
 
 if TYPE_CHECKING:
     from rdkit import Chem
@@ -76,6 +76,7 @@ def boltz_component(mol: Chem.Mol) -> Chem.Mol:
 class BoltzBackend(StructureBackend):
     name = "boltz"
     cyclic_mode = CyclicMode.NATIVE
+    ccd_alias_length = BOLTZ_CCD_ALIAS_LENGTH
 
     template_mode = DeliveryMode.DOCUMENT
     msa_mode = DeliveryMode.DOCUMENT
@@ -167,7 +168,7 @@ class BoltzBackend(StructureBackend):
         custom_molecules = ccd.molecules
         if ccd.remap:
             normalized_yaml = apply_custom_ccd_code_remap(normalized_yaml, ccd.remap)
-            print(f"[WARN] 自定义 CCD 编码与标准冲突，已自动重命名: {ccd.remap}", file=sys.stderr)
+            print(f"[WARN] 自定义 CCD 编码冲突，已自动重命名: {ccd.remap}", file=sys.stderr)
         for molecule in custom_molecules:
             aliases = boltz_custom_ccd_aliases(molecule["ccd"])
             print(

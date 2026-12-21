@@ -69,9 +69,11 @@ def normalize_custom_ccd_molecules(raw_value: Any) -> List[Dict[str, Any]]:
 
 
 def boltz_custom_ccd_aliases(ccd: str) -> List[str]:
+    from backend.runtime.ccd import BOLTZ_CCD_ALIAS_LENGTH
+
     code = re.sub(r"[^A-Za-z0-9_-]", "", str(ccd or "")).upper()
     aliases: List[str] = []
-    for candidate in (code, code[:5]):
+    for candidate in (code, code[:BOLTZ_CCD_ALIAS_LENGTH]):
         if candidate and candidate not in aliases:
             aliases.append(candidate)
     return aliases

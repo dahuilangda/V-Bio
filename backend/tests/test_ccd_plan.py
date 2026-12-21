@@ -171,6 +171,16 @@ class PlanTests(unittest.TestCase):
             with self.subTest(request=request), self.assertRaisesRegex(UserInputError, "Z001"):
                 engine.resolve_ccd_codes(request, engine.validate_ccd_input(request, [GLA]))
 
+    def test_boltz_reserves_truncated_names_for_standard_and_custom_components(self):
+        engine = structure_backend("boltz")
+        codes = ["ABCDE1", "ABCDE2", "STAND1", "SHORT1", "SHORT"]
+        request = request_with(*enumerate(codes, 1))
+        molecules = [dict(GLA, ccd=code) for code in codes]
+        with mock.patch.object(engine, "_catalog", StubCatalog({"STAND", "Z001"})):
+            resolution = engine.resolve_ccd_codes(request, engine.validate_ccd_input(request, molecules))
+        self.assertEqual(resolution.remap, {"ABCDE2": "Z002", "STAND1": "Z003", "SHORT1": "Z004"})
+        self.assertEqual(len({m["ccd"][:5] for m in resolution.molecules}), len(codes))
+
     def test_resolve_renames_collisions_and_rewrites_references(self):
         engine = Engine(StubCatalog({"ACE", "GLA"}))
         request = request_with((1, "ACE"), (3, "GLA"), ligand="GLA")

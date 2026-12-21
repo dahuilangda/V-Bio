@@ -8,6 +8,8 @@ from typing import Any, Iterable, Mapping
 
 import yaml
 
+BOLTZ_CCD_ALIAS_LENGTH = 5
+
 
 def normalize_ccd_code(value: object) -> str:
     return str(value or "").strip().upper().removeprefix("CCD_")
@@ -75,15 +77,18 @@ class CcdCatalog(ABC):
     def missing(self, referenced: Iterable[str]) -> list[str]:
         return sorted(set(referenced) - self.codes())
 
-    def rename_collisions(self, molecules: list[dict]) -> dict[str, str]:
+    def rename_collisions(self, molecules: list[dict], *, alias_length: int | None = None) -> dict[str, str]:
         standard = self.codes()
         taken = set(standard) | {str(m["ccd"]) for m in molecules}
         remap: dict[str, str] = {}
         for item in molecules:
-            if item["ccd"] in standard:
-                code = item["ccd"]
+            code = item["ccd"]
+            alias = code[:alias_length]
+            if code in standard or (alias != code and alias in taken):
                 item["ccd"] = next_free_z_code(taken)
                 remap[code] = item["ccd"]
+            else:
+                taken.add(alias)
         return remap
 
 
