@@ -1,4 +1,4 @@
-export function isShortPeptide(unit: any): boolean {
+export function needsPeptideSticks(unit: any, polymerUnit?: any): boolean {
   const hierarchy = unit.model?.atomicHierarchy;
   if (unit.kind !== 0 || !hierarchy || unit.elements.length < 8) return false;
   const residues = new Map<number, number>();
@@ -11,7 +11,8 @@ export function isShortPeptide(unit: any): boolean {
     residues.set(index, (residues.get(index) ?? 0) | bit);
     if (residues.size > 30) return false;
   }
-  return residues.size >= 2 && [...residues.values()].every((mask) => mask === 15);
+  if (residues.size < 2 || polymerUnit?.polymerElements?.length === residues.size) return false;
+  return [...residues.values()].every((mask) => mask === 15);
 }
 
 export async function showCompleteModifiedPeptides(viewer: any) {
@@ -27,31 +28,25 @@ export async function showCompleteModifiedPeptides(viewer: any) {
     const modified = component('non-standard');
     const polymer = component('polymer');
     const root = entry.cell.obj?.data;
-    if (!modified || !polymer || !root || modified.cell.params.values.type.name !== 'static') continue;
-    const peptideIds = new Set<number>();
+    if (!modified || !root || modified.cell.params.values.type.name !== 'static') continue;
+    const traced = polymer?.cell.obj.data.unitMap;
+    let expanded = false;
     const sticks = modified.cell.obj.data.units.map((unit: any) => {
       const full = root.unitMap.get(unit.id);
-      if (!full || !isShortPeptide(full)) return unit;
-      peptideIds.add(unit.id);
+      if (!full || unit.elements.length === full.elements.length || !needsPeptideSticks(full, traced?.get(unit.id))) {
+        return unit;
+      }
+      expanded = true;
       return full;
     });
-    if (!peptideIds.size) continue;
-    const ribbons = polymer.cell.obj.data.units.filter((unit: any) => !peptideIds.has(unit.id));
-    const replace = (item: any, units: any[]) => {
-      if (!units.length) {
-        update.delete(item.cell.transform.ref);
-        return;
-      }
-      const selection = lib.Structure.create(units, { parent: root });
-      const params = lib.StructureElement.Bundle.fromSubStructure(root, selection);
-      update.to(item.cell.transform.ref).update({
-        type: { name: 'bundle', params },
-        label: item.cell.obj.label,
-        nullIfEmpty: true
-      });
-    };
-    replace(modified, sticks);
-    replace(polymer, ribbons);
+    if (!expanded) continue;
+    const selection = lib.Structure.create(sticks, { parent: root });
+    const params = lib.StructureElement.Bundle.fromSubStructure(root, selection);
+    update.to(modified.cell.transform.ref).update({
+      type: { name: 'bundle', params },
+      label: modified.cell.obj.label,
+      nullIfEmpty: true
+    });
     changed = true;
   }
   if (changed) await update.commit({ revertOnError: true });
