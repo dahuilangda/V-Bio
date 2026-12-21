@@ -9,7 +9,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from backend.services import mailer  # noqa: E402
+from backend.services import mailer, task_email
 
 
 class FakePipeline:
@@ -115,8 +115,61 @@ class DigestWindowTests(unittest.TestCase):
         self.assertIn("3 tasks", subject)
         self.assertIn("task-0", body)
         self.assertIn("task-2", body)
-        self.assertIn("15-minute window", body)
+        self.assertIn("Results ready (3)", body)
+        self.assertNotIn("terminal state", body)
         self.assertNotIn("vbio:notify:pending:user@example.com", self.fake.lists)
+
+    @mock.patch.object(mailer.config, "FRONTEND_URL", "https://vbio.example/")
+    def test_one_task_in_window_links_to_its_results(self):
+        self._enqueue(1)
+        with mock.patch("gpu_manager.get_redis_client", return_value=self.fake):
+            mailer.flush_notification_digest("user@example.com")
+        _, subject, body = self.sent[0]
+        self.assertEqual(subject, "[V-Bio] Results ready · Docking #task-0")
+        self.assertIn("https://vbio.example/projects/p1?tab=results&task_id=task-0", body)
+        self.assertNotIn("batch", body.lower())
+
+    @mock.patch.object(mailer.config, "FRONTEND_URL", "https://vbio.example")
+    def test_failures_take_priority_when_digest_is_full(self):
+        events = [
+            {"task_id": "ok", "state": "SUCCESS", "kind": "prediction"},
+            {"task_id": "a&b", "state": "FAILURE", "project_id": "project one", "name": "Run B"},
+        ]
+        subject, body = task_email.render_notification(events, 1)
+        self.assertEqual(subject, "[V-Bio] 2 tasks · 1 completed, 1 failed")
+        self.assertIn("Run B", body)
+        self.assertIn("/projects/project%20one?tab=components&task_id=a%26b", body)
+        self.assertIn("Showing 1 of 2 tasks", body)
+        self.assertNotIn("View results", body)
+
+    @mock.patch.object(mailer.config, "FRONTEND_URL", "")
+    def test_direct_email_uses_task_and_project_names(self):
+        from backend.worker.task_support import notify_task_terminal
+        context = task_email.notification_context({
+            "notify_task_name": "Run 1\r\nRepeat", "notify_project_name": "Study A",
+        })
+        args = {
+            "notify_email": "user@example.com", "notify_context": context,
+            "workflow": "prediction", "backend": "alphafold3",
+        }
+        with mock.patch.object(mailer, "digest_window_seconds", return_value=0), \
+             mock.patch.object(mailer, "_smtp_configured", return_value=True):
+            notify_task_terminal(args, "test-task-123", "SUCCESS", "prediction")
+        _, subject, body = self.sent[0]
+        self.assertEqual(subject, "[V-Bio] Results ready · Run 1 Repeat")
+        self.assertIn("Study A · Structure prediction · AlphaFold 3", body)
+        self.assertIn("test-task-123", body)
+        self.assertNotIn("http", body)
+
+    def test_names_are_bounded_and_legacy_rows_remain_readable(self):
+        context = task_email.notification_context({"notify_task_name": "x" * 300})
+        self.assertEqual(len(context["name"]), 100)
+        _, body = task_email.render_notification([{
+            "kind": "prediction", "task_id": "legacy-id", "state": "FAILURE", "time": "04:30:00"
+        }], 50)
+        self.assertIn("04:30:00 UTC", body)
+        self.assertIn("legacy-id", body)
+        self.assertNotIn("FAILURE", body)
 
     def test_flush_empty_queue_sends_nothing(self):
         with mock.patch("gpu_manager.get_redis_client", return_value=self.fake):
@@ -133,7 +186,7 @@ class DigestWindowTests(unittest.TestCase):
         _, subject, body = self.sent[0]
         self.assertIn("5 tasks", subject)
         self.assertIn("5 tasks", body)
-        self.assertIn("and 2 more", body)
+        self.assertIn("Showing 3 of 5 tasks", body)
 
     def test_send_task_notification_uses_digest_when_enabled(self):
         with mock.patch.object(mailer, "digest_window_seconds", return_value=900), \

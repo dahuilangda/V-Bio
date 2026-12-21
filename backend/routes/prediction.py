@@ -716,7 +716,9 @@ def register_prediction_routes(
             'low_vram': low_vram,
         }
         if notify_email:
+            from backend.services.task_email import notification_context
             predict_args['notify_email'] = notify_email
+            predict_args['notify_context'] = notification_context(request.form)
         if project_id_form:
             predict_args['project_id'] = project_id_form
         if workflow == 'peptide_design':

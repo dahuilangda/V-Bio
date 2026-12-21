@@ -558,6 +558,7 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
       const submission = await submitPrediction({
         projectId: project.id,
         projectName: project.name,
+        taskName: nextDraft.taskName,
         proteinSequence,
         ligandSmiles,
         workflow: isPeptideDesignWorkflow

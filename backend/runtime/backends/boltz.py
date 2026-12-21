@@ -36,7 +36,7 @@ def _boltz_cache_dirs() -> tuple[str, str]:
     return host_cache_dir, container_cache_dir
 
 
-PLATFORM_ONLY_KEYS = ("use_msa_server", "msa_server_url", "msa_mode", "notify_email", "project_id", "low_vram",
+PLATFORM_ONLY_KEYS = ("use_msa_server", "msa_server_url", "msa_mode", "notify_email", "notify_context", "project_id", "low_vram",
                       "strict_ligand_confidence_contract", "rfd4_spec", "peptide_structure_input")
 LOW_VRAM_PRECISION = "bf16-mixed"
 

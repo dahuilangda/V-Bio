@@ -426,11 +426,13 @@ def notify_task_terminal(args: dict, task_id: str, state: str, kind: str) -> Non
         return
     try:
         from backend.services.mailer import send_task_notification
+        from backend.services.task_email import describe_run
         send_task_notification(
             to_email=email,
             task_id=task_id,
             state=state,
             task_kind=kind,
+            context={**(args.get("notify_context") or {}), **describe_run(args, kind)},
             project_id=str(args.get("project_id") or "") or None,
         )
     except Exception:

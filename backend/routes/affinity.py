@@ -478,7 +478,9 @@ def register_affinity_routes(
             from backend.services.mailer import is_valid_notify_email
             if not is_valid_notify_email(notify_email):
                 return jsonify({'error': "notify_email must be a valid email address."}), 400
+            from backend.services.task_email import notification_context
             score_args['notify_email'] = notify_email
+            score_args['notify_context'] = notification_context(request.form)
 
         priority = request.form.get('priority', 'default').lower()
         if priority not in ['high', 'default']:

@@ -25,7 +25,7 @@ def _emitted(arguments: list[str]) -> set[str]:
 
 def test_platform_only_keys_never_reach_the_wrapper():
     arguments = boltz_cli_arguments(
-        {"use_msa_server": True, "msa_server_url": "http://x", "msa_mode": "env", "notify_email": "a@b",
+        {"use_msa_server": True, "msa_server_url": "http://x", "msa_mode": "env", "notify_email": "a@b", "notify_context": {"name": "demo"},
          "project_id": "p", "low_vram": True, "strict_ligand_confidence_contract": True, "seed": 7,
          "rfd4_spec": "contig: [A]", "peptide_structure_input": {"file_name": "p.pdb"}},
         None, False, "/t/data.yaml", "/t/out")

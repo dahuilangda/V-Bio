@@ -6,6 +6,7 @@ import re
 from datetime import datetime, timezone
 
 from backend.core import config
+from backend.services.task_email import render_notification
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,14 @@ def digest_window_seconds() -> int:
     return int(getattr(config, "NOTIFY_DIGEST_WINDOW_SECONDS", 900) or 0)
 
 
+def _event(task_id, state, task_kind, project_id, context):
+    return {
+        **(context or {}), "task_id": task_id, "state": state, "kind": task_kind,
+        "project_id": project_id or "",
+        "time": datetime.now(timezone.utc).strftime("%d %b %Y, %H:%M"),
+    }
+
+
 def _enqueue_digest_event(
     *,
     to_email: str,
@@ -36,18 +45,13 @@ def _enqueue_digest_event(
     state: str,
     task_kind: str,
     project_id: str | None,
+    context: dict | None = None,
 ) -> None:
     from backend.core.celery_app import celery_app
     from gpu_manager import get_redis_client
 
     window = digest_window_seconds()
-    event = json.dumps({
-        "task_id": task_id,
-        "state": state,
-        "kind": task_kind,
-        "project_id": project_id or "",
-        "time": datetime.now(timezone.utc).strftime("%H:%M:%S"),
-    })
+    event = json.dumps(_event(task_id, state, task_kind, project_id, context))
     client = get_redis_client()
     client.rpush(f"vbio:notify:pending:{to_email}", event)
     claimed = client.set(
@@ -75,40 +79,15 @@ def flush_notification_digest(to_email: str) -> bool:
     events = []
     for row in raw:
         try:
-            events.append(json.loads(row))
+            event = json.loads(row)
+            if isinstance(event, dict) and event.get("task_id") and isinstance(event.get("state"), str):
+                events.append(event)
         except Exception:
             logger.warning("dropping malformed digest event %r", row)
     if not events:
         return True
-    total = len(events)
-    overflow = 0
-    if total > _DIGEST_MAX_ROWS:
-        overflow = total - _DIGEST_MAX_ROWS
-        events = events[:_DIGEST_MAX_ROWS]
-
-    window_minutes = max(1, round(digest_window_seconds() / 60))
-    frontend_base = str(getattr(config, "FRONTEND_URL", "") or "").rstrip("/")
-    lines = [
-        f"Task summary — {total} task{'s' if total != 1 else ''} reached a terminal state:",
-        "",
-    ]
-    for e in events:
-        row = f"  [{e.get('state')}] {e.get('kind')} · {e.get('time')} UTC · {str(e.get('task_id'))[:8]}"
-        if e.get("project_id"):
-            row += f" · project {str(e['project_id'])[:8]}"
-        lines.append(row)
-    if overflow:
-        lines.append(f"  … and {overflow} more")
-    if frontend_base:
-        lines += ["", f"Open V-Bio: {frontend_base}/projects"]
-    lines += [
-        "",
-        f"One email per {window_minutes}-minute window while tasks keep finishing.",
-        "You receive this because your account email is set as the notification address.",
-    ]
-
-    subject = f"[V-Bio] {total} task{'s' if total != 1 else ''} finished (batched)"
-    return _send_plain(to_email, subject, "\n".join(lines))
+    subject, body = render_notification(events, _DIGEST_MAX_ROWS)
+    return _send_plain(to_email, subject, body)
 
 
 def _send_plain(to_email: str, subject: str, body: str) -> bool:
@@ -125,6 +104,7 @@ def send_task_notification(
     task_kind: str = "job",
     project_id: str | None = None,
     detail: str = "",
+    context: dict | None = None,
 ) -> bool:
     """Record a task terminal event for the recipient."""
     if not is_valid_notify_email(to_email):
@@ -135,14 +115,14 @@ def send_task_notification(
         try:
             _enqueue_digest_event(
                 to_email=to_email, task_id=task_id, state=state,
-                task_kind=task_kind, project_id=project_id)
+                task_kind=task_kind, project_id=project_id, context=context)
             return True
         except Exception:
             logger.error("digest enqueue failed for %s; sending directly",
                          to_email, exc_info=True)
     return _send_task_email_direct(
         to_email=to_email, task_id=task_id, state=state,
-        task_kind=task_kind, project_id=project_id, detail=detail)
+        task_kind=task_kind, project_id=project_id, detail=detail, context=context)
 
 
 def _send_task_email_direct(
@@ -153,6 +133,7 @@ def _send_task_email_direct(
     task_kind: str = "job",
     project_id: str | None = None,
     detail: str = "",
+    context: dict | None = None,
 ) -> bool:
     """Send one completion/failure notification."""
     if not _smtp_configured():
@@ -165,21 +146,7 @@ def _send_task_email_direct(
                        to_email, task_id)
         return False
 
-    frontend_base = str(getattr(config, "FRONTEND_URL", "") or "").rstrip("/")
-    state_word = "completed" if state == "SUCCESS" else f"finished ({state})"
-    subject = f"[V-Bio] Your {task_kind} {state_word}"
-    lines = [
-        f"Task: {task_id}",
-        f"State: {state}",
-    ]
-    lines.insert(0, f"Kind: {task_kind}")
-    if project_id:
-        lines.append(f"Project: {project_id}")
-    if detail:
-        lines.append(f"Detail: {detail[:500]}")
-    if frontend_base:
-        path = f"/projects/{project_id}" if project_id else "/projects"
-        lines.append(f"Open: {frontend_base}{path}")
-    body = "\n".join(lines)
-
+    event = _event(task_id, state, task_kind, project_id, context)
+    event["detail"] = detail
+    subject, body = render_notification([event], _DIGEST_MAX_ROWS)
     return _send_plain(to_email, subject, body)

@@ -1,6 +1,6 @@
 import type { AffinityPreviewPayload, AffinitySubmitInput } from '../types/models';
 import { API_HEADERS, requestBackend } from './backendClient';
-import { isValidNotifyEmail } from '../utils/projectInputs';
+import { appendTaskNotification } from './taskNotification';
 
 const AFFINITY_PREVIEW_TIMEOUT_MS = 90000;
 
@@ -138,9 +138,7 @@ export async function submitAffinityScoring(input: AffinitySubmitInput): Promise
       new File([structureText], input.inputStructureName || 'affinity_input.cif', { type: 'chemical/x-cif' })
     );
   }
-  if (input.notifyEmail && isValidNotifyEmail(input.notifyEmail)) {
-    form.append('notify_email', input.notifyEmail);
-  }
+  appendTaskNotification(form, input);
   const targetChainIds = Array.isArray(input.targetChainIds)
     ? input.targetChainIds.map((item) => String(item || '').trim()).filter(Boolean)
     : [];

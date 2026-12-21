@@ -284,6 +284,8 @@ export async function submitAffinityTaskFromDraft(deps: AffinitySubmitDeps): Pro
 
     const taskId = await submitAffinityScoring({
       projectId: project.id,
+      projectName: project.name,
+      taskName: nextDraft.taskName,
       inputStructureText: affinityPreview.structureText,
       inputStructureName: affinityPreview.structureName || 'affinity_input.cif',
       targetFile: affinityTargetFile,

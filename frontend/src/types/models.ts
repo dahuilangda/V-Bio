@@ -476,7 +476,13 @@ export interface AuthLoginInput {
   password: string;
 }
 
-export interface PredictionSubmitInput {
+export interface TaskNotification {
+  notifyEmail?: string;
+  taskName?: string;
+  projectName?: string;
+}
+
+export interface PredictionSubmitInput extends TaskNotification {
   projectId: string;
   projectName: string;
   proteinSequence: string;
@@ -498,7 +504,6 @@ export interface PredictionSubmitInput {
   backend: string;
   useMsa: boolean;
   msaMode?: 'none' | 'uniref' | 'env';
-  notifyEmail?: string;
   templateUploads?: PredictionTemplateUpload[];
   customCcdMolecules?: CustomCcdMoleculeInput[];
   lowVram?: boolean;
@@ -539,7 +544,7 @@ export interface AffinityPreviewPayload {
   ligandFileName: string;
 }
 
-export interface AffinitySubmitInput {
+export interface AffinitySubmitInput extends TaskNotification {
   projectId: string;
   inputStructureText: string;
   inputStructureName?: string;
@@ -559,7 +564,6 @@ export interface AffinitySubmitInput {
   useTemplate?: boolean;
   dockPocket?: AffinityDockPocket | null;
   dockBlind?: boolean;
-  notifyEmail?: string;
 }
 
 export interface TaskStatusResponse {

@@ -4,7 +4,7 @@ import { normalizeComponentSequence } from '../utils/projectInputs';
 import { buildVirtualScreeningYaml, validateVirtualScreeningSmiles } from '../utils/virtualScreening';
 import { buildPredictionYamlFromComponents, collectCustomCcdMoleculesFromComponents } from '../utils/yaml';
 import { API_HEADERS, requestBackend } from './backendClient';
-import { isValidNotifyEmail } from '../utils/projectInputs';
+import { appendTaskNotification } from './taskNotification';
 
 const SUBMIT_TIMEOUT_MESSAGE = 'Submission timed out before the server confirmed it. Check the task list in a moment; if the task is still missing, submit again.';
 
@@ -181,9 +181,7 @@ export async function submitPrediction(input: PredictionSubmitInput): Promise<Pr
   if (rfd4Spec && (backend === 'rfd4' || proposerUsesRfd4)) {
     form.append('rfd4_spec', rfd4Spec);
   }
-  if (input.notifyEmail && isValidNotifyEmail(input.notifyEmail)) {
-    form.append('notify_email', input.notifyEmail);
-  }
+  appendTaskNotification(form, input);
   const customCcdMolecules = (() => {
     if (!engineSupportsFeature(backend, 'custom_ccd', workflow as WorkflowKey)) return [];
     const merged = new Map<string, CustomCcdMoleculeInput>();

@@ -160,7 +160,7 @@ class RuntimeProxy:
                 continue
             for value in request_obj.form.getlist(key):
                 data.append((key, value))
-        if upstream_path == "/predict":
+        if upstream_path == "/predict" or request_obj.form.get("notify_email"):
             project_id = str(request_obj.form.get("project_id") or "").strip()
             if project_id:
                 data.append(("project_id", project_id))
