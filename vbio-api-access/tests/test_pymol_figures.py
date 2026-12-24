@@ -117,12 +117,25 @@ class SeriesTests(unittest.TestCase):
         self.assertEqual((settings["orthoscopic"], settings["ray_trace_mode"], settings["ambient_occlusion_mode"]), (1, 0, 2))
         self.assertIn(("set_color", ("tableau_hotspot", palettes.rgb("E15759")), {}), cmd.calls)
 
-    def test_the_default_series_uses_fine_outlines_and_keeps_a_white_background(self) -> None:
+    def test_the_default_series_uses_shaded_ribbons_on_white(self) -> None:
         cmd = FakeCmd()
         look = series.apply_series(cmd, "atlas", transparent=True)
         settings = dict(calls(cmd, "set"))
-        self.assertEqual((settings["ray_trace_mode"], settings["ambient_occlusion_mode"], look["label_size"]), (1, 2, 15))
+        self.assertEqual((settings["ray_trace_mode"], settings["ambient_occlusion_mode"], look["label_size"]), (0, 2, 15))
         self.assertEqual((calls(cmd, "bg_color"), settings["ray_opaque_background"]), ([("white",)], 0))
+
+    def test_detail_geometry_and_stick_sizes_follow_the_series(self) -> None:
+        cmd = FakeCmd()
+        series.apply_series(cmd, "atlas", detail=True)
+        detail = dict(calls(cmd, "set"))
+        self.assertEqual((detail["cartoon_side_chain_helper"], detail["cartoon_flat_sheets"], detail["valence"]), (1, 0, 0))
+        self.assertGreater(series.stick_radius(cmd, "ligand"), series.stick_radius(cmd, "interface"))
+        series.apply_series(cmd, "atlas")
+        overview = dict(calls(cmd, "set"))
+        self.assertEqual((overview["cartoon_side_chain_helper"], overview["cartoon_flat_sheets"]), (0, 1))
+        series.apply_series(cmd, "journal")
+        journal = dict(calls(cmd, "set"))
+        self.assertEqual((journal["valence"], journal["stick_ball"], series.stick_radius(cmd, "ligand")), (1, 0, 0.2))
 
     def test_the_active_look_is_the_default_until_a_series_is_applied(self) -> None:
         cmd = FakeCmd()
@@ -347,7 +360,7 @@ class StyleTests(unittest.TestCase):
         cmd = StructureCmd()
         self.assertEqual(styling.present(cmd, "obj"), {"style": "complex", "object": "obj", "chains": 2, "ligands": 1})
         self.assertEqual(calls(cmd, "show"), [("cartoon", POLYMER), ("sticks", NON_NATURAL), ("sticks", LIGAND), ("spheres", "(obj) and metals")])
-        self.assertEqual(calls(cmd, "set"), [("stick_radius", 0.2, LIGAND)])
+        self.assertEqual(calls(cmd, "set"), [("stick_radius", 0.16, LIGAND)])
         colors = calls(cmd, "color")
         self.assertEqual(colors[0], ("atlas_chain_1", f"{POLYMER} and chain A"))
         self.assertIn(("atlas_chain_2", f"{POLYMER} and chain B"), colors)
@@ -363,7 +376,7 @@ class StyleTests(unittest.TestCase):
         info = {"chains": [{"chain": chain, "kind": "nucleic"} for chain in "AC"]}
         styling._color_chains(cmd, "obj", "atlas", info)
         self.assertEqual([color for color, _ in calls(cmd, "color")],
-                         ["atlas_nucleic_1", "atlas_chain_1", "atlas_nucleic_2", "atlas_chain_1"])
+                         ["atlas_nucleic_1", "atlas_chain_1", "atlas_nucleic_2", "0xB7D2E1"])
 
     def test_sides_follow_the_request_then_the_chain_lengths(self) -> None:
         info = styling.inspect_object(StructureCmd(), "obj")
@@ -384,7 +397,8 @@ class StyleTests(unittest.TestCase):
         self.assertEqual((result["cutaway"], result["polar_contacts"], result["series"], result["palette"]), (False, 0, "atlas", "atlas"))
         self.assertEqual(calls(cmd, "select")[:2], [("obj_lig", LIGAND), ("obj_pocket", f"byres ({POLYMER} within 4.50 of obj_lig)")])
         settings = calls(cmd, "set")
-        for setting in (("cartoon_transparency", 0.45, POLYMER), ("stick_radius", 0.2, "obj_lig"), ("stick_radius", 0.12, "obj_pocket")):
+        for setting in (("cartoon_transparency", 0.32, POLYMER), ("cartoon_color", "atlas_receptor", POLYMER),
+                        ("stick_radius", 0.16, "obj_lig"), ("stick_radius", 0.115, "obj_pocket")):
             self.assertIn(setting, settings)
         self.assertEqual(calls(cmd, "zoom")[-1], ("obj_lig or obj_pocket", 5.6))
         self.assertEqual(calls(cmd, "set_view")[-1][0][11], VIEW[11])

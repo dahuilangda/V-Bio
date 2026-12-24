@@ -31,7 +31,7 @@ Ask only for missing inputs: which file or entry, which chains, what to highligh
 
 ## Figure defaults
 
-Start with `style complex <object>`. The default `atlas` series uses a white field, fine outlines, muted ribbons and a separate nucleic acid palette. Keep the same component colors and viewing direction across related panels. Preserve numerical color scales for confidence and electrostatics.
+Start with `style complex <object>`. The default `atlas` series uses a white field, softly shaded ribbons, rounded sticks and a separate nucleic acid palette. Keep the same component colors and viewing direction across related panels. Preserve numerical color scales for confidence and electrostatics.
 
 For close-ups use `style pocket` or `style interface` with `--labels --label-limit 4`. Expect small white boxes near the residues, such as W394. Check them at publication size. If a requested residue cannot fit, change the view or make a second panel.
 

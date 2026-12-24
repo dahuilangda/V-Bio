@@ -365,7 +365,7 @@ class ViewTests(SessionCase):
 
     def test_color_schemes_and_gradients(self) -> None:
         self.assertEqual(self.ask("color", "marine", self.HEAVY)["atoms"], self.count(self.HEAVY))
-        self.assertEqual(self.ask("color", "by-chain", "pred and polymer")["colors"], {"A": "0xA682BA"})
+        self.assertEqual(self.ask("color", "by-chain", "pred and polymer")["colors"], {"A": "0x83B8CB"})
         self.assertEqual(self.ask("color", "by-ss", self.HEAVY)["colors"]["helix"], "red")
         self.assertEqual(self.ask("color", "by-element", "pred and resn LIG", "--carbon", "palegreen")["colors"]["carbon"], "palegreen")
         self.assertIn("Unknown color", self.fails("color", "no_such_color", "pred"))

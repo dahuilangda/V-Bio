@@ -7,12 +7,15 @@ from .palettes import DEFAULT_PALETTE, register_palette
 
 DEFAULT_SERIES = "atlas"
 
+_STICK_RADII = {"ligand": 0.2, "pocket": 0.12, "interface": 0.11}
 _RIBBON = {
+    "cartoon_rect_length": 1.4, "cartoon_rect_width": 0.4, "cartoon_sampling": -1, "cartoon_side_chain_helper": 0,
     "cartoon_fancy_helices": 0, "cartoon_round_helices": 1, "cartoon_smooth_loops": 1, "cartoon_flat_sheets": 0,
     "cartoon_highlight_color": -1, "cartoon_discrete_colors": 1, "cartoon_oval_width": 0.26,
     "cartoon_loop_radius": 0.24, "cartoon_oval_length": 0.8, "cartoon_transparency": 0.0,
 }
 _MATERIAL = {
+    "stick_quality": 8, "stick_nub": 0.7, "stick_ball": 0, "stick_ball_ratio": 1.0,
     "stick_radius": 0.14, "stick_h_scale": 1.0, "valence": 1, "sphere_scale": 0.35, "surface_quality": 1,
     "transparency_mode": 2, "two_sided_lighting": 1, "dash_length": 0.14, "dash_gap": 0.36, "dash_radius": 0.06,
     "dash_round_ends": 1, "label_font_id": 7, "label_shadow_mode": 0, "label_padding": [0.2, 0.2, 0.0],
@@ -28,11 +31,16 @@ _PAPER = {"background": "white", "label_color": "0x1F2933", "outline": "white", 
 
 SERIES: dict[str, dict[str, Any]] = {
     "atlas": {
-        **_PAPER, "outline": "-1", "label_color": "0x365767", "palette": DEFAULT_PALETTE, "context_transparency": 0.45,
+        **_PAPER, "outline": "-1", "label_color": "0x365767", "palette": DEFAULT_PALETTE, "context_transparency": 0.32,
+        "stick_radii": {"ligand": 0.16, "pocket": 0.115, "interface": 0.115},
+        "detail": {"cartoon_round_helices": 0, "cartoon_flat_sheets": 0, "cartoon_side_chain_helper": 1},
         "settings": {
-            **_SETTINGS, "ray_trace_mode": 1, "ray_trace_color": "0x736F78", "ray_trace_gain": 0.025,
-            "ambient": 0.42, "direct": 0.22, "reflect": 0.62, "ambient_occlusion_scale": 2,
-            "cartoon_loop_radius": 0.16, "cartoon_oval_width": 0.21, "cartoon_flat_sheets": 1,
+            **_SETTINGS, "ray_trace_mode": 0, "ray_trace_color": "0x736F78", "ray_trace_gain": 0.025,
+            "ray_shadows": 1, "ambient": 0.41, "direct": 0.20, "reflect": 0.5, "specular": 0.07, "shininess": 45,
+            "ambient_occlusion_scale": 2, "cartoon_sampling": 14, "cartoon_smooth_loops": 0,
+            "cartoon_loop_radius": 0.17, "cartoon_oval_width": 0.19, "cartoon_oval_length": 1.05,
+            "cartoon_rect_width": 0.21, "cartoon_rect_length": 1.08, "cartoon_flat_sheets": 1,
+            "stick_quality": 20, "stick_nub": 0.25, "stick_ball": 1, "stick_ball_ratio": 1.03, "valence": 0,
             "label_font_id": 5, "label_padding": [0.14, 0.08, 0.0], "dash_radius": 0.045, "dash_gap": 0.24,
         },
     },
@@ -75,11 +83,17 @@ def active(cmd: Any) -> dict[str, Any]:
     return ACTIVE.get(cmd) or look(DEFAULT_SERIES)
 
 
-def apply_series(cmd: Any, name: str, *, palette: str | None = None, transparent: bool = False) -> dict[str, Any]:
+def stick_radius(cmd: Any, role: str) -> float:
+    return series(active(cmd)["series"]).get("stick_radii", _STICK_RADII)[role]
+
+
+def apply_series(cmd: Any, name: str, *, palette: str | None = None, transparent: bool = False,
+                 detail: bool = False) -> dict[str, Any]:
     chosen = series(name)
     register_palette(cmd, palette or chosen["palette"])
     cmd.bg_color(chosen["background"])
-    for setting, value in chosen["settings"].items():
+    settings = chosen["settings"] | (chosen.get("detail", {}) if detail else {})
+    for setting, value in settings.items():
         cmd.set(setting, value)
     cmd.set("ray_opaque_background", 0 if transparent else 1)
     cmd.set("label_color", chosen["label_color"])

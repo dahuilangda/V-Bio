@@ -13,7 +13,7 @@ python3 <skill>/scripts/pymol_ctl.py style complex <object> --series mono --pale
 
 | Series | Background | Shading | Palette | Choose when |
 | --- | --- | --- | --- | --- |
-| `atlas` | White | Soft directional light, fine gray contours | `atlas` | Default for assemblies and close-ups. |
+| `atlas` | White | Soft directional light, smooth ribbons, rounded sticks | `atlas` | Default for assemblies and close-ups. |
 | `journal` | White | Matte with fine dark outlines | `npg` | Small panels that are read at a reduced size. |
 | `slides` | Near black | Matte, saturated colors, larger labels | `tableau` | Dark slides and dark documents. |
 | `mono` | White | Strong outlines, three colors only | `mono` | Posters, teaching, grayscale print. |
@@ -63,7 +63,7 @@ Rules the motifs follow:
 - `--hotspot` colors the receptor surface within 4 Å of the binder. `--side-chains` adds the side chains of the binder at the interface; they are left out by default so the surface stays clean.
 - `--cavity` cuts the receptor surface open just in front of the ligand, in place of the cartoon. `--surface t` sets the transparency of that surface.
 - `--labels` ranks contacting residues. In `atlas`, standard amino acids use one letter and the original residue number. Modified residues retain their codes. Duplicate names get a chain prefix. The label is a white box placed near the Cα without a pointer. `--label-limit` caps the count. Check the PNG after every change of angle or size.
-- With labels, `atlas` switches off ray contours to preserve small type. Contact dashes remain visible. Explicit `render --mode` takes precedence. Other series retain leader lines.
+- `atlas` uses shaded ribbons for overviews. In pockets and interfaces with side chains, the ribbon follows the backbone more closely. Ligand sticks are thicker than side chains. Use `set valence 1` after styling to show bond orders or `render --mode outline` for contours. Other series retain leader lines.
 - Every motif keeps all atoms, hides waters and non-polar hydrogens, and replaces what an earlier `style` built for the same object.
 
 `style` names what it creates and reports the names. Selections: `<object>_lig`, `<object>_pocket`, `<object>_receptor`, `<object>_binder`, `<object>_interface`, `<object>_binder_interface`. Objects: `<object>_receptor_surface` for a receptor surface, `<object>_hbonds` for the dashes, `<object>_labels_leaders` for series with leader lines. Use them in later selections: `camera zoom "<object>_pocket" 3`.

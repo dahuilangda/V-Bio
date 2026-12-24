@@ -54,7 +54,7 @@ class ColorTests(unittest.TestCase):
         self.assertEqual(result["colors"], {"A": "0x3C5488", "B": "0x00A087"})
         self.assertEqual(colors_of(self.cmd), [("npg_chain_1", "(polymer) and chain 'A'"), ("npg_chain_2", "(polymer) and chain 'B'")])
         self.assertIn(("npg_chain_1", [round(0x3C / 255, 4), round(0x54 / 255, 4), round(0x88 / 255, 4)]), self.cmd.named("set_color"))
-        self.assertEqual(color(self.cmd, "by-chain", "polymer")["colors"], {"A": "0xA682BA", "B": "0xB6C96D"})
+        self.assertEqual(color(self.cmd, "by-chain", "polymer")["colors"], {"A": "0x83B8CB", "B": "0xBACA85"})
 
     def test_by_secondary_structure_and_by_element(self) -> None:
         self.assertEqual(color(self.cmd, "by-ss", "polymer")["colors"], {"helix": "red", "sheet": "yellow", "loop": "green"})

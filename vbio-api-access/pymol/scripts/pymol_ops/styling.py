@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 from .common import (
@@ -10,15 +11,12 @@ from .framing import cut_in_front, face, frame
 from .inspection import inspect_object
 from .labels import forget_labels, place_labels
 from .measuring import align_structures, find_contacts
-from .palettes import PALETTES, YRB_CARBON, register_palette
-from .series import DEFAULT_SERIES, active, apply_series
+from .palettes import PALETTES, YRB_CARBON, entity_color, register_palette
+from .series import DEFAULT_SERIES, active, apply_series, stick_radius
 
 STYLES = ("studio", "complex", "pocket", "interface", "confidence", "surface", "align")
 COLORINGS = ("chain", "yrb")
 HELPERS = ("lig", "pocket", "receptor", "binder", "interface", "binder_interface", "receptor_surface", "labels_leaders", "hbonds")
-LIGAND_RADIUS = 0.2
-POCKET_STICK_RADIUS = 0.12
-INTERFACE_STICK_RADIUS = 0.11
 CONTACT_CUTOFF = 3.5
 INTERFACE_REACH = 3.8
 HOTSPOT_REACH = 4.0
@@ -80,7 +78,7 @@ def _show_ligand(cmd: Any, selection: str, palette: str) -> None:
     if cmd.count_atoms(selection) == 0:
         return
     cmd.show("sticks", selection)
-    cmd.set("stick_radius", LIGAND_RADIUS, selection)
+    cmd.set("stick_radius", stick_radius(cmd, "ligand"), selection)
     color_elements(cmd, selection, f"{palette}_ligand")
 
 
@@ -114,12 +112,13 @@ def _color_chains(cmd: Any, obj: str, palette: str, info: dict[str, Any]) -> Non
     nucleic = {row["chain"] for row in info["chains"] if row["kind"] == "nucleic"}
     colors = PALETTES[palette]
     entities: dict[str, dict[str, int]] = {"chain": {}, "nucleic": {}}
+    copies: Counter[tuple[str, int]] = Counter()
     for chain, sequence in sequences.items():
         group = "nucleic" if chain in nucleic and colors.get("nucleic") else "chain"
         indices = entities[group]
         index = indices.setdefault(sequence, len(indices))
-        cycle = colors["nucleic"] if group == "nucleic" else colors["chains"]
-        color = f"{palette}_{group}_{index % len(cycle) + 1}"
+        color = entity_color(palette, group, index, copies[group, index])
+        copies[group, index] += 1
         cmd.color(color, _chain_scope(_polymer(obj), chain, named))
 
 
@@ -148,6 +147,10 @@ def present(cmd: Any, obj: str) -> dict[str, Any]:
 def _reset(cmd: Any, obj: str) -> None:
     forget_labels(cmd, f"{obj}_labels")
     loaded = set(object_names(cmd)) | set(selection_names(cmd))
+    if f"{obj}_pocket" in loaded or f"{obj}_binder" in loaded:
+        cmd.unset("stick_radius", f"({obj})")
+        cmd.unset("cartoon_color", _polymer(obj))
+        cmd.unset("cartoon_transparency", _polymer(obj))
     for suffix in HELPERS:
         if f"{obj}_{suffix}" in loaded:
             cmd.delete(f"{obj}_{suffix}")
@@ -179,10 +182,14 @@ def _pocket(cmd: Any, obj: str, look: dict[str, Any], ligand: str | None, cutoff
     else:
         cmd.show("cartoon", _polymer(obj))
         cmd.color(f"{palette}_receptor", _polymer(obj))
+        cmd.set("cartoon_color", f"{palette}_receptor", _polymer(obj))
         cmd.set("cartoon_transparency", look["context_transparency"], _polymer(obj))
     _show_ligand(cmd, lig, palette)
     cmd.show("sticks", f"{pocket} and not (name C+N+O)")
-    cmd.set("stick_radius", POCKET_STICK_RADIUS, pocket)
+    if look["series"] == "atlas":
+        backbone = f"({pocket} and polymer.protein and name N+O) within {CONTACT_CUTOFF} of ({lig} and elem N+O)"
+        cmd.show("sticks", f"(byres ({backbone})) and name N+CA+C+O")
+    cmd.set("stick_radius", stick_radius(cmd, "pocket"), pocket)
     color_elements(cmd, pocket, f"{palette}_pocket")
     contacts = _contacts(cmd, obj, lig, pocket)
     face(cmd, lig, pocket)
@@ -239,7 +246,7 @@ def _interface(cmd: Any, obj: str, look: dict[str, Any], receptor: str | None, b
         if cmd.count_atoms(interface_bnd) > 0:
             if side_chains:
                 cmd.show("sticks", f"{interface_bnd} and not (name C+N+O)")
-                cmd.set("stick_radius", INTERFACE_STICK_RADIUS, interface_bnd)
+                cmd.set("stick_radius", stick_radius(cmd, "interface"), interface_bnd)
                 color_elements(cmd, interface_bnd, f"{palette}_binder")
             selections["binder_interface"] = interface_bnd
     else:
@@ -332,7 +339,8 @@ def style_object(cmd: Any, style: str, object: str | None = None, target: str | 
         raise ValueError(f"Unknown style '{style}'. Choose one of: {', '.join(STYLES)}.")
     if color_by not in COLORINGS:
         raise ValueError(f"Unknown surface coloring '{color_by}'. Choose one of: {', '.join(COLORINGS)}.")
-    look = apply_series(cmd, series, palette=palette, transparent=transparent)
+    detail = style == "pocket" or (style == "interface" and side_chains)
+    look = apply_series(cmd, series, palette=palette, transparent=transparent, detail=detail)
     if style == "studio":
         return look
     if style == "align":

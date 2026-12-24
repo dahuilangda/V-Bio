@@ -4,16 +4,17 @@ from typing import Any
 
 PALETTES: dict[str, dict[str, Any]] = {
     "atlas": {
-        "chains": ["A682BA", "B6C96D", "DC837C", "79B4CB", "E9C56D", "604579", "E89954", "90CAB3", "C48CA6", "8491A8"],
-        "nucleic": ["32877F", "B8A17D", "95D8C3", "93859F"],
-        "ligand": "E99850",
-        "binder": "9366AC",
-        "receptor": "B6D6E1",
-        "pocket": "477E96",
-        "surface": "DCDFD5",
-        "non_natural": "CA647C",
-        "contact": "33313C",
-        "hotspot": "D67161",
+        "chains": ["83B8CB", "BACA85", "A485AC", "D08780", "EBD9A2", "604879", "D99965", "94C9B6", "BC8A9E", "898EAA"],
+        "copy_shades": (0.0, 0.42, -0.16, 0.25, -0.34),
+        "nucleic": ["397C76", "BDA987", "A5D8CC", "998BA7"],
+        "ligand": "EDAB73",
+        "binder": "94729F",
+        "receptor": "B3DAEB",
+        "pocket": "5C8CA1",
+        "surface": "E3E4DC",
+        "non_natural": "B75D7B",
+        "contact": "393541",
+        "hotspot": "CE7368",
     },
     "npg": {
         "chains": ["3C5488", "00A087", "E64B35", "4DBBD5", "F39B7F", "8491B4", "91D1C2", "7E6148"],
@@ -131,6 +132,19 @@ def palette(name: str) -> dict[str, Any]:
     if name not in PALETTES:
         raise ValueError(f"Unknown palette '{name}'. Choose one of: {', '.join(PALETTES)}.")
     return PALETTES[name]
+
+
+def entity_color(name: str, group: str, index: int, copy: int) -> str:
+    colors = palette(name)
+    cycle = colors["nucleic"] if group == "nucleic" else colors["chains"]
+    slot = index % len(cycle)
+    shades = colors.get("copy_shades", (0.0,))
+    shade = shades[copy % len(shades)]
+    if not shade:
+        return f"{name}_{group}_{slot + 1}"
+    target = (255, 245, 255) if shade > 0 else (22, 18, 42)
+    base = bytes.fromhex(cycle[slot])
+    return "0x" + bytes(round(c + abs(shade) * (t - c)) for c, t in zip(base, target)).hex().upper()
 
 
 def register_palette(cmd: Any, name: str) -> dict[str, Any]:

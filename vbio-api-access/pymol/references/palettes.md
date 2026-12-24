@@ -6,7 +6,7 @@ Choose a palette for the whole figure. Use `style --palette` to change both chai
 
 | Palette | Chain cycle | Binder | Ligand | Hotspot | Non-natural | Receptor | Pocket | Surface | Contact |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `atlas` | `#A682BA` `#B6C96D` `#DC837C` `#79B4CB` `#E9C56D` `#604579` `#E89954` `#90CAB3` `#C48CA6` `#8491A8` | `#9366AC` | `#E99850` | `#D67161` | `#CA647C` | `#B6D6E1` | `#477E96` | `#DCDFD5` | `#33313C` |
+| `atlas` | `#83B8CB` `#BACA85` `#A485AC` `#D08780` `#EBD9A2` `#604879` `#D99965` `#94C9B6` `#BC8A9E` `#898EAA` | `#94729F` | `#EDAB73` | `#CE7368` | `#B75D7B` | `#B3DAEB` | `#5C8CA1` | `#E3E4DC` | `#393541` |
 | `npg` | `#3C5488` `#00A087` `#E64B35` `#4DBBD5` `#F39B7F` `#8491B4` `#91D1C2` `#7E6148` | `#00A087` | `#F39B7F` | `#E64B35` | `#7E6148` | `#C7D0D8` | `#7F8F9F` | `#DDE3EA` | `#36495E` |
 | `lancet` | `#00468B` `#ED0000` `#42B540` `#0099B4` `#925E9F` `#FDAF91` `#AD002A` `#ADB6B6` | `#0099B4` | `#FDAF91` | `#ED0000` | `#925E9F` | `#CBD5DF` | `#7D8FA3` | `#DCE4EC` | `#2C3E50` |
 | `nejm` | `#BC3C29` `#0072B5` `#E18727` `#20854E` `#7876B1` `#6F99AD` `#FFDC91` `#EE4C97` | `#0072B5` | `#E18727` | `#BC3C29` | `#EE4C97` | `#CBD3DB` | `#8494A6` | `#DDE3EA` | `#34495E` |
@@ -17,13 +17,13 @@ Choose a palette for the whole figure. Use `style --palette` to change both chai
 | `tol-muted` | `#332288` `#88CCEE` `#44AA99` `#117733` `#999933` `#DDCC77` `#CC6677` `#882255` `#AA4499` | `#44AA99` | `#AA4499` | `#CC6677` | `#CC6677` | `#CCD4DB` | `#7D8996` | `#DCE2E8` | `#2F3E4E` |
 | `mono` | `#8C97A5` `#1F6E6C` `#C84B31` `#5F6B7A` `#AEB8C2` `#3D4A5A` | `#C84B31` | `#1F6E6C` | `#C84B31` | `#C84B31` | `#C8D1D9` | `#8C96A0` | `#D8DEE4` | `#2F3E4E` |
 
-In a complex, identical sequences share a color. The `atlas` palette assigns nucleic acids a separate cycle of teal `#32877F`, sand `#B8A17D`, mint `#95D8C3` and gray violet `#93859F`. They do not advance the protein cycle.
+In `atlas`, distinct protein sequences take mist blue, olive, mauve, then muted coral. Copies of one sequence share a hue and cycle through five shades. Nucleic acids have an independent cycle of teal `#397C76`, sand `#BDA987`, mint `#A5D8CC` and gray violet `#998BA7`. For consistent comparison panels, assign the same named color to corresponding copies after styling.
 
 A chain ID can change between files. For comparisons, match components first and assign their colors explicitly after styling. Use `atlas_chain_1` through `atlas_chain_10` and `atlas_nucleic_1` through `atlas_nucleic_4`.
 
 | Family | Palettes | Character |
 | --- | --- | --- |
-| Design | `atlas` | Mauve, olive, coral and sky blue for proteins. Blue pocket carbons and amber ligand carbons in close-ups. |
+| Design | `atlas` | Mist blue, olive, mauve and coral for proteins. Blue pocket carbons and amber ligand carbons in close-ups. |
 | Journals | `npg`, `lancet`, `nejm`, `jama`, `aaas` | The color schemes of Nature, The Lancet, NEJM, JAMA and Science. Saturated, distinct in print. |
 | Color-blind safe | `okabe-ito`, `tol-muted` | Safe for deuteranopia and protanopia. `okabe-ito` for few chains, `tol-muted` for up to nine. |
 | Data and slides | `tableau` | Medium saturation that holds on a dark background. Default of the `slides` series. |
