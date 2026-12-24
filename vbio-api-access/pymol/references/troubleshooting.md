@@ -20,12 +20,11 @@ Pass `--pymol-bin` or `--env <name>` to `doctor` and `start` when the environmen
 ```bash
 python3 <skill>/scripts/pymol_ctl.py status
 python3 <skill>/scripts/pymol_ctl.py start
-python3 <skill>/scripts/pymol_ctl.py stop
 ```
 
-`start` opens a PyMOL window the assistant operates and the user can watch or use directly. `status` answers while another command is still running and reports `busy`. `start` reuses a running session. `stop` closes the window and returns once the process has exited. The window stays open until `stop` or the user closes it.
+`start` opens a PyMOL window the assistant operates and the user can watch or use directly. `status` answers while another command is still running and reports `busy`. `start` reuses a window. If the state file points to a background job, use a separate file with `--session .pymol-session/window.json start` and keep that path on subsequent calls. `stop` closes the window and returns once the process has exited. The window stays open until `stop` or the user closes it.
 
-A machine without a desktop session cannot open a window. `start` says so and starts nothing; `start --headless` runs the same commands without a window and exits after 30 minutes without a command. State lives in `.pymol-session/` under the working directory; set `PYMOL_CTL_STATE_FILE` to place it elsewhere.
+A machine without a desktop session cannot open a window. `start` says so and starts nothing. Only for explicit batch work, `start --headless` runs the same commands without a window and exits after 30 minutes without a command. State lives in `.pymol-session/` under the working directory; set `PYMOL_CTL_STATE_FILE` to place it elsewhere.
 
 A session that ended leaves no state behind: the next command reports `No active PyMOL session`. Its log is `.pymol-session/server.log`.
 
@@ -34,7 +33,7 @@ A session that ended leaves no state behind: the next command reports `No active
 | Message | Meaning | Do |
 | --- | --- | --- |
 | `No active PyMOL session` | Nothing is running, or the window was closed. | `start`. |
-| `This machine has no desktop session` | The assistant runs where no window can open. | `start --headless`, or work from the user's desktop. |
+| `This machine has no desktop session` | The assistant runs where no window can open. | Run WorkBuddy on the user’s desktop. |
 | `Selection '…' matched 0 atoms` | The selection parses but finds nothing. | Read names with `inspect`, name the object when several are loaded. |
 | `Invalid selection name '…'` | PyMOL does not know the word. | It is an undefined object or selection name. Check `object list`. |
 | `Object '…' is not loaded` | Wrong object name. | `object list`. |

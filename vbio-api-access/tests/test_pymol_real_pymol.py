@@ -195,7 +195,7 @@ class LifecycleTests(unittest.TestCase):
 
             first = start("start", "--headless", "--pymol-bin", pymol_bin)
             self.assertEqual((first["reused"], isinstance(first["pid"], int)), (False, True))
-            self.assertEqual(start("start")["reused"], True)
+            self.assertEqual(start("start", "--headless")["reused"], True)
             self.assertEqual(start("stop"), {"stopped": True})
             second = start("start", "--headless", "--pymol-bin", pymol_bin)
             self.assertNotEqual(second["pid"], first["pid"])

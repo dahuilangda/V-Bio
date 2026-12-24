@@ -244,6 +244,19 @@ class StartCommandTests(unittest.TestCase):
             pymol_ctl.cmd_start(args)
         self.headless = self.command[0] == "/env/bin/python"
 
+    def test_start_only_reuses_a_matching_session(self) -> None:
+        self.state_file.write_text("{}", encoding="utf-8")
+        for mode, options in (("headless", []), ("window", ["--headless"])):
+            args = pymol_ctl.build_parser().parse_args(["--session", str(self.state_file), "start", *options])
+            with mock.patch.object(pymol_ctl, "_rpc", return_value={"mode": mode}), mock.patch.object(pymol_ctl.subprocess, "Popen") as launch:
+                with self.assertRaisesRegex(ValueError, "separate session"):
+                    pymol_ctl.cmd_start(args)
+                launch.assert_not_called()
+                self.assertTrue(self.state_file.is_file())
+        with mock.patch.object(pymol_ctl, "_rpc", return_value={"mode": "window"}), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(pymol_ctl.cmd_start(pymol_ctl.build_parser().parse_args(["--session", str(self.state_file), "start"])), 0)
+            self.assertIn('"reused": true', output.getvalue())
+
     def test_start_opens_a_window_and_leaves_the_idle_timeout_off(self) -> None:
         self.start()
         self.assertEqual(self.command, ["/env/bin/pymol", "-r", str(pymol_ctl.WINDOW_SCRIPT)])

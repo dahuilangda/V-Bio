@@ -121,14 +121,14 @@ class SeriesTests(unittest.TestCase):
         cmd = FakeCmd()
         look = series.apply_series(cmd, "atlas", transparent=True)
         settings = dict(calls(cmd, "set"))
-        self.assertEqual((settings["ray_trace_mode"], settings["ambient_occlusion_mode"], look["label_size"]), (0, 2, 15))
+        self.assertEqual((settings["ray_trace_mode"], settings["ambient_occlusion_mode"], look["label_size"]), (1, 2, 15))
         self.assertEqual((calls(cmd, "bg_color"), settings["ray_opaque_background"]), ([("white",)], 0))
 
     def test_detail_geometry_and_stick_sizes_follow_the_series(self) -> None:
         cmd = FakeCmd()
         series.apply_series(cmd, "atlas", detail=True)
         detail = dict(calls(cmd, "set"))
-        self.assertEqual((detail["cartoon_side_chain_helper"], detail["cartoon_flat_sheets"], detail["valence"]), (1, 0, 0))
+        self.assertEqual((detail["cartoon_side_chain_helper"], detail["cartoon_flat_sheets"], detail["valence"]), (0, 0, 0))
         self.assertGreater(series.stick_radius(cmd, "ligand"), series.stick_radius(cmd, "interface"))
         series.apply_series(cmd, "atlas")
         overview = dict(calls(cmd, "set"))
@@ -356,11 +356,29 @@ class LabelTests(unittest.TestCase):
 
 
 class StyleTests(unittest.TestCase):
+    def test_helix_shape_depends_on_object_size_and_motif(self) -> None:
+        for size in (599, 600):
+            cmd = StructureCmd()
+            info = styling.inspect_object(cmd, "obj")
+            info["chains"][0]["residue_count"] = size - info["chains"][1]["residue_count"]
+            with mock.patch.object(styling, "inspect_object", return_value=info):
+                styling.present(cmd, "obj")
+            self.assertEqual(("cartoon_cylindrical_helices", 2, "obj") in calls(cmd, "set"), size >= 600)
+            styling.style_object(cmd, "pocket", "obj")
+            self.assertIn(("cartoon_cylindrical_helices", "obj"), calls(cmd, "unset"))
+
+    def test_restyle_preserves_the_current_view_even_on_error(self) -> None:
+        cmd = StructureCmd()
+        styling.style_object(cmd, "complex", "obj", keep_view=True)
+        with self.assertRaises(ValueError):
+            styling.style_object(cmd, "align", "obj", keep_view=True)
+        self.assertEqual(calls(cmd, "set_view"), [(tuple(VIEW),), (tuple(VIEW),)])
+
     def test_loading_shows_the_atlas_look(self) -> None:
         cmd = StructureCmd()
         self.assertEqual(styling.present(cmd, "obj"), {"style": "complex", "object": "obj", "chains": 2, "ligands": 1})
         self.assertEqual(calls(cmd, "show"), [("cartoon", POLYMER), ("sticks", NON_NATURAL), ("sticks", LIGAND), ("spheres", "(obj) and metals")])
-        self.assertEqual(calls(cmd, "set"), [("stick_radius", 0.16, LIGAND)])
+        self.assertEqual(calls(cmd, "set"), [("stick_radius", 0.14, LIGAND)])
         colors = calls(cmd, "color")
         self.assertEqual(colors[0], ("atlas_chain_1", f"{POLYMER} and chain A"))
         self.assertIn(("atlas_chain_2", f"{POLYMER} and chain B"), colors)
@@ -397,8 +415,8 @@ class StyleTests(unittest.TestCase):
         self.assertEqual((result["cutaway"], result["polar_contacts"], result["series"], result["palette"]), (False, 0, "atlas", "atlas"))
         self.assertEqual(calls(cmd, "select")[:2], [("obj_lig", LIGAND), ("obj_pocket", f"byres ({POLYMER} within 4.50 of obj_lig)")])
         settings = calls(cmd, "set")
-        for setting in (("cartoon_transparency", 0.32, POLYMER), ("cartoon_color", "atlas_receptor", POLYMER),
-                        ("stick_radius", 0.16, "obj_lig"), ("stick_radius", 0.115, "obj_pocket")):
+        for setting in (("cartoon_transparency", 0.54, POLYMER), ("cartoon_color", "atlas_receptor", POLYMER),
+                        ("stick_radius", 0.14, "obj_lig"), ("stick_radius", 0.095, "obj_pocket")):
             self.assertIn(setting, settings)
         self.assertEqual(calls(cmd, "zoom")[-1], ("obj_lig or obj_pocket", 5.6))
         self.assertEqual(calls(cmd, "set_view")[-1][0][11], VIEW[11])

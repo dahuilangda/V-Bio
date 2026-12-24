@@ -31,15 +31,18 @@ _PAPER = {"background": "white", "label_color": "0x1F2933", "outline": "white", 
 
 SERIES: dict[str, dict[str, Any]] = {
     "atlas": {
-        **_PAPER, "outline": "-1", "label_color": "0x365767", "palette": DEFAULT_PALETTE, "context_transparency": 0.32,
-        "stick_radii": {"ligand": 0.16, "pocket": 0.115, "interface": 0.115},
-        "detail": {"cartoon_round_helices": 0, "cartoon_flat_sheets": 0, "cartoon_side_chain_helper": 1},
+        **_PAPER, "outline": "-1", "label_color": "0x365767", "palette": DEFAULT_PALETTE, "context_transparency": 0.54,
+        "stick_radii": {"ligand": 0.14, "pocket": 0.095, "interface": 0.10},
+        "detail": {
+            "ray_trace_mode": 0, "ray_shadows": 0, "cartoon_smooth_loops": 0, "cartoon_loop_radius": 0.12,
+            "cartoon_oval_width": 0.12, "cartoon_rect_width": 0.12, "cartoon_round_helices": 0, "cartoon_flat_sheets": 0,
+        },
         "settings": {
-            **_SETTINGS, "ray_trace_mode": 0, "ray_trace_color": "0x736F78", "ray_trace_gain": 0.025,
-            "ray_shadows": 1, "ambient": 0.41, "direct": 0.20, "reflect": 0.5, "specular": 0.07, "shininess": 45,
-            "ambient_occlusion_scale": 2, "cartoon_sampling": 14, "cartoon_smooth_loops": 0,
-            "cartoon_loop_radius": 0.17, "cartoon_oval_width": 0.19, "cartoon_oval_length": 1.05,
-            "cartoon_rect_width": 0.21, "cartoon_rect_length": 1.08, "cartoon_flat_sheets": 1,
+            **_SETTINGS, "ray_trace_mode": 1, "ray_trace_color": "0x79737F", "ray_trace_gain": 0.008,
+            "ray_shadows": 1, "ambient": 0.50, "direct": 0.22, "reflect": 0.43, "specular": 0.07, "shininess": 45,
+            "ambient_occlusion_scale": 2, "cartoon_sampling": 14, "cartoon_smooth_loops": 1,
+            "cartoon_loop_radius": 0.13, "cartoon_oval_width": 0.19, "cartoon_oval_length": 1.05,
+            "cartoon_rect_width": 0.15, "cartoon_rect_length": 0.96, "cartoon_flat_sheets": 1,
             "stick_quality": 20, "stick_nub": 0.25, "stick_ball": 1, "stick_ball_ratio": 1.03, "valence": 0,
             "label_font_id": 5, "label_padding": [0.14, 0.08, 0.0], "dash_radius": 0.045, "dash_gap": 0.24,
         },

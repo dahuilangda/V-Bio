@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any
+from contextlib import contextmanager
+from typing import Any, Iterator
 
 from .common import (
     BLANK_CHAIN, CHAIN_SELECTION, SOLVENT_RESN, STANDARD_AA, object_names, require_object, selection_names,
@@ -9,7 +10,7 @@ from .common import (
 )
 from .framing import cut_in_front, face, frame
 from .inspection import inspect_object
-from .labels import forget_labels, place_labels
+from .labels import forget_labels, place_labels, settle_labels
 from .measuring import align_structures, find_contacts
 from .palettes import PALETTES, YRB_CARBON, entity_color, register_palette
 from .series import DEFAULT_SERIES, active, apply_series, stick_radius
@@ -122,6 +123,9 @@ def _color_chains(cmd: Any, obj: str, palette: str, info: dict[str, Any]) -> Non
         cmd.color(color, _chain_scope(_polymer(obj), chain, named))
 
 
+CYLINDER_THRESHOLD = 600
+
+
 def present(cmd: Any, obj: str) -> dict[str, Any]:
     require_object(cmd, obj)
     palette = active(cmd)["palette"]
@@ -131,6 +135,9 @@ def present(cmd: Any, obj: str) -> dict[str, Any]:
     cmd.hide("everything", obj)
     if info["chains"]:
         cmd.show("cartoon", _polymer(obj))
+        if active(cmd)["series"] == "atlas" and sum(c["residue_count"] for c in info["chains"]) >= CYLINDER_THRESHOLD:
+            cmd.set("cartoon_cylindrical_helices", 2, obj)
+            cmd.set("cartoon_helix_radius", 1.78, obj)
         _color_chains(cmd, obj, palette, info)
         non_natural = f"({obj}) and ({_NON_NATURAL})"
         if cmd.count_atoms(non_natural) > 0:
@@ -145,6 +152,8 @@ def present(cmd: Any, obj: str) -> dict[str, Any]:
 
 
 def _reset(cmd: Any, obj: str) -> None:
+    cmd.unset("cartoon_cylindrical_helices", obj)
+    cmd.unset("cartoon_helix_radius", obj)
     forget_labels(cmd, f"{obj}_labels")
     loaded = set(object_names(cmd)) | set(selection_names(cmd))
     if f"{obj}_pocket" in loaded or f"{obj}_binder" in loaded:
@@ -330,11 +339,23 @@ def _align(cmd: Any, mobile: str, target: str, look: dict[str, Any], method: str
     return stats
 
 
+@contextmanager
+def _preserve_view(cmd: Any, enabled: bool) -> Iterator[None]:
+    view = cmd.get_view() if enabled else None
+    try:
+        yield
+    finally:
+        if view is not None:
+            cmd.set_view(view)
+            settle_labels(cmd)
+
+
 def style_object(cmd: Any, style: str, object: str | None = None, target: str | None = None, align_method: str = "align",
                  series: str = DEFAULT_SERIES, palette: str | None = None, transparent: bool = False,
                  surface: float | None = None, cavity: bool = False, ligand: str | None = None, receptor: str | None = None,
                  binder: str | None = None, cutoff: float = 4.5, labels: bool = False, label_limit: int = 8,
-                 scale: str = "auto", color_by: str = "chain", hotspot: bool = False, side_chains: bool = False) -> dict[str, Any]:
+                 scale: str = "auto", color_by: str = "chain", hotspot: bool = False, side_chains: bool = False,
+                 keep_view: bool = False) -> dict[str, Any]:
     if style not in STYLES:
         raise ValueError(f"Unknown style '{style}'. Choose one of: {', '.join(STYLES)}.")
     if color_by not in COLORINGS:
@@ -343,32 +364,33 @@ def style_object(cmd: Any, style: str, object: str | None = None, target: str | 
     look = apply_series(cmd, series, palette=palette, transparent=transparent, detail=detail)
     if style == "studio":
         return look
-    if style == "align":
-        if not object or not target:
-            raise ValueError("style align requires a mobile object and --target.")
-        require_object(cmd, object)
-        require_object(cmd, target)
-        _reset(cmd, object)
-        _reset(cmd, target)
-        result = _align(cmd, object, target, look, align_method)
-    else:
-        if not object:
-            raise ValueError(f"style {style} requires an object name.")
-        require_object(cmd, object)
-        _reset(cmd, object)
-        cmd.dss(object)
-        if style == "complex":
-            result = present(cmd, object)
-            if surface is not None:
-                cmd.show("surface", _polymer(object))
-                cmd.set("transparency", float(surface), _polymer(object))
-        elif style == "pocket":
-            result = _pocket(cmd, object, look, ligand, cutoff, cavity, surface, labels, label_limit)
-        elif style == "interface":
-            result = _interface(cmd, object, look, receptor, binder, cutoff, surface, labels, label_limit, hotspot, side_chains)
-        elif style == "confidence":
-            result = _confidence(cmd, object, look["palette"], scale)
+    with _preserve_view(cmd, keep_view):
+        if style == "align":
+            if not object or not target:
+                raise ValueError("style align requires a mobile object and --target.")
+            require_object(cmd, object)
+            require_object(cmd, target)
+            _reset(cmd, object)
+            _reset(cmd, target)
+            result = _align(cmd, object, target, look, align_method)
         else:
-            result = _surface(cmd, object, look["palette"], surface, color_by)
+            if not object:
+                raise ValueError(f"style {style} requires an object name.")
+            require_object(cmd, object)
+            _reset(cmd, object)
+            cmd.dss(object)
+            if style == "complex":
+                result = present(cmd, object)
+                if surface is not None:
+                    cmd.show("surface", _polymer(object))
+                    cmd.set("transparency", float(surface), _polymer(object))
+            elif style == "pocket":
+                result = _pocket(cmd, object, look, ligand, cutoff, cavity, surface, labels, label_limit)
+            elif style == "interface":
+                result = _interface(cmd, object, look, receptor, binder, cutoff, surface, labels, label_limit, hotspot, side_chains)
+            elif style == "confidence":
+                result = _confidence(cmd, object, look["palette"], scale)
+            else:
+                result = _surface(cmd, object, look["palette"], surface, color_by)
     result.update(series=series, palette=look["palette"])
     return result

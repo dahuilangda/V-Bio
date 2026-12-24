@@ -3,12 +3,16 @@ name: pymol
 description: Operate PyMOL for the user in a window they can watch. Load PDB, mmCIF, SDF, V-Bio workspaces or PDB entries; select, show, color and label; measure contacts, pockets, interfaces, SASA and RMSD; apply figure series and render figures and turntables. Use when the user asks to show, analyze, compare or make a figure of a structure. Not for submitting V-Bio jobs (use the vbio skill).
 license: Apache-2.0
 metadata:
-  version: "3.0.0"
+  version: "3.1.0"
 ---
 
 # PyMOL Operation
 
-Drive PyMOL through [scripts/pymol_ctl.py](scripts/pymol_ctl.py), written `<ctl>` below. Run it from the user's working directory by its path relative to this skill directory: `python3 <skill>/scripts/pymol_ctl.py <command>`. One PyMOL window keeps state between commands, so each step builds on the last and the user watches every change. `start` opens it. On a machine with no desktop session, `start --headless` runs the same commands without a window. Do not write `.pml` files and do not restart PyMOL per command.
+Work in a visible PyMOL window on the user's desktop. In WorkBuddy, run `python3 <skill>/scripts/pymol_ctl.py <command>` from the project directory. Keep the same directory across turns or pass `--session <absolute-state-file>` before every command using the path returned by `start`.
+
+1. Run `start` to open or reuse the window. Confirm `mode` is `window`. If a background job owns the state file, leave it running and use `--session .pymol-session/window.json start`. If the desktop is unavailable, report the blocker. Use `start --headless` only for an explicit background request.
+2. On follow-ups, check `status` and inspect the current objects and selections as needed. The user may have rotated, zoomed, selected or edited the model. Apply only the requested change in this window. Avoid reloading or replacing an existing scene.
+3. Leave the window open for the next edit. Use `stop` only when asked to close it. Export files only on request, even when the user asks for publication styling.
 
 Every command prints JSON. Exit code `1` carries the diagnostic on stderr, `2` marks a usage error. `--help` on any command lists its options. Commands marked read-only change nothing. The client needs Python 3.9+; PyMOL runs in its own conda environment, which `doctor` locates.
 
@@ -16,7 +20,9 @@ Every command prints JSON. Exit code `1` carries the diagnostic on stderr, `2` m
 
 | The user says | Do this | Read |
 | --- | --- | --- |
-| "Show", "visualize", "make a figure of" a structure | `start`, `load`, `inspect`, a `style`, `render` | [Figures](references/figures.md) |
+| "Show this structure" | `load` once, then `inspect`. The overview appears automatically. | [Viewing](references/viewing.md) |
+| "Keep this angle" | Use targeted edits or add `--keep-view` to `style` | [Figures](references/figures.md) |
+| "Export this view" | `render` the current scene without restyling | [Figures](references/figures.md) |
 | "What interacts with", "pocket", "interface", "buried", "RMSD" | `contacts`, `pocket`, `interface`, `sasa`, `align` | [Analysis](references/analysis.md) |
 | "Show only", "color by", "label", "hide", "make it transparent" | `select`, `show`, `hide`, `color`, `spectrum`, `label`, `set` | [Viewing](references/viewing.md) |
 | "Remove waters", "renumber", "rename a chain", "split", "prepare for docking" | `edit`, `object`, `save` | [Selections](references/selections.md) |
@@ -31,7 +37,7 @@ Ask only for missing inputs: which file or entry, which chains, what to highligh
 
 ## Figure defaults
 
-Start with `style complex <object>`. The default `atlas` series uses a white field, softly shaded ribbons, rounded sticks and a separate nucleic acid palette. Keep the same component colors and viewing direction across related panels. Preserve numerical color scales for confidence and electrostatics.
+The default `atlas` overview shows helices as ribbons below 600 polymer residues per object and cylinders from 600 up. Close-ups use ribbons and finer side chains. Use `style complex <object>` to return to the overview. Keep the same component colors and viewing direction across related panels. Preserve numerical color scales for confidence and electrostatics.
 
 For close-ups use `style pocket` or `style interface` with `--labels --label-limit 4`. Expect small white boxes near the residues, such as W394. Check them at publication size. If a requested residue cannot fit, change the view or make a second panel.
 
@@ -52,15 +58,11 @@ Read [Figures](references/figures.md) for framing and export. Open [Palettes](re
 | Figures | `camera` get, set, orient, zoom, center, turn, move, clip, face, reset · `scene` store, recall, rename, clear, list · `render` PNG in seven layouts, outline modes, several views · `movie` turntable frames |
 | Escape hatch | `cmd` one or more PyMOL commands · `py` Python with `cmd`, `util` and `stored` in scope |
 
-## Check the figure
+## Editing and export
 
-1. `load`, then `inspect`. Take chain IDs, residue names and ligand names from `inspect`, never from guesswork. Name the object in every selection when several are loaded: `pred and chain A`.
-2. Pick the series for the destination and the motif for the question. `style pocket` and `style interface` turn the camera to look into the pocket or at the interface by themselves.
-3. `render out.png --draft` and open the PNG. Judge framing and occlusion, adjust with `camera`, `--labels`, `--label-limit` or `select`, render a draft again.
-4. Render at the size of the destination when the draft is right: `render fig2a.png --layout single`. The first render in a session is the slowest.
-5. Report analysis results as tables and state what was measured.
+Use object names from `status` and residue identifiers from `inspect`. Scope selections to the object, for example `pred and chain A`. For a color change use `color`. A full `style` rebuilds the representation. Pocket and interface styles also reframe the scene unless given `--keep-view`.
 
-A draft is 960 px wide. Final sizes are 300 dpi: `single` 1051×840 (89 mm), `one-half` 1417×1063, `wide` 2161×1440 (183 mm), `square` 1800×1800, `tall` 1440×2000, `hd` 2400×1800. `slide` is 2400×1350 at 150 dpi.
+For a requested PNG, use `render fig2a.png --layout single` or the requested size. Check framing and label placement with `render out.png --draft` if needed. Preserve the user's chosen camera. Report measurements with units.
 
 ## Rules learned from running PyMOL
 

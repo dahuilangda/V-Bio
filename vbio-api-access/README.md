@@ -102,7 +102,7 @@ An agent skill that opens PyMOL in a window on the user's machine and lets an as
 ### Requirements
 
 - Python 3.9 or later on the machine that runs the assistant.
-- A desktop session on that machine. Without one, `start --headless` runs PyMOL without a window.
+- A desktop session on that machine.
 - conda or mamba to install PyMOL.
 - Permission for the assistant's commands to connect to 127.0.0.1.
 - Codex, Claude Code, WorkBuddy or another assistant that reads `SKILL.md`.
@@ -117,14 +117,16 @@ python3 pymol/scripts/pymol_ctl.py doctor
 ```
 
 `doctor` prints the PyMOL version, checks that the client can reach the loopback address, reports whether a window can open on this machine, and exits with code 0 when PyMOL can start.
+
+Keep WorkBuddy in the same project directory across turns. Rotate the structure in PyMOL, then ask “Label the pocket from this angle.” Use `--keep-view` when restyling. Leave the window open and use `render` or `stop` only on request.
+
 ```bash
 python3 pymol/scripts/pymol_ctl.py start
 python3 pymol/scripts/pymol_ctl.py load model.cif --name complex
 python3 pymol/scripts/pymol_ctl.py inspect
 python3 pymol/scripts/pymol_ctl.py pocket "<ligand selection>" --select pocket
 python3 pymol/scripts/pymol_ctl.py style pocket complex --cavity
-python3 pymol/scripts/pymol_ctl.py render draft.png --draft
-python3 pymol/scripts/pymol_ctl.py stop
+python3 pymol/scripts/pymol_ctl.py status
 ```
 
 | Group | Commands |

@@ -102,7 +102,7 @@ python3 <skill>/scripts/vbio.py import task.vbio
 ### 环境要求
 
 - 运行助手的机器上有 Python 3.9 或更高版本。
-- 该机器有桌面会话；没有时用 `start --headless` 在后台运行 PyMOL。
+- 该机器有桌面会话。
 - 有 conda 或 mamba，用于安装 PyMOL。
 - 助手执行的命令可以连接 127.0.0.1。
 - Codex、Claude Code、WorkBuddy 或其他能读取 `SKILL.md` 的助手。
@@ -116,15 +116,17 @@ mamba create -n pymol -c conda-forge -c schrodinger pymol-open-source -y
 python3 pymol/scripts/pymol_ctl.py doctor
 ```
 
-`doctor` 打印 PyMOL 版本，检查客户端能否连接回环地址，报告本机能否打开窗口；PyMOL 能启动时退出码为 0。`start` 默认打开 PyMOL 窗口，助手操作，用户实时可见；没有桌面会话的机器用 `start --headless`。
+`doctor` 打印 PyMOL 版本，检查客户端能否连接回环地址，报告本机能否打开窗口；PyMOL 能启动时退出码为 0。`start` 默认打开 PyMOL 窗口，助手操作，用户实时可见。
+
+在 WorkBuddy 中打开项目目录，后续操作沿用同一个 PyMOL 窗口。手动转好角度后，可以说“保持这个角度，标出配体附近的残基”。切换样式时用 `--keep-view` 保留视角。仅在要求导出时使用 `render`，明确要求关闭时才用 `stop`。
+
 ```bash
 python3 pymol/scripts/pymol_ctl.py start
 python3 pymol/scripts/pymol_ctl.py load model.cif --name complex
 python3 pymol/scripts/pymol_ctl.py inspect
 python3 pymol/scripts/pymol_ctl.py pocket "<配体选择>" --select pocket
 python3 pymol/scripts/pymol_ctl.py style pocket complex --cavity
-python3 pymol/scripts/pymol_ctl.py render draft.png --draft
-python3 pymol/scripts/pymol_ctl.py stop
+python3 pymol/scripts/pymol_ctl.py status
 ```
 
 | 分组 | 命令 |

@@ -40,7 +40,7 @@ WINDOW_SCRIPT = SCRIPT_DIR / "pymol_window.py"
 SERVER_LOG = "server.log"
 NO_DISPLAY = (
     "This machine has no desktop session, so a PyMOL window cannot open here. "
-    "Run 'start --headless' for a session without a window, or run the assistant on the user's desktop."
+    "Run the assistant on the user's desktop."
 )
 PING_TIMEOUT = 10
 SHUTDOWN_TIMEOUT = 15
@@ -58,8 +58,7 @@ examples:
   %(prog)s load model.cif --name complex
   %(prog)s inspect complex
   %(prog)s style pocket complex --cavity
-  %(prog)s render draft.png --draft
-  %(prog)s stop
+  %(prog)s status
 
 exit codes:
   0  success
@@ -458,14 +457,27 @@ def _idle_timeout(args: argparse.Namespace) -> int:
     return HEADLESS_IDLE_TIMEOUT if args.headless else 0
 
 
+def _check_mode(ping: dict[str, Any], headless: bool) -> None:
+    expected = "headless" if headless else "window"
+    mode = ping.get("mode")
+    if mode != expected:
+        raise ValueError(
+            f"The current session is {mode}, expected {expected}. "
+            f"Use --session .pymol-session/{expected}.json start with the same options for a separate session."
+        )
+
+
 def cmd_start(args: argparse.Namespace) -> int:
     session_file = resolve_state_file(args.session)
     if session_file.is_file():
         try:
-            _session_report(session_file, _rpc(session_file, "ping", {}, timeout=PING_TIMEOUT), reused=True)
-            return 0
+            ping = _rpc(session_file, "ping", {}, timeout=PING_TIMEOUT)
         except ValueError as exc:
             _discard_stale(session_file, f"A session state file exists but does not answer: {exc}")
+        else:
+            _check_mode(ping, args.headless)
+            _session_report(session_file, ping, reused=True)
+            return 0
 
     if not args.headless and not _has_desktop():
         raise ValueError(NO_DISPLAY)
@@ -511,6 +523,7 @@ def cmd_start(args: argparse.Namespace) -> int:
                     _session_report(session_file, ping, reused=False)
                     return 0
                 _end_child(proc)
+                _check_mode(ping, args.headless)
                 _session_report(session_file, ping, reused=True)
                 return 0
         time.sleep(0.15)
@@ -634,7 +647,7 @@ def request(args: argparse.Namespace) -> tuple[str, dict[str, Any]]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Operate PyMOL in a window on this machine, or headless when there is no desktop.",
+        description="Operate PyMOL in a window on this machine, with optional headless batch mode.",
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -651,7 +664,7 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--pymol-bin", help=PYMOL_BIN_HELP)
     st.add_argument("--env", default="pymol", help=ENV_HELP)
     st.add_argument("--port", type=int, default=0, help="Fixed loopback port (default: a free port).")
-    st.add_argument("--headless", action="store_true", help="Run without a window, for a machine with no desktop session.")
+    st.add_argument("--headless", action="store_true", help="Run an explicit batch session without a window.")
     st.add_argument("--idle-timeout", type=int,
                     help=f"Seconds of inactivity before an idle session exits (default: never with a window, {HEADLESS_IDLE_TIMEOUT} with --headless).")
 
@@ -770,6 +783,7 @@ def build_parser() -> argparse.ArgumentParser:
     sty.add_argument("object", nargs="?", help="Object to style; the mobile object when style is align.")
     sty.add_argument("--target", help="Target object when style is align.")
     sty.add_argument("--align-method", choices=("align", "super", "cealign"), help="Alignment method (default: align).")
+    sty.add_argument("--keep-view", action="store_true", default=None, help="Preserve the current camera and clipping planes.")
     sty.add_argument("--series", choices=SERIES, help=f"Figure series (default: {DEFAULT_SERIES}).")
     sty.add_argument("--palette", choices=PALETTES, help="Palette; the series palette by default.")
     sty.add_argument("--transparent", action="store_true", default=None, help="Transparent background.")

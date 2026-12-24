@@ -1,6 +1,6 @@
 # Figures
 
-A figure is a series, a motif and a camera. Pick the series for where the figure goes, the motif for the question it answers, then check a draft and render at the size of the destination.
+A figure is a series, a motif and a camera. Pick the series for where the figure goes, the motif for the question it answers, and adjust the live view. Render only for a requested export.
 
 ## Series
 
@@ -62,8 +62,8 @@ Rules the motifs follow:
 - `interface` takes the shortest chain as the binder and the chains it touches as the receptor. Give both when the complex has more chains. `inspect` reports a blank chain ID as `_`, and `--receptor _` names it.
 - `--hotspot` colors the receptor surface within 4 Å of the binder. `--side-chains` adds the side chains of the binder at the interface; they are left out by default so the surface stays clean.
 - `--cavity` cuts the receptor surface open just in front of the ligand, in place of the cartoon. `--surface t` sets the transparency of that surface.
-- `--labels` ranks contacting residues. In `atlas`, standard amino acids use one letter and the original residue number. Modified residues retain their codes. Duplicate names get a chain prefix. The label is a white box placed near the Cα without a pointer. `--label-limit` caps the count. Check the PNG after every change of angle or size.
-- `atlas` uses shaded ribbons for overviews. In pockets and interfaces with side chains, the ribbon follows the backbone more closely. Ligand sticks are thicker than side chains. Use `set valence 1` after styling to show bond orders or `render --mode outline` for contours. Other series retain leader lines.
+- `--labels` ranks contacting residues. In `atlas`, standard amino acids use one letter and the original residue number. Modified residues retain their codes. Duplicate names get a chain prefix. The label is a white box placed near the Cα without a pointer. `--label-limit` caps the count. Check the labels in the window after a change of angle.
+- `atlas` uses cylindrical helices for overviews of objects with at least 600 polymer residues and ribbons for smaller objects. Pass `--keep-view` to preserve the current camera. In pockets and interfaces with side chains, the ribbon follows the backbone more closely. Ligand sticks are thicker than side chains. Use `set valence 1` after styling to show bond orders or `render --mode outline` for contours. Other series retain leader lines.
 - Every motif keeps all atoms, hides waters and non-polar hydrogens, and replaces what an earlier `style` built for the same object.
 
 `style` names what it creates and reports the names. Selections: `<object>_lig`, `<object>_pocket`, `<object>_receptor`, `<object>_binder`, `<object>_interface`, `<object>_binder_interface`. Objects: `<object>_receptor_surface` for a receptor surface, `<object>_hbonds` for the dashes, `<object>_labels_leaders` for series with leader lines. Use them in later selections: `camera zoom "<object>_pocket" 3`.

@@ -1,18 +1,21 @@
 # Workflows
 
-Each workflow starts a session, works, and ends with `stop`. Commands assume a session that is already running. Object names come from `load`, chain and residue names from `inspect`. Names in angle brackets are the ones your session reports.
+Continue in the same desktop window. Leave it open between requests. Export examples apply only when the user asks for files. Object names come from `load`, chain and residue names from `inspect`. Names in angle brackets are the ones your session reports.
 
 ## Show me this structure
 
 ```bash
+python3 <skill>/scripts/pymol_ctl.py start
 python3 <skill>/scripts/pymol_ctl.py load <file> --name <object>
 python3 <skill>/scripts/pymol_ctl.py inspect
-python3 <skill>/scripts/pymol_ctl.py style complex <object>
-python3 <skill>/scripts/pymol_ctl.py render overview.png --draft
-python3 <skill>/scripts/pymol_ctl.py render overview.png --layout hd
 ```
 
-A loaded structure is already shown in the default series, so `style complex` is needed only after another motif. Report the chains, ligands and ions from `inspect` with the image.
+## Keep my angle and label the pocket
+
+```bash
+python3 <skill>/scripts/pymol_ctl.py status
+python3 <skill>/scripts/pymol_ctl.py style pocket <object> --labels --label-limit 4 --keep-view
+```
 
 ## The ligand in its pocket, with the residues around it
 
@@ -21,11 +24,9 @@ python3 <skill>/scripts/pymol_ctl.py style pocket <object> --labels
 python3 <skill>/scripts/pymol_ctl.py pocket "<object>_lig" --object <object>
 python3 <skill>/scripts/pymol_ctl.py contacts "<object>_lig" "<object>_pocket" --cutoff 3.5
 python3 <skill>/scripts/pymol_ctl.py sasa "<object>_lig" --buried-by "<object> and polymer"
-python3 <skill>/scripts/pymol_ctl.py render pocket.png --draft
-python3 <skill>/scripts/pymol_ctl.py render pocket.png --layout single
 ```
 
-`style pocket` finds the ligand itself and turns the camera into the pocket. Name the ligand with `--ligand` when `inspect` lists more than one. To show how deeply it is buried, `--cavity` cuts the receptor surface open in front of it. Report the pocket table, the polar contacts and the buried fraction, then the figure.
+`style pocket` finds the ligand itself and turns the camera into the pocket. Name the ligand with `--ligand` when `inspect` lists more than one. To show how deeply it is buried, `--cavity` cuts the receptor surface open in front of it. Report the pocket table, the polar contacts and the buried fraction.
 
 ## A binder on its target
 
@@ -34,10 +35,9 @@ python3 <skill>/scripts/pymol_ctl.py style interface <object> --hotspot
 python3 <skill>/scripts/pymol_ctl.py style interface <object> --receptor "<chains>" --binder "<chains>" --labels
 python3 <skill>/scripts/pymol_ctl.py interface "<object>_receptor" "<object>_binder" --cutoff 4.0 --per-residue
 python3 <skill>/scripts/pymol_ctl.py sasa "<object>_binder" --buried-by "<object>_receptor"
-python3 <skill>/scripts/pymol_ctl.py render interface.png --draft
 ```
 
-With two chains the shorter is the binder. For an antibody give both sides, heavy and light chains joined with `+`. Report the buried area and the top residues, then the figure.
+With two chains the shorter is the binder. For an antibody give both sides, heavy and light chains joined with `+`. Report the buried area and the top residues.
 
 ## Highlight a few residues or a mutation site
 
