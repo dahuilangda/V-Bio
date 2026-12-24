@@ -5,7 +5,7 @@ A figure is a series, a motif and a camera. Pick the series for where the figure
 ## Series
 
 ```bash
-python3 <skill>/scripts/pymol_ctl.py style complex <object> --series baker
+python3 <skill>/scripts/pymol_ctl.py style complex <object> --series atlas
 python3 <skill>/scripts/pymol_ctl.py style pocket <object> --series journal
 python3 <skill>/scripts/pymol_ctl.py style interface <object> --series slides --hotspot
 python3 <skill>/scripts/pymol_ctl.py style complex <object> --series mono --palette okabe-ito
@@ -13,7 +13,7 @@ python3 <skill>/scripts/pymol_ctl.py style complex <object> --series mono --pale
 
 | Series | Background | Shading | Palette | Choose when |
 | --- | --- | --- | --- | --- |
-| `baker` | White | Matte, soft depth in cavities, no outlines | `baker` muted pastel | The figure goes into a paper or a report. Default. |
+| `atlas` | White | Soft directional light, fine gray contours | `atlas` | Default for assemblies and close-ups. |
 | `journal` | White | Matte with fine dark outlines | `npg` | Small panels that are read at a reduced size. |
 | `slides` | Near black | Matte, saturated colors, larger labels | `tableau` | Dark slides and dark documents. |
 | `mono` | White | Strong outlines, three colors only | `mono` | Posters, teaching, grayscale print. |
@@ -62,10 +62,11 @@ Rules the motifs follow:
 - `interface` takes the shortest chain as the binder and the chains it touches as the receptor. Give both when the complex has more chains. `inspect` reports a blank chain ID as `_`, and `--receptor _` names it.
 - `--hotspot` colors the receptor surface within 4 Å of the binder. `--side-chains` adds the side chains of the binder at the interface; they are left out by default so the surface stays clean.
 - `--cavity` cuts the receptor surface open just in front of the ligand, in place of the cartoon. `--surface t` sets the transparency of that surface.
-- `--labels` labels the residues around the ligand or at the binder interface, those with the most contacts first, up to `--label-limit`, with a leader line to each. The labels are solid in the window and outlined in the file. `render` lays them out again for its own width and height, so they stay apart in a square, a wide or a slide image.
+- `--labels` ranks contacting residues. In `atlas`, standard amino acids use one letter and the original residue number. Modified residues retain their codes. Duplicate names get a chain prefix. The label is a white box placed near the Cα without a pointer. `--label-limit` caps the count. Check the PNG after every change of angle or size.
+- With labels, `atlas` switches off ray contours to preserve small type. Contact dashes remain visible. Explicit `render --mode` takes precedence. Other series retain leader lines.
 - Every motif keeps all atoms, hides waters and non-polar hydrogens, and replaces what an earlier `style` built for the same object.
 
-`style` names what it creates and reports the names. Selections: `<object>_lig`, `<object>_pocket`, `<object>_receptor`, `<object>_binder`, `<object>_interface`, `<object>_binder_interface`. Objects: `<object>_receptor_surface` for a receptor surface, `<object>_hbonds` for the dashes, `<object>_labels_leaders` for the leader lines. Use them in later selections: `camera zoom "<object>_pocket" 3`.
+`style` names what it creates and reports the names. Selections: `<object>_lig`, `<object>_pocket`, `<object>_receptor`, `<object>_binder`, `<object>_interface`, `<object>_binder_interface`. Objects: `<object>_receptor_surface` for a receptor surface, `<object>_hbonds` for the dashes, `<object>_labels_leaders` for series with leader lines. Use them in later selections: `camera zoom "<object>_pocket" 3`.
 
 For a combination the motifs do not cover, build it: `select`, `show`, `hide`, `color`, `label`, then `style studio` for the series.
 
@@ -117,7 +118,7 @@ The first render in a session loads fonts and shaders and is the slowest. Ray tr
 ## Composition
 
 1. One focal element per panel. The motifs already mute the context: a light receptor, a colored ligand or binder.
-2. Label only the residues the reader needs. Start from the default count and lower `--label-limit` before you raise it.
+2. Start with three or four labels. If a site is crowded, rotate the camera or split the detail across panels.
 3. Hide what the panel is not about: `hide everything "<object> and chain <chain>"`.
 4. Keep one series for all panels of a figure, and one palette when the panels share chains.
 5. Open every draft. Framing, clipped surfaces and hidden ligands are invisible in JSON.

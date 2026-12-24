@@ -7,7 +7,6 @@ from unittest import mock
 
 from pymol_support import FakeCmd, atom
 from pymol_ops import viewing
-from pymol_ops.common import RESIDUE_LABEL
 from pymol_ops.viewing import color, get_setting, hide, label, set_setting, setting, show, spectrum, unset_setting
 
 CA_ATOMS = [atom(index=1, chain="A", resn="GLY", resi="16", name="CA"), atom(index=2, chain="B", resn="LIG", resi="1", name="C1", symbol="C")]
@@ -55,7 +54,7 @@ class ColorTests(unittest.TestCase):
         self.assertEqual(result["colors"], {"A": "0x3C5488", "B": "0x00A087"})
         self.assertEqual(colors_of(self.cmd), [("npg_chain_1", "(polymer) and chain 'A'"), ("npg_chain_2", "(polymer) and chain 'B'")])
         self.assertIn(("npg_chain_1", [round(0x3C / 255, 4), round(0x54 / 255, 4), round(0x88 / 255, 4)]), self.cmd.named("set_color"))
-        self.assertEqual(color(self.cmd, "by-chain", "polymer")["colors"], {"A": "0x85A6D7", "B": "0xD79B80"})
+        self.assertEqual(color(self.cmd, "by-chain", "polymer")["colors"], {"A": "0xA682BA", "B": "0xB6C96D"})
 
     def test_by_secondary_structure_and_by_element(self) -> None:
         self.assertEqual(color(self.cmd, "by-ss", "polymer")["colors"], {"helix": "red", "sheet": "yellow", "loop": "green"})
@@ -85,7 +84,7 @@ class LabelTests(unittest.TestCase):
     def test_residues_are_labelled_on_ca_by_default_and_atoms_on_request(self) -> None:
         cmd = FakeCmd(atoms={"pocket": CA_ATOMS}, counts={"(pocket) and name CA": 1, "(ligand) and name CA": 0})
         result = label(cmd, "pocket")
-        self.assertEqual((result["per_residue"], cmd.named("label")), (True, [("(pocket) and name CA", RESIDUE_LABEL)]))
+        self.assertEqual((result["per_residue"], cmd.named("label")), (True, [("(pocket) and name CA", viewing.COMPACT_LABEL)]))
         result = label(cmd, "pocket", text="name", every_atom=True)
         self.assertEqual((result["per_residue"], cmd.named("label")[-1]), (False, ("pocket", "name")))
         label(cmd, "ligand", text="name")
@@ -98,7 +97,7 @@ class LabelTests(unittest.TestCase):
 
     def test_label_settings_are_applied_only_when_given(self) -> None:
         cmd = FakeCmd(atoms={"pocket": CA_ATOMS}, returns={"get_color_tuple": lambda cmd, name: (1.0, 1.0, 1.0)})
-        label(cmd, "pocket", size=-0.5, color="black", outline="white", position=(0, 0, 1.5))
+        label(cmd, "pocket", text="resn", size=-0.5, color="black", outline="white", position=(0, 0, 1.5))
         self.assertEqual(cmd.named("set"), [("label_size", -0.5), ("label_color", "black"), ("label_outline_color", "white"),
                                             ("label_position", [0.0, 0.0, 1.5])])
         with self.assertRaisesRegex(ValueError, "three numbers"):

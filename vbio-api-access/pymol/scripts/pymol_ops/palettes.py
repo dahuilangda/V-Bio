@@ -3,16 +3,17 @@ from __future__ import annotations
 from typing import Any
 
 PALETTES: dict[str, dict[str, Any]] = {
-    "baker": {
-        "chains": ["85A6D7", "D79B80", "97BD97", "D79EB8", "8BBFDE", "D5BB7D", "C0A4D7", "77B9B4", "DAA09B", "B1A9A1"],
-        "ligand": "3B9696",
-        "binder": "85A6D7",
-        "receptor": "DDE1E8",
-        "pocket": "7E8796",
-        "surface": "E8E0D3",
-        "non_natural": "D096BC",
-        "contact": "4C5666",
-        "hotspot": "DB9666",
+    "atlas": {
+        "chains": ["A682BA", "B6C96D", "DC837C", "79B4CB", "E9C56D", "604579", "E89954", "90CAB3", "C48CA6", "8491A8"],
+        "nucleic": ["32877F", "B8A17D", "95D8C3", "93859F"],
+        "ligand": "E99850",
+        "binder": "9366AC",
+        "receptor": "B6D6E1",
+        "pocket": "477E96",
+        "surface": "DCDFD5",
+        "non_natural": "CA647C",
+        "contact": "33313C",
+        "hotspot": "D67161",
     },
     "npg": {
         "chains": ["3C5488", "00A087", "E64B35", "4DBBD5", "F39B7F", "8491B4", "91D1C2", "7E6148"],
@@ -115,7 +116,7 @@ PALETTES: dict[str, dict[str, Any]] = {
     },
 }
 
-DEFAULT_PALETTE = "baker"
+DEFAULT_PALETTE = "atlas"
 ROLES = ("ligand", "binder", "receptor", "pocket", "surface", "non_natural", "contact", "hotspot")
 ELEMENTS = {"N": "406EC5", "O": "C1514D", "S": "DDB961", "F": "67B896", "Cl": "519160", "P": "CE884F"}
 CONFIDENCE = [(0.0, "FF7D45"), (50.0, "FFDB13"), (70.0, "65CBF3"), (90.0, "0053D6")]
@@ -138,6 +139,8 @@ def register_palette(cmd: Any, name: str) -> dict[str, Any]:
         cmd.set_color(f"{name}_{role}", rgb(colors[role]))
     for index, code in enumerate(colors["chains"], start=1):
         cmd.set_color(f"{name}_chain_{index}", rgb(code))
+    for index, code in enumerate(colors.get("nucleic", ()), start=1):
+        cmd.set_color(f"{name}_nucleic_{index}", rgb(code))
     for low, code in CONFIDENCE:
         cmd.set_color(f"confidence_{int(low)}", rgb(code))
     for element, code in ELEMENTS.items():

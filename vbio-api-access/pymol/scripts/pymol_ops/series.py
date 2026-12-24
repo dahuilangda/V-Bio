@@ -3,9 +3,9 @@ from __future__ import annotations
 from typing import Any
 from weakref import WeakKeyDictionary
 
-from .palettes import register_palette
+from .palettes import DEFAULT_PALETTE, register_palette
 
-DEFAULT_SERIES = "baker"
+DEFAULT_SERIES = "atlas"
 
 _RIBBON = {
     "cartoon_fancy_helices": 0, "cartoon_round_helices": 1, "cartoon_smooth_loops": 1, "cartoon_flat_sheets": 0,
@@ -15,11 +15,11 @@ _RIBBON = {
 _MATERIAL = {
     "stick_radius": 0.14, "stick_h_scale": 1.0, "valence": 1, "sphere_scale": 0.35, "surface_quality": 1,
     "transparency_mode": 2, "two_sided_lighting": 1, "dash_length": 0.14, "dash_gap": 0.36, "dash_radius": 0.06,
-    "dash_round_ends": 1, "label_font_id": 7, "label_shadow_mode": 0,
+    "dash_round_ends": 1, "label_font_id": 7, "label_shadow_mode": 0, "label_padding": [0.2, 0.2, 0.0],
 }
 _CAMERA = {"orthoscopic": 1, "depth_cue": 0, "antialias": 2, "ray_opaque_background": 1}
 _MATTE = {
-    "ray_shadows": 0, "ambient": 0.62, "direct": 0.36, "specular": 0.0, "shininess": 60, "light_count": 4,
+    "ray_shadows": 0, "ambient": 0.62, "reflect": 0.45, "direct": 0.36, "specular": 0.0, "shininess": 60, "light_count": 4,
     "ambient_occlusion_mode": 2, "ambient_occlusion_scale": 3,
 }
 _SETTINGS = {**_CAMERA, **_RIBBON, **_MATERIAL, **_MATTE}
@@ -27,9 +27,14 @@ _PAPER = {"background": "white", "label_color": "0x1F2933", "outline": "white", 
           "label_size": 15, "screen_label_size": 22}
 
 SERIES: dict[str, dict[str, Any]] = {
-    "baker": {
-        **_PAPER, "palette": "baker", "context_transparency": 0.35,
-        "settings": {**_SETTINGS, "ray_trace_mode": 0},
+    "atlas": {
+        **_PAPER, "outline": "-1", "label_color": "0x365767", "palette": DEFAULT_PALETTE, "context_transparency": 0.45,
+        "settings": {
+            **_SETTINGS, "ray_trace_mode": 1, "ray_trace_color": "0x736F78", "ray_trace_gain": 0.025,
+            "ambient": 0.42, "direct": 0.22, "reflect": 0.62, "ambient_occlusion_scale": 2,
+            "cartoon_loop_radius": 0.16, "cartoon_oval_width": 0.21, "cartoon_flat_sheets": 1,
+            "label_font_id": 5, "label_padding": [0.14, 0.08, 0.0], "dash_radius": 0.045, "dash_gap": 0.24,
+        },
     },
     "journal": {
         **_PAPER, "palette": "npg", "context_transparency": 0.35,

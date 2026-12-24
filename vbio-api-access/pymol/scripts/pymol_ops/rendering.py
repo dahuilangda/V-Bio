@@ -115,6 +115,8 @@ def _print_frame(cmd: Any, width: int, height: int) -> Iterator[float | None]:
     view = cmd.get_view()
     try:
         cmd.set("max_threads", RENDER_THREADS)
+        if look["series"] == "atlas" and (has_labels(cmd) or cmd.count_atoms("enabled and rep labels")):
+            cmd.set("ray_trace_mode", 0)
         if has_labels(cmd):
             scale = print_labels(cmd, width, height, look["label_size"], look["outline"])
         yield scale
@@ -129,6 +131,8 @@ def _print_frame(cmd: Any, width: int, height: int) -> Iterator[float | None]:
 def _write(cmd: Any, target: Path, width: int, height: int, dpi: int) -> None:
     if target.exists():
         target.unlink()
+    if cmd.count_atoms("enabled and rep labels"):
+        cmd.rebuild("enabled and rep labels", "labels")
     cmd.png(str(target), width=width, height=height, dpi=dpi, ray=1, quiet=1)
 
 

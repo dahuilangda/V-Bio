@@ -12,7 +12,7 @@ from pymol_ops.rendering import camera_action, movie, render, scene, _frame_angl
 
 class RenderCmd(FakeCmd):
     def __init__(self, writes: bool = True) -> None:
-        super().__init__(atoms={"all": [atom()], "lig": [atom()]})
+        super().__init__(counts={"enabled and rep labels": 0}, atoms={"all": [atom()], "lig": [atom()]})
         self.writes = writes
         self.written: list[tuple] = []
 

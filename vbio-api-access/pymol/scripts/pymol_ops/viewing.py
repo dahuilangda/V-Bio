@@ -5,8 +5,12 @@ from pathlib import Path
 from typing import Any
 
 from .common import RESIDUE_LABEL, atom_rows, object_names, require_atoms
+from .labels import box_style
+from .series import active
 from .palettes import DEFAULT_PALETTE, ELEMENTS, register_palette
 from .styling import color_elements
+
+COMPACT_LABEL = '(oneletter if oneletter and oneletter != "X" else resn) + resi'
 
 REPRESENTATIONS = (
     "lines", "spheres", "sticks", "ribbon", "cartoon", "dots", "surface", "mesh", "labels", "nonbonded", "nb_spheres",
@@ -99,7 +103,11 @@ def label(cmd: Any, selection: str, text: str | None = None, size: float | None 
         return {"selection": selection, "cleared": True}
     per_residue = not every_atom and int(cmd.count_atoms(f"({selection}) and name CA")) > 0
     target = f"({selection}) and name CA" if per_residue else selection
+    compact = per_residue and text is None and active(cmd)["series"] == "atlas"
     expression = text or (RESIDUE_LABEL if per_residue else "name")
+    if compact:
+        expression = COMPACT_LABEL
+        box_style(cmd, target)
     try:
         cmd.label(target, expression)
     except (NameError, SyntaxError) as exc:

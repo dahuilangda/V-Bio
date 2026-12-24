@@ -59,7 +59,7 @@ def ink_bounds(path: Path, match) -> tuple[int, int, int, int] | None:
             elif filter_kind == 3:
                 line[index] = (line[index] + (left + up) // 2) & 255
             elif filter_kind == 4:
-                pa, pb, pc = abs(left + up - 2 * corner - left), abs(left + up - 2 * corner - up), abs(corner - up)
+                pa, pb, pc = abs(up - corner), abs(left - corner), abs(left + up - 2 * corner)
                 line[index] = (line[index] + (left if pa <= pb and pa <= pc else up if pb <= pc else corner)) & 255
         y = offset // (stride + 1)
         found += [(x, y) for x in range(width) if match(line[x * channels:x * channels + 3])]
@@ -365,7 +365,7 @@ class ViewTests(SessionCase):
 
     def test_color_schemes_and_gradients(self) -> None:
         self.assertEqual(self.ask("color", "marine", self.HEAVY)["atoms"], self.count(self.HEAVY))
-        self.assertEqual(self.ask("color", "by-chain", "pred and polymer")["colors"], {"A": "0x85A6D7"})
+        self.assertEqual(self.ask("color", "by-chain", "pred and polymer")["colors"], {"A": "0xA682BA"})
         self.assertEqual(self.ask("color", "by-ss", self.HEAVY)["colors"]["helix"], "red")
         self.assertEqual(self.ask("color", "by-element", "pred and resn LIG", "--carbon", "palegreen")["colors"]["carbon"], "palegreen")
         self.assertIn("Unknown color", self.fails("color", "no_such_color", "pred"))
@@ -511,7 +511,7 @@ class SceneTests(SessionCase):
     def test_styles_keep_the_atoms_and_name_their_selections(self) -> None:
         pocket = self.ask("style", "pocket", "pred", "--ligand", "LIG")
         self.assertEqual((pocket["selections"], pocket["polar_contacts"], pocket["cutaway"]), ({"ligand": "pred_lig", "pocket": "pred_pocket"}, 0, False))
-        self.assertEqual((pocket["series"], pocket["palette"]), ("baker", "baker"))
+        self.assertEqual((pocket["series"], pocket["palette"]), ("atlas", "atlas"))
         self.assertEqual(self.count("pred and resn HOH"), 1)
         self.assertEqual(self.count("pred_pocket"), 1)
         cavity = self.ask("style", "pocket", "pred", "--ligand", "LIG", "--cavity", "--surface", "0.5")
@@ -520,7 +520,7 @@ class SceneTests(SessionCase):
                         "cmd.create('complex', 'host or lig')")
         labelled = self.ask("style", "pocket", "complex", "--ligand", "LIG", "--labels")
         self.assertGreaterEqual(len(labelled["labels"]["labeled"]), 1)
-        self.assertEqual((labelled["labels"]["leaders"], labelled["series"]), ("complex_labels_leaders", "baker"))
+        self.assertEqual((labelled["labels"]["leaders"], labelled["series"]), (None, "atlas"))
         self.ask("py", "cmd.alter('pred and chain A', \"chain='B'\"); cmd.create('bound', 'host or (pred and chain B and polymer)')")
         blank = self.ask("style", "interface", "bound", "--hotspot")
         self.assertEqual((blank["selections"]["receptor"], blank["selections"]["surface"]), ("bound_receptor", "bound_receptor_surface"))

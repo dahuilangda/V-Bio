@@ -32,7 +32,7 @@ python3 <skill>/scripts/pymol_ctl.py color marine "pred and chain A"
 python3 <skill>/scripts/pymol_ctl.py color by-chain <object> --palette npg
 python3 <skill>/scripts/pymol_ctl.py color by-ss "pred and polymer"
 python3 <skill>/scripts/pymol_ctl.py color by-element ligand --carbon palegreen
-python3 <skill>/scripts/pymol_ctl.py color baker_ligand "<object>_lig"
+python3 <skill>/scripts/pymol_ctl.py color atlas_ligand "<object>_lig"
 ```
 
 | Scheme | Result |
@@ -61,7 +61,7 @@ python3 <skill>/scripts/pymol_ctl.py label "pred and resi 45+102" --text '"%s-%s
 python3 <skill>/scripts/pymol_ctl.py label pocket --clear
 ```
 
-Residues are labelled on their CA by default with residue name and number. `--every-atom` labels every atom. `--text` is a Python expression over the atom: `resn`, `resi`, `chain`, `name`, `b`. A negative `--size` is in ångström and scales with zoom; a positive one is in points. These labels sit on their atoms and overlap easily: label few residues, or move them with `--position x y z`. For residue names laid out around a pocket or an interface, with leader lines, use `style pocket --labels` or `style interface --labels`.
+The default atlas label places a short residue code and number in a white box on the Cα. `--every-atom` labels every atom. `--text` is a Python expression over the atom: `resn`, `resi`, `chain`, `name`, `b`. A negative `--size` is in ångström and scales with zoom; a positive one is in points. These labels sit on their atoms and overlap easily: label few residues, or move them with `--position x y z`. For residue names laid out near a pocket or an interface, use `style pocket --labels` or `style interface --labels`.
 
 ## Settings
 

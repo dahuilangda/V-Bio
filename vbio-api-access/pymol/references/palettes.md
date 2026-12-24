@@ -1,12 +1,12 @@
 # Palettes
 
-Ten palettes ship with `style --palette` and `color by-chain --palette`. Each has a chain cycle and eight role colors. A motif takes its receptor, binder, ligand, pocket, surface, non-natural, contact and hotspot colors from the roles, so a motif stays balanced with every palette. The chain colors of each palette share one lightness and one chroma, so no chain stands out above the others.
+Choose a palette for the whole figure. Use `style --palette` to change both chains and role colors. Use `color by-chain --palette` to distinguish individual copies.
 
 ## Catalog
 
 | Palette | Chain cycle | Binder | Ligand | Hotspot | Non-natural | Receptor | Pocket | Surface | Contact |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `baker` | `#85A6D7` `#D79B80` `#97BD97` `#D79EB8` `#8BBFDE` `#D5BB7D` `#C0A4D7` `#77B9B4` `#DAA09B` `#B1A9A1` | `#85A6D7` | `#3B9696` | `#DB9666` | `#D096BC` | `#DDE1E8` | `#7E8796` | `#E8E0D3` | `#4C5666` |
+| `atlas` | `#A682BA` `#B6C96D` `#DC837C` `#79B4CB` `#E9C56D` `#604579` `#E89954` `#90CAB3` `#C48CA6` `#8491A8` | `#9366AC` | `#E99850` | `#D67161` | `#CA647C` | `#B6D6E1` | `#477E96` | `#DCDFD5` | `#33313C` |
 | `npg` | `#3C5488` `#00A087` `#E64B35` `#4DBBD5` `#F39B7F` `#8491B4` `#91D1C2` `#7E6148` | `#00A087` | `#F39B7F` | `#E64B35` | `#7E6148` | `#C7D0D8` | `#7F8F9F` | `#DDE3EA` | `#36495E` |
 | `lancet` | `#00468B` `#ED0000` `#42B540` `#0099B4` `#925E9F` `#FDAF91` `#AD002A` `#ADB6B6` | `#0099B4` | `#FDAF91` | `#ED0000` | `#925E9F` | `#CBD5DF` | `#7D8FA3` | `#DCE4EC` | `#2C3E50` |
 | `nejm` | `#BC3C29` `#0072B5` `#E18727` `#20854E` `#7876B1` `#6F99AD` `#FFDC91` `#EE4C97` | `#0072B5` | `#E18727` | `#BC3C29` | `#EE4C97` | `#CBD3DB` | `#8494A6` | `#DDE3EA` | `#34495E` |
@@ -17,11 +17,13 @@ Ten palettes ship with `style --palette` and `color by-chain --palette`. Each ha
 | `tol-muted` | `#332288` `#88CCEE` `#44AA99` `#117733` `#999933` `#DDCC77` `#CC6677` `#882255` `#AA4499` | `#44AA99` | `#AA4499` | `#CC6677` | `#CC6677` | `#CCD4DB` | `#7D8996` | `#DCE2E8` | `#2F3E4E` |
 | `mono` | `#8C97A5` `#1F6E6C` `#C84B31` `#5F6B7A` `#AEB8C2` `#3D4A5A` | `#C84B31` | `#1F6E6C` | `#C84B31` | `#C84B31` | `#C8D1D9` | `#8C96A0` | `#D8DEE4` | `#2F3E4E` |
 
-Chains take the cycle in order: one color per entity, so copies of the same chain share a color.
+In a complex, identical sequences share a color. The `atlas` palette assigns nucleic acids a separate cycle of teal `#32877F`, sand `#B8A17D`, mint `#95D8C3` and gray violet `#93859F`. They do not advance the protein cycle.
+
+A chain ID can change between files. For comparisons, match components first and assign their colors explicitly after styling. Use `atlas_chain_1` through `atlas_chain_10` and `atlas_nucleic_1` through `atlas_nucleic_4`.
 
 | Family | Palettes | Character |
 | --- | --- | --- |
-| Design | `baker` | Muted pastel chains on white, a warm gray surface, apricot for what matters. Low saturation throughout, made for binder and pocket figures. |
+| Design | `atlas` | Mauve, olive, coral and sky blue for proteins. Blue pocket carbons and amber ligand carbons in close-ups. |
 | Journals | `npg`, `lancet`, `nejm`, `jama`, `aaas` | The color schemes of Nature, The Lancet, NEJM, JAMA and Science. Saturated, distinct in print. |
 | Color-blind safe | `okabe-ito`, `tol-muted` | Safe for deuteranopia and protanopia. `okabe-ito` for few chains, `tol-muted` for up to nine. |
 | Data and slides | `tableau` | Medium saturation that holds on a dark background. Default of the `slides` series. |
@@ -31,12 +33,12 @@ Chains take the cycle in order: one color per entity, so copies of the same chai
 
 | The figure | Palette |
 | --- | --- |
-| Default, no destination named | `baker` |
+| Default, no destination named | `atlas` |
 | For a named journal | The palette of that journal |
 | Chain colors carry meaning, or a reader may be color-blind | `okabe-ito` or `tol-muted` |
 | Dark background | `tableau`, or any palette with the `slides` series |
 | A series of panels where only the ligand changes | `mono`, or one palette for all panels |
-| Many chains, up to ten | `baker` or `tableau` |
+| Many chains, up to ten | `atlas` or `tableau` |
 
 Role colors are chosen to stay apart from the element colors: the ligand is never red or blue, so it does not merge into oxygen or nitrogen.
 
@@ -54,7 +56,7 @@ The pLDDT bands match the AlphaFold Database: above 90 `#0053D6`, 70 to 90 `#65C
 python3 <skill>/scripts/pymol_ctl.py cmd "set_color lab_teal, [0.1, 0.55, 0.5]"
 python3 <skill>/scripts/pymol_ctl.py color lab_teal "<object> and chain <chain>"
 python3 <skill>/scripts/pymol_ctl.py color 0x1F6E6C "<object> and chain <chain>"
-python3 <skill>/scripts/pymol_ctl.py color baker_hotspot "<object>_interface"
+python3 <skill>/scripts/pymol_ctl.py color atlas_hotspot "<object>_interface"
 ```
 
 Colors registered by a palette are named `<palette>_<role>` and `<palette>_chain_<n>`. They stay available after the `style` that registered them, so a custom selection can reuse a role color.

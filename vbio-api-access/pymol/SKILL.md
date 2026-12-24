@@ -3,7 +3,7 @@ name: pymol
 description: Operate PyMOL for the user in a window they can watch. Load PDB, mmCIF, SDF, V-Bio workspaces or PDB entries; select, show, color and label; measure contacts, pockets, interfaces, SASA and RMSD; apply figure series and render figures and turntables. Use when the user asks to show, analyze, compare or make a figure of a structure. Not for submitting V-Bio jobs (use the vbio skill).
 license: Apache-2.0
 metadata:
-  version: "2.1.0"
+  version: "3.0.0"
 ---
 
 # PyMOL Operation
@@ -29,6 +29,14 @@ Every command prints JSON. Exit code `1` carries the diagnostic on stderr, `2` m
 
 Ask only for missing inputs: which file or entry, which chains, what to highlight. Choose the series, motif, framing and render settings yourself.
 
+## Figure defaults
+
+Start with `style complex <object>`. The default `atlas` series uses a white field, fine outlines, muted ribbons and a separate nucleic acid palette. Keep the same component colors and viewing direction across related panels. Preserve numerical color scales for confidence and electrostatics.
+
+For close-ups use `style pocket` or `style interface` with `--labels --label-limit 4`. Expect small white boxes near the residues, such as W394. Check them at publication size. If a requested residue cannot fit, change the view or make a second panel.
+
+Read [Figures](references/figures.md) for framing and export. Open [Palettes](references/palettes.md) only to change colors or match panels. Use [Workflows](references/workflows.md) for multi-step examples.
+
 ## Commands
 
 | Group | Command and purpose |
@@ -44,20 +52,7 @@ Ask only for missing inputs: which file or entry, which chains, what to highligh
 | Figures | `camera` get, set, orient, zoom, center, turn, move, clip, face, reset · `scene` store, recall, rename, clear, list · `render` PNG in seven layouts, outline modes, several views · `movie` turntable frames |
 | Escape hatch | `cmd` one or more PyMOL commands · `py` Python with `cmd`, `util` and `stored` in scope |
 
-## Figure series
-
-A series is the complete look of an image: background, shading, outlines, ribbon shape and a default palette. Every `style` takes `--series`; `--palette` swaps the colors of that one motif.
-
-| Series | Look | Use |
-| --- | --- | --- |
-| `baker` | White background, matte shading without outlines, muted pastel chains, a warm gray surface | Default. Papers and reports. |
-| `journal` | White background, fine dark outlines, journal palette | Print figures that must stay legible when reduced. |
-| `slides` | Dark background, saturated palette, larger labels | Talks and dark documents. |
-| `mono` | White background, strong outlines, gray, teal and rust | Posters, teaching, black-and-white print. |
-
-A loaded structure already shows in the `baker` series: cartoon with chains colored by entity, ligands as sticks, non-natural residues as sticks in an accent color, ions as spheres, waters hidden. [Figures](references/figures.md) lists the motifs, [Palettes](references/palettes.md) the ten palettes and how to choose one.
-
-## The loop that produces good results
+## Check the figure
 
 1. `load`, then `inspect`. Take chain IDs, residue names and ligand names from `inspect`, never from guesswork. Name the object in every selection when several are loaded: `pred and chain A`.
 2. Pick the series for the destination and the motif for the question. `style pocket` and `style interface` turn the camera to look into the pocket or at the interface by themselves.

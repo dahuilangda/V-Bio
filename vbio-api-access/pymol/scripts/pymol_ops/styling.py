@@ -96,10 +96,6 @@ def _hide_solvent(cmd: Any, obj: str) -> None:
     cmd.hide("everything", f"({obj}) and hydro and (elem C extend 1)")
 
 
-def _chain_color(palette: str, index: int) -> str:
-    return f"{palette}_chain_{index % len(PALETTES[palette]['chains']) + 1}"
-
-
 def _sequences(cmd: Any, obj: str) -> dict[str, str]:
     sequences: dict[str, str] = {}
     chain = None
@@ -112,14 +108,19 @@ def _sequences(cmd: Any, obj: str) -> dict[str, str]:
     return sequences
 
 
-def _color_chains(cmd: Any, obj: str, palette: str, selection: str | None = None) -> None:
+def _color_chains(cmd: Any, obj: str, palette: str, info: dict[str, Any]) -> None:
     sequences = _sequences(cmd, obj)
-    target = selection or _polymer(obj)
     named = "+".join(chain for chain in sequences if chain != BLANK_CHAIN)
-    entities: dict[str, int] = {}
+    nucleic = {row["chain"] for row in info["chains"] if row["kind"] == "nucleic"}
+    colors = PALETTES[palette]
+    entities: dict[str, dict[str, int]] = {"chain": {}, "nucleic": {}}
     for chain, sequence in sequences.items():
-        entities.setdefault(sequence, len(entities))
-        cmd.color(_chain_color(palette, entities[sequence]), _chain_scope(target, chain, named))
+        group = "nucleic" if chain in nucleic and colors.get("nucleic") else "chain"
+        indices = entities[group]
+        index = indices.setdefault(sequence, len(indices))
+        cycle = colors["nucleic"] if group == "nucleic" else colors["chains"]
+        color = f"{palette}_{group}_{index % len(cycle) + 1}"
+        cmd.color(color, _chain_scope(_polymer(obj), chain, named))
 
 
 def present(cmd: Any, obj: str) -> dict[str, Any]:
@@ -131,7 +132,7 @@ def present(cmd: Any, obj: str) -> dict[str, Any]:
     cmd.hide("everything", obj)
     if info["chains"]:
         cmd.show("cartoon", _polymer(obj))
-        _color_chains(cmd, obj, palette)
+        _color_chains(cmd, obj, palette, info)
         non_natural = f"({obj}) and ({_NON_NATURAL})"
         if cmd.count_atoms(non_natural) > 0:
             cmd.show("sticks", non_natural)
@@ -193,7 +194,8 @@ def _pocket(cmd: Any, obj: str, look: dict[str, Any], ligand: str | None, cutoff
                               "selections": selections}
     if labels:
         result["labels"] = place_labels(cmd, pocket, partner=lig, avoid=f"{lig} or {pocket}", limit=label_limit,
-                                        name=f"{obj}_labels", color=look["leader"], cut=lig if cavity else None)
+                                        name=f"{obj}_labels", color=look["leader"] if look["series"] != "atlas" else None,
+                                        ink=look["label_color"], cut=lig if cavity else None)
     elif cavity:
         cut_in_front(cmd, lig)
     return result
@@ -248,7 +250,8 @@ def _interface(cmd: Any, obj: str, look: dict[str, Any], receptor: str | None, b
     result: dict[str, Any] = {"style": "interface", "object": obj, "polar_contacts": contacts, "selections": selections}
     if labels and polymer_binder and cmd.count_atoms(interface_bnd) > 0:
         result["labels"] = place_labels(cmd, interface_bnd, partner=interface_rec, avoid=f"{binder_name} or {interface_rec}",
-                                        limit=label_limit, name=f"{obj}_labels", color=look["leader"])
+                                        limit=label_limit, name=f"{obj}_labels",
+                                        color=look["leader"] if look["series"] != "atlas" else None, ink=f"{palette}_binder")
     return result
 
 
@@ -284,16 +287,17 @@ def _confidence(cmd: Any, obj: str, palette: str, scale: str) -> dict[str, Any]:
 def _surface(cmd: Any, obj: str, palette: str, transparency: float | None, color_by: str) -> dict[str, Any]:
     cmd.hide("everything", obj)
     cmd.show("surface", _polymer(obj))
+    info = inspect_object(cmd, obj)
     if color_by == "yrb":
         cmd.color("white", _polymer(obj))
         cmd.color(YRB_CARBON, f"{_polymer(obj)} and elem C and not (neighbor (elem N+O))")
         cmd.color("element_o", f"{_polymer(obj)} and ((resn ASP and name OD1+OD2) or (resn GLU and name OE1+OE2))")
         cmd.color("element_n", f"{_polymer(obj)} and ((resn ARG and name NH1+NH2+NE) or (resn LYS and name NZ))")
     else:
-        _color_chains(cmd, obj, palette)
+        _color_chains(cmd, obj, palette, info)
     if transparency is not None:
         cmd.set("transparency", float(transparency), _polymer(obj))
-    _show_ligand(cmd, _ligand_selection(inspect_object(cmd, obj), obj, None), palette)
+    _show_ligand(cmd, _ligand_selection(info, obj, None), palette)
     _show_metals(cmd, obj, palette)
     cmd.orient(obj)
     cmd.zoom(obj, 4)
@@ -310,8 +314,9 @@ def _align(cmd: Any, mobile: str, target: str, look: dict[str, Any], method: str
     cmd.color(f"{palette}_pocket", _polymer(target))
     cmd.set("cartoon_transparency", look["context_transparency"], _polymer(target))
     cmd.show("cartoon", _polymer(mobile))
-    _color_chains(cmd, mobile, palette)
-    _show_ligand(cmd, _ligand_selection(inspect_object(cmd, mobile), mobile, None), palette)
+    info = inspect_object(cmd, mobile)
+    _color_chains(cmd, mobile, palette, info)
+    _show_ligand(cmd, _ligand_selection(info, mobile, None), palette)
     stats = align_structures(cmd, mobile, target, method=method)
     cmd.orient(f"({mobile}) or ({target})")
     cmd.zoom(f"({mobile}) or ({target})", 4)

@@ -134,7 +134,7 @@ python3 pymol/scripts/pymol_ctl.py stop
 | Selections and objects | `select`, `atoms`, `object`, `states` |
 | Editing | `edit` hydrogens, waters, chain IDs, residue numbers, secondary structure |
 | View | `show`, `hide`, `color`, `spectrum`, `label`, `set`, `get`, `unset`, `setting` |
-| Style | `style` studio, complex, pocket, interface, confidence, surface, align, in the figure series `baker`, `journal`, `slides` or `mono` |
+| Style | `style` studio, complex, pocket, interface, confidence, surface, align, in the figure series `atlas`, `journal`, `slides` or `mono` |
 | Analysis | `measure`, `contacts`, `pocket`, `interface`, `sasa`, `align` |
 | Maps and fields | `map`, `electrostatics`, `symmetry` |
 | Figures | `camera`, `scene`, `render`, `movie` |

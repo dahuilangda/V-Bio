@@ -134,7 +134,7 @@ python3 pymol/scripts/pymol_ctl.py stop
 | 选择与对象 | `select`、`atoms`、`object`、`states` |
 | 编辑 | `edit` 处理氢原子、水、链名、残基编号、二级结构 |
 | 视图 | `show`、`hide`、`color`、`spectrum`、`label`、`set`、`get`、`unset`、`setting` |
-| 样式 | `style` 的 studio、complex、pocket、interface、confidence、surface、align，系列有 `baker`、`journal`、`slides`、`mono` |
+| 样式 | `style` 的 studio、complex、pocket、interface、confidence、surface、align，系列有 `atlas`、`journal`、`slides`、`mono` |
 | 分析 | `measure`、`contacts`、`pocket`、`interface`、`sasa`、`align` |
 | 图与场 | `map`、`electrostatics`、`symmetry` |
 | 成图 | `camera`、`scene`、`render`、`movie` |
