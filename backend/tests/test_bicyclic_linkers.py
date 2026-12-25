@@ -31,6 +31,61 @@ class TestLinkerRegistry:
                 assert arm in atoms, f"{code} arm {arm} missing from atom table"
                 assert arm in bonded, f"{code} arm {arm} has no bond entry"
 
+    @pytest.mark.parametrize("proposer, default", [
+        ("", "SEZ"), ("esm3", "SEZ"), ("rfd4", "ZBR"), ("RFD4", "ZBR"), ("unknown", "SEZ"),
+    ])
+    def test_the_default_linker_follows_the_proposer(self, proposer, default):
+        assert bcl.default_linker(proposer) == default
+
+    @pytest.mark.parametrize("options, proposer, expected", [
+        ({}, "rfd4", "ZBR"),
+        ({}, "esm3", "SEZ"),
+        ({"peptideBicyclicLinkerCcd": "29N"}, "rfd4", "29N"),
+        ({"peptideBicyclicLinkerCcd": " sez "}, "esm3", "SEZ"),
+        ({"peptide_bicyclic_linker_ccd": "ZBR"}, "esm3", "ZBR"),
+        ({"peptideBicyclicLinkerCcd": " "}, "rfd4", "ZBR"),
+    ])
+    def test_the_linker_of_a_request_is_the_one_it_names_or_the_proposer_default(self, options, proposer, expected):
+        assert bcl.linker_for(options, proposer, "peptideBicyclicLinkerCcd", "peptide_bicyclic_linker_ccd") == expected
+
+    def test_rfd4_generation_closes_with_the_linker_it_resolves(self, tmp_path, monkeypatch):
+        from backend.runtime import rfd4_adapter, rfd4_strategy
+
+        loaded = []
+        def load(runtime_dir, ccd):
+            loaded.append(ccd)
+            return {}, []
+
+        monkeypatch.setattr(rfd4_adapter, "load_anchor_skeleton", load)
+        template = [{"file_name": "target.cif", "format": "cif", "content_base64": "dGFyZ2V0"}]
+        common = dict(design_mode="bicyclic", target_sequence="T" * 20, pocket_author_contacts=[("A", 41)],
+                      template_inputs=template, spec=None, generation=1, num_designs=2)
+        seed = {"peptideSequenceMask": "AARFKVWW", "peptideLengthMin": 16, "peptideLengthMax": 16}
+
+        for linker, expected in ((None, "ZBR"), ("ZBR", "ZBR")):
+            with pytest.raises(ValueError):
+                rfd4_strategy.generation_jobs(
+                    temp_dir=str(tmp_path / str(linker)), options=dict(seed, **({"peptideBicyclicLinkerCcd": linker} if linker else {})),
+                    **common)
+            assert loaded[-1] == expected
+
+    def test_every_proposer_default_can_be_used_by_its_proposer_and_by_protenix(self):
+        for proposer, ccd in bcl.PROPOSER_LINKER.items():
+            assert bcl.supported_by(ccd, proposer)
+            assert bcl.supported_by(ccd, "protenix") and bcl.supported_by(ccd, "protenix2dock")
+
+    def test_support_is_read_from_the_registry(self):
+        assert bcl.supported_by("ZBR", "rfd4")
+        assert not bcl.supported_by("SEZ", "rfd4")
+        assert not bcl.supported_by("ZBR", "esm3")
+        assert not bcl.supported_by("BS3", "protenix")
+
+    def test_every_linker_rfd4_can_close_has_a_skeleton_asset(self):
+        assets = {path.stem.replace("bicyc_anchor_", "") for path in
+                  (Path(rb.__file__).parent / "rfd4_assets").glob("bicyc_anchor_*.cif")}
+        usable = {ccd for ccd in bcl.LINKERS if bcl.supported_by(ccd, "rfd4")}
+        assert usable == assets
+
     def test_unknown_linker_rejected(self):
         with pytest.raises(ValueError, match="未知双环"):
             bcl.get_linker("NOPE")

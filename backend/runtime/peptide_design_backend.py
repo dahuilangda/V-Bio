@@ -3671,7 +3671,8 @@ def run_peptide_design_backend(
         oral_alphabet = peptide_oral.allowed_residues(excluded_aas)
         if not oral_alphabet:
             raise ValueError("渗透性模式的可用残基为空：peptideExcludedAAs 不能排除全部 A V L I F P。")
-    linker_ccd = str(options.get("peptideBicyclicLinkerCcd") or "SEZ").strip().upper() or "SEZ"
+    linker_ccd = bicyclic_linkers.linker_for(
+        options, proposer_backend_sel, "peptideBicyclicLinkerCcd", "peptide_bicyclic_linker_ccd")
     fixed_mods_raw = options.get("peptideFixedModifications")
     fixed_modifications: List[Dict[str, Any]] = []
     if isinstance(fixed_mods_raw, list):

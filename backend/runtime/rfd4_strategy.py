@@ -152,10 +152,11 @@ def generation_jobs(
     else:
         ncaa_list = [str(x).strip().upper() for x in ncaa_raw if str(x).strip()]
 
-    linker_ccd = str(
-        options.get("peptideBicyclicLinkerCcd")
-        or options.get("peptide_bicyclic_linker_ccd") or "ZBR").strip().upper()
-    bicyclic_linkers.get_linker(linker_ccd)
+    linker_ccd = bicyclic_linkers.linker_for(options, "rfd4", "peptideBicyclicLinkerCcd", "peptide_bicyclic_linker_ccd")
+    if not bicyclic_linkers.supported_by(linker_ccd, "rfd4"):
+        raise ValueError(
+            f"RFD4 双环设计不支持连接子 {linker_ccd}：没有对应的锚定骨架，"
+            f"可用 {sorted(code for code in bicyclic_linkers.LINKERS if bicyclic_linkers.supported_by(code, 'rfd4'))}。")
 
     len_lo = int(options.get("peptideLengthMin") or options.get("peptide_length_min") or 0)
     len_hi = int(options.get("peptideLengthMax") or options.get("peptide_length_max") or 0)

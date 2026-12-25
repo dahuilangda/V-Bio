@@ -532,6 +532,13 @@ def register_prediction_routes(
             or peptide_design_options.get('peptide_proposer_backend') or 'esm3'
         ).strip().lower() if workflow == 'peptide_design' else ''
         proposer_uses_rfd4 = proposer_backend_sel == 'rfd4'
+        if proposer_uses_rfd4 and design_mode == 'bicyclic':
+            from backend.runtime import bicyclic_linkers as _bcl
+            _linker = peptide_design_options.get('peptideBicyclicLinkerCcd') or _bcl.default_linker('rfd4')
+            if not _bcl.supported_by(_linker, 'rfd4'):
+                return jsonify({'error': (
+                    f"RFD4 bicyclic design cannot close with the linker {_linker}; use one of "
+                    f"{sorted(c for c in _bcl.LINKERS if _bcl.supported_by(c, 'rfd4'))}.")}), 400
         if workflow == 'peptide_design':
             from backend.runtime.peptide_oral import request_error as oral_request_error
             oral_error = oral_request_error(

@@ -292,6 +292,34 @@ class PredictRouteDesignRequirementTests(unittest.TestCase):
         self.assertEqual(response.status_code, 202, response.get_json())
         self.assertEqual(predict_task.apply_async.call_args.kwargs["args"][0]["backend"], "rfd4")
 
+    def test_an_rfd4_bicyclic_design_is_refused_for_a_linker_it_cannot_close(self):
+        options = {"peptideProposerBackend": "rfd4", "peptideDesignMode": "bicyclic", "peptideSequenceMask": "AARFKVWW",
+                   "peptideLengthMin": 16, "peptideLengthMax": 16, "peptidePocketResidues": "A:3",
+                   "peptideBicyclicLinkerCcd": "SEZ"}
+        app, predict_task = _app(normalize_chain_id_list=normalize_chain_id_list,
+                                 extract_template_meta_from_yaml=extract_template_meta_from_yaml)
+        for linker in ("SEZ", "29N"):
+            options["peptideBicyclicLinkerCcd"] = linker
+            with self.subTest(linker=linker):
+                response = _post(app, backend="rfd4", workflow="peptide_design",
+                                 peptide_design_options=json.dumps(options), **_target())
+                self.assertEqual(response.status_code, 400, response.get_json())
+                self.assertIn(f"cannot close with the linker {linker}", response.get_json()["error"])
+                self.assertIn("ZBR", response.get_json()["error"])
+        predict_task.apply_async.assert_not_called()
+
+    def test_an_unknown_bicyclic_linker_is_refused_for_every_proposer(self):
+        for proposer in ("esm3", "rfd4"):
+            options = {"peptideProposerBackend": proposer, "peptideDesignMode": "bicyclic",
+                       "peptideSequenceMask": "X" * 8, "peptideLengthMin": 16, "peptideLengthMax": 16,
+                       "peptidePocketResidues": "A:3", "peptideBicyclicLinkerCcd": "BS3"}
+            with self.subTest(proposer=proposer):
+                app, predict_task = _app()
+                response = _post(app, workflow="peptide_design", peptide_design_options=json.dumps(options))
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("未知双环 linker CCD", response.get_json()["error"])
+                predict_task.apply_async.assert_not_called()
+
     def test_an_engine_without_template_support_still_refuses_the_upload(self):
         app, predict_task = _app()
         response = _post(app, backend="esmfold2", **_target())
