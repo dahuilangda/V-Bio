@@ -18,7 +18,7 @@ import {
   DOCKING_ENGINE_REQUIRES_TEMPLATE,
   replacementEngine
 } from '../../utils/dockingEngine';
-import { engineOptionsFor, peptideEngineOptionsFor, engineSupportsChirality, engineSupportsDesignMode, engineSupportsPeptideRole, type DesignMode } from '../../config/engineCapabilities';
+import { backendLabel, engineOptionsFor, engineShapesDesignObjectives, peptideEngineOptionsFor, engineSupportsChirality, engineSupportsDesignMode, engineSupportsPeptideRole, type DesignMode } from '../../config/engineCapabilities';
 import { firstBackboneSlotError, generateCustomResidueCode, type BackboneSlotErrors } from '../../utils/constraintAtomOptions';
 import { useAuth } from '../../hooks/useAuth';
 import { InfoTip } from '../../components/common/InfoTip';
@@ -1038,7 +1038,7 @@ export function WorkflowRuntimeSettingsSection({
                 chirality: (peptideChirality as 'l' | 'd') || 'l',
                 designMode: (peptideDesignMode as 'linear' | 'cyclic' | 'bicyclic') || 'linear',
               }).map((option: { value: string; label: string }) => (
-                <option key={option.value} value={option.value} disabled={hasPropertyObjective && option.value === 'rfd4'}>
+                <option key={option.value} value={option.value}>
                   {option.value === 'rfd4' ? option.label : `${option.label} + RL`}
                 </option>
               ))}
@@ -1188,7 +1188,9 @@ export function WorkflowRuntimeSettingsSection({
                   </div>
                   {isPeptideOralDelivery ? (
                     <div className="muted small peptide-runtime-backend-hint">
-                      {isBicyclicMode ? 'Bicyclic' : 'Cyclic'} · {isBicyclicMode ? ORAL_DELIVERY_BICYCLIC_MIN_LENGTH : ORAL_DELIVERY_MIN_LENGTH}–{ORAL_DELIVERY_MAX_LENGTH} residues · {ORAL_DELIVERY_RESIDUES} base alphabet + selected non-natural residues{isBicyclicMode ? '. Cys anchors are added separately. The bicyclic profile is experimental.' : ''}
+                      {engineShapesDesignObjectives(peptideProposerBackend)
+                        ? `${isBicyclicMode ? 'Bicyclic' : 'Cyclic'} · ${isBicyclicMode ? ORAL_DELIVERY_BICYCLIC_MIN_LENGTH : ORAL_DELIVERY_MIN_LENGTH}–${ORAL_DELIVERY_MAX_LENGTH} residues · ${ORAL_DELIVERY_RESIDUES} base alphabet + selected non-natural residues${isBicyclicMode ? '. Cys anchors are added separately. The bicyclic profile is experimental.' : ''}`
+                        : `${isBicyclicMode ? 'Bicyclic' : 'Cyclic'} · candidates are ranked by the permeability index; ${backendLabel(peptideProposerBackend)} keeps its own residue choices`}
                     </div>
                   ) : null}
                   <div className="peptide-structure-seed-row">

@@ -69,6 +69,10 @@ export function activeEngineIds(): string[] {
     .map(([id]) => id);
 }
 
+export function engineShapesDesignObjectives(backend: string): boolean {
+  return engineCapability(backend, 'peptide_design')?.design_objectives === 'shape';
+}
+
 export interface EngineOption {
   value: string;
   label: string;

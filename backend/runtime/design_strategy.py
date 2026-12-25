@@ -8,6 +8,7 @@ from typing import Callable, ClassVar, Iterable, Optional
 
 from backend.runtime import candidate_pool, rfd4_strategy
 from backend.scheduling.capability_router import build_capability_queue
+from backend.core.engine_capabilities import engine_design_objectives
 
 
 @dataclass
@@ -23,6 +24,10 @@ class DesignStrategy(ABC):
     generations: ClassVar[Optional[int]] = None
     uses_sequence_mask: ClassVar[bool] = True
     oversample: ClassVar[int] = 1
+
+    @classmethod
+    def follows_profile(cls) -> bool:
+        return engine_design_objectives(cls.name) == "shape"
 
     @abstractmethod
     def propose(self, generation: int, elites: list, count: int) -> Iterable[Candidate]:

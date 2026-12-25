@@ -4,6 +4,7 @@ import {
   ENGINES,
   engineCapability,
   engineOptionsFor,
+  engineShapesDesignObjectives,
   engineSupportsFeature,
   peptideEngineOptionsFor
 } from './engineCapabilities';
@@ -46,6 +47,8 @@ describe('engine capabilities', () => {
       objectives: 'rank'
     });
     expect(declarations('protenix2dock')).toEqual({ requirements: undefined, objectives: undefined });
+    expect(Object.fromEntries(['esm3', 'rfd4', 'protenix2dock'].map((id) => [id, engineShapesDesignObjectives(id)])))
+      .toEqual({ esm3: true, rfd4: false, protenix2dock: false });
   });
 
   it('declares template support per engine', () => {

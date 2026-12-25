@@ -197,7 +197,6 @@ class PredictRouteOralDeliveryTests(unittest.TestCase):
         cases = (
             ({"peptideDesignMode": "linear"}, "不支持直链肽"),
             ({"peptideDesignMode": "cyclic", "peptideChirality": "d"}, "L 型肽"),
-            ({"peptideDesignMode": "cyclic", "peptideProposerBackend": "rfd4"}, "ESM3"),
             ({"peptideDesignMode": "cyclic", "peptideLengthMin": 20, "peptideLengthMax": 25}, "有交集"),
         )
         for options, message in cases:
@@ -206,6 +205,25 @@ class PredictRouteOralDeliveryTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertIn(message, response.get_json()["error"])
                 predict_task.apply_async.assert_not_called()
+
+    def test_an_rfd4_request_ranks_for_permeability_once_it_carries_the_target_structure(self):
+        options = {"peptideOralDelivery": True, "peptideProposerBackend": "rfd4", "peptideDesignMode": "cyclic"}
+        app, predict_task = _app(normalize_chain_id_list=normalize_chain_id_list)
+        response = _post(app, workflow="peptide_design", peptide_design_options=json.dumps(options))
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("target structure", response.get_json()["error"])
+        predict_task.apply_async.assert_not_called()
+        response = _post(app, workflow="peptide_design", peptide_design_options=json.dumps(options), **_target())
+        self.assertEqual(response.status_code, 202, response.get_json())
+        self.assertTrue(predict_task.apply_async.call_args.kwargs["args"][0]["peptide_design_options"]["peptideOralDelivery"])
+
+    def test_an_rfd4_request_still_cannot_rank_a_linear_peptide(self):
+        options = {"peptideOralDelivery": True, "peptideProposerBackend": "rfd4", "peptideDesignMode": "linear"}
+        app, predict_task = _app(normalize_chain_id_list=normalize_chain_id_list)
+        response = _post(app, workflow="peptide_design", peptide_design_options=json.dumps(options), **_target())
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("不支持直链肽", response.get_json()["error"])
+        predict_task.apply_async.assert_not_called()
 
 
 TARGET_PDB = b"ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00  0.00           C\n"

@@ -6,6 +6,7 @@ import {
   handleRuntimePeptideDesignModeChangeAction,
   handleRuntimePeptideNonNaturalRangeChangeAction,
   handleRuntimePeptideOralDeliveryChangeAction,
+  handleRuntimePeptideProposerBackendChangeAction,
   handleRuntimePeptideSolubilityChangeAction
 } from './editorActions';
 import { mergeTaskInputOptionsIntoProperties, readTaskInputOptions } from './projectTaskSnapshot';
@@ -73,11 +74,10 @@ describe('peptide design options', () => {
     expect(readTaskInputOptions({ properties } as unknown as ProjectTask)).toMatchObject({ peptideSolubility: true });
     const enabled = apply(
       (params) => handleRuntimePeptideOralDeliveryChangeAction({ peptideOralDelivery: true, ...params }),
-      { peptideDesignMode: 'linear', peptideChirality: 'd', peptideProposerBackend: 'rfd4', peptideLengthMin: 8, peptideLengthMax: 25 }
+      { peptideDesignMode: 'linear', peptideChirality: 'd', peptideLengthMin: 8, peptideLengthMax: 25 }
     );
     expect(enabled).toMatchObject({
-      peptideOralDelivery: true, peptideDesignMode: 'cyclic', peptideChirality: 'l',
-      peptideProposerBackend: 'esm3', peptideLengthMin: 8, peptideLengthMax: 12
+      peptideOralDelivery: true, peptideDesignMode: 'cyclic', peptideChirality: 'l', peptideLengthMin: 8, peptideLengthMax: 12
     });
     expect(apply(
       (params) => handleRuntimePeptideOralDeliveryChangeAction({ peptideOralDelivery: true, ...params }),
@@ -116,6 +116,34 @@ describe('peptide design options', () => {
       (params) => handleRuntimePeptideChiralityChangeAction({ peptideChirality: 'd', ...params }),
       { peptideOralDelivery: true }
     )).toMatchObject({ peptideOralDelivery: false, peptideChirality: 'd' });
+  });
+
+  it('let a strategy that only ranks keep its proposals when a property objective is on', () => {
+    const apply = (action: (params: { setDraft: never }) => void, options: Record<string, unknown>) => {
+      let next: unknown;
+      const setDraft = ((update: (draft: unknown) => unknown) => {
+        next = update({ inputConfig: { options } });
+      }) as never;
+      action({ setDraft });
+      return (next as { inputConfig: { options: Record<string, unknown> } }).inputConfig.options;
+    };
+    const rfd4 = { peptideProposerBackend: 'rfd4', peptideLengthMin: 16, peptideLengthMax: 16 };
+    expect(apply(
+      (params) => handleRuntimePeptideOralDeliveryChangeAction({ peptideOralDelivery: true, ...params }),
+      { ...rfd4, peptideDesignMode: 'bicyclic' }
+    )).toMatchObject({ peptideOralDelivery: true, peptideProposerBackend: 'rfd4', peptideLengthMin: 16, peptideLengthMax: 16 });
+    expect(apply(
+      (params) => handleRuntimePeptideSolubilityChangeAction({ peptideSolubility: true, ...params }),
+      { ...rfd4, peptideDesignMode: 'cyclic' }
+    )).toMatchObject({ peptideSolubility: true, peptideProposerBackend: 'rfd4', peptideDesignMode: 'cyclic' });
+    expect(apply(
+      (params) => handleRuntimePeptideProposerBackendChangeAction({ peptideProposerBackend: 'rfd4', ...params }),
+      { peptideOralDelivery: true, peptideSolubility: true }
+    )).toMatchObject({ peptideProposerBackend: 'rfd4', peptideOralDelivery: true, peptideSolubility: true });
+    expect(normalizeProjectInputConfig(config({
+      peptideOralDelivery: true, peptideProposerBackend: 'rfd4', peptideDesignMode: 'bicyclic',
+      peptideLengthMin: 16, peptideLengthMax: 16
+    })).options).toMatchObject({ peptideLengthMin: 16, peptideLengthMax: 16 });
   });
 
   it('take the open range maximum as the peptide length', () => {

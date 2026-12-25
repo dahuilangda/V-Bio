@@ -3606,10 +3606,11 @@ def run_peptide_design_backend(
     oral_error = peptide_oral.request_error(options, design_mode, peptide_chirality, proposer_backend_sel)
     if oral_error:
         raise ValueError(oral_error)
-    if oral:
+    strategy_cls = strategy_class(proposer_backend_sel)
+    shapes_profile = strategy_cls.follows_profile()
+    if oral and shapes_profile:
         _length_lo, _length_hi, binder_length = peptide_oral.resolve_length(
             options, binder_length, _length_lo, _length_hi, peptide_oral.min_length_for(design_mode))
-    strategy_cls = strategy_class(proposer_backend_sel)
     iterations = strategy_cls.generations or _read_int_option(
         options, "peptideIterations", 12, min_value=2, max_value=100)
     population_size = _read_int_option(options, "peptidePopulationSize", 16, min_value=2, max_value=100)
@@ -3631,7 +3632,7 @@ def run_peptide_design_backend(
             sequence_mask = _normalize_sequence_mask(mask_source, binder_length)
     excluded_aas = _normalize_excluded_aas(options.get("peptideExcludedAAs"))
     oral_alphabet = None
-    if oral:
+    if oral and shapes_profile:
         excluded_aas = sorted(set(excluded_aas) | set(peptide_oral.excluded_residues()))
         oral_alphabet = peptide_oral.allowed_residues(excluded_aas)
         if not oral_alphabet:
@@ -3758,7 +3759,7 @@ def run_peptide_design_backend(
 
     custom_molecules = normalize_custom_ccd_molecules(custom_ccd_molecules or [])
     residue_pool = options.get("peptideResiduePool") or options.get("peptide_residue_pool")
-    if oral:
+    if oral and shapes_profile:
         selected = [row for row in residue_pool or [] if row.get("kind") in {"preset", "custom"}]
         residue_pool = [{"kind": "natural", "code": aa} for aa in oral_alphabet] + selected
     natural_pool, unnatural_pool = _normalize_peptide_residue_pool(residue_pool, custom_molecules)
@@ -3766,7 +3767,7 @@ def run_peptide_design_backend(
         raise ValueError("C-terminal amidated residues cannot be used in cyclic/bicyclic peptide design (no free C-terminus). Remove them or switch to linear mode.")
     custom_molecules = _merge_selected_peptide_preset_molecules(custom_molecules, unnatural_pool)
     amidated_ccds = {str(m["ccd"]) for m in custom_molecules if m.get("cTerminalAmidated")}
-    oral_donors = oral_residue_donors(options, custom_molecules) if oral else {}
+    oral_donors = oral_residue_donors(options, custom_molecules) if oral and shapes_profile else {}
     if oral_donors:
         custom_molecules = _merge_peptide_preset_molecules_by_code(custom_molecules, oral_donors)
     if is_structure_backend(backend):
@@ -3785,7 +3786,7 @@ def run_peptide_design_backend(
 
     initial_sequence = ""
     if use_initial_sequence:
-        if oral:
+        if oral and shapes_profile:
             initial_sequence = _apply_sequence_mask(
                 peptide_oral.from_reference(options.get("peptideInitialSequence"), binder_length),
                 sequence_mask)
@@ -3883,7 +3884,7 @@ def run_peptide_design_backend(
                     f"(pocket {pocket_res}, basic={n_basic} aromatic={n_aromatic} "
                     f"→ {n_acid} acidic + {n_aro} aromatic positions)",
                     file=sys.stderr)
-        if oral and not initial_sequence:
+        if oral and shapes_profile and not initial_sequence:
             seed_sequences = peptide_oral.seed_sequences(
                 oral_alphabet, [_length_lo, _length_hi] if _length_lo else [binder_length],
                 random.Random(random_seed))
@@ -4177,7 +4178,7 @@ def run_peptide_design_backend(
                                           + len(lm_sequence)),
                         )
                     lm_mods = [m for m in (lm_mods or []) if isinstance(m, dict)]
-                if oral and not peptide_oral.assess(
+                if oral and shapes_profile and not peptide_oral.assess(
                         lm_sequence, cyclic=(design_mode == "cyclic")).compliant:
                     oral_rejected += 1
                     continue
@@ -4291,7 +4292,7 @@ def run_peptide_design_backend(
                         [c, int(n)] for c, n in pocket_sequence_contacts]
                     candidate_pocket_constraint = None
             candidate_fixed_modifications: List[Dict[str, Any]] = []
-            for m in ([] if oral else fixed_modifications):
+            for m in ([] if oral and shapes_profile else fixed_modifications):
                 ccd_u = str(m.get("ccd") or "").upper()
                 pos = int(m.get("position") or 1)
                 if amidated_ccds and ccd_u in amidated_ccds:
@@ -4732,7 +4733,8 @@ def run_peptide_design_backend(
                 peptide_oral.candidate_report(
                     candidate_sequence, structure_file, chain_id=binder_chain_id,
                     cyclic=(design_mode == "cyclic"),
-                    donors={m["position"] - 1: oral_donors[m["ccd"]] for m in candidate_modifications})
+                    donors={m["position"] - 1: oral_donors[m["ccd"]] for m in candidate_modifications
+                            if m["ccd"] in oral_donors})
                 if oral else None)
             oral_score = oral_profile.pop("score") if oral_profile else None
             if permeability_version:

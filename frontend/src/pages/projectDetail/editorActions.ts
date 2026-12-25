@@ -10,6 +10,7 @@ import {
   oralDeliveryLengthWindow
 } from '../../utils/peptideOralDelivery';
 import { limitTaskSummary } from '../../utils/taskMetadata';
+import { engineShapesDesignObjectives } from '../../config/engineCapabilities';
 import { normalizePredictionBackend } from './projectDraftUtils';
 import type { CysLayoutMode, CysLayoutParams } from '../../utils/peptideCysLayout';
 import { convertLayoutParams } from '../../utils/peptideCysLayout';
@@ -159,7 +160,7 @@ function normalizePeptideModeValue(value: unknown): 'linear' | 'cyclic' | 'bicyc
 }
 
 function withOralLengthWindow(options: NonNullable<DraftLike['inputConfig']['options']>): NonNullable<DraftLike['inputConfig']['options']> {
-  if (options.peptideOralDelivery !== true) return options;
+  if (options.peptideOralDelivery !== true || !engineShapesDesignObjectives(options.peptideProposerBackend || 'esm3')) return options;
   const floor = options.peptideDesignMode === 'bicyclic' ? ORAL_DELIVERY_BICYCLIC_MIN_LENGTH : ORAL_DELIVERY_MIN_LENGTH;
   const effective = peptideEffectiveLength(options);
   const window = oralDeliveryLengthWindow(options.peptideLengthMin ?? effective, effective, floor);
@@ -724,7 +725,6 @@ export function handleRuntimePeptideProposerBackendChangeAction<TDraft extends D
   const { peptideProposerBackend, setDraft } = params;
   patchDraftOptions(setDraft, (options) => ({
     ...options,
-    ...(peptideProposerBackend === 'rfd4' ? { peptideOralDelivery: false, peptideSolubility: false } : {}),
     peptideProposerBackend: peptideProposerBackend === 'rfd4' ? 'rfd4' : 'esm3'
   }));
 }
@@ -874,10 +874,7 @@ export function handleRuntimePeptideSolubilityChangeAction<TDraft extends DraftL
   patchDraftOptions(setDraft, (options) => ({
     ...options,
     peptideSolubility,
-    ...(peptideSolubility ? {
-      peptideDesignMode: options.peptideDesignMode === 'bicyclic' ? 'bicyclic' as const : 'cyclic' as const,
-      peptideProposerBackend: 'esm3' as const
-    } : {})
+    ...(peptideSolubility && options.peptideDesignMode !== 'bicyclic' ? { peptideDesignMode: 'cyclic' as const } : {})
   }));
 }
 
@@ -892,8 +889,7 @@ export function handleRuntimePeptideOralDeliveryChangeAction<TDraft extends Draf
       ...options,
       peptideOralDelivery,
       ...(options.peptideDesignMode === 'bicyclic' ? {} : { peptideDesignMode: 'cyclic' as const }),
-      peptideChirality: 'l' as const,
-      peptideProposerBackend: 'esm3' as const
+      peptideChirality: 'l' as const
     });
     return { ...next, ...normalizePeptideInitializationOptions(next) };
   });

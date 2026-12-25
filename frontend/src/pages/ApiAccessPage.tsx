@@ -30,6 +30,7 @@ import {
   allowedConstraintTypesFor,
   ENGINES,
   engineOptionsFor,
+  engineShapesDesignObjectives,
   engineSupportsFeature,
   peptideEngineOptionsFor
 } from '../config/engineCapabilities';
@@ -612,9 +613,10 @@ export function ApiAccessPage() {
   const isLeadOptimizationWorkflow = selectedWorkflow.key === 'lead_optimization';
   const isSupportedSubmitWorkflow = isPredictionWorkflow || isVirtualScreeningWorkflow || isAffinityWorkflow;
   const selectedPredictionBackend = normalizePredictionBackend(builderPredictionBackend);
-  const oralDesign = isPeptideDesignWorkflow && builderOral && builderDesignStrategy === 'esm3';
-  const solubilityDesign = isPeptideDesignWorkflow && builderSolubility && builderDesignStrategy === 'esm3';
+  const oralDesign = isPeptideDesignWorkflow && builderOral;
+  const solubilityDesign = isPeptideDesignWorkflow && builderSolubility;
   const propertyDesign = oralDesign || solubilityDesign;
+  const oralProfile = oralDesign && engineShapesDesignObjectives(builderDesignStrategy);
   const effectivePredictionBackend: PredictionBackend = propertyDesign
     ? 'protenix2dock'
     : isVirtualScreeningWorkflow
@@ -1428,18 +1430,18 @@ fi
     ...(builderDesignStrategy === 'rfd4' && bicyclic
       ? { peptideLengthMin: builderPeptideLenMin, peptideLengthMax: builderPeptideLenMax,
           peptideNcaaCcds: builderNcaaCcds.trim() }
-      : { peptideLengthMin: oralDesign ? oralMin : 16, peptideLengthMax: oralDesign ? ORAL_DELIVERY_MAX_LENGTH : 20,
+      : { peptideLengthMin: oralProfile ? oralMin : 16, peptideLengthMax: oralProfile ? ORAL_DELIVERY_MAX_LENGTH : 20,
           peptideIterations: 6, peptidePopulationSize: 16, peptideEliteSize: 4 }),
     ...(bicyclic ? {
       peptideBicyclicLinkerCcd: builderBicyclicLinkerCcd,
       peptideSequenceMask: builderDesignStrategy === 'rfd4'
         ? builderSeedMask.trim() || 'AARFKVWW'
-        : 'X'.repeat(oralDesign ? ORAL_DELIVERY_MAX_LENGTH : 20),
+        : 'X'.repeat(oralProfile ? ORAL_DELIVERY_MAX_LENGTH : 20),
       peptidePocketResidues: builderPocketResidues.trim()
     } : {}),
     ...(solubilityDesign ? { peptideSolubility: true } : {}),
     ...(oralDesign ? { peptideOralDelivery: true } : {}),
-    ...(oralDesign && builderReference ? { peptideUseInitialSequence: true, peptideInitialSequence: builderReference } : {})
+    ...(oralProfile && builderReference ? { peptideUseInitialSequence: true, peptideInitialSequence: builderReference } : {})
   };
   const peptideDesignCurlFlags = isPeptideDesignWorkflow
     ? ` \\\n  --form-string "peptide_design_options=${escapeForDoubleQuotedShell(JSON.stringify(peptideOptions))}" \\\n  -F "peptide_design_target_chain=A"`
@@ -1469,7 +1471,7 @@ ${submitTaskIdCapture}`;
   -F "use_msa_server=true" \\\n  -F "msa_mode=${builderMsaMode}" \\
   -F "priority=${builderPriority}"${affinitySeedFlag}${affinityActivityFlags})
 ${submitTaskIdCapture}`;
-  const commandSubmit = oralDesign && /[^ACDEFGHIKLMNPQRSTVWY]/.test(builderReference)
+  const commandSubmit = oralProfile && /[^ACDEFGHIKLMNPQRSTVWY]/.test(builderReference)
     ? '# Use standard amino acid letters in the reference sequence.'
     : isPeptideDesignWorkflow && bicyclic && !builderPocketResidues.trim()
     ? '# Enter pocket residues to generate a bicyclic design command.'
@@ -1887,8 +1889,6 @@ ${submitTaskIdCapture}`;
                       value={builderDesignStrategy}
                       onChange={(e) => {
                         setBuilderDesignStrategy(e.target.value as 'esm3' | 'rfd4');
-                        setBuilderOral(false);
-                        setBuilderSolubility(false);
                       }}
                     >
                       <option value="rfd4">RFD4-Proteina</option>
@@ -1927,7 +1927,7 @@ ${submitTaskIdCapture}`;
                     )}
                   </>
                 )}
-                {isPeptideDesignWorkflow && builderDesignStrategy === 'esm3' && (
+                {isPeptideDesignWorkflow && (
                   <>
                     <label className="switch-field">
                       <input type="checkbox" checked={builderOral} onChange={(event) => {
@@ -1946,7 +1946,7 @@ ${submitTaskIdCapture}`;
                       }} />
                       <span>Solubility</span>
                     </label>
-                    {oralDesign && (
+                    {oralProfile && (
                       <Field label="Reference sequence (optional)" hint={`L-peptide · ${oralMin}–${ORAL_DELIVERY_MAX_LENGTH} residues · ESM3`}>
                         <input value={builderReference} maxLength={ORAL_DELIVERY_MAX_LENGTH}
                           onChange={(event) => setBuilderReference(event.target.value.toUpperCase().replace(/\s/g, ''))} />
@@ -2017,7 +2017,7 @@ ${submitTaskIdCapture}`;
                   onChange={(e) => setBuilderPredictionBackend(normalizePredictionBackend(e.target.value))}
                   disabled={isVirtualScreeningWorkflow || propertyDesign}
                 >
-                  {oralDesign ? <option value="protenix2dock">protenix2dock</option> : isVirtualScreeningWorkflow ? (
+                  {propertyDesign ? <option value="protenix2dock">protenix2dock</option> : isVirtualScreeningWorkflow ? (
                     <option value="nesso">nesso</option>
                   ) : isPeptideDesignWorkflow ? (
                     peptideEngineOptionsFor({

@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import pytest
 
-from backend.runtime import peptide_design_backend, peptide_oral
+from backend.runtime import design_strategy, peptide_design_backend, peptide_oral
 from backend.runtime.peptide_design_backend import run_peptide_design_backend
 
 TARGET_YAML = "version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: NLYIQWLKDGGPSSGRPPPS\n"
+TARGET_STRUCTURE = [{"file_name": "target.pdb", "format": "pdb", "content_base64": "dGFyZ2V0"}]
 ORAL = {"peptideOralDelivery": True, "peptideDesignMode": "cyclic"}
 BICYCLIC = {**ORAL, "peptideDesignMode": "bicyclic"}
+RFD4 = {"peptideProposerBackend": "rfd4"}
 
 
 class ReachedStrategyConstruction(Exception):
@@ -26,11 +28,11 @@ def strategy_arguments(monkeypatch):
     return built
 
 
-def dispatch(tmp_path, **options):
+def dispatch(tmp_path, template_inputs=None, **options):
     return run_peptide_design_backend(
         temp_dir=str(tmp_path), yaml_content=TARGET_YAML, output_archive_path=str(tmp_path / "out.zip"),
         backend="protenix2dock", predict_args={}, model_name=None, seed=1, options=options,
-        target_chain_id="A", progress_path=None, custom_ccd_molecules=[])
+        target_chain_id="A", progress_path=None, custom_ccd_molecules=[], template_inputs=template_inputs)
 
 
 def test_an_oral_run_is_a_cyclic_macrocycle_sampled_from_the_profile_alphabet(tmp_path, strategy_arguments):
@@ -72,7 +74,6 @@ def test_an_oral_bicyclic_window_is_lifted_to_the_bicyclic_floor(tmp_path, strat
     ({"peptideOralDelivery": "true", "peptideDesignMode": "cyclic", "peptideChirality": "d"}, "L 型肽"),
     ({**ORAL, "peptideUseInitialSequence": True, "peptideInitialSequence": ""}, "参考序列"),
     ({**ORAL, "peptideUseInitialSequence": True, "peptideInitialSequence": "AX"}, "参考序列"),
-    ({**ORAL, "peptideProposerBackend": "rfd4"}, "ESM3"),
     ({**ORAL, "peptideLengthMin": 20, "peptideLengthMax": 25}, "有交集"),
     ({**BICYCLIC, "peptideLengthMin": 6, "peptideLengthMax": 7}, "8–12"),
     ({**ORAL, "peptideBinderLength": 15}, "须在 6–12"),
@@ -89,6 +90,64 @@ def test_a_run_without_the_option_keeps_the_generic_proposer(tmp_path, strategy_
     with pytest.raises(ReachedStrategyConstruction):
         dispatch(tmp_path, peptideDesignMode="cyclic")
     assert (strategy_arguments["allowed_aas"], strategy_arguments["length_lo"]) == (None, None)
+
+
+@pytest.fixture
+def rfd4_strategy_arguments(monkeypatch):
+    built = {}
+
+    def build(*args, **kwargs):
+        built.update(kwargs)
+        raise ReachedStrategyConstruction()
+
+    monkeypatch.setattr(design_strategy.Rfd4Strategy, "__init__", build)
+    return built
+
+
+def test_an_rfd4_run_ranks_for_permeability_without_shaping_its_proposals(
+        tmp_path, monkeypatch, rfd4_strategy_arguments):
+    def shaped(*args, **kwargs):
+        raise AssertionError("the permeability profile shaped an RFD4 proposal")
+
+    for name in ("resolve_length", "seed_sequences", "allowed_residues", "assess"):
+        monkeypatch.setattr(peptide_oral, name, shaped)
+    with pytest.raises(ReachedStrategyConstruction):
+        dispatch(tmp_path, **RFD4, **ORAL, peptideExcludedAAs=list("AVLFIP"),
+                 peptideLengthMin=16, peptideLengthMax=16, template_inputs=TARGET_STRUCTURE)
+    assert rfd4_strategy_arguments["design_mode"] == "cyclic"
+
+
+def test_an_rfd4_run_ranks_for_solubility(tmp_path, rfd4_strategy_arguments):
+    with pytest.raises(ReachedStrategyConstruction):
+        dispatch(tmp_path, **RFD4, peptideSolubility=True, peptideOralDelivery=False,
+                 peptideDesignMode="cyclic", template_inputs=TARGET_STRUCTURE)
+    assert rfd4_strategy_arguments["design_mode"] == "cyclic"
+
+
+def test_profile_limits_do_not_bind_a_proposer_that_only_ranks(tmp_path, rfd4_strategy_arguments):
+    with pytest.raises(ReachedStrategyConstruction):
+        dispatch(tmp_path, **RFD4, **BICYCLIC, peptideSequenceMask="AARFKVWW", peptideLengthMin=16,
+                 peptideLengthMax=16, peptideUseInitialSequence=True, peptideInitialSequence="QMTWRFYRWWQILMGVFMF",
+                 peptideExcludedAAs=list("AVLFIP"), template_inputs=TARGET_STRUCTURE)
+    assert rfd4_strategy_arguments["design_mode"] == "bicyclic"
+
+
+@pytest.mark.parametrize("options, message", [
+    ({**RFD4, **ORAL, "peptideDesignMode": "linear"}, "不支持直链肽"),
+    ({**RFD4, **ORAL, "peptideChirality": "d"}, "L 型肽"),
+    ({**RFD4, "peptideSolubility": True, "peptideDesignMode": "linear"}, "cyclic or bicyclic"),
+    ({**RFD4, **BICYCLIC, "peptideSequenceMask": "AARFKVWW", "peptideLengthMin": 12}, "最短长度"),
+])
+def test_objective_requests_no_proposer_can_honor_are_refused_up_front(
+        tmp_path, rfd4_strategy_arguments, options, message):
+    with pytest.raises(ValueError, match=message):
+        dispatch(tmp_path, template_inputs=TARGET_STRUCTURE, **options)
+    assert rfd4_strategy_arguments == {}
+
+
+def test_a_strategy_follows_the_profile_when_its_engine_shapes_proposals():
+    assert design_strategy.Esm3Strategy.follows_profile() is True
+    assert design_strategy.Rfd4Strategy.follows_profile() is False
 
 
 def test_oral_suitability_joins_the_elite_objectives_only_when_scored():
