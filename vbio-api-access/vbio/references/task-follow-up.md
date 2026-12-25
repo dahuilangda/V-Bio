@@ -23,7 +23,8 @@ The default destination is `vbio-results/vbio-<task_id>.zip` in the current work
 1. Find the first line that names an exception, not the last. Quote that line and the stage it ran in.
 2. Name the layer that failed. A rejection without a task ID came from the submission and names the field. A peptide design delegates: a failure in generation points at the proposer, a failure in one candidate points at its scoring task.
 3. Separate the cause from what the log shows on the way. A request that fails at `INFO` level and is then skipped did not stop the task, when a later line names the input.
-4. Correct the cause or explain it to the user, then submit a new task. A failed task is not resumed.
+4. A message such as `MSA 搜索超时` or `MSA generation was incomplete` names the alignment step, which runs before any candidate is scored. The proposer is not at fault. When the receptor structure is uploaded, resubmit with `use_msa_server: false` and `msa_mode: none`; otherwise ask the operator about the MSA server. A request that follows a timed-out alignment of the same sequence can wait on the earlier search, so changing the search mode alone may not be enough.
+5. Correct the cause or explain it to the user, then submit a new task. A failed task is not resumed.
 
 ## Cancel or delete a task
 

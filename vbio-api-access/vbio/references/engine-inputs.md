@@ -90,6 +90,7 @@ In the `prediction` workflow `protenix2dock` generates one binder chain against 
 Each protein chain may declare an alignment policy with `msa`. No engine performs its own database search.
 
 - A chain without `msa` is aligned by the platform's MSA server. Such a job needs a configured server. `msa_mode` selects the search: `uniref`, `env` or `auto`. `msa_mode=none` turns the MSA server off, so every chain without a precomputed `msa` path runs as a single sequence.
+- `auto` means the environmental database for a chain of 50 residues or more and UniRef30 for a shorter one. The environmental search is the slow step, and a job gives up on an alignment at the platform's MSA timeout. Choose `uniref`, or `none` for a single sequence, when a large receptor does not need it or the deployment's MSA server is slow.
 - `msa: empty` runs the chain as a single sequence. It is the only way to request one, and short peptides are usually run this way.
 - An `msa` path names a precomputed A3M file on the server and is used as is; a file that does not exist is rejected.
 - Every chain keeps its own policy: an alignment is fetched only for chains without one. The policy is the same for every engine; `msa_mode` in `capabilities` only tells whether an engine reads the alignment from its input document or receives the file (`document`, `payload`).

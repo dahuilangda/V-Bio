@@ -52,6 +52,8 @@ For ESM3 a seed is a one-letter sequence with `X` for free positions. For RFD4 i
 
 The target structure of RFD4 has the target as its first polymer chain, with exactly as many residues as the target sequence in the YAML and no gaps in the numbering. A PDB or an mmCIF is accepted. Ligands, waters and alternative conformations are dropped. Without an experimental structure, predict the target first and upload the predicted receptor.
 
+Because the scorer holds an uploaded receptor at its coordinates, the alignment adds little to such a design. Send `use_msa_server: false` with `msa_mode: none`, which also keeps the task clear of the MSA server.
+
 Pocket residues given as chain and number name the uploaded structure and need it to be translated, with ESM3 too. Plain numbers count along the sequence in the YAML.
 
 ## Set the objectives
@@ -104,6 +106,7 @@ Report the outcome as a prediction, naming the engine and the metric of each num
 - An RFD4 seed that contains `X` or `C`.
 - An uploaded structure whose first chain differs from the target sequence, or pocket residues given as plain numbers when the user means the numbering of the structure.
 - `peptidePopulationSize` left at 16 for RFD4 without telling the user that every candidate is a separate co-folding task.
+- `msa_mode: auto` for a receptor of several hundred residues. It searches the environmental database, which can outlast the platform's MSA timeout and stop the design before scoring. With an uploaded receptor structure, send `use_msa_server: false` and `msa_mode: none`: the scorer keeps the receptor at the uploaded coordinates.
 - A failed design reported as "no binders". Read the failure first: [read a failure](task-follow-up.md#read-a-failure).
 
 The structures RFD4 generated are archived under `rfd4_generated/`. The ranked complexes are scored structures, as in any design, and their rows carry `proposal_group: "rfd4"`.

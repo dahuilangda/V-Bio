@@ -45,7 +45,7 @@ For a fixed custom residue, set `peptideFixedModifications` to `[{"position":3,"
 
 For a reference, set `peptideUseInitialSequence` to true and provide `peptideInitialSequence`. The permeability profile maps the seed to A V L I F P, trims or pads it to the requested nominal length and can change pinned residues. Review substitutions with the user. The permeability index does not establish activity or oral bioavailability. Omit both flags for standard design.
 
-RFD4 proposes rings against an uploaded target structure, and Protenix scores them. The Command Builder keeps `backend` on `rfd4` and names the scoring engine in `peptideScorerBackend`.
+RFD4 proposes rings against an uploaded target structure, and Protenix scores them. The Command Builder keeps `backend` on `rfd4` and names the scoring engine in `peptideScorerBackend`. The receptor is uploaded, so the MSA server is left out.
 
 ```json
 {
@@ -53,8 +53,8 @@ RFD4 proposes rings against an uploaded target structure, and Protenix scores th
   "fields": {
     "backend": "rfd4",
     "priority": "default",
-    "use_msa_server": true,
-    "msa_mode": "auto",
+    "use_msa_server": false,
+    "msa_mode": "none",
     "peptide_design_target_chain": "A",
     "peptide_design_options": {
       "peptideDesignMode": "cyclic",
