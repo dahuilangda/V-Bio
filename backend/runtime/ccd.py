@@ -118,7 +118,8 @@ class MmcifCcdCatalog(CcdCatalog):
 
     def read(self) -> frozenset[str]:
         if not self.path.is_file():
-            raise FileNotFoundError(f"标准 CCD components.cif 不存在: {self.path}")
+            raise FileNotFoundError(
+                f"标准 CCD components.cif 不存在: {self.path}（该路径须挂载进运行任务的 worker 容器）")
         stat = self.path.stat()
         return _mmcif_component_ids(str(self.path), stat.st_size, stat.st_mtime_ns)
 
