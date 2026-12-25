@@ -9,17 +9,18 @@ from unittest import mock
 import yaml
 from flask import Flask
 
+from backend.core.engine_capabilities import ENGINES
 from backend.routes.prediction import MSA_MODES, register_prediction_routes
+from backend.services.common_utils import normalize_chain_id_list
 
 _YAML = yaml.safe_dump({"sequences": [{"protein": {"id": "A", "sequence": "ACDEFGHIK"}}]})
 
 
-def _app() -> tuple[Flask, mock.Mock]:
+def _app(**overrides) -> tuple[Flask, mock.Mock]:
     app = Flask(__name__)
     predict_task = mock.Mock()
     predict_task.apply_async.return_value = SimpleNamespace(id="task-1")
-    register_prediction_routes(
-        app,
+    dependencies = dict(
         require_api_token=lambda handler: handler,
         logger=mock.Mock(),
         config_module=SimpleNamespace(MSA_SERVER_URL="http://msa", TENANT_MAX_DAILY=0),
@@ -33,6 +34,7 @@ def _app() -> tuple[Flask, mock.Mock]:
             "online": True, "queue": f"cap.{capability}.{priority}"},
         capability_from_prediction_backend=lambda _backend: "protenix",
     )
+    register_prediction_routes(app, **{**dependencies, **overrides})
     return app, predict_task
 
 
@@ -204,6 +206,80 @@ class PredictRouteOralDeliveryTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 400)
                 self.assertIn(message, response.get_json()["error"])
                 predict_task.apply_async.assert_not_called()
+
+
+TARGET_PDB = b"ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00  0.00           C\n"
+TARGET_META = json.dumps([{"file_name": "target.pdb", "format": "pdb", "target_chain_ids": ["A"]}])
+BICYCLIC = {"peptideDesignMode": "bicyclic", "peptideSequenceMask": "AARFKVWW",
+            "peptideLengthMin": 16, "peptideLengthMax": 16, "peptidePocketResidues": "A:41"}
+COMPLETE_DESIGNS = {
+    ("esm3", "bicyclic"): BICYCLIC,
+    ("rfd4", "linear"): {"peptideProposerBackend": "rfd4"},
+    ("rfd4", "cyclic"): {"peptideProposerBackend": "rfd4", "peptideDesignMode": "cyclic"},
+    ("rfd4", "bicyclic"): {"peptideProposerBackend": "rfd4", **BICYCLIC},
+}
+REQUIREMENT_FIELDS = {
+    "target_structure": (),
+    "seed": ("peptideSequenceMask", ),
+    "pocket": ("peptidePocketResidues", ),
+    "length_window": ("peptideLengthMin", "peptideLengthMax"),
+}
+
+
+def _target():
+    return {"template_files": [(io.BytesIO(TARGET_PDB), "target.pdb")], "template_meta": TARGET_META}
+
+
+def _design(app, options, target=True):
+    fields = {"backend": "protenix2dock", "workflow": "peptide_design",
+              "peptide_design_options": json.dumps({"peptideProposerBackend": "esm3", **options})}
+    return _post(app, **(fields | (_target() if target else {})))
+
+
+def _declared_requirements():
+    for proposer, engine in ENGINES.items():
+        if "design" not in (engine.get("peptide_roles") or []):
+            continue
+        for mode, requirements in (engine.get("design_requirements") or {}).items():
+            for requirement in requirements:
+                yield proposer, mode, requirement
+
+
+class PredictRouteDesignRequirementTests(unittest.TestCase):
+    def test_a_design_with_every_declared_requirement_reaches_dispatch(self):
+        for design, options in COMPLETE_DESIGNS.items():
+            with self.subTest(design=design):
+                app, predict_task = _app(normalize_chain_id_list=normalize_chain_id_list)
+                response = _design(app, options)
+                self.assertEqual(response.status_code, 202, response.get_json())
+                predict_task.apply_async.assert_called_once()
+
+    def test_a_design_missing_a_declared_requirement_is_refused(self):
+        for proposer, mode, requirement in _declared_requirements():
+            with self.subTest(proposer=proposer, mode=mode, requirement=requirement):
+                app, predict_task = _app(normalize_chain_id_list=normalize_chain_id_list)
+                options = {key: value for key, value in COMPLETE_DESIGNS[(proposer, mode)].items()
+                           if key not in REQUIREMENT_FIELDS[requirement]}
+                response = _design(app, options, target=requirement != "target_structure")
+                self.assertEqual(response.status_code, 400, response.get_json())
+                if requirement == "target_structure":
+                    self.assertIn("target structure", response.get_json()["error"])
+                predict_task.apply_async.assert_not_called()
+
+    def test_the_rfd4_backend_takes_the_target_structure_for_its_scoring_engine(self):
+        app, predict_task = _app(normalize_chain_id_list=normalize_chain_id_list)
+        options = {"peptideProposerBackend": "rfd4", "peptideScorerBackend": "mol1"}
+        response = _post(app, backend="rfd4", workflow="peptide_design",
+                         peptide_design_options=json.dumps(options), **_target())
+        self.assertEqual(response.status_code, 202, response.get_json())
+        self.assertEqual(predict_task.apply_async.call_args.kwargs["args"][0]["backend"], "rfd4")
+
+    def test_an_engine_without_template_support_still_refuses_the_upload(self):
+        app, predict_task = _app()
+        response = _post(app, backend="esmfold2", **_target())
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("esmfold2 does not support structure template uploads", response.get_json()["error"])
+        predict_task.apply_async.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

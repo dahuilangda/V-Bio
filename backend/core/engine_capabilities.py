@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Optional
 
 MATRIX_PATH = Path(__file__).resolve().parents[2] / "configs" / "engine_capabilities.json"
 
@@ -95,3 +96,23 @@ def engines_with_affinity(mode: str) -> list[str]:
         name for name in engines_for_workflow("lead_optimization")
         if engine_features(name, "lead_optimization").get("affinity") == mode
     ]
+
+
+DESIGN_REQUIREMENTS = ("target_structure", "seed", "pocket", "length_window")
+DESIGN_OBJECTIVES = ("shape", "rank")
+
+
+def engine_design_requirements(backend: str, design_mode: str) -> tuple[str, ...]:
+    engine = get_engine(backend, "peptide_design") or {}
+    return tuple((engine.get("design_requirements") or {}).get(design_mode) or ())
+
+
+def engine_design_objectives(backend: str) -> Optional[str]:
+    return (get_engine(backend, "peptide_design") or {}).get("design_objectives")
+
+
+def target_structure_error(backend: str, design_mode: str, template_inputs) -> Optional[str]:
+    if "target_structure" not in engine_design_requirements(backend, design_mode) or template_inputs:
+        return None
+    return (f"{backend} design needs the target structure: upload it with template_files as PDB or mmCIF, "
+            "or predict the target first and use that structure.")

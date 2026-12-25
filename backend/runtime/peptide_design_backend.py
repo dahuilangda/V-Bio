@@ -71,7 +71,7 @@ from backend.runtime.design_constants import (  # noqa: E402
     plddt_gate_for_chirality,
 )
 
-from backend.core.engine_capabilities import get_engine
+from backend.core.engine_capabilities import get_engine, target_structure_error
 from backend.runtime.storage import task_storage
 from backend.scheduling.capability_router import build_capability_queue
 from backend.services.common_utils import (
@@ -3927,6 +3927,9 @@ def run_peptide_design_backend(
     if not proposer_suffix and design_mode == "bicyclic":
         proposer_suffix = "C"
     if strategy_cls is Rfd4Strategy:
+        missing_target = target_structure_error(strategy_cls.name, design_mode, template_inputs)
+        if missing_target:
+            raise ValueError(missing_target)
         strategy = Rfd4Strategy(
             temp_dir=temp_dir,
             yaml_content=yaml_content,

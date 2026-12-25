@@ -20,6 +20,32 @@ def test_matrix_schema():
             assert ch in ("l", "d"), f"{engine_id}: 非法手性 {ch}"
 
 
+def test_design_engines_declare_what_each_mode_needs_and_how_objectives_apply():
+    from backend.core.engine_capabilities import (
+        DESIGN_OBJECTIVES,
+        DESIGN_REQUIREMENTS,
+        engine_design_objectives,
+        engine_design_requirements,
+    )
+
+    proposers = {name for name, engine in ENGINES.items() if "design" in (engine.get("peptide_roles") or [])}
+    assert proposers == {"esm3", "rfd4"}
+    for name in proposers:
+        assert engine_design_objectives(name) in DESIGN_OBJECTIVES, name
+        assert set(ENGINES[name].get("design_requirements") or {}) <= set(ENGINES[name]["design_modes"])
+        for mode in ENGINES[name]["design_modes"]:
+            assert set(engine_design_requirements(name, mode)) <= set(DESIGN_REQUIREMENTS), (name, mode)
+    assert engine_design_requirements("rfd4", "linear") == ("target_structure",)
+    assert engine_design_requirements("rfd4", "bicyclic") == (
+        "target_structure", "seed", "pocket", "length_window")
+    assert engine_design_requirements("esm3", "bicyclic") == ("seed", "pocket", "length_window")
+    assert engine_design_requirements("esm3", "cyclic") == ()
+    assert engine_design_requirements("protenix", "linear") == ()
+    assert engine_design_objectives("esm3") == "shape"
+    assert engine_design_objectives("rfd4") == "rank"
+    assert engine_design_objectives("protenix") is None
+
+
 def test_active_engines_cover_frontend_options():
     active = set(active_engine_ids())
     for engine_id in ("protenix2dock", "mol1", "rfd4", "protenix", "boltz", "alphafold3"):

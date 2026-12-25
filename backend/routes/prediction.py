@@ -13,6 +13,7 @@ from backend.core.engine_capabilities import (
     active_engine_ids,
     engine_supports_feature,
     get_engine,
+    target_structure_error,
 )
 from backend.runtime.backends import (
     is_structure_backend,
@@ -655,14 +656,15 @@ def register_prediction_routes(
                 'content_base64': base64.b64encode(content_bytes).decode('utf-8'),
             })
 
-        if template_inputs and not engine_supports_feature(backend, 'template', workflow):
-            return jsonify({'error': f"{backend} does not support structure template uploads.",
+        scoring_backend = (rfd4_score_backend(backend, peptide_design_options)
+                           if proposer_uses_rfd4 else backend)
+        if template_inputs and not engine_supports_feature(scoring_backend, 'template', workflow):
+            return jsonify({'error': f"{scoring_backend} does not support structure template uploads.",
                             'backend': backend}), 400
         if workflow == 'peptide_design':
-            scoring_backend = (rfd4_score_backend(backend, peptide_design_options)
-                               if proposer_uses_rfd4 else backend)
-        else:
-            scoring_backend = backend
+            missing_target = target_structure_error(proposer_backend_sel, design_mode, template_inputs)
+            if missing_target:
+                return jsonify({'error': missing_target, 'backend': backend}), 400
         if not is_structure_backend(scoring_backend):
             return jsonify({'error': f"'{scoring_backend}' is not a structure engine.", 'backend': backend}), 400
         try:

@@ -239,7 +239,15 @@
         "ncaa": true,
         "template": false,
         "affinity": "none"
-      }
+      },
+      "design_requirements": {
+        "bicyclic": [
+          "seed",
+          "pocket",
+          "length_window"
+        ]
+      },
+      "design_objectives": "shape"
     },
     "rfd4": {
       "label": "RFD4-Proteina",
@@ -251,11 +259,28 @@
         "l"
       ],
       "design_modes": [
-        "linear"
+        "linear",
+        "cyclic",
+        "bicyclic"
       ],
       "peptide_roles": [
         "design"
       ],
+      "design_requirements": {
+        "linear": [
+          "target_structure"
+        ],
+        "cyclic": [
+          "target_structure"
+        ],
+        "bicyclic": [
+          "target_structure",
+          "seed",
+          "pocket",
+          "length_window"
+        ]
+      },
+      "design_objectives": "rank",
       "features": {
         "pocket": false,
         "custom_ccd": false,

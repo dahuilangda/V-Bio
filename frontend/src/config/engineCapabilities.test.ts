@@ -4,8 +4,10 @@ import {
   ENGINES,
   engineCapability,
   engineOptionsFor,
-  engineSupportsFeature
+  engineSupportsFeature,
+  peptideEngineOptionsFor
 } from './engineCapabilities';
+import type { DesignMode } from './engineCapabilities';
 
 describe('engine capabilities', () => {
   it('offers only structure engines for prediction', () => {
@@ -16,6 +18,34 @@ describe('engine capabilities', () => {
   it('keeps the design engine inside peptide design', () => {
     expect(engineOptionsFor({ workflow: 'prediction' }).map((option) => option.value)).not.toContain('rfd4');
     expect(ENGINES.rfd4.workflows).toEqual(['peptide_design']);
+  });
+
+  it('offers RFD4 as a design strategy in every design mode', () => {
+    const modes: DesignMode[] = ['linear', 'cyclic', 'bicyclic'];
+    expect(ENGINES.rfd4.design_modes).toEqual(modes);
+    for (const designMode of modes) {
+      expect(peptideEngineOptionsFor({ role: 'design', chirality: 'l', designMode }).map((option) => option.value))
+        .toEqual(['esm3', 'rfd4']);
+    }
+    expect(peptideEngineOptionsFor({ role: 'design', chirality: 'd', designMode: 'linear' }).map((option) => option.value))
+      .toEqual(['esm3']);
+  });
+
+  it('declares what each design mode needs and how objectives apply', () => {
+    const declarations = (id: string) => ({
+      requirements: ENGINES[id].design_requirements, objectives: ENGINES[id].design_objectives
+    });
+    expect(declarations('esm3')).toEqual({
+      requirements: { bicyclic: ['seed', 'pocket', 'length_window'] }, objectives: 'shape'
+    });
+    expect(declarations('rfd4')).toEqual({
+      requirements: {
+        linear: ['target_structure'], cyclic: ['target_structure'],
+        bicyclic: ['target_structure', 'seed', 'pocket', 'length_window']
+      },
+      objectives: 'rank'
+    });
+    expect(declarations('protenix2dock')).toEqual({ requirements: undefined, objectives: undefined });
   });
 
   it('declares template support per engine', () => {

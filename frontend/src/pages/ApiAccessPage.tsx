@@ -1882,7 +1882,7 @@ ${submitTaskIdCapture}`;
             {(isPredictionWorkflow || isVirtualScreeningWorkflow || (LEAD_OPT_API_ACCESS_ENABLED && isLeadOptimizationWorkflow)) && (
               <>
                 {isPeptideDesignWorkflow && (
-                  <Field label="Design Engine" hint="RFD4 uses a seed motif and target complex. ESM3 refines candidates over successive generations.">
+                  <Field label="Design Engine" hint="RFD4 generates L-peptides in one pass from an uploaded target structure; bicyclic design also needs a seed motif and pocket. ESM3 refines candidates over successive generations.">
                     <select
                       value={builderDesignStrategy}
                       onChange={(e) => {

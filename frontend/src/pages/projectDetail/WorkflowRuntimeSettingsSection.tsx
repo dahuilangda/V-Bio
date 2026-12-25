@@ -1022,7 +1022,7 @@ export function WorkflowRuntimeSettingsSection({
         }).length > 0 && (
           <Field
             label="Design Strategy"
-            hint="ESM3 refines L- or D-peptides over generations. RFD4 generates linear L-peptides from a motif in one pass."
+            hint="ESM3 refines L- or D-peptides over generations. RFD4 generates L-peptides in one pass from an uploaded target structure; bicyclic design starts from a seed motif and pocket."
           >
             <select
               value={peptideProposerBackend}

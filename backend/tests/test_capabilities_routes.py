@@ -42,6 +42,18 @@ class CapabilitiesTests(unittest.TestCase):
         self.assertEqual({name for name, engine in engines.items() if 'prediction' in engine['workflows']},
                          {"boltz", "alphafold3", "protenix", "protenix2dock", "mol1", "esmfold2"})
 
+    def test_capabilities_report_what_each_design_mode_needs(self):
+        engines = client().get('/capabilities').get_json()['engines']
+        self.assertEqual(engines['rfd4']['design_modes'], ['linear', 'cyclic', 'bicyclic'])
+        self.assertEqual(engines['rfd4']['design_objectives'], 'rank')
+        self.assertEqual(engines['rfd4']['design_requirements'], {
+            'linear': ['target_structure'], 'cyclic': ['target_structure'],
+            'bicyclic': ['target_structure', 'seed', 'pocket', 'length_window']})
+        self.assertEqual(engines['esm3']['design_objectives'], 'shape')
+        self.assertEqual(engines['esm3']['design_requirements'], {
+            'bicyclic': ['seed', 'pocket', 'length_window']})
+        self.assertNotIn('design_requirements', engines['protenix2dock'])
+
     def test_capabilities_report_the_effective_features_and_constraints_per_workflow(self):
         from backend.core import engine_capabilities
 

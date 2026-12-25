@@ -13,6 +13,10 @@ export type DesignMode = 'linear' | 'cyclic' | 'bicyclic';
 
 export type PeptideRole = 'design' | 'score';
 
+export type DesignRequirement = 'target_structure' | 'seed' | 'pocket' | 'length_window';
+
+export type DesignObjectives = 'shape' | 'rank';
+
 export interface EngineFeatures {
   pocket: boolean;
   custom_ccd: boolean;
@@ -35,6 +39,8 @@ export interface EngineCapability {
   chirality: Chirality[];
   design_modes: DesignMode[];
   peptide_roles?: PeptideRole[];
+  design_requirements?: Partial<Record<DesignMode, DesignRequirement[]>>;
+  design_objectives?: DesignObjectives;
   constraints?: Record<string, string>;
   features: EngineFeatures;
   modification_support?: EngineModificationSupport;
