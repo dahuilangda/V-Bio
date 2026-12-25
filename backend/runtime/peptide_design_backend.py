@@ -41,8 +41,8 @@ from backend.runtime.linker_measurement import (
     rebuild_single_atom_linker_anchor,
 )
 from backend.runtime.msa_pipeline import (
+    MsaPolicy,
     ensure_nonempty_a3m_file,
-    msa_policy,
     msa_search_concurrency,
 )
 
@@ -1406,7 +1406,7 @@ def _seed_single_sequence_binder_msas(sequences: List[str]) -> int:
         sequence = str(raw or "").strip().upper()
         if not sequence:
             continue
-        path = msa_cache_path(sequence, "auto")
+        path = MsaPolicy().cache_path(sequence)
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists():
             continue
@@ -1424,6 +1424,7 @@ def _seed_single_sequence_binder_msas(sequences: List[str]) -> int:
 def _prefetch_generation_binder_msas(
     sequences: List[str],
     on_progress: Optional[Callable[[int, int], None]] = None,
+    msa: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, str]:
     unique = list(dict.fromkeys(str(s or "").strip().upper() for s in sequences if str(s or "").strip()))
     if not unique:
@@ -1435,8 +1436,10 @@ def _prefetch_generation_binder_msas(
     max_workers = max(1, min(msa_search_concurrency(), len(unique)))
     t0 = time.time()
     assignments: Dict[str, str] = {}
+    task_policy = MsaPolicy.from_args(msa)
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futures = {pool.submit(binder_msa_assignment, sequence): sequence for sequence in unique}
+        futures = {
+            pool.submit(binder_msa_assignment, sequence, task_policy): sequence for sequence in unique}
         done_count = 0
         for future in as_completed(futures):
             sequence = futures[future]
@@ -1459,8 +1462,10 @@ def _dpeptide_predict_target_structure(
     backend: str,
     work_dir: Path,
     seed: int,
+    msa: Optional[Dict[str, Any]] = None,
 ) -> Path:
     work_dir.mkdir(parents=True, exist_ok=True)
+    policy = MsaPolicy.from_args(msa or {})
     fasta = work_dir / "target.fasta"
     fasta.write_text(f">target\n{sequence}\n")
 
@@ -1474,14 +1479,15 @@ def _dpeptide_predict_target_structure(
     from backend.worker.tasks import predict_task
 
     try:
-        _cached = str(msa_cache_path(sequence, "auto"))
-        if not (MSA_CACHE_CONFIG["enable_cache"]
+        _cached = str(policy.cache_path(sequence))
+        if policy.enabled and not (
+                MSA_CACHE_CONFIG["enable_cache"]
                 and os.path.exists(_cached)
                 and ensure_nonempty_a3m_file(_cached, sequence,
                                               context="受体预取缓存校验",
                                               header="target")):
             _msa = request_msa_from_server(sequence, timeout=900,
-                                           msa_mode="auto")
+                                           msa_mode=policy.mode)
             if _msa and MSA_CACHE_CONFIG["enable_cache"]:
                 os.makedirs(MSA_CACHE_CONFIG["cache_dir"], exist_ok=True)
                 if save_msa_result_to_file(_msa, _cached):
@@ -1498,7 +1504,7 @@ def _dpeptide_predict_target_structure(
             "backend": ("boltz" if str(backend).startswith("boltz") else "protenix"),
             "model_name": None,
             "seed": int(seed),
-            "use_msa_server": True,
+            **policy.as_args(),
             "workflow": "prediction",
         }},
         queue=("cap.boltz2.default" if str(backend).startswith("boltz") else "cap.protenix.default"),
@@ -2153,7 +2159,7 @@ def _dpeptide_prepare_d_target(
     if uploaded is None:
         target_seq = _dpeptide_target_sequence(base_yaml_data, target_chain_id)
         uploaded = _dpeptide_predict_target_structure(
-            target_seq, backend, work_root / "target_pred", seed)
+            target_seq, backend, work_root / "target_pred", seed, msa=predict_args)
     if not uploaded.exists() or uploaded.stat().st_size == 0:
         raise RuntimeError(
             f"靶标结构文件为空或不存在: {uploaded} "
@@ -4105,6 +4111,7 @@ def run_peptide_design_backend(
         return rows
 
     runtime_predict_args = dict(predict_args)
+    runtime_predict_args.update(MsaPolicy.from_args(predict_args).as_args())
     if "seed" in runtime_predict_args:
         runtime_predict_args.pop("seed", None)
     runtime_predict_args.pop("peptide_gpu_ids", None)
@@ -4285,6 +4292,7 @@ def run_peptide_design_backend(
                 [str(c.get("sequence") or "") for c in generation_candidates
                  if str(c.get("sequence") or "") == initial_sequence],
                 on_progress=_report_msa_prefetch,
+                msa=predict_args,
             )
         else:
             generation_binder_msa = {}
@@ -5084,7 +5092,7 @@ def run_peptide_design_backend(
                             cyclic_headtail=(design_mode == "cyclic"),
                             peptide_chain_letter=_pep_letter,
                             receptor_chain_letters=_rec_letters,
-                            msa=msa_policy(predict_args),
+                            msa=MsaPolicy.from_args(predict_args).as_args(),
                             residues=_refine_residues(job.get("modifications"), _pep_letter, ccd_resolution))
                 except (RuntimeError, ValueError) as d_exc:
                     stage_contexts.append({
@@ -5143,7 +5151,7 @@ def run_peptide_design_backend(
                             cyclic_headtail=(design_mode == "cyclic"),
                             peptide_chain_letter=_pep_letter,
                             receptor_chain_letters=_rec_letters,
-                            msa=msa_policy(predict_args),
+                            msa=MsaPolicy.from_args(predict_args).as_args(),
                             residues=_refine_residues(job.get("modifications"), _pep_letter, ccd_resolution))
                 except (RuntimeError, ValueError) as pocket_exc:
                     stage_contexts.append({
@@ -5192,7 +5200,7 @@ def run_peptide_design_backend(
                             cyclic_headtail=(design_mode == "cyclic"),
                             peptide_chain_letter=_pep_letter,
                             receptor_chain_letters=_rec_letters,
-                            msa=msa_policy(predict_args),
+                            msa=MsaPolicy.from_args(predict_args).as_args(),
                             residues=_refine_residues(job.get("modifications"), _pep_letter, ccd_resolution))
                 except (RuntimeError, ValueError) as stage_exc:
                     stage_contexts.append({

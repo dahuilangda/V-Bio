@@ -11,6 +11,7 @@ import tarfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Dict, Optional
 
 import requests
 import yaml
@@ -23,6 +24,7 @@ from backend.runtime.af3_adapter import safe_filename
 from backend.services.common_utils import (
     ProteinMsaMode,
     classify_protein_msa,
+    coerce_bool,
     extract_protein_msa_policies,
     normalize_chain_id_list,
 )
@@ -177,28 +179,60 @@ def _release_active_msa_ticket(ticket_id: str) -> None:
         logging.getLogger(__name__).warning('MSA ticket %s could not be released: %s', ticket_id, exc)
 
 
-def resolve_msa_mode(sequence: str, msa_mode: str) -> str:
-    if msa_mode != "auto":
-        return msa_mode
+SEARCH_TIERS = ("uniref", "env")
+OFF = "off"
+
+
+def coerce_msa_mode(value: Any) -> str:
+    mode = str(value or "").strip().lower()
+    return mode if mode in SEARCH_TIERS or mode == OFF else "auto"
+
+
+def resolve_msa_mode(sequence: str, msa_mode: Any) -> str:
+    mode = msa_mode.mode if isinstance(msa_mode, MsaPolicy) else coerce_msa_mode(msa_mode)
+    if mode in SEARCH_TIERS:
+        return mode
     normalized = "".join(
         aa if aa in "ACDEFGHIKLMNPQRSTVWY" else "A"
         for aa in str(sequence or "").strip().upper())
     return "env" if len(normalized) >= 50 else "uniref"
 
 
-def msa_cache_path(sequence: str, msa_mode: str = "env") -> Path:
-    tier = resolve_msa_mode(sequence, msa_mode)
-    suffix = "" if tier == "env" else f"_{tier}"
-    return Path(MSA_CACHE_CONFIG["cache_dir"]) / f"msa_{get_sequence_hash(sequence)}{suffix}.a3m"
+@dataclass(frozen=True)
+class MsaPolicy:
+    mode: str = "auto"
+
+    @classmethod
+    def coerce(cls, value: Any) -> "MsaPolicy":
+        return value if isinstance(value, MsaPolicy) else cls(coerce_msa_mode(value))
+
+    @classmethod
+    def from_args(cls, predict_args: Optional[dict]) -> "MsaPolicy":
+        args = predict_args or {}
+        mode = coerce_msa_mode(args.get("msa_mode"))
+        if not coerce_bool(args.get("use_msa_server"), True) or mode == OFF:
+            return cls(OFF)
+        return cls(mode)
+
+    @property
+    def enabled(self) -> bool:
+        return self.mode != OFF
+
+    def cache_path(self, sequence: str) -> Path:
+        tier = resolve_msa_mode(sequence, self.mode)
+        suffix = "" if tier == "env" else f"_{tier}"
+        return Path(MSA_CACHE_CONFIG["cache_dir"]) / f"msa_{get_sequence_hash(sequence)}{suffix}.a3m"
+
+    def as_args(self) -> dict:
+        return {"use_msa_server": self.enabled, "msa_mode": self.mode}
 
 
-def msa_policy(predict_args: dict) -> dict:
-    return {"use_msa_server": predict_args.get("use_msa_server", True),
-            "msa_mode": str(predict_args.get("msa_mode") or "").strip().lower()}
+def msa_cache_path(sequence: str, msa_mode: Any = "env") -> Path:
+    return MsaPolicy.coerce(msa_mode).cache_path(sequence)
 
 
 def request_msa_from_server(
-    sequence: str, timeout: Optional[int] = None, msa_mode: str = "auto",
+    sequence: str, timeout: Optional[int] = None, msa_mode: Any = "auto",
 ) -> Optional[dict]:
     ticket_id = ""
     try:
@@ -401,7 +435,7 @@ def parse_a3m_content(a3m_content: str) -> list:
         })
 
     return entries
-def generate_msa_for_sequences(yaml_content: str, temp_dir: str, msa_mode: str = "auto") -> bool:
+def generate_msa_for_sequences(yaml_content: str, temp_dir: str, msa_mode: Any = "auto") -> bool:
     try:
         print(f"开始为蛋白质序列生成 MSA", file=sys.stderr)
 
@@ -470,7 +504,8 @@ def generate_msa_for_sequences(yaml_content: str, temp_dir: str, msa_mode: str =
                     continue
                 print(f"[WARN] 缓存中的 MSA 文件为空，准备重新生成: {cached_msa_path}", file=sys.stderr)
 
-            msa_result = request_msa_from_server(sequence, timeout=msa_timeout, msa_mode=msa_mode)
+            msa_result = request_msa_from_server(
+                sequence, timeout=msa_timeout, msa_mode=MsaPolicy.coerce(msa_mode).mode)
             if msa_result:
                 if save_msa_result_to_file(msa_result, output_path):
                     if ensure_nonempty_a3m_file(
@@ -532,20 +567,25 @@ def _assert_msa_server_configured() -> str:
     return msa_server_url
 
 
-def build_alignments(yaml_content: str, work_dir: str, msa_mode: str = "auto") -> AlignmentBundle:
+def build_alignments(yaml_content: str, work_dir: str, msa_mode: Any = "auto") -> AlignmentBundle:
+    task = MsaPolicy.coerce(msa_mode)
     policies = extract_protein_msa_policies(yaml_content)
     bundle = AlignmentBundle(
-        fetched=any(policy.mode is ProteinMsaMode.EXTERNAL for policy in policies))
+        fetched=any(chain.mode is ProteinMsaMode.EXTERNAL for chain in policies))
     if bundle.fetched:
+        if not task.enabled:
+            raise ValueError(
+                "MSA server is off for this task; declare msa: empty on every protein chain that should "
+                "run as a single sequence.")
         _assert_msa_server_configured()
-        if not generate_msa_for_sequences(yaml_content, work_dir, msa_mode=msa_mode):
+        if not generate_msa_for_sequences(yaml_content, work_dir, msa_mode=task):
             raise RuntimeError("MSA generation was incomplete for the chains that need the MSA server.")
-    for policy in policies:
-        for chain_id in policy.chain_ids:
-            if policy.mode is ProteinMsaMode.EXTERNAL:
+    for chain in policies:
+        for chain_id in chain.chain_ids:
+            if chain.mode is ProteinMsaMode.EXTERNAL:
                 bundle.paths[chain_id] = Path(work_dir) / f"{safe_filename(chain_id)}_msa.a3m"
-            elif policy.mode is ProteinMsaMode.PROVIDED:
-                declared = Path(str(policy.value).strip()).expanduser()
+            elif chain.mode is ProteinMsaMode.PROVIDED:
+                declared = Path(str(chain.value).strip()).expanduser()
                 bundle.paths[chain_id] = declared if declared.is_absolute() else Path(work_dir) / declared
     missing = sorted(str(path) for path in bundle.paths.values() if not path.is_file())
     if missing:

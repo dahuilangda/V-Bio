@@ -66,9 +66,10 @@ from backend.runtime.affinity_support import (
     find_ligand_resname_in_cif,
 )
 from backend.runtime.msa_pipeline import (
+    MsaPolicy,
+    build_alignments,
     ensure_nonempty_a3m_file,
     get_redis_client_optional,
-    build_alignments,
     request_msa_from_server,
     sanitize_a3m_file,
     save_msa_result_to_file,
@@ -735,18 +736,17 @@ def _clear_peptide_subtask_registry(parent_task_id: str) -> None:
     candidate_pool.forget_subtasks(parent_task_id)
 
 
-def binder_msa_assignment(binder_sequence: str) -> str:
-    from backend.runtime.msa_pipeline import msa_cache_path
-
+def binder_msa_assignment(binder_sequence: str, policy: MsaPolicy | None = None) -> str:
+    policy = policy or MsaPolicy()
     sequence = str(binder_sequence or "").strip().upper()
     if not sequence:
         raise RuntimeError("binder MSA 预取收到空序列")
-    cached = msa_cache_path(sequence, "auto")
+    cached = policy.cache_path(sequence)
     if MSA_CACHE_CONFIG["enable_cache"] and cached.is_file():
         sanitize_a3m_file(str(cached), context="binder 缓存原文件")
         if ensure_nonempty_a3m_file(str(cached), sequence, context="binder 缓存校验", header="binder"):
             return str(cached)
-    msa_result = request_msa_from_server(sequence, timeout=1800, msa_mode="auto")
+    msa_result = request_msa_from_server(sequence, timeout=1800, msa_mode=policy.mode)
     if not msa_result or not save_msa_result_to_file(msa_result, str(cached)):
         raise RuntimeError(f"binder MSA 搜索失败（{sequence[:12]}…）— 请检查 MSA 服务健康状态")
     if not ensure_nonempty_a3m_file(str(cached), sequence, context="binder 下载写入", header="binder"):
@@ -967,7 +967,7 @@ def main():
                             _resolve_backend_results_root(worker_backend, worker_task_id, worker_temp_dir))
                         worker_alignments = build_alignments(
                             worker_yaml_content, str(worker_work_root),
-                            str(worker_predict_args.get("msa_mode") or "auto"))
+                            MsaPolicy.from_args(worker_predict_args))
                     worker_options["alignments"] = worker_alignments
                     worker_engine.execute(
                     PredictionRequest.from_yaml(worker_yaml_content),
@@ -1060,7 +1060,7 @@ def main():
                 seed = engine.resolve_seed(seed)
                 if engine.msa_mode is not DeliveryMode.NONE:
                     alignments = build_alignments(
-                        processed_yaml, work_root, str(predict_args.get("msa_mode") or "auto"))
+                        processed_yaml, work_root, MsaPolicy.from_args(predict_args))
             if workflow == "peptide_design":
                 if templates:
                     processed_yaml = remap_constraints_by_template_alignment(processed_yaml, templates.payloads)

@@ -421,7 +421,7 @@ def test_every_refine_dispatch_in_the_design_loop_carries_the_task_policy():
     import inspect
     loop = inspect.getsource(rsp.run_peptide_design_backend)
     assert loop.count("_dpeptide_dispatch_refine(") == 3
-    assert loop.count("msa=msa_policy(predict_args)") == 3
+    assert loop.count("msa=MsaPolicy.from_args(predict_args).as_args()") == 3
 
 
 def test_worker_passes_blind_flag():
