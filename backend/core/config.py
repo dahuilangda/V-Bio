@@ -232,6 +232,8 @@ RFD4_DOCKER_IMAGE = os.environ.get(
 RFD4_DATA_DIR = os.environ.get("RFD4_DATA_DIR", "/data/rfd4-proteina")
 RFD4_NUM_DESIGNS = _parse_int_env("RFD4_NUM_DESIGNS", 2)
 RFD4_CONTIG = os.environ.get("RFD4_CONTIG", "")
+RFD4_HF_ENDPOINT = os.environ.get("RFD4_HF_ENDPOINT", "")
+RFD4_DOCKER_NETWORK = os.environ.get("RFD4_DOCKER_NETWORK", "none")
 PROTENIX_MODEL_NAME = os.environ.get("PROTENIX_MODEL_NAME", "protenix-v2")
 PROTENIX_SOURCE_DIR = os.environ.get(
     "PROTENIX_SOURCE_DIR",

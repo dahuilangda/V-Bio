@@ -14,9 +14,17 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import yaml
 
-from backend.core.config import RFD4_CONTIG, RFD4_DATA_DIR, RFD4_DOCKER_IMAGE, RFD4_NUM_DESIGNS
+from backend.core.config import (
+    RFD4_CONTIG,
+    RFD4_DATA_DIR,
+    RFD4_DOCKER_IMAGE,
+    RFD4_DOCKER_NETWORK,
+    RFD4_HF_ENDPOINT,
+    RFD4_NUM_DESIGNS,
+)
 from backend.runtime import bicyclic_linkers, rfd4_adapter
 from backend.runtime.rfd4_adapter import MIN_CLOSURE_RESIDUES
+from backend.runtime.backends.model_cache import HubCache
 from backend.runtime.backends.support import (
     determine_docker_gpu_arg,
     resolve_backend_results_root,
@@ -69,12 +77,15 @@ def run_rfd4_backend(
     gpu_arg = determine_docker_gpu_arg(os.environ.get("CUDA_VISIBLE_DEVICES"))
     run_token = safe_runtime_token(task_id or Path(temp_dir).name)
     engine_out_dir = Path(temp_dir) / "rfd4_output"
+    cache = HubCache(
+        f"{RFD4_DATA_DIR}/hf_cache", "/workspace/hf_cache",
+        endpoint=str(RFD4_HF_ENDPOINT or "").strip())
+    network = str(RFD4_DOCKER_NETWORK or "").strip()
     command = [
         "docker", "run", "--rm", *task_labels(run_token, "rfd4", "generate"),
         "--runtime", "nvidia", "--gpus", gpu_arg,
-        "-e", "HF_HOME=/workspace/hf_cache",
-        "-e", "HF_ENDPOINT=https://hf-mirror.com",
-        "-v", f"{RFD4_DATA_DIR}/hf_cache:/workspace/hf_cache",
+        *cache.volume(), *cache.environment(),
+        *(["--network", network] if network else []),
         "-v", f"{temp_dir}:{temp_dir}",
         "-v", f"{input_dir}:/workspace/input:ro",
         "-w", "/workspace",

@@ -203,6 +203,10 @@ RFD4_DATA_DIR = "/data/rfd4-proteina"
 RFD4_NUM_DESIGNS = 2
 # 覆盖默认 binder contig（默认 "12-22, /0, A1-<靶标长度>"）
 RFD4_CONTIG = ""
+# 留空时生成容器离线运行（权重只读 RFD4_DATA_DIR/hf_cache）；仅全新机器首次拉取权重时填镜像地址
+RFD4_HF_ENDPOINT = ""
+# 生成容器的 docker 网络，none 表示断网运行；留空则使用 docker 默认网络
+RFD4_DOCKER_NETWORK = "none"
 
 [nesso]
 NESSO_DOCKER_IMAGE = "vbio-nesso-runtime:1.0.0"

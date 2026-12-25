@@ -213,7 +213,8 @@ def test_bicyclic_candidate_without_three_anchors_is_skipped(tmp_path, dispatche
     assert "恰好 3 个 Cys 锚点" in capsys.readouterr().err
 
 
-def test_generation_output_stays_in_the_task_workspace(tmp_path, monkeypatch):
+@pytest.fixture
+def docker_commands(monkeypatch):
     commands = []
     monkeypatch.setattr("backend.worker.docker_cmd.ensure_image", lambda image: None)
     monkeypatch.setattr(rfd4_strategy, "ensure_image", lambda image: None)
@@ -231,18 +232,30 @@ def test_generation_output_stays_in_the_task_workspace(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(rfd4_strategy.subprocess, "run", fake_run)
+    return commands
+
+
+def run_generation(tmp_path):
     task_dir = tmp_path / "task"
     task_dir.mkdir()
     archive = tmp_path / "generation.zip"
     target = [{"file_name": "target.pdb", "format": "pdb",
                "content_base64": base64.b64encode(_TARGET_PDB.encode()).decode()}]
-
     rfd4_strategy.run_rfd4_backend(
         temp_dir=str(task_dir),
         yaml_content="version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: AAA\n",
         output_archive_path=str(archive), template_inputs=target, task_id="task-1", num_designs=1)
+    return task_dir, archive
 
-    command = commands[0]
+
+def values_after(command, flag):
+    return [command[index + 1] for index, part in enumerate(command) if part == flag]
+
+
+def test_generation_output_stays_in_the_task_workspace(tmp_path, docker_commands):
+    task_dir, archive = run_generation(tmp_path)
+
+    command = docker_commands[0]
     assert command[command.index("--out-dir") + 1] == str(task_dir / "rfd4_output")
     assert f"{task_dir}:{task_dir}" in command
     assert all("/runs" not in part for part in command)
@@ -251,3 +264,32 @@ def test_generation_output_stays_in_the_task_workspace(tmp_path, monkeypatch):
             "design_0/model_generated.cif", "inference_metrics/per_example_metrics.csv",
             "rfd4_spec_resolved.yaml", "summary.json"]
     assert not archive.with_name(archive.name + ".staging").exists()
+
+
+def test_generation_container_runs_offline_from_the_local_weight_cache(tmp_path, monkeypatch, docker_commands):
+    data_dir = tmp_path / "engine"
+    monkeypatch.setattr(rfd4_strategy, "RFD4_DATA_DIR", str(data_dir))
+    monkeypatch.setattr(rfd4_strategy, "RFD4_HF_ENDPOINT", "")
+    monkeypatch.setattr(rfd4_strategy, "RFD4_DOCKER_NETWORK", "none")
+
+    run_generation(tmp_path)
+
+    command = docker_commands[0]
+    assert values_after(command, "--volume") == [f"{data_dir}/hf_cache:/workspace/hf_cache"]
+    assert values_after(command, "--env") == [
+        "HF_HOME=/workspace/hf_cache", "HF_HUB_OFFLINE=1", "TRANSFORMERS_OFFLINE=1"]
+    assert values_after(command, "--network") == ["none"]
+
+
+@pytest.mark.parametrize("network", ["", "bridge"])
+def test_generation_container_reaches_a_mirror_only_to_warm_the_cache(
+        tmp_path, monkeypatch, docker_commands, network):
+    monkeypatch.setattr(rfd4_strategy, "RFD4_HF_ENDPOINT", "https://hf-mirror.com")
+    monkeypatch.setattr(rfd4_strategy, "RFD4_DOCKER_NETWORK", network)
+
+    run_generation(tmp_path)
+
+    command = docker_commands[0]
+    assert values_after(command, "--env") == [
+        "HF_HOME=/workspace/hf_cache", "HF_ENDPOINT=https://hf-mirror.com"]
+    assert values_after(command, "--network") == ([network] if network else [])

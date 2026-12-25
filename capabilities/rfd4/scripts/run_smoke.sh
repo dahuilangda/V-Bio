@@ -4,6 +4,16 @@ set -euo pipefail
 GPU="${GPU:-0}"
 IMAGE="${IMAGE:-rfd4-proteina-engine:cu13}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CACHE_DIR="${RFD4_HF_CACHE_DIR:-/data/rfd4-proteina/hf_cache}"
+
+if [ -n "${RFD4_HF_ENDPOINT:-}" ]; then
+  CACHE_ARGS=(-e HF_HOME=/workspace/hf_cache -e "HF_ENDPOINT=$RFD4_HF_ENDPOINT"
+    -e HTTP_PROXY="${RFD4_HTTP_PROXY:-}" -e HTTPS_PROXY="${RFD4_HTTP_PROXY:-}"
+    -e NO_PROXY=localhost,127.0.0.1)
+else
+  CACHE_ARGS=(-e HF_HOME=/workspace/hf_cache -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1
+    --network none)
+fi
 
 fail=0
 run_case() {
@@ -11,12 +21,9 @@ run_case() {
   rm -rf "/data/rfd4-proteina/$host_out"  # stale artifacts would satisfy the count
   echo "[$(date +%H:%M:%S)] $name start"
   docker run --rm --runtime nvidia --gpus "device=$GPU" \
-    -e HF_HOME=/workspace/hf_cache \
-    -e HF_ENDPOINT=https://hf-mirror.com \
-    -e HTTP_PROXY="${RFD4_HTTP_PROXY:-}" -e HTTPS_PROXY="${RFD4_HTTP_PROXY:-}" \
-    -e NO_PROXY=localhost,127.0.0.1 \
+    "${CACHE_ARGS[@]}" \
     -v "$ROOT/examples:/workspace/examples:ro" \
-    -v /data/rfd4-proteina/hf_cache:/workspace/hf_cache \
+    -v "$CACHE_DIR:/workspace/hf_cache" \
     -v /data/rfd4-proteina/runs:/workspace/runs \
     -w /workspace \
     --entrypoint python3 \

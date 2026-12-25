@@ -99,9 +99,12 @@ GPU=0 bash capabilities/rfd4/scripts/run_smoke.sh
 ```
 
 Generates the four cases sequentially and asserts artifact counts; any case
-failing fails the whole run. The first run pulls weights via
-`HF_ENDPOINT=https://hf-mirror.com` (~1.7 GB; measured an order of magnitude
-faster than the main site here), later runs reuse the cache.
+failing fails the whole run. Runs are offline by default: the weight cache is
+mounted from `RFD4_HF_CACHE_DIR` (default `/data/rfd4-proteina/hf_cache`),
+`HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` are set and the container gets
+`--network none`. To warm an empty cache, set `RFD4_HF_ENDPOINT=https://hf-mirror.com`
+for the first run (~1.7 GB; measured an order of magnitude faster than the main
+site here); later runs need no network.
 
 ## Unit tests
 
@@ -149,8 +152,10 @@ docker compose -f DOCKER_STACK_WORKER_GPU_CAPS.compose.yml \
 ```
 
 Worker env keys: `RFD4_DOCKER_IMAGE`, `RFD4_DATA_DIR`, `RFD4_NUM_DESIGNS`,
-`RFD4_CONTIG` (full contig override), plus the common `MAX_CONCURRENT_TASKS_RFD4`
-/ `GPU_DEVICE_IDS_RFD4`. The engine writes runs under `RFD4_DATA_DIR/runs/<task>`
+`RFD4_CONTIG` (full contig override), `RFD4_HF_ENDPOINT` (empty = offline run
+against the `RFD4_DATA_DIR/hf_cache` weights; set a mirror URL only to warm a
+new host) and `RFD4_DOCKER_NETWORK` (default `none`), plus the common
+`MAX_CONCURRENT_TASKS_RFD4` / `GPU_DEVICE_IDS_RFD4`. The engine writes runs under `RFD4_DATA_DIR/runs/<task>`
 so concurrent tasks never collide.
 
 As a peptide-design proposer: `workflow=peptide_design` with
