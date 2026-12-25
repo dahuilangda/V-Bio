@@ -72,7 +72,7 @@ def test_the_cache_helper_accepts_a_policy_or_a_mode():
     assert msa_pipeline.msa_cache_path(LONG, MsaPolicy("uniref")) == msa_pipeline.msa_cache_path(LONG, "uniref")
 
 
-def test_a_task_without_the_server_never_requests_an_alignment(monkeypatch, tmp_path):
+def test_a_task_without_the_server_runs_its_chains_as_single_sequences(monkeypatch, tmp_path):
     requested = []
 
     def _request(sequence, **kwargs):
@@ -83,18 +83,23 @@ def test_a_task_without_the_server_never_requests_an_alignment(monkeypatch, tmp_
     monkeypatch.setattr(msa_pipeline, "MSA_CACHE_CONFIG", {"cache_dir": str(tmp_path / "cache"), "enable_cache": True})
     monkeypatch.setattr(msa_pipeline, "MSA_SERVER_URL", "http://msa")
     external = "version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: " + LONG + "\n"
-    single = external.replace("sequence: " + LONG, "sequence: " + LONG + "\n      msa: empty")
+    provided = external.replace("sequence: " + LONG, "sequence: " + LONG + "\n      msa: given.a3m")
 
     def work(name):
         directory = tmp_path / name
         directory.mkdir()
         return str(directory)
 
-    msa_pipeline.build_alignments(single, work("single"), MsaPolicy(OFF))
-    assert requested == []
+    off = msa_pipeline.build_alignments(external, work("off"), MsaPolicy(OFF))
 
-    with pytest.raises(ValueError, match="MSA server is off for this task"):
-        msa_pipeline.build_alignments(external, work("external"), MsaPolicy(OFF))
+    assert requested == []
+    assert off.fetched is False
+    assert off.paths["A"].read_text() == f">A\n{LONG}\n"
+
+    directory = Path(work("provided"))
+    (directory / "given.a3m").write_text(">A\n" + "M" * 10 + "\n")
+    kept = msa_pipeline.build_alignments(provided, str(directory), MsaPolicy(OFF))
+    assert kept.paths["A"] == directory / "given.a3m"
     assert requested == []
 
     msa_pipeline.build_alignments(external, work("uniref"), MsaPolicy("uniref"))

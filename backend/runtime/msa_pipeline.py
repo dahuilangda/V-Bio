@@ -572,11 +572,10 @@ def build_alignments(yaml_content: str, work_dir: str, msa_mode: Any = "auto") -
     policies = extract_protein_msa_policies(yaml_content)
     bundle = AlignmentBundle(
         fetched=any(chain.mode is ProteinMsaMode.EXTERNAL for chain in policies))
-    if bundle.fetched:
-        if not task.enabled:
-            raise ValueError(
-                "MSA server is off for this task; declare msa: empty on every protein chain that should "
-                "run as a single sequence.")
+    if not task.enabled:
+        write_single_sequence_alignments(policies, work_dir)
+        bundle.fetched = False
+    elif bundle.fetched:
         _assert_msa_server_configured()
         if not generate_msa_for_sequences(yaml_content, work_dir, msa_mode=task):
             raise RuntimeError("MSA generation was incomplete for the chains that need the MSA server.")
@@ -591,6 +590,17 @@ def build_alignments(yaml_content: str, work_dir: str, msa_mode: Any = "auto") -
     if missing:
         raise FileNotFoundError(f"MSA files are missing: {', '.join(missing)}")
     return bundle
+
+
+def write_single_sequence_alignments(policies: list, work_dir: str) -> None:
+    for chain in policies:
+        if chain.mode is not ProteinMsaMode.EXTERNAL:
+            continue
+        content = f">{chain.chain_ids[0]}\n{chain.sequence}\n"
+        for chain_id in chain.chain_ids:
+            output = Path(work_dir) / f"{safe_filename(chain_id)}_msa.a3m"
+            output.parent.mkdir(parents=True, exist_ok=True)
+            _write_a3m_atomic(str(output), content)
 
 
 def with_alignment_paths(yaml_content: str, alignments: AlignmentBundle) -> str:
