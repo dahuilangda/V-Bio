@@ -111,6 +111,31 @@ def engine_design_objectives(backend: str) -> Optional[str]:
     return (get_engine(backend, "peptide_design") or {}).get("design_objectives")
 
 
+DESIGN_ENGINES = ("protenix", "protenix2dock", "mol1", "alphafold3", "esmfold2", "esm3", "rfd4")
+SCORER_ALIASES = {"protenix-2-dock": "protenix2dock", "mol-1": "mol1", "esm-fold-2": "esmfold2"}
+
+
+def canonical_scorer(backend: str) -> str:
+    name = str(backend or "").strip().lower()
+    return SCORER_ALIASES.get(name, name)
+
+
+def scoring_engines_for(design_mode: str) -> list[str]:
+    return [
+        name for name in DESIGN_ENGINES
+        if design_mode in ((get_engine(name, "peptide_design") or {}).get("design_modes") or [])
+        and "score" in ((get_engine(name, "peptide_design") or {}).get("peptide_roles") or [])
+    ]
+
+
+def design_mode_error(backend: str, design_mode: str) -> Optional[str]:
+    if canonical_scorer(backend) in scoring_engines_for(design_mode):
+        return None
+    supported = ", ".join(scoring_engines_for(design_mode))
+    return (f"{backend} does not score {design_mode} peptides; use one of: {supported}. "
+            "Closing a ring needs the Protenix hard covalent constraint.")
+
+
 def target_structure_error(backend: str, design_mode: str, template_inputs) -> Optional[str]:
     if "target_structure" not in engine_design_requirements(backend, design_mode) or template_inputs:
         return None

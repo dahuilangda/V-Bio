@@ -72,7 +72,11 @@ from backend.runtime.design_constants import (  # noqa: E402
     plddt_gate_for_chirality,
 )
 
-from backend.core.engine_capabilities import get_engine, target_structure_error
+from backend.core.engine_capabilities import (
+    design_mode_error,
+    get_engine,
+    target_structure_error,
+)
 from backend.runtime.storage import task_storage
 from backend.scheduling.capability_router import build_capability_queue
 from backend.services.common_utils import (
@@ -3608,15 +3612,9 @@ def run_peptide_design_backend(
         raise ValueError(
             f"Invalid peptide structure mode '{structure_mode}'. Must be "
             f"one of {'/'.join(_SS_MODES)}.")
-    if peptide_backend == "alphafold3" and design_mode in ("cyclic", "bicyclic"):
-        raise ValueError(
-            "AlphaFold3 仅支持直链肽（linear）；环肽/双环肽请使用 Protenix 后端。"
-        )
-    if design_mode in ("cyclic", "bicyclic") and peptide_backend != "protenix":
-        raise ValueError(
-            "环肽/双环肽仅支持 Protenix（protenix2dock）后端：共价键约束需要 "
-            "Protenix TFG 硬钳制；Boltz2 的键先验无法保证成环键长。"
-        )
+    unsupported_mode = design_mode_error(peptide_backend, design_mode)
+    if unsupported_mode:
+        raise ValueError(unsupported_mode)
     min_binder_len = 8 if design_mode == "bicyclic" else 5
     binder_length = _read_int_option(
         options,

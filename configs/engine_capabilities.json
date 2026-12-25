@@ -189,9 +189,7 @@
         "l"
       ],
       "design_modes": [
-        "linear",
-        "cyclic",
-        "bicyclic"
+        "linear"
       ],
       "peptide_roles": [
         "score"

@@ -111,3 +111,42 @@ def test_protenix2dock_worker_queue_maps_to_protenix_host():
     )
     assert queues == ["cap.protenix.high", "cap.protenix.default"]
 
+
+def test_ring_scoring_is_declared_by_the_same_engines_the_design_loop_accepts():
+    from backend.core.engine_capabilities import design_mode_error, scoring_engines_for
+
+    assert scoring_engines_for("linear") == [
+        "protenix", "protenix2dock", "mol1", "alphafold3", "esmfold2"]
+    assert scoring_engines_for("cyclic") == ["protenix", "protenix2dock"]
+    assert scoring_engines_for("bicyclic") == ["protenix", "protenix2dock"]
+
+
+@pytest.mark.parametrize("scorer, mode, accepted", [
+    ("protenix", "cyclic", True),
+    ("protenix2dock", "bicyclic", True),
+    ("protenix-2-dock", "cyclic", True),
+    ("mol1", "linear", True),
+    ("mol-1", "linear", True),
+    ("esmfold2", "linear", True),
+    ("esmfold2", "cyclic", False),
+    ("mol1", "bicyclic", False),
+    ("alphafold3", "cyclic", False),
+    ("boltz", "linear", False),
+    ("rfd4", "linear", False),
+    ("esm3", "linear", False),
+])
+def test_a_scorer_is_accepted_for_a_mode_by_the_registry(scorer, mode, accepted):
+    from backend.core.engine_capabilities import design_mode_error
+
+    error = design_mode_error(scorer, mode)
+    assert (error is None) is accepted
+    if error is not None:
+        assert scorer in error and mode in error and "protenix" in error
+
+
+def test_every_scoring_engine_declares_the_linear_mode():
+    from backend.core.engine_capabilities import ENGINES, scoring_engines_for
+
+    scorers = {name for name, engine in ENGINES.items() if "score" in (engine.get("peptide_roles") or [])}
+    assert scorers == set(scoring_engines_for("linear"))
+

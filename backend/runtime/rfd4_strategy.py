@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import yaml
 
+from backend.core.engine_capabilities import design_mode_error
 from backend.core.config import (
     RFD4_CONTIG,
     RFD4_DATA_DIR,
@@ -253,13 +254,6 @@ def read_generation_archive(archive: Path, bicyclic: bool) -> List[Dict[str, Any
 
 
 def assert_bond_capable_scorer(design_mode: str, score_backend: str) -> None:
-    if design_mode not in ("cyclic", "bicyclic"):
-        return
-    from backend.core.engine_capabilities import engine_constraint_quality
-    backend = str(score_backend or "").strip().lower()
-    aliases = {"mol-1": "mol1", "protenix-2-dock": "protenix", "esm-fold-2": "esmfold2"}
-    if engine_constraint_quality(aliases.get(backend, backend), "bond", "peptide_design") == "hard":
-        return
-    raise ValueError(
-        f"模式 {design_mode} 的成环约束需要 hard 级共价键先验：打分后端 {score_backend} "
-        "为 soft 先验或不支持；可用 mol1 / protenix / protenix2dock / alphafold3 / esmfold2。")
+    unsupported = design_mode_error(score_backend, design_mode)
+    if unsupported:
+        raise ValueError(unsupported)
