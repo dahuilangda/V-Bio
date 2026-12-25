@@ -211,12 +211,26 @@ class PlanTests(unittest.TestCase):
         engine.resolve_ccd_codes(request, engine.validate_ccd_input(request, []))
         self.assertEqual(catalog.reads, 0)
 
-    def test_engines_needing_preset_definitions_get_them_injected(self):
+    def test_an_engine_that_knows_a_preset_keeps_its_own_definition(self):
         engine = InjectingEngine(StubCatalog({"NLE"}))
         request = request_with((4, "NLE"))
         resolution = engine.resolve_ccd_codes(request, engine.validate_ccd_input(request, []))
-        self.assertEqual(resolution.remap, {"NLE": "Z001"})
+        self.assertEqual((resolution.molecules, resolution.remap), ([], {}))
+
+    def test_an_engine_that_lacks_a_preset_gets_the_platform_definition(self):
+        engine = InjectingEngine(StubCatalog({"ACE"}))
+        request = request_with((4, "NLE"))
+        resolution = engine.resolve_ccd_codes(request, engine.validate_ccd_input(request, []))
+        self.assertEqual(resolution.remap, {})
         self.assertEqual(resolution.molecules[0]["smiles"], "N[C@@H](CCCC)C(=O)O")
+
+    def test_a_redefinition_of_a_preset_code_is_still_aliased(self):
+        engine = InjectingEngine(StubCatalog({"NLE"}))
+        request = request_with((4, "NLE"))
+        redefined = {"ccd": "NLE", "smiles": "N[C@@H](CCCCC)C(=O)O", "base_residue": "L", "kind": "residue"}
+        resolution = engine.resolve_ccd_codes(request, engine.validate_ccd_input(request, [redefined]))
+        self.assertEqual(resolution.remap, {"NLE": "Z001"})
+        self.assertEqual(resolution.molecules[0]["smiles"], "N[C@@H](CCCCC)C(=O)O")
 
     def test_resolution_reuses_the_result_computed_before_gpu_allocation(self):
         catalog = StubCatalog({"GLA"})

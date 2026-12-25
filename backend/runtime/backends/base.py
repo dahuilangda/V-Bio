@@ -63,6 +63,14 @@ def _platform_ccd_codes() -> frozenset[str]:
     return frozenset(PEPTIDE_PRESET_CUSTOM_CCD_MOLECULES) | frozenset(atom_map())
 
 
+def _is_native_preset(molecule: dict, native: frozenset[str]) -> bool:
+    from backend.runtime.peptide_design_backend import PEPTIDE_PRESET_CUSTOM_CCD_MOLECULES
+
+    code = str(molecule.get("ccd") or "").upper()
+    preset = PEPTIDE_PRESET_CUSTOM_CCD_MOLECULES.get(code) or {}
+    return code in native and bool(preset) and preset.get("smiles") == molecule.get("smiles")
+
+
 class StructureBackend(ABC):
     name: ClassVar[str] = ""
     ccd_code_pattern: ClassVar[str] = r"[A-Z0-9_-]{1,12}"
@@ -182,6 +190,8 @@ class StructureBackend(ABC):
             raise UserInputError(
                 f"{self.name} 无法解析 CCD 编码: {', '.join(missing)}。"
                 "请使用该引擎支持的 CCD 编码。")
+        native = self._catalog.codes()
+        molecules = [molecule for molecule in molecules if not _is_native_preset(molecule, native)]
         remap = self._catalog.rename_collisions(molecules, alias_length=self.ccd_alias_length)
         return CcdResolution(molecules=molecules, remap=remap)
 
