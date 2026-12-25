@@ -5,6 +5,7 @@ import atexit
 import json
 import os
 import selectors
+import signal
 import socket
 import subprocess
 import sys
@@ -64,8 +65,10 @@ def _gpu_access_error() -> str | None:
     try:
         descriptor = os.open(GPU_DEVICE, os.O_RDWR)
     except OSError as exc:
-        return (f"ESM3 worker 容器无法访问 GPU 设备 {GPU_DEVICE}（{exc.strerror}）。"
-                f"宿主机 Docker 守护进程重启后会出现；执行 {WORKER_RESTART} 恢复。")
+        os.kill(os.getpid(), signal.SIGTERM)
+        return (f"ESM3 worker 容器无法访问 GPU 设备 {GPU_DEVICE}（{exc.strerror}），"
+                f"通常发生在宿主机 Docker 守护进程重启之后。worker 将自动重启；"
+                f"未恢复时执行 {WORKER_RESTART}。")
     os.close(descriptor)
     return None
 

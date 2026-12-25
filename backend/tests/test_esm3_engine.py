@@ -181,22 +181,28 @@ def test_a_silent_engine_still_reports_the_timeout(rig, monkeypatch):
         _run("esm3-6", {"mode": "perplexity"})
 
 
-def test_an_accessible_gpu_device_raises_no_objection(rig):
+def test_an_accessible_gpu_device_raises_no_objection(rig, monkeypatch):
+    signals = []
+    monkeypatch.setattr(module.os, "kill", lambda pid, sig: signals.append((pid, sig)))
     assert module._gpu_access_error() is None
+    assert signals == []
 
 
 @pytest.mark.parametrize("error", [PermissionError(1, "Operation not permitted"), FileNotFoundError(2, "No such file or directory")])
-def test_an_inaccessible_gpu_device_stops_the_engine_with_the_recovery_step(rig, monkeypatch, error):
+def test_an_inaccessible_gpu_device_stops_the_engine_and_restarts_the_worker(rig, monkeypatch, error):
     def _denied(path, flags):
         raise error
 
+    signals = []
     monkeypatch.setattr(module.os, "open", _denied)
+    monkeypatch.setattr(module.os, "kill", lambda pid, sig: signals.append((pid, sig)))
     rig.processes.append(_ready({"ok": True}))
     unit = _unit()
     monkeypatch.setattr(module, "engine", lambda: unit)
     _not_cancelled(monkeypatch)
 
-    with pytest.raises(RuntimeError, match=rf"{GPU}.*{error.strerror}.*{module.WORKER_RESTART}") as failure:
+    with pytest.raises(RuntimeError, match=rf"{GPU}.*{error.strerror}.*自动重启.*{module.WORKER_RESTART}"):
         _run("esm3-7", {"mode": "propose"})
     assert rig.launches == []
     assert rig.released == [(2, "lease-1")]
+    assert signals == [(module.os.getpid(), module.signal.SIGTERM)]
