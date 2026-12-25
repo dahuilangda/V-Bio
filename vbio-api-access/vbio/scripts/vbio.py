@@ -2,6 +2,7 @@
 """Send Command Builder requests through the V-Bio API Access gateway."""
 
 import argparse
+import getpass
 import hashlib
 import ipaddress
 import json
@@ -50,6 +51,8 @@ JSON_MEMBER_LIMIT = 16 * 1024 * 1024
 ARCHIVE_LIMIT = 512 * 1024 * 1024
 STATUS_BATCH_SIZE = 200
 BLIND_DOCKING_BACKENDS = {"protenix", "protenix2dock", "p2d"}
+PROTENIX_ENGINES = ("protenix", "protenix2dock")
+STANDARD_RESIDUES = set("ACDEFGHIKLMNPQRSTVWY")
 EXIT_ERROR, EXIT_TASK_FAILED, EXIT_WAIT_ENDED, EXIT_USAGE, EXIT_INTERRUPTED = 1, 3, 4, 64, 130
 UNCONFIRMED_SUBMISSION = "Read the task again with status before retrying to avoid a duplicate submission."
 CURL_CAUSES = {
@@ -84,6 +87,7 @@ class Connection(NamedTuple):
     project: str
     token: str
     missing: list
+    source: str = "environment"
 
 
 def number(fields, name):
@@ -182,24 +186,62 @@ def validate_peptide_residues(fields, options, length):
     return pool
 
 
-def validate_peptide_design(fields):
+def peptide_engines(fields, options):
+    proposer = options.get("peptideProposerBackend", "esm3")
+    if proposer not in ("esm3", "rfd4"):
+        raise ValueError("Set peptideProposerBackend to esm3 or rfd4.")
+    backend = fields["backend"]
+    if backend == "rfd4" and proposer != "rfd4":
+        raise ValueError("rfd4 proposes peptides but does not score them: keep backend on the scoring engine "
+                         "and select rfd4 with peptideProposerBackend.")
+    return proposer, scoring_engine(backend, options)
+
+
+def scoring_engine(backend, options):
+    scorer = options.get("peptideScorerBackend") or ("protenix" if backend == "rfd4" else backend)
+    if scorer == "rfd4":
+        raise ValueError("rfd4 proposes peptides but cannot score them: name the scoring engine "
+                         "with peptideScorerBackend.")
+    return scorer
+
+
+def validate_rfd4_design(files, options, mode):
+    if not files.get("template_files"):
+        raise ValueError("RFD4 design needs the target structure: upload it with files.template_files as PDB "
+                         "or mmCIF, or predict the target first and use that structure.")
+    if mode == "bicyclic":
+        seed = set(str(options.get("peptideSequenceMask") or "").upper())
+        if seed - STANDARD_RESIDUES or "C" in seed:
+            raise ValueError("The RFD4 seed names fixed residues only: standard one-letter codes without Cys or X.")
+        if str(options.get("peptideBicyclicLinkerCcd") or "ZBR").upper() != "ZBR":
+            raise ValueError("RFD4 bicyclic design supports the ZBR linker only.")
+
+
+def validate_peptide_design(fields, files):
     options = fields.get("peptide_design_options")
     if not isinstance(options, dict) or not options:
         raise ValueError("Provide peptide_design_options as a JSON object.")
     chain = fields.get("peptide_design_target_chain")
     if not isinstance(chain, str) or not chain.strip():
         raise ValueError("Set peptide_design_target_chain to the target chain in the YAML.")
-    mode = options.get("peptideDesignMode")
+    mode = options.get("peptideDesignMode") or "linear"
     if mode not in ("linear", "cyclic", "bicyclic"):
         raise ValueError("Select a peptideDesignMode of linear, cyclic or bicyclic.")
+    proposer, scorer = peptide_engines(fields, options)
+    if mode != "linear" and scorer not in PROTENIX_ENGINES:
+        raise ValueError("Cyclic and bicyclic design need a Protenix scoring engine: protenix or protenix2dock.")
     solubility = options.get("peptideSolubility", False)
-    if not isinstance(solubility, bool):
-        raise ValueError("peptideSolubility must be a boolean.")
-    if solubility and (mode == "linear" or options.get("peptideProposerBackend", "esm3") != "esm3"):
-        raise ValueError("Solubility ranking requires cyclic or bicyclic ESM3 design.")
     oral = options.get("peptideOralDelivery", False)
-    if not isinstance(oral, bool):
-        raise ValueError("peptideOralDelivery must be a boolean.")
+    if not isinstance(solubility, bool) or not isinstance(oral, bool):
+        raise ValueError("peptideSolubility and peptideOralDelivery must be booleans.")
+    if (solubility or oral) and mode == "linear":
+        raise ValueError("Permeability and solubility ranking require a cyclic or bicyclic peptide.")
+    if oral and options.get("peptideChirality", "l") != "l":
+        raise ValueError("Permeability requires L chirality.")
+    if oral and scorer not in PROTENIX_ENGINES:
+        raise ValueError("Permeability requires a Protenix scoring engine.")
+    if proposer == "rfd4":
+        validate_rfd4_design(files, options, mode)
     reference = options.get("peptideInitialSequence")
     use_reference = options.get("peptideUseInitialSequence", False)
     if not isinstance(use_reference, bool):
@@ -207,12 +249,13 @@ def validate_peptide_design(fields):
     if use_reference:
         if not isinstance(reference, str) or not reference.strip():
             raise ValueError("Provide peptideInitialSequence for reference design.")
-        if oral and set(reference.strip().upper()) - set("ACDEFGHIKLMNPQRSTVWY"):
+        if oral and set(reference.strip().upper()) - STANDARD_RESIDUES:
             raise ValueError("Provide a standard amino acid sequence for permeability screening.")
     elif reference:
         raise ValueError("Enable peptideUseInitialSequence or remove peptideInitialSequence.")
+    profile = oral and proposer == "esm3"
     low, high = options.get("peptideLengthMin"), options.get("peptideLengthMax")
-    if oral or mode == "bicyclic" or low is not None or high is not None:
+    if profile or mode == "bicyclic" or low is not None or high is not None:
         if type(low) is not int or type(high) is not int or not 0 < low <= high:
             raise ValueError("Set positive integer peptideLengthMin and peptideLengthMax in order.")
     if mode == "bicyclic":
@@ -223,14 +266,10 @@ def validate_peptide_design(fields):
         if fixed and low < fixed + 7:
             raise ValueError("Bicyclic length must allow seven residues beyond the seed.")
     pool = validate_peptide_residues(fields, options, low or options.get("peptideBinderLength", 20))
-    if oral:
-        if fields["backend"] not in ("protenix", "protenix2dock"):
-            raise ValueError("Permeability requires a Protenix scoring backend.")
+    if profile:
         minimum = 8 if mode == "bicyclic" else 6
-        if mode == "linear" or not minimum <= low <= high <= 12:
-            raise ValueError("Permeability requires cyclic (6–12) or bicyclic (8–12) design.")
-        if options.get("peptideProposerBackend", "esm3") != "esm3" or options.get("peptideChirality", "l") != "l":
-            raise ValueError("Permeability requires ESM3 and L chirality.")
+        if not minimum <= low <= high <= 12:
+            raise ValueError("The ESM3 permeability profile designs cyclic (6–12) or bicyclic (8–12) peptides.")
         lower = options.get("peptideNonNaturalMin", 0)
         upper = options.get("peptideNonNaturalMax", 0)
         if type(lower) is not int or type(upper) is not int or not 0 <= lower <= upper <= high:
@@ -267,7 +306,7 @@ def load_submission(path, project_id):
 
     fields = dict(fields)
     if workflow == "peptide_design":
-        validate_peptide_design(fields)
+        validate_peptide_design(fields, files)
     if project_id:
         fields["project_id"] = project_id
     if endpoint == "/predict":
@@ -367,17 +406,64 @@ def validate_api_base(base):
 
 
 def read_connection(from_stdin):
-    if not from_stdin:
-        return {key: os.environ.get(key, "").strip() for key in CONNECTION_KEYS}
+    if from_stdin:
+        return parse_connection(sys.stdin.read()), "--connection-stdin"
+    settings = {key: os.environ.get(key, "").strip() for key in CONNECTION_KEYS}
+    if any(settings.values()):
+        return settings, "environment"
+    return read_saved_connection()
+
+
+def parse_connection(text):
     try:
-        settings = json.loads(sys.stdin.read())
+        settings = json.loads(text)
     except (UnicodeError, json.JSONDecodeError):
-        raise ValueError("Expected a connection JSON object on stdin.") from None
+        raise ValueError("Expected a connection JSON object holding VBIO_API_BASE, VBIO_PROJECT_ID "
+                         "and VBIO_API_TOKEN.") from None
     if not isinstance(settings, dict) or settings.keys() - set(CONNECTION_KEYS):
         raise ValueError("Connection JSON accepts only VBIO_API_BASE, VBIO_PROJECT_ID and VBIO_API_TOKEN.")
     if any(not isinstance(value, str) for value in settings.values()):
         raise ValueError("Connection values must be strings.")
     return {key: settings.get(key, "").strip() for key in CONNECTION_KEYS}
+
+
+def connection_file():
+    return Path(os.environ.get("VBIO_CONNECTION_FILE") or Path.home() / ".vbio" / "connection.json").expanduser()
+
+
+def read_saved_connection():
+    path = connection_file()
+    if not path.is_file():
+        return dict.fromkeys(CONNECTION_KEYS, ""), "environment"
+    if path.stat().st_mode & 0o077:
+        raise ValueError(f"{path} is readable by other users. Save the connection again with connection save.")
+    return parse_connection(path.read_text(encoding="utf-8")), str(path)
+
+
+def requested_connection():
+    if not sys.stdin.isatty():
+        return parse_connection(sys.stdin.read())
+    settings = {}
+    for key in CONNECTION_KEYS:
+        print(f"{key}: ", end="", file=sys.stderr, flush=True)
+        settings[key] = getpass.getpass("") if key == "VBIO_API_TOKEN" else input()
+    return {key: value.strip() for key, value in settings.items()}
+
+
+def save_connection(settings):
+    path = connection_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as stream:
+        stream.write(json.dumps(settings, indent=2) + "\n")
+    path.chmod(0o600)
+    return path
+
+
+def missing_connection(conn):
+    names = ", ".join(conn.missing)
+    if conn.source == "environment":
+        return f"Set these Command Builder environment variables: {names}."
+    return f"The connection from {conn.source} lacks {names}. Save a complete one with connection save."
 
 
 def read_json(url, token, form=(), timeout=300):
@@ -749,6 +835,7 @@ EPILOG = """\
 exit codes: 0 ok, 1 error, 3 the task ended in FAILURE or REVOKED, 4 the wait budget ended,
             64 usage error, 130 interrupted
 examples:
+  vbio.py connection save < connection.json
   vbio.py project
   vbio.py submit draft.json --dry-run
   vbio.py submit draft.json --approved-preview <preview_id>
@@ -757,7 +844,8 @@ examples:
   vbio.py cancel <task_id> --yes
 
 connection: VBIO_API_BASE, VBIO_PROJECT_ID and VBIO_API_TOKEN from the environment, or
-            --connection-stdin before the command with a JSON object holding the three
+            --connection-stdin before the command with a JSON object holding the three, or
+            the file saved by connection save when the environment holds none of them
 output:      JSON, except the saved path printed by results and workspace and the text
             report printed by stats
 """
@@ -775,6 +863,8 @@ def build_parser():
     review.add_argument("--approved-preview", metavar="ID", help="Require an exact match to the reviewed preview.")
     commands.add_parser("project", help="Check the configured project and submission permission.")
     commands.add_parser("capabilities", help="Read the features and constraints each engine supports.")
+    connection = commands.add_parser("connection", help="Save or remove the connection used when the environment holds none.")
+    connection.add_argument("action", choices=("save", "clear"))
     residues = commands.add_parser("residues", help="Resolve SMILES into residue definitions for one engine.")
     residues.add_argument("molecules", type=Path,
                           help="JSON list of objects with smiles and base_residue; ccd, kind, backbone and cTerminalAmidated are optional.")
@@ -817,19 +907,19 @@ def build_parser():
 
 
 def connect(history, from_stdin):
-    settings = read_connection(from_stdin)
+    settings, source = read_connection(from_stdin)
     token = settings["VBIO_API_TOKEN"]
     if token.startswith("<") and token.endswith(">"):
         token = settings["VBIO_API_TOKEN"] = ""
     return Connection(
         history, settings["VBIO_API_BASE"].rstrip("/"), settings["VBIO_PROJECT_ID"], token,
-        [key for key, value in settings.items() if not value],
+        [key for key, value in settings.items() if not value], source,
     )
 
 
 def require_connection(conn):
     if conn.missing:
-        raise ValueError("Set these Command Builder environment variables: " + ", ".join(conn.missing) + ".")
+        raise ValueError(missing_connection(conn))
     validate_api_base(conn.base)
     if not conn.token or not conn.token.isascii() or any(not 33 <= ord(char) <= 126 for char in conn.token):
         raise ValueError("Set a valid VBIO_API_TOKEN in the environment of the assistant.")
@@ -862,6 +952,24 @@ def preview_submission(conn, args):
     preview["preview_id"] = preview_id(preview, conn.base)
     preview["missing_environment"] = conn.missing
     emit(preview, conn.token, 2)
+
+
+def command_connection(args):
+    if args.action == "clear":
+        path = connection_file()
+        existed = path.is_file()
+        if existed:
+            path.unlink()
+        emit({"cleared": str(path), "existed": existed}, "")
+        return 0
+    settings = requested_connection()
+    missing = [key for key, value in settings.items() if not value]
+    if missing:
+        raise ValueError("The connection lacks " + ", ".join(missing) + ".")
+    validate_api_base(settings["VBIO_API_BASE"])
+    emit({"saved": str(save_connection(settings)), "VBIO_API_BASE": settings["VBIO_API_BASE"],
+          "VBIO_PROJECT_ID": settings["VBIO_PROJECT_ID"]}, settings["VBIO_API_TOKEN"])
+    return 0
 
 
 def command_project(conn, args):
@@ -992,6 +1100,8 @@ def main():
         if args.operation == "stats" and not args.refresh:
             print(render_stats(history.records()))
             return 0
+        if args.operation == "connection":
+            return command_connection(args)
         conn = connect(history, args.connection_stdin)
         if args.operation == "submit" and args.dry_run:
             preview_submission(conn, args)

@@ -127,11 +127,16 @@ class ClientTest(unittest.TestCase):
             "VBIO_API_BASE": f"http://127.0.0.1:{gateway.server_port}/vbio-api",
             "VBIO_PROJECT_ID": "project+A",
             "VBIO_API_TOKEN": TOKEN,
+            "VBIO_CONNECTION_FILE": str(self.root / "connection.json"),
         }
+        self.connection_file = self.root / "connection.json"
 
-    def cli(self, *args, code=0, stdin=None):
+    def env_without(self, *keys):
+        return {key: value for key, value in self.env.items() if key not in keys}
+
+    def cli(self, *args, code=0, stdin=None, env=None):
         result = subprocess.run(
-            [sys.executable, str(CLIENT), *args], cwd=self.root, env=self.env,
+            [sys.executable, str(CLIENT), *args], cwd=self.root, env=env or self.env,
             capture_output=True, text=True, timeout=10, input=stdin,
         )
         self.assertEqual(result.returncode, code, result.stderr)
@@ -291,7 +296,7 @@ class ClientTest(unittest.TestCase):
     def test_invalid_oral_design_stays_offline(self):
         for key, value in (("peptideOralDelivery", "false"), ("peptideLengthMax", 13),
                            ("peptideDesignMode", "linear"), ("peptideDesignMode", "bicyclic"),
-                           ("peptideChirality", "d"), ("peptideProposerBackend", "rfd4"),
+                           ("peptideChirality", "d"),
                            ("peptideUseInitialSequence", True), ("peptideInitialSequence", "AALPIV"),
                            ("peptideFixedModifications", [1])):
             with self.subTest(key=key, value=value):
@@ -301,6 +306,128 @@ class ClientTest(unittest.TestCase):
                                                  "peptide_design_target_chain": "A"})
                 self.cli("submit", "job.json", code=1)
         self.assertFalse(self.gateway.requests)
+
+    RFD4_UPLOADS = {"yaml_file": "input.yaml", "template_files": "target.pdb"}
+    CONNECTION_KEYS = ("VBIO_API_BASE", "VBIO_PROJECT_ID", "VBIO_API_TOKEN")
+
+    def rfd4(self, backend="mol1", **options):
+        return {"backend": backend, "peptide_design_target_chain": "A",
+                "peptide_design_options": {"peptideProposerBackend": "rfd4", **options}}
+
+    def test_rfd4_design_needs_the_target_structure_as_an_upload(self):
+        fields = self.rfd4()
+        self.manifest("peptide_design", fields)
+        self.assertIn("target structure", self.cli("submit", "job.json", "--dry-run", code=1).stderr)
+        self.manifest("peptide_design", fields, self.RFD4_UPLOADS)
+        self.cli("submit", "job.json")
+        form = dict(self.gateway.requests[-1][2])
+        self.assertEqual(form["backend"], b"mol1")
+        self.assertEqual(json.loads(form["peptide_design_options"]), fields["peptide_design_options"])
+        self.assertIn(("template_files", b"target.pdb"), self.gateway.requests[-1][2])
+
+    def test_rfd4_proposes_and_another_engine_scores(self):
+        for fields, message in (
+            ({"backend": "rfd4", "peptide_design_target_chain": "A",
+              "peptide_design_options": {"peptideDesignMode": "linear"}}, "does not score"),
+            (self.rfd4(peptideScorerBackend="rfd4"), "cannot score"),
+            (self.rfd4(peptideDesignMode="cyclic"), "Protenix scoring engine"),
+        ):
+            with self.subTest(fields=fields):
+                self.manifest("peptide_design", fields, self.RFD4_UPLOADS)
+                self.assertIn(message, self.cli("submit", "job.json", "--dry-run", code=1).stderr)
+        fields = self.rfd4(backend="rfd4", peptideScorerBackend="protenix2dock", peptideDesignMode="cyclic")
+        self.manifest("peptide_design", fields, self.RFD4_UPLOADS)
+        preview = json.loads(self.cli("submit", "job.json", "--dry-run").stdout)
+        self.assertEqual((preview["fields"]["backend"], preview["route"]), ("rfd4", "/predict"))
+        self.assertFalse(self.gateway.requests)
+
+    def test_rfd4_candidates_are_ranked_for_the_objectives_outside_the_profile_window(self):
+        fields = self.rfd4(backend="protenix2dock", peptideOralDelivery=True, peptideSolubility=True,
+                           peptideDesignMode="cyclic", peptideLengthMin=16, peptideLengthMax=22)
+        self.manifest("peptide_design", fields, self.RFD4_UPLOADS)
+        preview = json.loads(self.cli("submit", "job.json", "--dry-run").stdout)
+        self.assertEqual(preview["fields"]["peptide_design_options"], fields["peptide_design_options"])
+        for options, message in (
+            ({"peptideDesignMode": "linear"}, "cyclic or bicyclic"),
+            ({"peptideChirality": "d"}, "L chirality"),
+        ):
+            with self.subTest(options=options):
+                self.manifest("peptide_design", self.rfd4(backend="protenix2dock", **{
+                    **fields["peptide_design_options"], **options}), self.RFD4_UPLOADS)
+                self.assertIn(message, self.cli("submit", "job.json", "--dry-run", code=1).stderr)
+        self.assertFalse(self.gateway.requests)
+
+    def test_rfd4_bicyclic_design_takes_a_seed_of_fixed_residues(self):
+        options = {"peptideDesignMode": "bicyclic", "peptideSequenceMask": "AARFKVWW",
+                   "peptidePocketResidues": "A:41,A:92", "peptideLengthMin": 16, "peptideLengthMax": 16}
+        self.manifest("peptide_design", self.rfd4(backend="protenix2dock", **options), self.RFD4_UPLOADS)
+        self.cli("submit", "job.json", "--dry-run")
+        for change, message in (
+            ({"peptideSequenceMask": "AAXCXXXWW"}, "without Cys or X"),
+            ({"peptideBicyclicLinkerCcd": "SEZ"}, "ZBR linker"),
+            ({"peptideLengthMin": 12}, "seven residues beyond the seed"),
+            ({"peptidePocketResidues": ""}, "pocket"),
+        ):
+            with self.subTest(change=change):
+                self.manifest("peptide_design", self.rfd4(backend="protenix2dock", **{**options, **change}),
+                              self.RFD4_UPLOADS)
+                self.assertIn(message, self.cli("submit", "job.json", "--dry-run", code=1).stderr)
+        self.assertFalse(self.gateway.requests)
+
+    def test_the_saved_connection_is_used_when_the_environment_holds_none(self):
+        env = self.env_without(*self.CONNECTION_KEYS)
+        saved = {"VBIO_API_BASE": self.env["VBIO_API_BASE"], "VBIO_PROJECT_ID": "project+B",
+                 "VBIO_API_TOKEN": "saved-project-token"}
+        self.assertIn("VBIO_API_BASE", self.cli("project", code=1, env=env).stderr)
+        result = self.cli("connection", "save", stdin=json.dumps(saved), env=env)
+        self.assertNotIn("saved-project-token", result.stdout + result.stderr)
+        saved_to = json.loads(result.stdout)
+        self.assertEqual((saved_to["saved"], saved_to["VBIO_PROJECT_ID"]), (str(self.connection_file), "project+B"))
+        self.assertEqual(self.connection_file.stat().st_mode & 0o777, 0o600)
+        self.cli("project", env=env)
+        self.assertEqual(self.gateway.requests[-1], ("/vbio-api/project?project_id=project%2BB", "saved-project-token"))
+
+    def test_the_environment_replaces_the_saved_connection_as_a_whole(self):
+        env = self.env_without(*self.CONNECTION_KEYS)
+        self.cli("connection", "save", stdin=json.dumps(dict(zip(self.CONNECTION_KEYS, (
+            self.env["VBIO_API_BASE"], "project+B", "saved-project-token")))), env=env)
+        self.cli("project")
+        self.assertEqual(self.gateway.requests[-1], ("/vbio-api/project?project_id=project%2BA", TOKEN))
+        error = self.cli("project", code=1, env={**env, "VBIO_API_TOKEN": TOKEN}).stderr
+        self.assertIn("VBIO_API_BASE, VBIO_PROJECT_ID", error)
+
+    def test_a_saved_connection_readable_by_others_is_refused(self):
+        env = self.env_without(*self.CONNECTION_KEYS)
+        self.connection_file.write_text(json.dumps(dict(zip(self.CONNECTION_KEYS, (
+            self.env["VBIO_API_BASE"], "project+A", TOKEN)))))
+        self.connection_file.chmod(0o644)
+        self.assertIn("readable by other users", self.cli("project", code=1, env=env).stderr)
+        self.assertFalse(self.gateway.requests)
+
+    def test_connection_clear_removes_the_saved_connection(self):
+        env = self.env_without(*self.CONNECTION_KEYS)
+        self.cli("connection", "save", stdin=json.dumps(dict(zip(self.CONNECTION_KEYS, (
+            self.env["VBIO_API_BASE"], "project+A", TOKEN)))), env=env)
+        self.assertTrue(self.connection_file.exists())
+        self.assertEqual(json.loads(self.cli("connection", "clear", env=env).stdout)["existed"], True)
+        self.assertFalse(self.connection_file.exists())
+        self.assertEqual(json.loads(self.cli("connection", "clear", env=env).stdout)["existed"], False)
+
+    def test_connection_save_rejects_what_it_cannot_use(self):
+        env = self.env_without(*self.CONNECTION_KEYS)
+        for payload in ('{"VBIO_API_TOKEN": "t"}', "not json",
+                        '{"VBIO_API_BASE": "http://10.0.0.1/vbio-api", "OTHER": "p"}',
+                        json.dumps(dict(zip(self.CONNECTION_KEYS, ("http://example.com/vbio-api", "p", "t"))))):
+            with self.subTest(payload=payload):
+                self.cli("connection", "save", code=1, stdin=payload, env=env)
+                self.assertFalse(self.connection_file.exists())
+
+    def test_the_connection_file_location_follows_the_environment(self):
+        connection_file = self.client_function("connection_file")
+        with patch.dict(os.environ, {"VBIO_CONNECTION_FILE": "/tmp/elsewhere.json"}):
+            self.assertEqual(str(connection_file()), "/tmp/elsewhere.json")
+        with patch.dict(os.environ, {"VBIO_CONNECTION_FILE": "", "HOME": str(self.root)}):
+            self.assertEqual(connection_file(), self.root / ".vbio" / "connection.json")
 
     def test_rejection_and_uncertain_submission(self):
         self.manifest()
