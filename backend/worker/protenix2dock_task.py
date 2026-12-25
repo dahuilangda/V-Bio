@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import time
 import zipfile
+from pathlib import Path
 from typing import Any
 
 from celery.exceptions import Ignore
@@ -91,6 +92,26 @@ def _resolve_msa_arguments(score_args: dict) -> list[str]:
     return arguments + (["--msa_mode", mode] if mode in ("uniref", "env", "auto") else [])
 
 
+def _resolve_residue_arguments(score_args: dict, task_temp_dir: str) -> list[str]:
+    codes = score_args.get("residue_codes") or {}
+    if not codes:
+        return []
+    path = os.path.join(task_temp_dir, "residue_codes.json")
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(codes, fh)
+    return ["--residue_codes", path]
+
+
+def _ccd_overlay(score_args: dict, work_dir: str) -> Path | None:
+    from backend.runtime.run_single_prediction import merge_custom_ccd_with_existing_cache
+
+    return merge_custom_ccd_with_existing_cache(
+        Path(str(getattr(config, "PROTENIX_COMMON_CACHE_DIR", "") or "").strip()),
+        Path(work_dir) / "common_overlay",
+        score_args.get("custom_ccd_molecules") or [],
+    )
+
+
 def _validated_request(score_args: dict) -> tuple[str, int]:
     requested_mode = str(score_args.get("mode") or "dock").strip().lower()
     if requested_mode not in VALID_P2D_MODES:
@@ -114,13 +135,14 @@ def _build_protenix2dock_command(
     gpu_id: int,
     task_temp_dir: str,
     entry_args: list[str],
+    cache_overlay: Path | None = None,
 ) -> tuple[list[str], str]:
     """Docker command for the protenix runtime (protenix2dock capability)."""
     command, container_name = build_task_docker_skeleton(
         task_id=task_id, gpu_id=gpu_id, runtime_label="protenix2dock",
     )
     command.extend(["--volume", f"{task_temp_dir}:{task_temp_dir}"])
-    protenix_runtime_mounts(command)
+    protenix_runtime_mounts(command, cache_overlay=cache_overlay)
 
     affinity_ckpt = str(getattr(config, "PROTENIX2DOCK_AFFINITY_CKPT", "") or "").strip()
     if affinity_ckpt:
@@ -334,6 +356,7 @@ def protenix2dock_task(self, score_args: dict):
                 entry.append("--score_only")
             if score_args.get("blind_peptide"):
                 entry.append("--blind_peptide")
+            entry.extend(_resolve_residue_arguments(score_args, task_temp_dir))
 
         target_chain = str(score_args.get("target_chain") or "").strip()
         if target_chain:
@@ -349,6 +372,7 @@ def protenix2dock_task(self, score_args: dict):
 
         command, container_name = _build_protenix2dock_command(
             task_id=task_id, gpu_id=gpu_id, task_temp_dir=task_temp_dir, entry_args=entry,
+            cache_overlay=_ccd_overlay(score_args, work_dir),
         )
         remove_container(container_name)
         logger.info("Task %s: protenix2dock docker: %s", task_id,

@@ -380,6 +380,43 @@ def test_dispatch_carries_the_msa_policy(monkeypatch, tmp_dir):
     assert not {"use_msa_server", "msa_mode"} & sent[1].keys()
 
 
+NORLEUCINE = {"ccd": "NLE", "smiles": "N[C@@H](CCCC)C(=O)O", "base_residue": "L", "kind": "residue"}
+PHENYLGLYCINE = {"ccd": "U6B44E61", "smiles": "N[C@@H](Cc1ccccc1)C(=O)O", "base_residue": "F", "kind": "residue"}
+
+
+@pytest.mark.parametrize("modifications, resolution, expected", [
+    ([{"position": 12, "ccd": "NLE"}], {"molecules": [], "remap": {}},
+     {"residue_codes": {"B": {"12": {"ccd": "NLE", "base": "L"}}}, "custom_ccd_molecules": []}),
+    ([{"position": 2, "ccd": "NLE"}], None,
+     {"residue_codes": {"B": {"2": {"ccd": "NLE", "base": "L"}}}, "custom_ccd_molecules": []}),
+    ([{"position": 3, "ccd": "U6B44E61"}], {"molecules": [PHENYLGLYCINE], "remap": {}},
+     {"residue_codes": {"B": {"3": {"ccd": "U6B44E61", "base": "F"}}}, "custom_ccd_molecules": [PHENYLGLYCINE]}),
+    ([{"position": 4, "ccd": "NLE"}], {"molecules": [dict(NORLEUCINE, ccd="Z001")], "remap": {"NLE": "Z001"}},
+     {"residue_codes": {"B": {"4": {"ccd": "Z001", "base": "L"}}},
+      "custom_ccd_molecules": [dict(NORLEUCINE, ccd="Z001")]}),
+    ([{"position": 1, "ccd": "NLE"}, {"position": 3, "ccd": "U6B44E61"}],
+     {"molecules": [PHENYLGLYCINE], "remap": {}},
+     {"residue_codes": {"B": {"1": {"ccd": "NLE", "base": "L"}, "3": {"ccd": "U6B44E61", "base": "F"}}},
+      "custom_ccd_molecules": [PHENYLGLYCINE]}),
+    ([], {"molecules": [NORLEUCINE], "remap": {}}, {}),
+])
+def test_refine_residues_name_each_modification_as_the_scoring_engine_knows_it(modifications, resolution, expected):
+    assert rsp._refine_residues(modifications, "B", resolution) == expected
+
+
+def test_dispatch_carries_the_residue_definitions_of_a_modified_candidate(monkeypatch, tmp_dir):
+    from backend.core import celery_app as celery_module
+
+    staged = _write_single_chain(MIRROR, "A", tmp_dir / "residue_staged.pdb")
+    sent = []
+    monkeypatch.setattr(celery_module.celery_app, "send_task", lambda name, kwargs, **_: sent.append(kwargs["score_args"]))
+    residues = {"residue_codes": {"B": {"12": {"ccd": "U6B44E61", "base": "F"}}}, "custom_ccd_molecules": [PHENYLGLYCINE]}
+
+    rsp._dpeptide_dispatch_refine(staged, 7, "protenix", residues=residues)
+
+    assert {key: sent[0][key] for key in residues} == residues
+
+
 def test_every_refine_dispatch_in_the_design_loop_carries_the_task_policy():
     import inspect
     loop = inspect.getsource(rsp.run_peptide_design_backend)

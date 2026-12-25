@@ -2489,12 +2489,38 @@ def _staged_bicyclic_bond_pairs(staged_path: Path) -> Optional[str]:
     return ";".join(pairs)
 
 
+def _refine_residues(
+    modifications: Optional[List[Dict[str, Any]]],
+    peptide_chain: str,
+    resolution: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    molecules = {str(m.get("ccd") or "").upper(): m for m in (resolution or {}).get("molecules") or []}
+    remap = {
+        str(code).upper(): str(alias).upper()
+        for code, alias in ((resolution or {}).get("remap") or {}).items()}
+    positions: Dict[str, Dict[str, str]] = {}
+    for item in modifications or []:
+        requested = str((item or {}).get("ccd") or "").upper()
+        if not requested:
+            continue
+        code = remap.get(requested, requested)
+        base = str(
+            (molecules.get(code) or {}).get("base_residue")
+            or PEPTIDE_PRESET_BASE_RESIDUE.get(code) or "X").upper()
+        positions[str(int((item or {}).get("position") or 0))] = {"ccd": code, "base": base}
+    if not positions:
+        return {}
+    return {"residue_codes": {peptide_chain: positions},
+            "custom_ccd_molecules": list(molecules.values())}
+
+
 def _dpeptide_dispatch_refine(
     staged_path: Path, seed: int, queue: str, blind: bool = False,
     cyclic_headtail: bool = False,
     peptide_chain_letter: str = "B",
     receptor_chain_letters: str = "A",
     msa: Optional[Dict[str, Any]] = None,
+    residues: Optional[Dict[str, Any]] = None,
 ) -> Any:
     bond_pairs = _staged_bicyclic_bond_pairs(staged_path)
     if cyclic_headtail and not bond_pairs:
@@ -2552,6 +2578,7 @@ def _dpeptide_dispatch_refine(
             "blind_peptide": bool(blind),
             "dpeptide_contract": True,
             **(msa or {}),
+            **(residues or {}),
         }},
         queue=queue,
     )
@@ -3773,8 +3800,9 @@ def run_peptide_design_backend(
     oral_donors = oral_residue_donors(options, custom_molecules) if oral and shapes_profile else {}
     if oral_donors:
         custom_molecules = _merge_peptide_preset_molecules_by_code(custom_molecules, oral_donors)
+    ccd_resolution = None
     if is_structure_backend(backend):
-        resolve_ccd_before_gpu(
+        ccd_resolution = resolve_ccd_before_gpu(
             backend,
             _candidate_ccd_probe_yaml(
                 base_yaml_data, binder_chain_id, binder_length,
@@ -5056,7 +5084,8 @@ def run_peptide_design_backend(
                             cyclic_headtail=(design_mode == "cyclic"),
                             peptide_chain_letter=_pep_letter,
                             receptor_chain_letters=_rec_letters,
-                            msa=msa_policy(predict_args))
+                            msa=msa_policy(predict_args),
+                            residues=_refine_residues(job.get("modifications"), _pep_letter, ccd_resolution))
                 except (RuntimeError, ValueError) as d_exc:
                     stage_contexts.append({
                         "reject": (
@@ -5114,7 +5143,8 @@ def run_peptide_design_backend(
                             cyclic_headtail=(design_mode == "cyclic"),
                             peptide_chain_letter=_pep_letter,
                             receptor_chain_letters=_rec_letters,
-                            msa=msa_policy(predict_args))
+                            msa=msa_policy(predict_args),
+                            residues=_refine_residues(job.get("modifications"), _pep_letter, ccd_resolution))
                 except (RuntimeError, ValueError) as pocket_exc:
                     stage_contexts.append({
                         "reject": (
@@ -5162,7 +5192,8 @@ def run_peptide_design_backend(
                             cyclic_headtail=(design_mode == "cyclic"),
                             peptide_chain_letter=_pep_letter,
                             receptor_chain_letters=_rec_letters,
-                            msa=msa_policy(predict_args))
+                            msa=msa_policy(predict_args),
+                            residues=_refine_residues(job.get("modifications"), _pep_letter, ccd_resolution))
                 except (RuntimeError, ValueError) as stage_exc:
                     stage_contexts.append({
                         "reject": (

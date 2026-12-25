@@ -25,7 +25,7 @@ from core.constraints import (
 from core.geometry_tables import ideal_bond_length
 from core.input_prep import build_peptide_complex_input, resolve_msa
 from core.scaffold import predict_scaffold
-from core.structure import parse_protein_chains
+from core.structure import load_residue_codes, parse_protein_chains
 from core.topology import free_atom_bonds
 
 log = logging.getLogger("protenix2dock")
@@ -452,7 +452,9 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
     if not receptor_names:
         raise SystemExit("peptide mode requires at least one receptor protein chain")
 
-    peptide_chains = parse_protein_chains(complex_path, keep_chains=peptide_letters)
+    peptide_chains = parse_protein_chains(
+        complex_path, keep_chains=peptide_letters,
+        residue_codes=load_residue_codes(getattr(args, "residue_codes", None)))
     if len(peptide_chains) != 1:
         raise SystemExit(
             f"peptide mode expects exactly one peptide chain, got "

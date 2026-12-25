@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -84,7 +85,11 @@ def polymer_chain(chain: gemmi.Chain, chain_id: str | None = None) -> gemmi.Chai
     return kept
 
 
-def parse_protein_chains(structure_path: Path, keep_chains: list[str] | None = None) -> list[ProteinChainData]:
+def parse_protein_chains(
+    structure_path: Path,
+    keep_chains: list[str] | None = None,
+    residue_codes: dict[str, dict[str, dict[str, str]]] | None = None,
+) -> list[ProteinChainData]:
     """Parse polymer chains from a structure file into Protenix-ready data."""
     structure = gemmi.read_structure(str(structure_path))
     structure.setup_entities()
@@ -94,6 +99,7 @@ def parse_protein_chains(structure_path: Path, keep_chains: list[str] | None = N
     for chain in structure[0]:
         if keep and chain.name.strip().upper() not in keep:
             continue
+        overrides = (residue_codes or {}).get(chain.name.strip().upper()) or {}
         residues: list[dict] = []
         seq: list[str] = []
         seqids: list[tuple[int, str]] = []
@@ -101,12 +107,6 @@ def parse_protein_chains(structure_path: Path, keep_chains: list[str] | None = N
             name = res.name.strip().upper()
             if not is_polymer_residue(res):
                 continue
-            if name in THREE_TO_ONE:
-                letter, ccd = THREE_TO_ONE[name], None
-            elif name in _TO_STANDARD:
-                letter, ccd = _TO_STANDARD[name], None
-            else:
-                letter, ccd = _CCD_MODIFICATIONS.get(name, "X"), name
             atoms = {}
             for atom in res:
                 atom_name = atom.name.strip()
@@ -115,6 +115,16 @@ def parse_protein_chains(structure_path: Path, keep_chains: list[str] | None = N
                 atoms[atom_name] = (atom.pos.x, atom.pos.y, atom.pos.z)
             if not atoms:
                 continue
+            override = overrides.get(str(len(residues) + 1))
+            if override:
+                name = str(override["ccd"]).strip().upper()
+                letter, ccd = str(override["base"]).strip().upper(), name
+            elif name in THREE_TO_ONE:
+                letter, ccd = THREE_TO_ONE[name], None
+            elif name in _TO_STANDARD:
+                letter, ccd = _TO_STANDARD[name], None
+            else:
+                letter, ccd = _CCD_MODIFICATIONS.get(name, "X"), name
             seq.append(letter)
             residues.append({"residue_name": name, "ccd": ccd, "atoms": atoms})
             seqids.append((res.seqid.num, res.seqid.icode.strip()))
@@ -133,4 +143,20 @@ def parse_protein_chains(structure_path: Path, keep_chains: list[str] | None = N
             + (f" Requested chains: {sorted(keep)}." if keep else "")
         )
     return chains
+
+
+def load_residue_codes(path: str | None) -> dict[str, dict[str, dict[str, str]]]:
+    """Residue codes per chain and polymer position, restoring names a PDB file truncates."""
+    if not path:
+        return {}
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"residue codes must map chains to positions: {path}")
+    for chain, positions in data.items():
+        if not isinstance(positions, dict):
+            raise ValueError(f"residue codes of chain {chain} must map positions to codes: {path}")
+        for position, entry in positions.items():
+            if not isinstance(entry, dict) or not {"ccd", "base"} <= entry.keys():
+                raise ValueError(f"residue code at {chain}:{position} needs ccd and base: {path}")
+    return data
 

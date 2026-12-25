@@ -105,6 +105,9 @@ def parse_args(argv=None):
                    help="CCD code of the linker (default SEZ)")
     p.add_argument("--peptide_sequence",
                    help="authoritative one-letter peptide sequence (default: parsed from the complex)")
+    p.add_argument("--residue_codes",
+                   help="JSON mapping each chain to polymer positions that name a CCD code "
+                        "and its parent letter, for residues whose PDB name is truncated")
     p.add_argument("--bond_pairs",
                    help="bicyclic bonds as 'chain:resnum:atom,chain:resnum:atom;...' "
                         "(peptide SG <-> linker anchor), e.g. 'B:1:SG,L:1:CD;B:9:SG,L:1:C1'")
