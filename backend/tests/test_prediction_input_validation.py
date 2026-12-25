@@ -11,7 +11,7 @@ from flask import Flask
 
 from backend.core.engine_capabilities import ENGINES
 from backend.routes.prediction import MSA_MODES, register_prediction_routes
-from backend.services.common_utils import normalize_chain_id_list
+from backend.services.common_utils import extract_template_meta_from_yaml, normalize_chain_id_list
 
 _YAML = yaml.safe_dump({"sequences": [{"protein": {"id": "A", "sequence": "ACDEFGHIK"}}]})
 
@@ -298,6 +298,48 @@ class PredictRouteDesignRequirementTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("esmfold2 does not support structure template uploads", response.get_json()["error"])
         predict_task.apply_async.assert_not_called()
+
+
+COMMAND_BUILDER_OPTIONS = {
+    "peptideDesignMode": "cyclic", "peptideChirality": "l",
+    "peptideProposerBackend": "rfd4", "peptideScorerBackend": "protenix2dock",
+    "peptideLengthMin": 16, "peptideLengthMax": 20,
+    "peptideIterations": 6, "peptidePopulationSize": 16, "peptideEliteSize": 4,
+    "peptideOralDelivery": True, "peptideSolubility": True,
+}
+DOCUMENT = {
+    "version": 1, "sequences": [{"protein": {"id": "A", "sequence": "IHATCPAEAWAWINRK"}}],
+    "templates": [{"pdb": "target.pdb", "chain_id": ["A"], "template_id": "A"}],
+}
+
+
+class PredictRouteCommandBuilderTests(unittest.TestCase):
+    def test_an_rfd4_design_is_accepted_exactly_as_the_command_builder_sends_it(self):
+        binder_only = {key: value for key, value in COMMAND_BUILDER_OPTIONS.items()
+                       if key not in ("peptideOralDelivery", "peptideSolubility")}
+        for options in (
+            COMMAND_BUILDER_OPTIONS,
+            binder_only,
+            {**binder_only, "peptideDesignMode": "bicyclic", "peptideLengthMin": 16, "peptideLengthMax": 16,
+             "peptideNcaaCcds": "", "peptideBicyclicLinkerCcd": "ZBR", "peptideSequenceMask": "AARFKVWW",
+             "peptidePocketResidues": "A:3"},
+        ):
+            with self.subTest(mode=options["peptideDesignMode"], objectives="peptideOralDelivery" in options):
+                app, predict_task = _app(extract_template_meta_from_yaml=extract_template_meta_from_yaml,
+                                         normalize_chain_id_list=normalize_chain_id_list)
+                data = {
+                    "project_id": "project-1", "backend": "rfd4", "workflow": "peptide_design",
+                    "use_msa_server": "true", "msa_mode": "auto", "priority": "default",
+                    "yaml_file": (io.BytesIO(yaml.safe_dump(DOCUMENT).encode()), "config.yaml"),
+                    "peptide_design_options": json.dumps(options), "peptide_design_target_chain": "A",
+                    "template_files": [(io.BytesIO(TARGET_PDB), "target.pdb")],
+                }
+                response = app.test_client().post("/predict", data=data, content_type="multipart/form-data")
+                self.assertEqual(response.status_code, 202, response.get_json())
+                submitted = predict_task.apply_async.call_args.kwargs["args"][0]
+                self.assertEqual((submitted["backend"], submitted["workflow"]), ("rfd4", "peptide_design"))
+                self.assertEqual(submitted["peptide_design_options"], options)
+                self.assertEqual(submitted["template_inputs"][0]["target_chain_ids"], ["A"])
 
 if __name__ == "__main__":
     unittest.main()

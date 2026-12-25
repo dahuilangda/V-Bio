@@ -296,7 +296,11 @@ if str(FRONTEND_SERVER_ROOT) not in sys.path:
 
 from backend.routes.prediction import register_prediction_routes  # noqa: E402
 from backend.scheduling.capability_router import capability_from_prediction_backend  # noqa: E402
-from backend.services.common_utils import infer_use_msa_server_from_yaml_text  # noqa: E402
+from backend.services.common_utils import (
+    extract_template_meta_from_yaml,
+    infer_use_msa_server_from_yaml_text,
+    normalize_chain_id_list,
+)  # noqa: E402
 
 
 def _register_predict_app(offline: tuple[str, ...] = ()) -> tuple[Flask, mock.Mock]:
@@ -312,8 +316,8 @@ def _register_predict_app(offline: tuple[str, ...] = ()) -> tuple[Flask, mock.Mo
         parse_bool=lambda value, default: default if value is None else str(value).lower() == "true",
         parse_int=lambda value, default: default if value is None else int(value),
         infer_use_msa_server_from_yaml_text=infer_use_msa_server_from_yaml_text,
-        extract_template_meta_from_yaml=lambda _source: {},
-        normalize_chain_id_list=lambda _value: [],
+        extract_template_meta_from_yaml=extract_template_meta_from_yaml,
+        normalize_chain_id_list=normalize_chain_id_list,
         select_queue_for_capability=lambda capability, priority: {
             "online": capability not in offline, "queue": f"cap.{capability}.{priority}"},
         capability_from_prediction_backend=capability_from_prediction_backend,
@@ -373,15 +377,22 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def _post_design(app, backend, options):
+DESIGN_TARGET = {"sequences": [{"protein": {"id": "A", "sequence": "IHATCPAEAWAWINRK"}}]}
+
+
+def _post_design(app, backend, options, target=False):
     data = {
         "backend": backend,
         "workflow": "peptide_design",
         "use_msa_server": "false",
-        "yaml_file": (io.BytesIO(yaml.safe_dump({"sequences": [
-            {"protein": {"id": "A", "sequence": "IHATCPAEAWAWINRK"}}]}).encode()), "input.yaml"),
+        "yaml_file": (io.BytesIO(yaml.safe_dump(dict(
+            DESIGN_TARGET, templates=[{"pdb": "target.pdb", "chain_id": ["A"], "template_id": "A"}]
+        ) if target else DESIGN_TARGET).encode()), "input.yaml"),
         "peptide_design_options": json.dumps(options),
     }
+    if target:
+        data["template_files"] = [(io.BytesIO(b"ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00  0.00           C\n"),
+                                   "target.pdb")]
     return app.test_client().post("/predict", data=data, content_type="multipart/form-data")
 
 
@@ -396,7 +407,7 @@ class PredictRouteDesignQueueTests(unittest.TestCase):
     def test_rfd4_scoring_follows_the_scoring_backend_not_the_generator(self):
         app, predict_task = _register_predict_app()
         options = {"peptideProposerBackend": "rfd4", "peptideScorerBackend": "mol1"}
-        response = _post_design(app, "rfd4", options)
+        response = _post_design(app, "rfd4", options, target=True)
         self.assertEqual(response.status_code, 202, response.get_json())
         self.assertEqual(predict_task.apply_async.call_args.kwargs["queue"], "cap.peptide_design.default")
         submitted = predict_task.apply_async.call_args.kwargs["args"][0]
@@ -411,7 +422,7 @@ class PredictRouteDesignQueueTests(unittest.TestCase):
 
     def test_rfd4_scoring_defaults_to_the_task_backend(self):
         app, predict_task = _register_predict_app()
-        response = _post_design(app, "mol1", {"peptideProposerBackend": "rfd4"})
+        response = _post_design(app, "mol1", {"peptideProposerBackend": "rfd4"}, target=True)
         self.assertEqual(response.status_code, 202, response.get_json())
         submitted = predict_task.apply_async.call_args.kwargs["args"][0]
         self.assertEqual(submitted["peptide_subtask_queue"], "cap.mol1.default")
