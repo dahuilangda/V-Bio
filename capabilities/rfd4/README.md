@@ -139,11 +139,13 @@ In-container pip needs network; inject proxy env vars
 
 ## Platform worker
 
-RFD4 runs as a platform GPU capability (queue `cap.rfd4.default`): `POST /predict`
-with `backend=rfd4`, workflow `prediction`, and the target structure uploaded via
-`template_files` (PDB is converted to mmCIF; sequence-only submissions are
-rejected — generation needs coordinates). Generated CIFs and `summary.json`
-land in the standard result archive.
+RFD4 runs as a platform GPU capability (queue `cap.rfd4.default`) and only as a
+peptide-design proposer: `POST /predict` with `peptideProposerBackend=rfd4` and
+the target structure uploaded with `template_files`. `backend=rfd4` on its own is
+rejected, because RFD4 does not score. A PDB upload is converted to mmCIF with its
+author chain and numbering; a submission without coordinates is refused at
+submission time. Generated CIFs and `summary.json` are kept under
+`rfd4_generated/` in the design archive.
 
 ```bash
 cd deploy/docker
