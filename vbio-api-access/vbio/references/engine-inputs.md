@@ -89,8 +89,10 @@ In the `prediction` workflow `protenix2dock` generates one binder chain against 
 
 Each protein chain may declare an alignment policy with `msa`. No engine performs its own database search.
 
-- A chain without `msa` is aligned by the platform's MSA server. Such a job needs a configured server. `msa_mode` selects the search: `uniref`, `env` or `auto`. `msa_mode=none` turns the MSA server off, so every chain without a precomputed `msa` path runs as a single sequence.
-- `auto` means the environmental database for a chain of 50 residues or more and UniRef30 for a shorter one. The environmental search is the slow step, and a job gives up on an alignment at the platform's MSA timeout. Choose `uniref`, or `none` for a single sequence, when a large receptor does not need it or the deployment's MSA server is slow.
+- A chain without `msa` is aligned by the platform's MSA server. Such a job needs a configured server. `msa_mode` selects the search: `uniref`, `env` or `auto`.
+- `use_msa_server: false` turns the server off for the whole task, in every stage that would consult it. A chain that asks for an alignment is then refused with a message that names the switch: declare `msa: empty` on it to run it as a single sequence. `msa_mode: none` alone is not what turns the server off.
+- `auto` means the environmental database for a chain of 50 residues or more and UniRef30 for a shorter one. The environmental search is the slow step, and a job gives up on an alignment at the platform's MSA timeout. Choose `uniref`, or turn the server off, when a large receptor does not need the deeper search or the deployment's MSA server is slow.
+- The search tier is part of the cache key. A receptor aligned once with `uniref` is fetched again when a later task asks for `env`.
 - `msa: empty` runs the chain as a single sequence. It is the only way to request one, and short peptides are usually run this way.
 - An `msa` path names a precomputed A3M file on the server and is used as is; a file that does not exist is rejected.
 - Every chain keeps its own policy: an alignment is fetched only for chains without one. The policy is the same for every engine; `msa_mode` in `capabilities` only tells whether an engine reads the alignment from its input document or receives the file (`document`, `payload`).

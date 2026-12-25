@@ -213,8 +213,9 @@ def validate_rfd4_design(files, options, mode):
         seed = set(str(options.get("peptideSequenceMask") or "").upper())
         if seed - STANDARD_RESIDUES or "C" in seed:
             raise ValueError("The RFD4 seed names fixed residues only: standard one-letter codes without Cys or X.")
-        if str(options.get("peptideBicyclicLinkerCcd") or "ZBR").upper() != "ZBR":
-            raise ValueError("RFD4 bicyclic design supports the ZBR linker only.")
+        linker = str(options.get("peptideBicyclicLinkerCcd") or "ZBR").upper()
+        if linker != "ZBR":
+            raise ValueError(f"RFD4 bicyclic design closes with the ZBR linker only, not {linker}.")
 
 
 def validate_peptide_design(fields, files):
