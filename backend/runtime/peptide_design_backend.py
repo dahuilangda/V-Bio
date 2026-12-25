@@ -17,7 +17,7 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 from statistics import median
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import yaml
 from rdkit import Chem
@@ -528,6 +528,15 @@ def _oral_modifications(
         entry = rng.choice(pool)
         modifications.append({"position": index + 1, "ccd": entry["ccd"], "baseResidue": entry["base"]})
     return sorted(modifications, key=lambda item: item["position"])
+
+
+def _cysteine_anchors(sequence: str, positions: Iterable[int], base: int) -> List[int]:
+    anchors = sorted({int(pos) - base for pos in (positions or [])})
+    wrong = [pos + 1 for pos in anchors if not 0 <= pos < len(sequence) or sequence[pos] != "C"]
+    if wrong:
+        raise ValueError(
+            f"Proposed cysteine anchors at {wrong} do not hold a cysteine in {sequence}.")
+    return anchors
 
 
 def _stamp_bicyclic_cysteines(
@@ -4182,7 +4191,8 @@ def run_peptide_design_backend(
                     generation, _proposer_elites, population_size * strategy.oversample):
                 lm_sequence = candidate.sequence.upper()
                 lm_mods = candidate.modifications
-                lm_anchors = candidate.cys_positions
+                lm_anchors = _cysteine_anchors(
+                    lm_sequence, candidate.cys_positions, strategy.anchor_base)
                 lm_group = candidate.group
                 if strategy.uses_sequence_mask:
                     lm_sequence = _apply_sequence_mask(lm_sequence, sequence_mask)

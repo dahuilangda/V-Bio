@@ -24,6 +24,7 @@ class DesignStrategy(ABC):
     generations: ClassVar[Optional[int]] = None
     uses_sequence_mask: ClassVar[bool] = True
     oversample: ClassVar[int] = 1
+    anchor_base: ClassVar[int] = 0
 
     @classmethod
     def follows_profile(cls) -> bool:
@@ -75,6 +76,7 @@ class Rfd4Strategy(DesignStrategy):
     name = "rfd4"
     generations = 1
     uses_sequence_mask = False
+    anchor_base = 1
 
     def __init__(
         self,

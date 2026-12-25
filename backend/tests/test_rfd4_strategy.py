@@ -123,6 +123,30 @@ def test_bicyclic_candidates_carry_modifications_and_anchors(tmp_path, dispatche
     assert set(strategy.artifacts()) == {"rfd4_generated/bicyc_none_L12/model_generated.cif"}
 
 
+def test_a_generated_bicyclic_peptide_keeps_its_real_anchors_through_the_loop():
+    from backend.runtime.peptide_design_backend import _cysteine_anchors
+    from backend.runtime.design_strategy import DesignStrategy
+
+    assert DesignStrategy.anchor_base == 0
+    assert Rfd4Strategy.anchor_base == 1
+    assert _cysteine_anchors("CAARFKVWWCEFFGLC", [1, 10, 16], Rfd4Strategy.anchor_base) == [0, 9, 15]
+    assert _cysteine_anchors("CALCGC", [1, 4, 6], Rfd4Strategy.anchor_base) == [0, 3, 5]
+    assert _cysteine_anchors("CAARFKVWWCEFFGLC", [0, 9, 15], DesignStrategy.anchor_base) == [0, 9, 15]
+    assert _cysteine_anchors("AAAA", [], Rfd4Strategy.anchor_base) == []
+
+
+@pytest.mark.parametrize("sequence, positions, base, message", [
+    ("CAARFKVWWCEFFGLC", [1, 10, 16], 0, "[1, 10, 16]"),
+    ("AAA", [1], 1, "[1]"),
+    ("CAA", [4], 1, "[4]"),
+])
+def test_anchors_that_hold_no_cysteine_are_named_at_the_loop_entry(sequence, positions, base, message):
+    from backend.runtime.peptide_design_backend import _cysteine_anchors
+
+    with pytest.raises(ValueError, match="do not hold a cysteine"):
+        _cysteine_anchors(sequence, positions, base)
+
+
 def test_rfd4_strategy_does_not_rank_or_learn(tmp_path):
     strategy = make_strategy(tmp_path)
     assert strategy.prior_score("AAAA") is None
