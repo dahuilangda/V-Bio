@@ -6,22 +6,31 @@ File paths are relative to the manifest directory. Except for the design options
 
 ## Peptide Design
 
-Use a Peptide Design project. The target chain must match the uploaded YAML. The proposer, the mode and the scoring engine are chosen in [Peptide design](peptide-design.md). This example has ESM3 design a head-to-tail macrocycle for permeability and solubility.
+Use a Peptide Design project. The target chain must match the uploaded YAML. The proposer, the mode and the scoring engine are chosen in [Peptide design](peptide-design.md). Both manifests carry the fields the Command Builder sends for the same design, so its curl command and a manifest are interchangeable.
+
+ESM3 designs a head-to-tail macrocycle for permeability and solubility.
 
 ```json
 {
   "workflow": "peptide_design",
   "fields": {
     "backend": "protenix2dock",
+    "priority": "default",
+    "use_msa_server": true,
+    "msa_mode": "auto",
     "peptide_design_target_chain": "A",
     "peptide_design_options": {
       "peptideDesignMode": "cyclic",
-      "peptideProposerBackend": "esm3",
       "peptideChirality": "l",
-      "peptideOralDelivery": true,
-      "peptideSolubility": true,
+      "peptideProposerBackend": "esm3",
+      "peptideScorerBackend": "protenix2dock",
       "peptideLengthMin": 6,
-      "peptideLengthMax": 12
+      "peptideLengthMax": 12,
+      "peptideIterations": 6,
+      "peptidePopulationSize": 16,
+      "peptideEliteSize": 4,
+      "peptideOralDelivery": true,
+      "peptideSolubility": true
     }
   },
   "files": {"yaml_file": "target.yaml"}
@@ -36,17 +45,27 @@ For a fixed custom residue, set `peptideFixedModifications` to `[{"position":3,"
 
 For a reference, set `peptideUseInitialSequence` to true and provide `peptideInitialSequence`. The permeability profile maps the seed to A V L I F P, trims or pads it to the requested nominal length and can change pinned residues. Review substitutions with the user. The permeability index does not establish activity or oral bioavailability. Omit both flags for standard design.
 
-RFD4 proposes against an uploaded target structure, and another engine scores. Here it proposes rings that are then ranked for both properties.
+RFD4 proposes rings against an uploaded target structure, and Protenix scores them. The Command Builder keeps `backend` on `rfd4` and names the scoring engine in `peptideScorerBackend`.
 
 ```json
 {
   "workflow": "peptide_design",
   "fields": {
-    "backend": "protenix2dock",
+    "backend": "rfd4",
+    "priority": "default",
+    "use_msa_server": true,
+    "msa_mode": "auto",
     "peptide_design_target_chain": "A",
     "peptide_design_options": {
-      "peptideProposerBackend": "rfd4",
       "peptideDesignMode": "cyclic",
+      "peptideChirality": "l",
+      "peptideProposerBackend": "rfd4",
+      "peptideScorerBackend": "protenix2dock",
+      "peptideLengthMin": 16,
+      "peptideLengthMax": 20,
+      "peptideIterations": 6,
+      "peptidePopulationSize": 16,
+      "peptideEliteSize": 4,
       "peptideOralDelivery": true,
       "peptideSolubility": true
     }
@@ -55,7 +74,7 @@ RFD4 proposes against an uploaded target structure, and another engine scores. H
 }
 ```
 
-`target.yaml`, with the upload bound to the target chain. The first polymer chain of the upload carries the target sequence.
+`target.yaml`, as the Command Builder writes it when a template is configured. The first polymer chain of the upload carries the target sequence.
 
 ```yaml
 version: 1
@@ -65,7 +84,7 @@ sequences:
       sequence: MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGKKVADALTNAVAHVDMPMLSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASLDKFLASVSTVLTSKYR
 templates:
   - pdb: target.pdb
-    chain_id: [A]
+    chain_id: A
     template_id: A
 ```
 

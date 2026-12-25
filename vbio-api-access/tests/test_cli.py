@@ -357,6 +357,23 @@ class ClientTest(unittest.TestCase):
                 self.assertIn(message, self.cli("submit", "job.json", "--dry-run", code=1).stderr)
         self.assertFalse(self.gateway.requests)
 
+    def test_a_manifest_takes_the_fields_the_command_builder_sends(self):
+        options = {"peptideDesignMode": "cyclic", "peptideChirality": "l", "peptideProposerBackend": "rfd4",
+                   "peptideScorerBackend": "protenix2dock", "peptideLengthMin": 16, "peptideLengthMax": 20,
+                   "peptideIterations": 6, "peptidePopulationSize": 16, "peptideEliteSize": 4,
+                   "peptideOralDelivery": True, "peptideSolubility": True}
+        fields = {"backend": "rfd4", "priority": "default", "use_msa_server": True, "msa_mode": "auto",
+                  "peptide_design_target_chain": "A", "peptide_design_options": options}
+        self.manifest("peptide_design", fields, self.RFD4_UPLOADS)
+        preview = json.loads(self.cli("submit", "job.json", "--dry-run").stdout)
+        self.assertEqual(preview["route"], "/predict")
+        self.assertEqual({key: preview["fields"][key] for key in fields}, fields)
+        self.assertEqual(preview["fields"]["workflow"], "peptide_design")
+        self.cli("submit", "job.json")
+        form = dict(self.gateway.requests[-1][2])
+        self.assertEqual((form["backend"], form["workflow"], form["priority"]), (b"rfd4", b"peptide_design", b"default"))
+        self.assertEqual(json.loads(form["peptide_design_options"]), options)
+
     def test_rfd4_bicyclic_design_takes_a_seed_of_fixed_residues(self):
         options = {"peptideDesignMode": "bicyclic", "peptideSequenceMask": "AARFKVWW",
                    "peptidePocketResidues": "A:41,A:92", "peptideLengthMin": 16, "peptideLengthMax": 16}

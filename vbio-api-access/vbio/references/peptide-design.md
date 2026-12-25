@@ -37,7 +37,7 @@ Choose ESM3 when the request starts from a sequence, a reference peptide, a D-pe
 
 A ring needs a Protenix engine, and so does a D-peptide: another scoring engine is refused.
 
-`rfd4` proposes and never scores. `backend: rfd4` without `peptideProposerBackend: rfd4` is rejected. With RFD4, put the scoring engine in `backend` and leave `peptideScorerBackend` out, or keep `backend: rfd4` and name the scoring engine in `peptideScorerBackend`. Without either, Protenix scores.
+`rfd4` proposes and never scores. `backend: rfd4` without `peptideProposerBackend: rfd4` is rejected. The Command Builder keeps `backend: rfd4` and names the scoring engine in `peptideScorerBackend`. A manifest may instead put the scoring engine in `backend` and leave `peptideScorerBackend` out. Without either, Protenix scores.
 
 ## Meet the requirements
 

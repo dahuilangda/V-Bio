@@ -27,6 +27,10 @@ Alignment is part of the document: `msa: empty` on a chain runs it single-sequen
 
 Virtual Screening takes one compound library: inline in the document, or `compounds_file` when the Command Builder is in file library mode.
 
+## Peptide Design
+
+The Command Builder sends `backend` with the scoring engine, or with `rfd4` when the design strategy is RFD4, and `peptide_design_options` with `peptideDesignMode`, `peptideChirality`, `peptideProposerBackend` and `peptideScorerBackend`. A target structure goes in `template_files` and is declared in the document's `templates` list. [Peptide design](peptide-design.md) describes the choices, and [Examples](examples.md#peptide-design) carries manifests with exactly these fields.
+
 ## Docking
 
 `mode` is one of `score`, `pose`, `refine`, `interface` or `dock`.
