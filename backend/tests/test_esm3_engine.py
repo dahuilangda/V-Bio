@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +15,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from backend.worker import esm3_task as module  # noqa: E402
+
+GPU = r"ESM3 worker 容器无法访问 GPU 设备"
 
 
 class FakeProcess:
@@ -39,7 +42,10 @@ class FakeProcess:
 
 
 @pytest.fixture()
-def rig(monkeypatch):
+def rig(monkeypatch, tmp_path):
+    device = tmp_path / "nvidiactl"
+    device.write_bytes(b"")
+    monkeypatch.setattr(module, "GPU_DEVICE", device)
     state = SimpleNamespace(acquired=[], released=[], design_waiting=False, launches=[], processes=[])
     state.redis = SimpleNamespace(set=lambda *args, **kwargs: True, delete=lambda key: None)
     monkeypatch.setattr(module, "acquire_gpu", lambda **kwargs: state.acquired.append(kwargs) or 2)
@@ -173,3 +179,24 @@ def test_a_silent_engine_still_reports_the_timeout(rig, monkeypatch):
 
     with pytest.raises(RuntimeError, match="gave no answer within 60s"):
         _run("esm3-6", {"mode": "perplexity"})
+
+
+def test_an_accessible_gpu_device_raises_no_objection(rig):
+    assert module._gpu_access_error() is None
+
+
+@pytest.mark.parametrize("error", [PermissionError(1, "Operation not permitted"), FileNotFoundError(2, "No such file or directory")])
+def test_an_inaccessible_gpu_device_stops_the_engine_with_the_recovery_step(rig, monkeypatch, error):
+    def _denied(path, flags):
+        raise error
+
+    monkeypatch.setattr(module.os, "open", _denied)
+    rig.processes.append(_ready({"ok": True}))
+    unit = _unit()
+    monkeypatch.setattr(module, "engine", lambda: unit)
+    _not_cancelled(monkeypatch)
+
+    with pytest.raises(RuntimeError, match=rf"{GPU}.*{error.strerror}.*{module.WORKER_RESTART}") as failure:
+        _run("esm3-7", {"mode": "propose"})
+    assert rig.launches == []
+    assert rig.released == [(2, "lease-1")]

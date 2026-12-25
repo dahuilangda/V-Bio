@@ -32,6 +32,8 @@ HOLD_CHECK_INTERVAL_SECONDS = 2.0
 STDERR_TAIL_LINES = 40
 STDERR_TAIL_CHARS = 600
 PUMP_DRAIN_SECONDS = 5.0
+GPU_DEVICE = Path("/dev/nvidiactl")
+WORKER_RESTART = "bash backend/run.sh restart esm3"
 
 
 def _read_line(stream, timeout: float) -> str:
@@ -56,6 +58,16 @@ def _stop(process: subprocess.Popen) -> None:
         process.wait(timeout=10)
     except Exception:
         pass
+
+
+def _gpu_access_error() -> str | None:
+    try:
+        descriptor = os.open(GPU_DEVICE, os.O_RDWR)
+    except OSError as exc:
+        return (f"ESM3 worker 容器无法访问 GPU 设备 {GPU_DEVICE}（{exc.strerror}）。"
+                f"宿主机 Docker 守护进程重启后会出现；执行 {WORKER_RESTART} 恢复。")
+    os.close(descriptor)
+    return None
 
 
 class Esm3Engine:
@@ -128,6 +140,9 @@ class Esm3Engine:
             raise
 
     def _start_process(self, gpu_id: int) -> subprocess.Popen:
+        inaccessible = _gpu_access_error()
+        if inaccessible:
+            raise RuntimeError(inaccessible)
         env = dict(
             os.environ,
             CUDA_VISIBLE_DEVICES=str(gpu_id),
