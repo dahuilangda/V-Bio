@@ -42,6 +42,7 @@ from backend.runtime.linker_measurement import (
 )
 from backend.runtime.msa_pipeline import (
     ensure_nonempty_a3m_file,
+    msa_policy,
     msa_search_concurrency,
 )
 
@@ -2493,6 +2494,7 @@ def _dpeptide_dispatch_refine(
     cyclic_headtail: bool = False,
     peptide_chain_letter: str = "B",
     receptor_chain_letters: str = "A",
+    msa: Optional[Dict[str, Any]] = None,
 ) -> Any:
     bond_pairs = _staged_bicyclic_bond_pairs(staged_path)
     if cyclic_headtail and not bond_pairs:
@@ -2549,6 +2551,7 @@ def _dpeptide_dispatch_refine(
             ),
             "blind_peptide": bool(blind),
             "dpeptide_contract": True,
+            **(msa or {}),
         }},
         queue=queue,
     )
@@ -5052,7 +5055,8 @@ def run_peptide_design_backend(
                             blind=blind_linear_route,
                             cyclic_headtail=(design_mode == "cyclic"),
                             peptide_chain_letter=_pep_letter,
-                            receptor_chain_letters=_rec_letters)
+                            receptor_chain_letters=_rec_letters,
+                            msa=msa_policy(predict_args))
                 except (RuntimeError, ValueError) as d_exc:
                     stage_contexts.append({
                         "reject": (
@@ -5109,7 +5113,8 @@ def run_peptide_design_backend(
                             blind=False,
                             cyclic_headtail=(design_mode == "cyclic"),
                             peptide_chain_letter=_pep_letter,
-                            receptor_chain_letters=_rec_letters)
+                            receptor_chain_letters=_rec_letters,
+                            msa=msa_policy(predict_args))
                 except (RuntimeError, ValueError) as pocket_exc:
                     stage_contexts.append({
                         "reject": (
@@ -5156,7 +5161,8 @@ def run_peptide_design_backend(
                             blind=True,
                             cyclic_headtail=(design_mode == "cyclic"),
                             peptide_chain_letter=_pep_letter,
-                            receptor_chain_letters=_rec_letters)
+                            receptor_chain_letters=_rec_letters,
+                            msa=msa_policy(predict_args))
                 except (RuntimeError, ValueError) as stage_exc:
                     stage_contexts.append({
                         "reject": (

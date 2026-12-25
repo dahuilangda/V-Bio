@@ -82,6 +82,15 @@ def _resolve_low_vram(score_args: dict) -> bool:
     return bool(requested)
 
 
+def _resolve_msa_arguments(score_args: dict) -> list[str]:
+    mode = str(score_args.get("msa_mode") or "").strip().lower()
+    if _coerce_opt_bool(score_args.get("use_msa_server")) is False or mode == "none":
+        return []
+    server = str(getattr(config, "MSA_SERVER_URL", "") or "").strip()
+    arguments = ["--msa_server_url", server] if server else []
+    return arguments + (["--msa_mode", mode] if mode in ("uniref", "env", "auto") else [])
+
+
 def _validated_request(score_args: dict) -> tuple[str, int]:
     requested_mode = str(score_args.get("mode") or "dock").strip().lower()
     if requested_mode not in VALID_P2D_MODES:
@@ -263,8 +272,6 @@ def protenix2dock_task(self, score_args: dict):
         os.makedirs(output_dir, exist_ok=True)
         os.makedirs(work_dir, exist_ok=True)
 
-        msa_server_url = str(getattr(config, "MSA_SERVER_URL", "") or "").strip()
-
         entry: list[str] = [
             "--mode", requested_mode,
             "--output_dir", output_dir,
@@ -272,11 +279,7 @@ def protenix2dock_task(self, score_args: dict):
             "--msa_cache_dir", "/data/msa_cache",
             "--seed", str(seed),
         ]
-        if msa_server_url:
-            entry.extend(["--msa_server_url", msa_server_url])
-        msa_mode_arg = str(score_args.get("msa_mode") or "").strip().lower()
-        if msa_mode_arg in ("uniref", "env", "auto"):
-            entry.extend(["--msa_mode", msa_mode_arg])
+        entry.extend(_resolve_msa_arguments(score_args))
         if _resolve_low_vram(score_args):
             entry.append("--low_vram")
 

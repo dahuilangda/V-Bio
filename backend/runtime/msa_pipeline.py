@@ -192,6 +192,11 @@ def msa_cache_path(sequence: str, msa_mode: str = "env") -> Path:
     return Path(MSA_CACHE_CONFIG["cache_dir"]) / f"msa_{get_sequence_hash(sequence)}{suffix}.a3m"
 
 
+def msa_policy(predict_args: dict) -> dict:
+    return {"use_msa_server": predict_args.get("use_msa_server", True),
+            "msa_mode": str(predict_args.get("msa_mode") or "").strip().lower()}
+
+
 def request_msa_from_server(
     sequence: str, timeout: Optional[int] = None, msa_mode: str = "auto",
 ) -> Optional[dict]:

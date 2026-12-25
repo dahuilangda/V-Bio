@@ -365,6 +365,28 @@ def test_dispatch_payload_is_accepted_by_the_worker(monkeypatch, tmp_dir, blind)
     assert sent[0][1]["blind_peptide"] is blind
 
 
+def test_dispatch_carries_the_msa_policy(monkeypatch, tmp_dir):
+    from backend.core import celery_app as celery_module
+
+    staged = _write_single_chain(MIRROR, "A", tmp_dir / "policy_staged.pdb")
+    sent = []
+    monkeypatch.setattr(celery_module.celery_app, "send_task", lambda name, kwargs, **_: sent.append(kwargs["score_args"]))
+
+    rsp._dpeptide_dispatch_refine(
+        staged, 7, "protenix", msa={"use_msa_server": False, "msa_mode": "none"})
+    assert (sent[0]["use_msa_server"], sent[0]["msa_mode"]) == (False, "none")
+
+    rsp._dpeptide_dispatch_refine(staged, 7, "protenix")
+    assert not {"use_msa_server", "msa_mode"} & sent[1].keys()
+
+
+def test_every_refine_dispatch_in_the_design_loop_carries_the_task_policy():
+    import inspect
+    loop = inspect.getsource(rsp.run_peptide_design_backend)
+    assert loop.count("_dpeptide_dispatch_refine(") == 3
+    assert loop.count("msa=msa_policy(predict_args)") == 3
+
+
 def test_worker_passes_blind_flag():
     import backend.worker.protenix2dock_task as w
     import inspect
