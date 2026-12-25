@@ -16,6 +16,15 @@ After showing the user the submission receipt, run `wait <task_id> [output.zip]`
 
 The default destination is `vbio-results/vbio-<task_id>.zip` in the current working directory. Use the user's destination if provided. Report success and download as separate facts. Give one saved file link per task, and preserve any existing file. For a remote session, offer a downloadable artifact link when the harness supports it. Keep drafts under `.vbio/drafts/` and leave original inputs intact. In a later session, use `tasks` to recover the IDs and paths, then obtain the original connection if a fresh read is needed.
 
+### Read a failure
+
+`FAILURE` and `REVOKED` are terminal. `info.message`, `info.status` and `info.exc_message` carry the end of the worker log, so the last line is often a repeat of the error or an unrelated progress line.
+
+1. Find the first line that names an exception, not the last. Quote that line and the stage it ran in.
+2. Name the layer that failed. A rejection without a task ID came from the submission and names the field. A peptide design delegates: a failure in generation points at the proposer, a failure in one candidate points at its scoring task.
+3. Separate the cause from what the log shows on the way. A request that fails at `INFO` level and is then skipped did not stop the task, when a later line names the input.
+4. Correct the cause or explain it to the user, then submit a new task. A failed task is not resumed.
+
 ## Cancel or delete a task
 
 `cancel <task_id> --yes` stops a running task and needs the token's Cancel permission. `delete <task_id> --yes` removes a finished task together with its results and needs the Delete permission. Both act on the user's data: confirm the task ID and the action with the user before passing `--yes`. A cancelled task ends as `REVOKED` or `FAILURE`. A deleted task cannot be read again; the client marks its record `DELETED`.

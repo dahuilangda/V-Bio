@@ -42,11 +42,18 @@ Every route except `healthz` takes `X-API-Token: <project token>`. A token is bo
 
 `capabilities` lists the active engines by id. The same ids are the `backend` field values.
 
-| id | Label | Note |
+| id | Label | Runs |
 | --- | --- | --- |
-| `boltz` | Boltz-2 | Pocket-guided docking. |
-| `protenix` | Protenix | Blind docking. |
-| `protenix2dock` | Protenix2Dock | Blind docking. |
-| `alphafold3`, `mol1`, `esmfold2`, `esm3`, `rfd4`, `nesso` | as labelled | Prediction and design engines. |
+| `boltz` | Boltz-2 | Structure prediction, pocket-guided docking. |
+| `protenix` | Protenix | Structure prediction, blind docking, peptide scoring in every design mode. |
+| `protenix2dock` | Protenix2Dock | Structure prediction on a fixed receptor, blind docking, peptide scoring in every design mode and form. |
+| `alphafold3` | AlphaFold3 | Structure prediction, peptide scoring for linear L-peptides. |
+| `mol1` | Mol-1 | Structure prediction, peptide scoring for linear L-peptides. |
+| `esmfold2` | ESMFold2 | Structure prediction. |
+| `esm3` | ESM3 | Peptide design with reinforcement learning. |
+| `rfd4` | RFD4-Proteina | Peptide design against an uploaded target structure. |
+| `nesso` | Nesso-1 | Virtual screening. |
+
+A design engine is selected with `peptideProposerBackend` and scores nothing; a scoring engine folds candidates in `backend`. [Peptide design](peptide-design.md) describes the choice.
 
 `boltz2dock` and `mol1dock` are deprecated ids; a submission with them is rejected. For Docking, take the `backend` from the Command Builder of the selected mode, because engine `workflows` do not list `affinity`.

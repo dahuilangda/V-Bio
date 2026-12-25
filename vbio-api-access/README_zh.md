@@ -13,6 +13,16 @@
 | Codex | `.agents/skills/vbio/`、`.agents/skills/pymol/` | `~/.agents/skills/vbio/`、`~/.agents/skills/pymol/` |
 | Claude Code | `.claude/skills/vbio/`、`.claude/skills/pymol/` | `~/.claude/skills/vbio/`、`~/.claude/skills/pymol/` |
 | WorkBuddy | `.workbuddy/skills/vbio/`、`.workbuddy/skills/pymol/` | `~/.workbuddy/skills/vbio/`、`~/.workbuddy/skills/pymol/` |
+| ZCode | `.zcode/skills/` 或 `.agents/skills/` | `~/.zcode/skills/` 或 `~/.agents/skills/` |
+
+也可以用一条命令为当前用户安装，装到 Codex 与 ZCode 共用的目录：
+
+```sh
+git clone --depth 1 https://github.com/dahuilangda/V-Bio.git \
+  && mkdir -p ~/.agents/skills \
+  && cp -r V-Bio/vbio-api-access/vbio V-Bio/vbio-api-access/pymol ~/.agents/skills/ \
+  && rm -rf V-Bio
+```
 
 然后在助手的技能列表中选择 `vbio` 和 `pymol`。`pymol` 要求机器上装有 PyMOL，见[安装 PyMOL](#安装-pymol)。
 
@@ -25,7 +35,7 @@
 | 结构预测 | 支持 | 支持 | `.zip` 或 `.vbio` |
 | 虚拟筛选 | 支持 | 支持 | `.zip` 或 `.vbio`，排名为 JSON |
 | 分子对接 | 支持 | 支持 | `.zip` 或 `.vbio` |
-| 多肽设计 | 支持，含[口服模式](vbio/references/examples.md#peptide-design) | 支持 | `.zip` 或 `.vbio` |
+| 多肽设计 | 支持，[ESM3 或 RFD4](vbio/references/peptide-design.md) | 支持 | `.zip` 或 `.vbio` |
 | 先导优化 | 仅网页 | 支持 | `.zip` 或 `.vbio` |
 
 任何工作流都可以从 `.vbio` 归档导入到项目中。
@@ -54,11 +64,18 @@ export VBIO_API_TOKEN
 
 从同一个终端启动助手，使它继承这些变量。一个 token 绑定一个项目。切换到另一个项目时，使用另一套环境变量，或通过 `--connection-stdin` 以 JSON 形式从标准输入传入连接信息。详见[连接配置](vbio/references/connection.md)。
 
+如果助手为每条命令启动新的 shell，保存一次连接即可。命令会询问这三项设置，并保存到 `~/.vbio/connection.json`，仅文件所有者可读。
+
+```sh
+python3 <skill>/scripts/vbio.py connection save
+```
+
 ### 使用
 
 在需要保存任务记录的工作目录中运行客户端。
 
 ```sh
+python3 <skill>/scripts/vbio.py connection save
 python3 <skill>/scripts/vbio.py project
 python3 <skill>/scripts/vbio.py submit job.json --dry-run
 python3 <skill>/scripts/vbio.py submit job.json --approved-preview <preview_id>
@@ -68,6 +85,7 @@ python3 <skill>/scripts/vbio.py import task.vbio
 
 | 命令 | 用途 |
 | --- | --- |
+| `connection` | 为当前用户保存（`save`）或清除（`clear`）连接设置。 |
 | `project` | 检查项目、项目工作流以及 token 的提交权限。 |
 | `capabilities` | 列出每个引擎的功能和约束。 |
 | `residues` | 把 SMILES 转换成指定引擎的残基定义。 |
@@ -151,7 +169,7 @@ vbio/
   SKILL.md                 给助手的说明
   scripts/vbio.py          客户端：清单、提交、任务记录
   scripts/task_history.py  本地任务记录
-  references/              能力说明、示例、接口参考、输入契约
+  references/              能力说明、多肽设计、示例、接口参考、输入契约、连接配置
 pymol/
   SKILL.md                 给助手的操作说明
   scripts/pymol_ctl.py     客户端：会话管理与各命令

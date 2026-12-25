@@ -1,0 +1,109 @@
+# Peptide design
+
+A peptide design task has three independent choices. Settle them in this order, because each narrows the next.
+
+1. **Proposer**: the engine that invents sequences, `peptideProposerBackend`.
+2. **Mode**: `peptideDesignMode`, the topology of the peptide. It is `linear` when omitted.
+3. **Scoring engine**: the engine that folds each candidate on the target. It is `backend`, or `peptideScorerBackend` when `backend` is `rfd4`.
+
+Two optional objectives, Permeability (`peptideOralDelivery`) and Solubility (`peptideSolubility`), order the finished candidates. Both default to false.
+
+## Choose the proposer
+
+Run `capabilities` and read the engines whose `peptide_roles` holds `design`: `design_modes` lists the topologies, `chirality` the forms, `design_requirements` what each mode needs from the request, and `design_objectives` whether the objectives shape the proposals (`shape`) or only rank them (`rank`). The table describes the proposers of the current release, for a deployment that returns no such fields.
+
+| | ESM3 + RL (`esm3`, default) | RFD4-Proteina (`rfd4`) |
+| --- | --- | --- |
+| Designs | linear, cyclic and bicyclic, L and D | linear, cyclic and bicyclic, L only |
+| How it works | proposes, scores, then learns from the best candidates over `peptideIterations` generations | one pass against the uploaded target structure, no learning |
+| Scoring tasks | one per candidate: `peptideIterations × peptidePopulationSize`, 192 at defaults | one per candidate: `peptidePopulationSize`, 16 at defaults |
+| Needs | the target sequence; for bicyclic a seed and a pocket | the target structure in every mode; for bicyclic also a seed and a pocket |
+| Reference sequence | seeds the first generation | ignored |
+| Length | `peptideLengthMin` and `peptideLengthMax`, or `peptideBinderLength` | set by the operator for linear and cyclic, 12–22 by default; the length options apply to bicyclic only |
+| Pinned residues, residue pool | `peptideSequenceMask`, `peptideFixedModifications`, `peptideResiduePool` | none of them is read |
+| Non-natural residues | `peptideResiduePool` with `peptideFixedModifications` | `peptideNcaaCcds` in bicyclic design |
+| Pocket | optional | bicyclic only |
+| Permeability and Solubility | shape the proposals and rank the candidates | rank only |
+
+Choose ESM3 when the request starts from a sequence, a reference peptide, a D-peptide, non-natural residues or a permeability recipe. Choose RFD4 when the request starts from a target structure and asks for binders against it in one pass. When the user names an engine, use it and state what the request asks of it that it ignores.
+
+## Choose the mode and the scoring engine
+
+| Mode | Peptide | Needs | Scoring engines |
+| --- | --- | --- | --- |
+| `linear` | an open chain | nothing beyond the target | `protenix2dock`, `mol1`, `alphafold3`, `esmfold2`, `protenix` |
+| `cyclic` | a head-to-tail ring, closed by a covalent constraint while scoring | nothing beyond the target | `protenix2dock`, `protenix` |
+| `bicyclic` | three Cys anchors joined by one three-arm linker, which form two rings | seed, pocket, length window | `protenix2dock`, `protenix` |
+
+A ring needs a Protenix engine, and so does a D-peptide: another scoring engine is refused.
+
+`rfd4` proposes and never scores. `backend: rfd4` without `peptideProposerBackend: rfd4` is rejected. With RFD4, put the scoring engine in `backend` and leave `peptideScorerBackend` out, or keep `backend: rfd4` and name the scoring engine in `peptideScorerBackend`. Without either, Protenix scores.
+
+## Meet the requirements
+
+| Requirement | In the manifest |
+| --- | --- |
+| `target_structure` | the structure in `files.template_files`, and a `templates` entry in the YAML that names the upload and its target chain |
+| `seed` | `peptideSequenceMask` in `peptide_design_options` |
+| `pocket` | `peptidePocketResidues` in the numbering of the uploaded structure, such as `"A:41,D:92"`, or `peptidePocketCenter` as `x,y,z` |
+| `length_window` | `peptideLengthMin` and `peptideLengthMax` |
+
+For ESM3 a seed is a one-letter sequence with `X` for free positions. For RFD4 it is the fixed residues alone, in standard one-letter codes without `C` and without `X`, because the platform places the three Cys anchors. The total length leaves at least seven residues beyond the seed. RFD4 bicyclic design takes the `ZBR` linker only.
+
+The target structure of RFD4 has the target as its first polymer chain, with exactly as many residues as the target sequence in the YAML and no gaps in the numbering. A PDB or an mmCIF is accepted. Ligands, waters and alternative conformations are dropped. Without an experimental structure, predict the target first and upload the predicted receptor.
+
+Pocket residues given as chain and number name the uploaded structure and need it to be translated, with ESM3 too. Plain numbers count along the sequence in the YAML.
+
+## Set the objectives
+
+| Objective | Option | Applies to | Effect |
+| --- | --- | --- | --- |
+| Permeability | `peptideOralDelivery` | cyclic and bicyclic L-peptides | ranks by `permeability_score`. With ESM3 it also shapes the proposals: the residues A V L I F P and a length of 6–12, or 8–12 for bicyclic |
+| Solubility | `peptideSolubility` | cyclic and bicyclic peptides | ranks by measured solubility where the pool has it, else by the carbon-to-polar ratio |
+
+The two switches are independent. With either selected, binding and the selected properties form the Pareto objectives and `pareto_rank = 1` marks the first front. Read the values in [result fields](task-follow-up.md#peptide-candidate-properties).
+
+A linear peptide cannot be ranked for either property, because both indices are defined for rings. When the user wants a permeable or soluble linear peptide, offer a ring and say why.
+
+With RFD4 the objectives never change what is proposed. An RFD4 ring is generated for binding and then ranked, so its residues and length stay those of the proposer. When the user wants residues chosen for permeability, ESM3 is the proposer.
+
+A reference sequence for ESM3 permeability design, `peptideUseInitialSequence` with `peptideInitialSequence`, is carried into the profile alphabet: other residues are replaced by A, V, L or F, and the sequence is padded or trimmed to the length. Show the user what the reference becomes before submitting.
+
+## Decide from the user's words
+
+| The user asks for | Proposer | Mode | Add |
+| --- | --- | --- | --- |
+| "Design a peptide against this target" | ESM3 | linear | nothing else, and confirm the expected length |
+| "Use RFD4", or "binders from this structure in one pass" | RFD4 | linear | the target structure |
+| "Make it a ring" | either | cyclic | |
+| "Bicyclic around this motif, at this pocket" | either | bicyclic | seed, pocket, length window |
+| "With permeability" or "with solubility" | either | cyclic or bicyclic | the objective |
+| "Permeable, 6 to 12 residues, designed for it" | ESM3 | cyclic or bicyclic | `peptideOralDelivery`, and a reference when the user brings one |
+| "Start from this peptide sequence" | ESM3 | any | `peptideUseInitialSequence` and `peptideInitialSequence`, and the note that RFD4 ignores a reference |
+| "A D-peptide" | ESM3 | any | `peptideChirality: "d"` and `backend: protenix2dock` |
+| "Does this peptide bind?", "which engine suits this peptide" | none | | [evaluate the peptide](#evaluate-a-peptide-that-already-exists) |
+
+When a request needs what the chosen engine ignores, keep the engine the user named and show the gap in the draft, or offer the alternative as a second draft. Do not switch engines without saying so.
+
+## Evaluate a peptide that already exists
+
+A sequence the user brings is an input to Prediction. Design rebuilds around a reference at most: ESM3 seeds from it, RFD4 does not read it.
+
+1. Write a Prediction document with the target as one protein chain and the peptide as another, `msa: empty` on the peptide. See [Prediction](examples.md#prediction).
+2. Submit the same document to each blind scoring engine, one task per engine. `protenix2dock` needs a pocket, so submit it once the blind engines agree on a site.
+3. Compare the top sample of each task: the chain-pair ipTM, ipSAE, and where the peptide sits on the target. A peptide that drifts with a low interface confidence in most engines is not a predicted binder.
+4. To design at a site that several engines agree on, use it as `peptidePocketResidues` for bicyclic design.
+
+Report the outcome as a prediction, naming the engine and the metric of each number.
+
+## Mistakes to avoid
+
+- `backend: rfd4` on its own is refused: RFD4 cannot score.
+- A reference sequence, a residue pool or fixed modifications in an RFD4 manifest are read by no engine.
+- `peptideLengthMin` and `peptideLengthMax` in a linear or cyclic RFD4 design are ignored. The binder length is the operator's setting and is not a manifest field, so ask for it when the user needs another length.
+- An RFD4 seed that contains `X` or `C`.
+- An uploaded structure whose first chain differs from the target sequence, or pocket residues given as plain numbers when the user means the numbering of the structure.
+- `peptidePopulationSize` left at 16 for RFD4 without telling the user that every candidate is a separate co-folding task.
+- A failed design reported as "no binders". Read the failure first: [read a failure](task-follow-up.md#read-a-failure).
+
+The structures RFD4 generated are archived under `rfd4_generated/`. The ranked complexes are scored structures, as in any design, and their rows carry `proposal_group: "rfd4"`.

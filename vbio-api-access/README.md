@@ -13,6 +13,16 @@ Copy [`vbio/`](vbio/) and [`pymol/`](pymol/) to the assistant's skills directory
 | Codex | `.agents/skills/vbio/`, `.agents/skills/pymol/` | `~/.agents/skills/vbio/`, `~/.agents/skills/pymol/` |
 | Claude Code | `.claude/skills/vbio/`, `.claude/skills/pymol/` | `~/.claude/skills/vbio/`, `~/.claude/skills/pymol/` |
 | WorkBuddy | `.workbuddy/skills/vbio/`, `.workbuddy/skills/pymol/` | `~/.workbuddy/skills/vbio/`, `~/.workbuddy/skills/pymol/` |
+| ZCode | `.zcode/skills/` or `.agents/skills/` | `~/.zcode/skills/` or `~/.agents/skills/` |
+
+Or install both for the current user with one command, into the directory Codex and ZCode share:
+
+```sh
+git clone --depth 1 https://github.com/dahuilangda/V-Bio.git \
+  && mkdir -p ~/.agents/skills \
+  && cp -r V-Bio/vbio-api-access/vbio V-Bio/vbio-api-access/pymol ~/.agents/skills/ \
+  && rm -rf V-Bio
+```
 
 Then select `vbio` and `pymol` in the assistant's skill list. `pymol` needs PyMOL on the machine; see [Install PyMOL](#install-pymol).
 
@@ -25,7 +35,7 @@ The client is a single Python script. It validates a job manifest locally, sends
 | Prediction | yes | yes | `.zip` or `.vbio` |
 | Virtual Screening | yes | yes | `.zip` or `.vbio`, ranking as JSON |
 | Docking | yes | yes | `.zip` or `.vbio` |
-| Peptide Design | yes, including [oral delivery](vbio/references/examples.md#peptide-design) | yes | `.zip` or `.vbio` |
+| Peptide Design | yes, with [ESM3 or RFD4](vbio/references/peptide-design.md) | yes | `.zip` or `.vbio` |
 | Lead Optimization | web app only | yes | `.zip` or `.vbio` |
 
 Any workflow can also be imported into a project from a `.vbio` archive.
@@ -54,11 +64,18 @@ export VBIO_API_TOKEN
 
 Start the assistant from the same shell so it inherits the variables. A token is bound to one project. For a second project, use a second environment or pass the connection as JSON on stdin with `--connection-stdin`. Details are in [connection setup](vbio/references/connection.md).
 
+When the assistant starts a fresh shell for every command, save the connection once. The command asks for the three settings and keeps them in `~/.vbio/connection.json`, readable by their owner alone.
+
+```sh
+python3 <skill>/scripts/vbio.py connection save
+```
+
 ### Usage
 
 Run the client from the working directory that should hold the task records.
 
 ```sh
+python3 <skill>/scripts/vbio.py connection save
 python3 <skill>/scripts/vbio.py project
 python3 <skill>/scripts/vbio.py submit job.json --dry-run
 python3 <skill>/scripts/vbio.py submit job.json --approved-preview <preview_id>
@@ -68,6 +85,7 @@ python3 <skill>/scripts/vbio.py import task.vbio
 
 | Command | Purpose |
 | --- | --- |
+| `connection` | `save` the connection settings for this user, or `clear` them. |
 | `project` | Check the project, its workflow, and the token's Submit permission. |
 | `capabilities` | List the features and constraints of every engine. |
 | `residues` | Convert SMILES into residue definitions for one engine. |
@@ -151,7 +169,7 @@ vbio/
   SKILL.md                 Instructions for the agent
   scripts/vbio.py          Client: manifests, submission, task records
   scripts/task_history.py  Local task records
-  references/              Capability guide, examples, API reference, input contract
+  references/              Capability guide, peptide design, examples, API reference, input contract, connection
 pymol/
   SKILL.md                 Instructions for the agent
   scripts/pymol_ctl.py     Client: session management and commands

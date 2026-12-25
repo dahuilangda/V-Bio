@@ -6,7 +6,7 @@ File paths are relative to the manifest directory. Except for the design options
 
 ## Peptide Design
 
-Use a Peptide Design project. The target chain must match the uploaded YAML. This example enables permeability and solubility ranking for a head-to-tail macrocycle.
+Use a Peptide Design project. The target chain must match the uploaded YAML. The proposer, the mode and the scoring engine are chosen in [Peptide design](peptide-design.md). This example has ESM3 design a head-to-tail macrocycle for permeability and solubility.
 
 ```json
 {
@@ -28,13 +28,46 @@ Use a Peptide Design project. The target chain must match the uploaded YAML. Thi
 }
 ```
 
-For bicyclic design set `peptideDesignMode` to `bicyclic`, raise the minimum to 8 and provide `peptideSequenceMask` (e.g. `XXXXXXXXXXXX` for free positions) and either `peptidePocketResidues` in author numbering or `peptidePocketCenter`. Allow seven extra residues beyond the fixed seed. Cysteines at linker anchors are handled separately.
+For bicyclic design set `peptideDesignMode` to `bicyclic`, raise the minimum to 8 and provide `peptideSequenceMask` (e.g. `XXXXXXXXXXXX` for free positions) and either `peptidePocketResidues` in the numbering of the uploaded structure or `peptidePocketCenter`. Allow seven extra residues beyond the fixed seed. Cysteines at linker anchors are handled separately.
 
-Enable either property independently or both together. Solubility alone retains the standard cyclic or bicyclic ESM3 residue choices. Both switches default to false.
+The two property switches are independent and default to false. With ESM3 they shape the proposals. With RFD4 they rank the candidates only.
 
 For a fixed custom residue, set `peptideFixedModifications` to `[{"position":3,"ccd":"U123456"}]` and include the corresponding structure in `fields.custom_ccd_molecules`. Positions start at one and must fit the shortest peptide. Keep the residue out of `peptideResiduePool` to restrict it to that position. The CLI also accepts a saved web draft with an inline `custom` object on a fixed modification. It includes the structure once in `custom_ccd_molecules` and rejects conflicting structures.
 
 For a reference, set `peptideUseInitialSequence` to true and provide `peptideInitialSequence`. The permeability profile maps the seed to A V L I F P, trims or pads it to the requested nominal length and can change pinned residues. Review substitutions with the user. The permeability index does not establish activity or oral bioavailability. Omit both flags for standard design.
+
+RFD4 proposes against an uploaded target structure, and another engine scores. Here it proposes rings that are then ranked for both properties.
+
+```json
+{
+  "workflow": "peptide_design",
+  "fields": {
+    "backend": "protenix2dock",
+    "peptide_design_target_chain": "A",
+    "peptide_design_options": {
+      "peptideProposerBackend": "rfd4",
+      "peptideDesignMode": "cyclic",
+      "peptideOralDelivery": true,
+      "peptideSolubility": true
+    }
+  },
+  "files": {"yaml_file": "target.yaml", "template_files": "target.pdb"}
+}
+```
+
+`target.yaml`, with the upload bound to the target chain. The first polymer chain of the upload carries the target sequence.
+
+```yaml
+version: 1
+sequences:
+  - protein:
+      id: A
+      sequence: MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGKKVADALTNAVAHVDMPMLSALSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASLDKFLASVSTVLTSKYR
+templates:
+  - pdb: target.pdb
+    chain_id: [A]
+    template_id: A
+```
 
 ## Prediction
 

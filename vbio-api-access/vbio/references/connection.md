@@ -2,9 +2,35 @@
 
 The bundled client runs on the user's server. In the V-Bio web app, open **API → Command Builder → Environment** and use the full gateway URL (including its path) for `VBIO_API_BASE`, the selected project for `VBIO_PROJECT_ID`, and a project-scoped `VBIO_API_TOKEN`. Submissions require the token's Submit permission; `cancel` and `delete` require its Cancel and Delete permissions.
 
-Start the agent process with these variables on the user's server, using its private credential input or launch environment. In Bash, `read -rsp 'V-Bio token: ' VBIO_API_TOKEN` followed by `export VBIO_API_TOKEN` sets the token without echoing it or entering its value in shell history. Launch the agent from that shell so it inherits the export. An existing agent session may need to be restarted after configuring its launch environment. Never print the token to diagnose connectivity.
+## Where the client looks
 
-If the client can inject secret data directly into stdin, run `python3 <skill-dir>/scripts/vbio.py --connection-stdin <operation>` with a JSON object containing all three variables. Stdin replaces the environment connection as a unit.
+Each command takes the connection from the first source below that holds one, and uses that source as a whole.
+
+| Source | Used when |
+| --- | --- |
+| `--connection-stdin` before the command, with a JSON object of the three variables | it is given |
+| The environment variables | any of the three is set, even when another is missing |
+| The saved connection: `~/.vbio/connection.json`, or the path in `VBIO_CONNECTION_FILE` | the environment holds none of them |
+
+A gateway address and a token from different sources could belong to different projects, so sources are never mixed. A preview reports what the chosen source lacks under `missing_environment`.
+
+## Configure the connection
+
+- **When the assistant process inherits an environment**, start it with the three variables set, using the user's private credential input or launch environment. In Bash, `read -rsp 'V-Bio token: ' VBIO_API_TOKEN` followed by `export VBIO_API_TOKEN` sets the token without echoing it or entering its value in shell history. An agent session may need a restart after its launch environment changes.
+- **When every command starts a fresh shell**, an `export` in one call does not reach the next. Do not repeat the token in each command. Save the connection once instead.
+- **To save the connection**, ask the user to run `python3 <skill>/scripts/vbio.py connection save` in their own terminal: it asks for the three settings and hides the token. When the user has already given the settings in the conversation and agrees to keep them in a file on this machine, pass the JSON object on standard input: `python3 <skill>/scripts/vbio.py connection save < connection.json`. The file is readable by its owner alone, and `connection clear` removes it.
+
+For one command whose secret input can be injected into standard input, `python3 <skill-dir>/scripts/vbio.py --connection-stdin <operation>` reads the JSON object for that command alone.
+
+Never print the token to diagnose connectivity.
+
+## Credentials pasted into the conversation
+
+When the user pastes the gateway URL, the project ID and the token in a message, treat them as connection settings, not as text to repeat. Keep the token out of replies, tables and logs. A saved connection spares the user from repeating it in every session: ask once whether to save it on this machine, then save it. Until the answer is yes, pass it per command with `--connection-stdin`.
+
+## When the client does not start
+
+A missing standard-library module, or `sqlite3` failing with `undefined symbol`, means the interpreter is broken, not the manifest. A conda Python whose `sqlite3` extension is linked against an older system library fails this way. Run the client with another Python 3.8+ on the machine, such as `/usr/bin/python3`; the client needs only the standard library. Do not change the user's environments.
 
 ## Bash setup
 
