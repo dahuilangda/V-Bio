@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import math
+import string
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -52,19 +53,45 @@ def stage_target(input_dir: Path, template_inputs: Optional[List[dict]]) -> Path
         fmt = str(template.get("format") or "").lower()
         suffix = Path(str(template.get("file_name") or f"target_{idx}")).suffix.lower()
         if fmt == "pdb" or suffix == ".pdb":
-            import gemmi
-            structure = gemmi.read_structure_string(raw.decode("utf-8", errors="replace"))
-            structure.setup_entities()
-            structure.remove_alternative_conformations()
-            structure.remove_ligands_and_waters()
-            structure.setup_entities()
-            structure.make_mmcif_document().write_file(str(target_path))
+            target_path.write_text(pdb_to_mmcif(raw), encoding="utf-8")
         else:
             target_path.write_bytes(raw)
         return target_path
     raise ValueError(
         "RFD4 生成任务需要靶标坐标：请上传靶标结构（template_files），"
         "或先提交预测任务再将产物结构作为输入。")
+
+
+def pdb_to_mmcif(raw: bytes) -> str:
+    import gemmi
+
+    structure = gemmi.read_structure_string(raw.decode("utf-8", errors="replace"))
+    if not len(structure) or not any(len(chain) for chain in structure[0]):
+        raise ValueError("靶标结构为空：文件中没有原子记录。")
+    structure.setup_entities()
+    structure.remove_alternative_conformations()
+    structure.remove_ligands_and_waters()
+    structure.remove_empty_chains()
+    if not len(structure[0]):
+        raise ValueError("靶标结构没有聚合物原子：去除配体和水后为空。")
+    _adopt_author_labels(structure)
+    structure.entities.clear()
+    structure.setup_entities()
+    return structure.make_mmcif_document().as_string()
+
+
+def _adopt_author_labels(structure) -> None:
+    model = structure[0]
+    free = iter(name for name in string.ascii_uppercase
+                if name not in {chain.name for chain in model})
+    for chain in model:
+        if not chain.name:
+            chain.name = next(free, "")
+            if not chain.name:
+                raise ValueError("靶标结构含有未命名链，且没有可分配的单字母链名。")
+        for residue in chain:
+            residue.subchain = chain.name
+            residue.label_seq = residue.seqid.num
 
 
 def target_chain_range(target_cif: Path, expected_length: int) -> Tuple[str, int, int]:

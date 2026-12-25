@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 from pathlib import Path
 
@@ -245,3 +246,66 @@ def test_default_spec_rejects_a_target_it_cannot_describe(tmp_path):
     structure.make_mmcif_document().write_file(str(tmp_path / "gap.cif"))
     with pytest.raises(ValueError, match="不连续"):
         rb.default_spec(12, "", tmp_path / "gap.cif")
+
+
+def pdb_atom(record, serial, atom, comp, chain, num, x):
+    return (f"{record:<6s}{serial:5d} {atom:<4s} {comp} {chain}{num:4d}    "
+            f"{x:8.3f}{0.0:8.3f}{0.0:8.3f}{1.0:6.2f}{0.0:6.2f}          {atom[0]}")
+
+
+def pdb_chain(count, chain="A", first=1, comps=("ALA", )):
+    lines = []
+    for index in range(count):
+        for step, atom in enumerate(("N", "CA", "C", "O")):
+            lines.append(pdb_atom("ATOM", len(lines) + 1, atom, comps[index % len(comps)], chain,
+                                  first + index, index * 3.8 + step * 0.9))
+    return lines
+
+
+def atom_labels(cif_text):
+    block = gemmi.cif.read_string(cif_text).sole_block()
+    rows = [tuple(row) for row in block.find(
+        "_atom_site.", ["label_asym_id", "label_seq_id", "auth_asym_id", "auth_seq_id", "label_comp_id"])]
+    asyms = [tuple(row) for row in block.find("_struct_asym.", ["id", "entity_id"])]
+    return rows, asyms
+
+
+def test_pdb_conversion_keeps_the_author_chain_and_numbering():
+    rows, asyms = atom_labels(rb.pdb_to_mmcif(("\n".join(pdb_chain(4, "A", 54, ("VAL", "LEU", "ASN", "ARG"))) + "\nEND\n").encode()))
+    assert asyms == [("A", "A")]
+    assert {(row[0], row[1], row[4]) for row in rows} == {
+        ("A", "54", "VAL"), ("A", "55", "LEU"), ("A", "56", "ASN"), ("A", "57", "ARG")}
+    assert all(row[:2] == row[2:4] for row in rows)
+
+
+def test_pdb_conversion_drops_ligands_and_waters_and_keeps_each_chain():
+    lines = pdb_chain(3, "A") + pdb_chain(3, "B")
+    lines += [pdb_atom("HETATM", 90, "O", "HOH", "A", 80, 40.0), pdb_atom("HETATM", 91, "C1", "LIG", "A", 81, 41.0)]
+    rows, asyms = atom_labels(rb.pdb_to_mmcif(("\n".join(lines) + "\nEND\n").encode()))
+    assert asyms == [("A", "A"), ("B", "B")]
+    assert {row[0] for row in rows} == {"A", "B"}
+    assert {row[4] for row in rows} == {"ALA"}
+
+
+def test_pdb_conversion_names_an_unnamed_chain_with_a_free_letter():
+    rows, asyms = atom_labels(rb.pdb_to_mmcif(("\n".join(pdb_chain(3, "B") + pdb_chain(2, " ")) + "\nEND\n").encode()))
+    assert sorted(name for name, _entity in asyms) == ["A", "B"]
+    assert sorted({row[0] for row in rows}) == ["A", "B"]
+    assert all(row[1] not in (".", "?") for row in rows)
+
+
+def test_pdb_conversion_refuses_a_structure_without_polymer_atoms():
+    empty = "REMARK   no atoms here\nEND\n"
+    with pytest.raises(ValueError, match="没有原子记录"):
+        rb.pdb_to_mmcif(empty.encode())
+    waters = pdb_atom("HETATM", 1, "O", "HOH", "A", 1, 0.0) + "\nEND\n"
+    with pytest.raises(ValueError, match="没有聚合物原子"):
+        rb.pdb_to_mmcif(waters.encode())
+
+
+def test_staged_pdb_target_is_readable_by_the_spec_builder(tmp_path):
+    template = [{"file_name": "target.pdb", "format": "pdb",
+                 "content_base64": base64.b64encode(("\n".join(pdb_chain(15, "A", 17)) + "\nEND\n").encode()).decode()}]
+    target = rb.stage_target(tmp_path, template)
+    assert rb.target_chain_range(target, 15) == ("A", 17, 31)
+    assert yaml.safe_load(rb.default_spec(15, "", target))["binder"]["contig"] == "12-22, /0, A17-31"
