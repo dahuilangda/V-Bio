@@ -74,6 +74,32 @@ RFD4 proposes rings against an uploaded target structure, and Protenix scores th
 }
 ```
 
+RFD4 keeps non-natural residues and designs the standard ones itself. This cyclic peptide fixes a preset at position 3 and a custom residue at position 9, and runs at the single length 14:
+
+```json
+{
+  "workflow": "peptide_design",
+  "fields": {
+    "backend": "rfd4",
+    "use_msa_server": false,
+    "peptide_design_target_chain": "A",
+    "peptide_design_options": {
+      "peptideDesignMode": "cyclic",
+      "peptideProposerBackend": "rfd4",
+      "peptideScorerBackend": "protenix2dock",
+      "peptideLengthMin": 14,
+      "peptideFixedModifications": [
+        {"position": 3, "ccd": "MSE"},
+        {"position": 9, "ccd": "CHA1",
+         "custom": {"ccd": "CHA1", "smiles": "N[C@@H](CC1CCCCC1)C(=O)O", "baseResidue": "L"}}
+      ]
+    },
+    "custom_ccd_molecules": [{"ccd": "CHA1", "smiles": "N[C@@H](CC1CCCCC1)C(=O)O", "baseResidue": "L"}]
+  },
+  "files": {"yaml_file": "target.yaml", "template_files": "target.pdb"}
+}
+```
+
 `target.yaml`, as the Command Builder writes it when a template is configured. The first polymer chain of the upload carries the target sequence.
 
 ```yaml

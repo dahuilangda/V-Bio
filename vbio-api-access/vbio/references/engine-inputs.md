@@ -17,7 +17,7 @@ A Prediction input is a YAML document with `version: 1` and a `sequences` list. 
 A modification replaces the residue at one position of a chain with a chemical component.
 
 - `modifications` is a list of `{position, ccd}` under the protein entity. Positions are one-based and must fall inside the chain. A position carries at most one modification; combined changes to one residue belong in one component.
-- `ccd` names a component the engine can resolve: a standard CCD code, a platform preset, or a custom residue defined in `custom_ccd_molecules`.
+- `ccd` names a component the engine can resolve: a standard CCD code, a platform preset, or a custom residue defined in `custom_ccd_molecules`. The preset codes are listed under [Fix residues with RFD4](peptide-design.md#fix-residues-with-rfd4).
 
 A custom residue is a SMILES definition:
 

@@ -20,9 +20,9 @@ Run `capabilities` and read the engines whose `peptide_roles` holds `design`: `d
 | Needs | the target sequence; for bicyclic a seed and a pocket | the target structure in every mode; for bicyclic also a seed and a pocket |
 | Reference sequence | seeds the first generation | ignored |
 | Length | `peptideLengthMin` and `peptideLengthMax`, or `peptideBinderLength` | linear and cyclic: 12–22 by default, set by the operator; `peptideLengthMin` fixes the length once a residue is pinned; bicyclic: the length options |
-| Pinned residues, residue pool | `peptideSequenceMask`, `peptideFixedModifications`, `peptideResiduePool` | `peptideFixedModifications` in every mode; the residue pool and the mask are read in bicyclic design only |
-| Non-natural residues | `peptideResiduePool` with `peptideFixedModifications` | fixed at their positions with `peptideFixedModifications` in every mode; `peptideNcaaCcds` also places one in bicyclic design |
-| Pocket | optional | bicyclic only |
+| Pinned residues, residue pool | `peptideSequenceMask`, `peptideFixedModifications`, `peptideResiduePool` | `peptideFixedModifications` in every mode and `peptideSequenceMask` in bicyclic design; `peptideResiduePool` is not read |
+| Non-natural residues | `peptideResiduePool` with `peptideFixedModifications` | any preset or custom residue, fixed at its position with `peptideFixedModifications` in every mode; `peptideNcaaCcds` also places one at the head of the second ring of a bicyclic design |
+| Pocket | optional | required in bicyclic design; in linear and cyclic design it places a peptide that has fixed residues |
 | Permeability and Solubility | shape the proposals and rank the candidates | rank only |
 
 Choose ESM3 when the request starts from a sequence, a reference peptide, a D-peptide, a residue to sample from a pool or a permeability recipe. Choose RFD4 when the request starts from a target structure and asks for binders against it in one pass; either proposer keeps a residue fixed at a position. When the user names an engine, use it and state what the request asks of it that it ignores.
@@ -48,7 +48,7 @@ A ring needs a Protenix engine, and so does a D-peptide: another scoring engine 
 | `pocket` | `peptidePocketResidues` in the numbering of the uploaded structure, such as `"A:41,D:92"`, or `peptidePocketCenter` as `x,y,z` |
 | `length_window` | `peptideLengthMin` and `peptideLengthMax` |
 
-For ESM3 a seed is a one-letter sequence with `X` for free positions. For RFD4 it is the fixed residues alone, in standard one-letter codes without `C` and without `X`, because the platform places the three Cys anchors. The total length leaves at least seven residues beyond the seed.
+For ESM3 a seed is a one-letter sequence with `X` for free positions. For RFD4 it is the residues of the first ring, between the first two Cys anchors: standard one-letter codes without `C` and without `X`, because the platform places the three Cys anchors. RFD4 keeps these letters and designs the second ring. The total length leaves at least seven residues beyond the seed.
 
 `peptideBicyclicLinkerCcd` names the three-arm linker. Leave it out and the proposer decides: RFD4 closes with `ZBR`, ESM3 with `SEZ`. A linker the proposer cannot close is refused at submission, so RFD4 accepts `ZBR` only. A linker only Protenix can score, such as `SEZ` and `29N`, cannot be checked by another engine.
 
@@ -103,7 +103,10 @@ Report the outcome as a prediction, naming the engine and the metric of each num
 ## Mistakes to avoid
 
 - `backend: rfd4` on its own is refused: RFD4 cannot score.
-- A reference sequence or a residue pool in an RFD4 manifest is read by no engine. Fixed modifications are: the peptide is generated at one length, `peptideLengthMin`, so set it within 12–22 and not before the last fixed residue.
+- A reference sequence or a residue pool in an RFD4 manifest is read by no engine. In a linear or cyclic design with fixed modifications the peptide is generated at one length, `peptideLengthMin`, so set it within 12–22 and not before the last fixed residue.
+- A fixed residue that is neither a preset nor defined in `custom_ccd_molecules`. RFD4 places a residue from its SMILES definition, so the submission is refused; define the residue with `ccd`, `smiles` and `baseResidue`.
+- A fixed residue on a Cys anchor of a bicyclic design: position 1, the position after the seed and the last residue of every length of the window belong to the anchors.
+- Expecting a mask or a reference sequence to be read by RFD4 in a linear or cyclic design. Only the seed of a bicyclic design and non-natural residues keep their identity.
 - `peptideLengthMin` and `peptideLengthMax` in a linear or cyclic RFD4 design without fixed residues are ignored. The binder length is then the operator's setting and is not a manifest field, so ask for it when the user needs another length.
 - An RFD4 seed that contains `X` or `C`.
 - An uploaded structure whose first chain differs from the target sequence, or pocket residues given as plain numbers when the user means the numbering of the structure.
@@ -113,4 +116,27 @@ Report the outcome as a prediction, naming the engine and the metric of each num
 
 The structures RFD4 generated are archived under `rfd4_generated/`. The ranked complexes are scored structures, as in any design, and their rows carry `proposal_group: "rfd4"`.
 
-RFD4 places a fixed residue by holding it as the seed of the peptide and designing the residues before and after it, so the residue keeps its position and the rest of the sequence and the fold are the engine's. A fixed residue the platform has no geometry for is refused at submission with the residues it can place.
+## Fix residues with RFD4
+
+RFD4 keeps a non-natural residue at its position and designs the standard residues around it; the first ring of a bicyclic design is the seed and stays as written. Any residue with a SMILES definition can be fixed: a platform preset named by its code, or a custom residue in `custom_ccd_molecules`. The platform hands the engine the residue's component definition under a code of its own, so a preset that shares its code with an entry of the chemical component dictionary, such as `MSE` or `SEP`, is kept instead of being replaced by its parent residue. The candidates report the code the request used.
+
+In a linear or cyclic design the fixed residues name the region the peptide is designed against: at the pocket when `peptidePocketResidues` or `peptidePocketCenter` is given, otherwise on a surface patch of the target. In a bicyclic design each fixed residue takes its position in one of the two rings.
+
+| Code | Residue | Parent | Code | Residue | Parent |
+| --- | --- | --- | --- | --- | --- |
+| `AIB` | alpha-aminoisobutyric acid | A | `MANS` | O-Man-Ser | S |
+| `NLE` | norleucine | L | `MANT` | O-Man-Thr | T |
+| `NVA` | norvaline | V | `MANN` | N-Man-Asn | N |
+| `ORN` | ornithine | K | `NAGS` | O-GlcNAc-Ser | S |
+| `CIT` | citrulline | R | `NAGT` | O-GlcNAc-Thr | T |
+| `HSE` | homoserine | S | `NAGN` | N-GlcNAc-Asn | N |
+| `HCY` | homocysteine | C | `GALS` | O-Gal-Ser | S |
+| `MSE` | selenomethionine | M | `GALT` | O-Gal-Thr | T |
+| `SEC` | selenocysteine | C | `FUCS` | O-Fuc-Ser | S |
+| `HYP` | hydroxyproline | P | `GLCS` | O-Glc-Ser | S |
+| `PCA` | pyroglutamic acid | E | `XYLS` | O-Xyl-Ser | S |
+| `SEP` | phosphoserine | S | `DAL` | D-alanine | A |
+| `TPO` | phosphothreonine | T | `BALA` | beta-alanine | A |
+| `PTR` | phosphotyrosine | Y | | | |
+| `CSO` | S-hydroxycysteine | C | | | |
+| `MLY` | N6-methyllysine | K | | | |

@@ -53,7 +53,12 @@ STATUS_BATCH_SIZE = 200
 BLIND_DOCKING_BACKENDS = {"protenix", "protenix2dock", "p2d"}
 PROTENIX_ENGINES = ("protenix", "protenix2dock")
 RFD4_BINDER_LENGTH = (12, 22)
-RFD4_FIXED_RESIDUES = ("AIB", "CSO", "HYP", "MLY", "NLE", "ORN", "PTR", "SEC", "SEP", "TPO")
+PEPTIDE_PRESETS = {
+    "AIB": "A", "NLE": "L", "NVA": "V", "ORN": "K", "CIT": "R", "HSE": "S", "HCY": "C", "MSE": "M",
+    "SEC": "C", "HYP": "P", "PCA": "E", "SEP": "S", "TPO": "T", "PTR": "Y", "CSO": "C", "MLY": "K",
+    "DAL": "A", "BALA": "A", "MANS": "S", "MANT": "T", "MANN": "N", "NAGS": "S", "NAGT": "T",
+    "NAGN": "N", "GALS": "S", "GALT": "T", "FUCS": "S", "GLCS": "S", "XYLS": "S",
+}
 STANDARD_RESIDUES = set("ACDEFGHIKLMNPQRSTVWY")
 EXIT_ERROR, EXIT_TASK_FAILED, EXIT_WAIT_ENDED, EXIT_USAGE, EXIT_INTERRUPTED = 1, 3, 4, 64, 130
 UNCONFIRMED_SUBMISSION = "Read the task again with status before retrying to avoid a duplicate submission."
@@ -207,27 +212,44 @@ def scoring_engine(backend, options):
     return scorer
 
 
+def undefined_rfd4_residues(fixed):
+    codes = {str(item.get("ccd") or "").upper() for item in fixed
+             if isinstance(item, dict) and "custom" not in item}
+    return sorted(codes - set(PEPTIDE_PRESETS))
+
+
+def check_rfd4_fixed_residues(fixed):
+    undefined = undefined_rfd4_residues(fixed)
+    if undefined:
+        raise ValueError(
+            f"RFD4 places a fixed residue from its SMILES definition: {undefined} are not platform presets. "
+            "Define them as custom residues or choose a preset.")
+
+
 def validate_rfd4_design(files, options, mode):
     if not files.get("template_files"):
         raise ValueError("RFD4 design needs the target structure: upload it with files.template_files as PDB "
                          "or mmCIF, or predict the target first and use that structure.")
+    fixed = options.get("peptideFixedModifications") or []
     if mode == "bicyclic":
-        seed = set(str(options.get("peptideSequenceMask") or "").upper())
-        if seed - STANDARD_RESIDUES or "C" in seed:
+        seed = str(options.get("peptideSequenceMask") or "").upper()
+        if set(seed) - STANDARD_RESIDUES or "C" in seed:
             raise ValueError("The RFD4 seed names fixed residues only: standard one-letter codes without Cys or X.")
         linker = str(options.get("peptideBicyclicLinkerCcd") or "ZBR").upper()
         if linker != "ZBR":
             raise ValueError(f"RFD4 bicyclic design closes with the ZBR linker only, not {linker}.")
+        anchors = {1, len(seed) + 2} | set(range(options.get("peptideLengthMin") or 0,
+                                                 (options.get("peptideLengthMax") or -1) + 1))
+        on_anchor = sorted(int(item["position"]) for item in fixed
+                           if isinstance(item, dict) and item.get("position") in anchors)
+        if on_anchor:
+            raise ValueError(f"Positions {on_anchor} are Cys anchors of the bicyclic peptide and cannot hold "
+                             "a fixed residue.")
+        check_rfd4_fixed_residues(fixed)
         return
-    fixed = options.get("peptideFixedModifications") or []
     if not fixed:
         return
-    codes = {str(item.get("ccd") or "").upper() for item in fixed if isinstance(item, dict)}
-    unsupported = sorted(codes - set(RFD4_FIXED_RESIDUES))
-    if unsupported:
-        raise ValueError(
-            f"RFD4 keeps only {', '.join(RFD4_FIXED_RESIDUES)} as fixed residues; {unsupported} would be "
-            "replaced by the closest standard residue. Design with them through ESM3.")
+    check_rfd4_fixed_residues(fixed)
     low, high = options.get("peptideLengthMin"), options.get("peptideLengthMax")
     length = low if isinstance(low, int) and low > 0 else (
         high if isinstance(high, int) and high > 0 else RFD4_BINDER_LENGTH[0])
@@ -280,7 +302,10 @@ def validate_peptide_design(fields, files):
     profile = oral and proposer == "esm3"
     low, high = options.get("peptideLengthMin"), options.get("peptideLengthMax")
     if profile or mode == "bicyclic" or low is not None or high is not None:
-        if type(low) is not int or type(high) is not int or not 0 < low <= high:
+        if proposer == "rfd4" and mode != "bicyclic" and options.get("peptideFixedModifications"):
+            if type(low) is not int or low <= 0:
+                raise ValueError("RFD4 designs a peptide with fixed residues at one length: set peptideLengthMin.")
+        elif type(low) is not int or type(high) is not int or not 0 < low <= high:
             raise ValueError("Set positive integer peptideLengthMin and peptideLengthMax in order.")
     if mode == "bicyclic":
         mask = str(options.get("peptideSequenceMask") or "").strip().upper()

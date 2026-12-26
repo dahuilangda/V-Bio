@@ -918,9 +918,6 @@ class ClientTest(unittest.TestCase):
         self.assertIn("imported [redacted]", report)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
     def test_an_rfd4_peptide_with_fixed_residues_needs_a_length_the_engine_generates(self):
         options = {"peptideProposerBackend": "rfd4", "peptideDesignMode": "linear",
                    "peptideFixedModifications": [{"position": 7, "ccd": "NLE"}]}
@@ -936,12 +933,37 @@ if __name__ == "__main__":
                 self.assertIn(message, self.cli("submit", "job.json", "--dry-run", code=1).stderr)
         self.assertFalse(self.gateway.requests)
 
-    def test_an_rfd4_peptide_cannot_fix_a_residue_the_engine_would_replace(self):
-        options = {"peptideProposerBackend": "rfd4", "peptideDesignMode": "linear", "peptideLengthMin": 12,
-                   "peptideFixedModifications": [{"position": 7, "ccd": "MSE"}]}
-        fields = {"backend": "protenix2dock", "peptide_design_options": options, "peptide_design_target_chain": "A"}
-        self.manifest("peptide_design", fields, self.RFD4_UPLOADS)
+    def test_an_rfd4_peptide_fixes_any_residue_the_platform_defines(self):
+        custom = {"ccd": "CHA1", "smiles": "N[C@@H](CC1CCCCC1)C(=O)O", "baseResidue": "L"}
+        options = {"peptideProposerBackend": "rfd4", "peptideDesignMode": "linear", "peptideLengthMin": 12}
+        for residue in ({"position": 7, "ccd": "MSE"}, {"position": 7, "ccd": "CHA1", "custom": custom}):
+            with self.subTest(residue=residue):
+                options["peptideFixedModifications"] = [residue]
+                self.manifest("peptide_design", self.rfd4(backend="protenix2dock", **options), self.RFD4_UPLOADS)
+                preview = json.loads(self.cli("submit", "job.json", "--dry-run").stdout)
+                self.assertEqual(preview["fields"]["peptide_design_options"], options)
+        options["peptideFixedModifications"] = [{"position": 7, "ccd": "MSE"}, {"position": 3, "ccd": "ZZZZ"}]
+        self.manifest("peptide_design", self.rfd4(backend="protenix2dock", **options), self.RFD4_UPLOADS)
         error = self.cli("submit", "job.json", "--dry-run", code=1).stderr
-        self.assertIn("['MSE']", error)
-        self.assertIn("ESM3", error)
+        self.assertIn("['ZZZZ']", error)
+        self.assertIn("not platform presets", error)
         self.assertFalse(self.gateway.requests)
+
+    def test_an_rfd4_bicyclic_peptide_keeps_fixed_residues_off_its_anchors(self):
+        options = {"peptideDesignMode": "bicyclic", "peptideSequenceMask": "AARFKVWW",
+                   "peptidePocketResidues": "A:41,A:92", "peptideLengthMin": 15, "peptideLengthMax": 16,
+                   "peptideFixedModifications": [{"position": 11, "ccd": "MSE"}]}
+        self.manifest("peptide_design", self.rfd4(backend="protenix2dock", **options), self.RFD4_UPLOADS)
+        self.cli("submit", "job.json", "--dry-run")
+        for position in (1, 10, 15):
+            with self.subTest(position=position):
+                options["peptideFixedModifications"] = [{"position": position, "ccd": "MSE"}]
+                self.manifest("peptide_design", self.rfd4(backend="protenix2dock", **options), self.RFD4_UPLOADS)
+                error = self.cli("submit", "job.json", "--dry-run", code=1).stderr
+                self.assertIn(f"Positions [{position}] are Cys anchors", error)
+        self.assertFalse(self.gateway.requests)
+
+
+
+if __name__ == "__main__":
+    unittest.main()
