@@ -19,13 +19,13 @@ Run `capabilities` and read the engines whose `peptide_roles` holds `design`: `d
 | Scoring tasks | one per candidate: `peptideIterations × peptidePopulationSize`, 192 at defaults | one per candidate: `peptidePopulationSize`, 16 at defaults |
 | Needs | the target sequence; for bicyclic a seed and a pocket | the target structure in every mode; for bicyclic also a seed and a pocket |
 | Reference sequence | seeds the first generation | ignored |
-| Length | `peptideLengthMin` and `peptideLengthMax`, or `peptideBinderLength` | set by the operator for linear and cyclic, 12–22 by default; the length options apply to bicyclic only |
-| Pinned residues, residue pool | `peptideSequenceMask`, `peptideFixedModifications`, `peptideResiduePool` | none of them is read |
-| Non-natural residues | `peptideResiduePool` with `peptideFixedModifications` | `peptideNcaaCcds` in bicyclic design |
+| Length | `peptideLengthMin` and `peptideLengthMax`, or `peptideBinderLength` | linear and cyclic: 12–22 by default, set by the operator; `peptideLengthMin` fixes the length once a residue is pinned; bicyclic: the length options |
+| Pinned residues, residue pool | `peptideSequenceMask`, `peptideFixedModifications`, `peptideResiduePool` | `peptideFixedModifications` in every mode; the residue pool and the mask are read in bicyclic design only |
+| Non-natural residues | `peptideResiduePool` with `peptideFixedModifications` | fixed at their positions with `peptideFixedModifications` in every mode; `peptideNcaaCcds` also places one in bicyclic design |
 | Pocket | optional | bicyclic only |
 | Permeability and Solubility | shape the proposals and rank the candidates | rank only |
 
-Choose ESM3 when the request starts from a sequence, a reference peptide, a D-peptide, non-natural residues or a permeability recipe. Choose RFD4 when the request starts from a target structure and asks for binders against it in one pass. When the user names an engine, use it and state what the request asks of it that it ignores.
+Choose ESM3 when the request starts from a sequence, a reference peptide, a D-peptide, a residue to sample from a pool or a permeability recipe. Choose RFD4 when the request starts from a target structure and asks for binders against it in one pass; either proposer keeps a residue fixed at a position. When the user names an engine, use it and state what the request asks of it that it ignores.
 
 ## Choose the mode and the scoring engine
 
@@ -103,8 +103,8 @@ Report the outcome as a prediction, naming the engine and the metric of each num
 ## Mistakes to avoid
 
 - `backend: rfd4` on its own is refused: RFD4 cannot score.
-- A reference sequence, a residue pool or fixed modifications in an RFD4 manifest are read by no engine.
-- `peptideLengthMin` and `peptideLengthMax` in a linear or cyclic RFD4 design are ignored. The binder length is the operator's setting and is not a manifest field, so ask for it when the user needs another length.
+- A reference sequence or a residue pool in an RFD4 manifest is read by no engine. Fixed modifications are: the peptide is generated at one length, `peptideLengthMin`, so set it within 12–22 and not before the last fixed residue.
+- `peptideLengthMin` and `peptideLengthMax` in a linear or cyclic RFD4 design without fixed residues are ignored. The binder length is then the operator's setting and is not a manifest field, so ask for it when the user needs another length.
 - An RFD4 seed that contains `X` or `C`.
 - An uploaded structure whose first chain differs from the target sequence, or pocket residues given as plain numbers when the user means the numbering of the structure.
 - `peptidePopulationSize` left at 16 for RFD4 without telling the user that every candidate is a separate co-folding task.
@@ -112,3 +112,5 @@ Report the outcome as a prediction, naming the engine and the metric of each num
 - A failed design reported as "no binders". Read the failure first: [read a failure](task-follow-up.md#read-a-failure).
 
 The structures RFD4 generated are archived under `rfd4_generated/`. The ranked complexes are scored structures, as in any design, and their rows carry `proposal_group: "rfd4"`.
+
+RFD4 places a fixed residue by holding it as the seed of the peptide and designing the residues before and after it, so the residue keeps its position and the rest of the sequence and the fold are the engine's. A fixed residue the platform has no geometry for is refused at submission with the residues it can place.

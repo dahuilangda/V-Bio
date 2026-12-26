@@ -920,3 +920,28 @@ class ClientTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_an_rfd4_peptide_with_fixed_residues_needs_a_length_the_engine_generates(self):
+        options = {"peptideProposerBackend": "rfd4", "peptideDesignMode": "linear",
+                   "peptideFixedModifications": [{"position": 7, "ccd": "NLE"}]}
+        fields = {"backend": "protenix2dock", "peptide_design_options": options, "peptide_design_target_chain": "A"}
+        self.manifest("peptide_design", fields, self.RFD4_UPLOADS)
+        preview = json.loads(self.cli("submit", "job.json", "--dry-run").stdout)
+        self.assertEqual(preview["fields"]["peptide_design_options"], options)
+        for change, message in (("length", "12-22"), ("position", "position 15")):
+            with self.subTest(change=change):
+                changed = dict(options, **({"peptideLengthMin": 8, "peptideLengthMax": 8} if change == "length"
+                                           else {"peptideFixedModifications": [{"position": 15, "ccd": "NLE"}]}))
+                self.manifest("peptide_design", dict(fields, peptide_design_options=changed), self.RFD4_UPLOADS)
+                self.assertIn(message, self.cli("submit", "job.json", "--dry-run", code=1).stderr)
+        self.assertFalse(self.gateway.requests)
+
+    def test_an_rfd4_peptide_cannot_fix_a_residue_the_engine_would_replace(self):
+        options = {"peptideProposerBackend": "rfd4", "peptideDesignMode": "linear", "peptideLengthMin": 12,
+                   "peptideFixedModifications": [{"position": 7, "ccd": "MSE"}]}
+        fields = {"backend": "protenix2dock", "peptide_design_options": options, "peptide_design_target_chain": "A"}
+        self.manifest("peptide_design", fields, self.RFD4_UPLOADS)
+        error = self.cli("submit", "job.json", "--dry-run", code=1).stderr
+        self.assertIn("['MSE']", error)
+        self.assertIn("ESM3", error)
+        self.assertFalse(self.gateway.requests)

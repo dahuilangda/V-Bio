@@ -52,6 +52,8 @@ ARCHIVE_LIMIT = 512 * 1024 * 1024
 STATUS_BATCH_SIZE = 200
 BLIND_DOCKING_BACKENDS = {"protenix", "protenix2dock", "p2d"}
 PROTENIX_ENGINES = ("protenix", "protenix2dock")
+RFD4_BINDER_LENGTH = (12, 22)
+RFD4_FIXED_RESIDUES = ("AIB", "CSO", "HYP", "MLY", "NLE", "ORN", "PTR", "SEC", "SEP", "TPO")
 STANDARD_RESIDUES = set("ACDEFGHIKLMNPQRSTVWY")
 EXIT_ERROR, EXIT_TASK_FAILED, EXIT_WAIT_ENDED, EXIT_USAGE, EXIT_INTERRUPTED = 1, 3, 4, 64, 130
 UNCONFIRMED_SUBMISSION = "Read the task again with status before retrying to avoid a duplicate submission."
@@ -216,6 +218,27 @@ def validate_rfd4_design(files, options, mode):
         linker = str(options.get("peptideBicyclicLinkerCcd") or "ZBR").upper()
         if linker != "ZBR":
             raise ValueError(f"RFD4 bicyclic design closes with the ZBR linker only, not {linker}.")
+        return
+    fixed = options.get("peptideFixedModifications") or []
+    if not fixed:
+        return
+    codes = {str(item.get("ccd") or "").upper() for item in fixed if isinstance(item, dict)}
+    unsupported = sorted(codes - set(RFD4_FIXED_RESIDUES))
+    if unsupported:
+        raise ValueError(
+            f"RFD4 keeps only {', '.join(RFD4_FIXED_RESIDUES)} as fixed residues; {unsupported} would be "
+            "replaced by the closest standard residue. Design with them through ESM3.")
+    low, high = options.get("peptideLengthMin"), options.get("peptideLengthMax")
+    length = low if isinstance(low, int) and low > 0 else (
+        high if isinstance(high, int) and high > 0 else RFD4_BINDER_LENGTH[0])
+    last = max(int(item.get("position") or 0) for item in fixed if isinstance(item, dict))
+    if not RFD4_BINDER_LENGTH[0] <= length <= RFD4_BINDER_LENGTH[1]:
+        raise ValueError(
+            f"RFD4 designs peptides of {RFD4_BINDER_LENGTH[0]}-{RFD4_BINDER_LENGTH[1]} residues; a peptide with "
+            f"fixed residues needs peptideLengthMin in that range (got {length}).")
+    if length < last:
+        raise ValueError(
+            f"peptideLengthMin={length} ends before the last fixed residue at position {last}.")
 
 
 def validate_peptide_design(fields, files):
