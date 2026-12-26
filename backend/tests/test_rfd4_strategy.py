@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.core import celery_app as celery_module
-from backend.runtime import candidate_pool, rfd4_strategy, run_single_prediction
+from backend.runtime import candidate_pool, rfd4_adapter, rfd4_strategy, run_single_prediction
 from backend.runtime.design_strategy import Candidate, Rfd4Strategy
 
 TARGET = [{"name": "target.cif", "content": "data_target\n"}]
@@ -41,16 +41,13 @@ def write_archive(path: Path, files: dict[str, str | bytes]) -> None:
             archive.writestr(name, content)
 
 
-def linear_archive(path: Path) -> None:
-    summary = {"outputs": [{
-        "file": "runs/design_0/model.cif",
-        "chains": {
-            "A": {"n_residues": 20, "sequence": "T" * 20},
-            "B": {"n_residues": 8, "sequence": "CREEECWA"},
-        },
-    }]}
-    write_archive(path, {"design_0/model.cif": "data_design\n",
-                         "summary.json": json.dumps(summary)})
+def linear_archive(path: Path, binders=("CREEECWA",)) -> None:
+    structures = {
+        f"design_{index}/model_generated.cif": generated_cif(
+            ["CYS", "ARG", "GLU", "GLU", "GLU", "CYS", "TRP", "ALA"] if binder == "CREEECWA" else binder)
+        for index, binder in enumerate(binders)
+    }
+    write_archive(path, structures)
 
 
 class FinishedResult:
@@ -106,9 +103,10 @@ def test_linear_generation_runs_as_one_subtask_and_reads_summary_candidates(tmp_
     assert payload["backend"] == "rfd4"
     assert payload["parent_task_id"] == "parent-1"
     assert payload["predict_args"] == {
-        "rfd4_spec": None, "rfd4_num_designs": 3, "template_inputs": TARGET}
-    assert candidates == [Candidate("CREEECWA", [], [], "rfd4")]
-    assert strategy.artifacts() == {"rfd4_generated/linear/model.cif": b"data_design\n"}
+        "rfd4_spec": None, "rfd4_num_designs": 3, "template_inputs": TARGET,
+        "rfd4_fixed_residues": None, "rfd4_fixed_length": None}
+    assert candidates == [Candidate("CREEECWA", [], [1, 6], "rfd4")]
+    assert set(strategy.artifacts()) == {"rfd4_generated/linear/model_generated.cif"}
 
 
 def test_bicyclic_candidates_carry_modifications_and_anchors(tmp_path, dispatched, monkeypatch):
@@ -160,7 +158,8 @@ def test_linear_generation_job(tmp_path):
     assert jobs == [{
         "dir": tmp_path / "rfd4_generation" / "gen_001" / "linear",
         "archive": tmp_path / "rfd4_generation" / "gen_001" / "linear" / "generation.zip",
-        "spec": "spec: 1", "template_inputs": TARGET, "num_designs": 4}]
+        "spec": "spec: 1", "template_inputs": TARGET, "num_designs": 4,
+        "fixed_residues": None, "fixed_length": None}]
 
 
 @pytest.mark.parametrize("options, message", [
@@ -202,17 +201,18 @@ def test_candidate_worker_runs_rfd4_generation_with_the_requested_budget(tmp_pat
     monkeypatch.setattr(run_single_prediction, "run_rfd4_backend", run_rfd4_backend)
     monkeypatch.setattr("gpu_manager.acquire_gpu", lambda **kwargs: 2)
     monkeypatch.setattr("gpu_manager.release_gpu", lambda **kwargs: None)
-    payload = {
+    payload = json.loads(json.dumps({
         "__peptide_candidate_worker__": True,
         "temp_dir": str(candidate_dir),
         "yaml_content": "version: 1\nsequences: []\n",
         "output_archive_path": str(archive),
-        "predict_args": {"rfd4_spec": "spec: 1", "rfd4_num_designs": 3, "template_inputs": TARGET},
+        "predict_args": {"rfd4_spec": "spec: 1", "rfd4_num_designs": 3, "template_inputs": TARGET,
+                         "rfd4_fixed_residues": {7: "NLE"}, "rfd4_fixed_length": 12},
         "model_name": None,
         "backend": "rfd4",
         "__peptide_worker_acquire_gpu__": True,
         "__peptide_worker_task_id__": "cand-1",
-    }
+    }))
     args_path = tmp_path / "args.json"
     args_path.write_text(json.dumps(payload))
     monkeypatch.setattr(sys, "argv", ["run_single_prediction", str(args_path)])
@@ -220,6 +220,7 @@ def test_candidate_worker_runs_rfd4_generation_with_the_requested_budget(tmp_pat
     assert len(calls) == 1
     generation = calls[0]
     assert (generation["num_designs"], generation["rfd4_spec"]) == (3, "spec: 1")
+    assert (generation["fixed_residues"], generation["fixed_length"]) == ({"7": "NLE"}, 12)
     assert generation["template_inputs"] == TARGET
     assert generation["task_id"] == "cand-1"
 
@@ -317,3 +318,96 @@ def test_generation_container_reaches_a_mirror_only_to_warm_the_cache(
     assert values_after(command, "--env") == [
         "HF_HOME=/workspace/hf_cache", "HF_ENDPOINT=https://hf-mirror.com"]
     assert values_after(command, "--network") == ([network] if network else [])
+
+
+NORLEUCINE = [{"position": 7, "ccd": "NLE"}]
+
+
+def test_a_linear_design_with_fixed_residues_passes_them_to_generation(tmp_path):
+    options = {"peptideFixedModifications": NORLEUCINE, "peptideLengthMin": 12, "peptideLengthMax": 12}
+    jobs = rfd4_strategy.generation_jobs(
+        temp_dir=str(tmp_path), design_mode="linear", options=options, target_sequence="T" * 20,
+        pocket_author_contacts=[], template_inputs=TARGET, spec=None, generation=1, num_designs=2)
+    assert (jobs[0]["fixed_residues"], jobs[0]["fixed_length"]) == ({7: "NLE"}, 12)
+
+
+def test_a_cyclic_design_reads_the_same_fixed_residues(tmp_path):
+    jobs = rfd4_strategy.generation_jobs(
+        temp_dir=str(tmp_path), design_mode="cyclic",
+        options={"peptideFixedModifications": NORLEUCINE, "peptideLengthMin": 12, "peptideLengthMax": 20},
+        target_sequence="T" * 20, pocket_author_contacts=[], template_inputs=TARGET, spec=None,
+        generation=1, num_designs=2)
+    assert jobs[0]["fixed_residues"] == {7: "NLE"}
+
+
+@pytest.mark.parametrize("options, message", [
+    ({"peptideFixedModifications": NORLEUCINE, "peptideLengthMin": 8, "peptideLengthMax": 12}, "12-22"),
+    ({"peptideFixedModifications": NORLEUCINE, "peptideLengthMin": 30, "peptideLengthMax": 30}, "12-22"),
+    ({"peptideFixedModifications": [{"position": 15, "ccd": "NLE"}],
+      "peptideLengthMin": 12, "peptideLengthMax": 12}, "position 15"),
+    ({"peptideFixedModifications": [{"position": 15, "ccd": "NLE"}]}, "position 15"),
+])
+def test_fixed_residues_need_a_length_the_engine_can_generate(tmp_path, options, message):
+    with pytest.raises(ValueError, match=message):
+        rfd4_strategy.generation_jobs(
+            temp_dir=str(tmp_path), design_mode="linear", options=options, target_sequence="T" * 20,
+            pocket_author_contacts=[], template_inputs=TARGET, spec=None, generation=1, num_designs=2)
+
+
+def test_fixed_residues_without_a_requested_length_take_the_shortest_peptide(tmp_path):
+    options = {"peptideFixedModifications": [{"position": 12, "ccd": "NLE"}]}
+    jobs = rfd4_strategy.generation_jobs(
+        temp_dir=str(tmp_path), design_mode="linear", options=options, target_sequence="T" * 20,
+        pocket_author_contacts=[], template_inputs=TARGET, spec=None, generation=1, num_designs=2)
+    assert (jobs[0]["fixed_residues"], jobs[0]["fixed_length"]) == ({12: "NLE"}, 12)
+
+
+def test_a_fixed_residue_the_engine_would_replace_is_refused_before_generation(tmp_path):
+    with pytest.raises(ValueError, match="closest standard residue"):
+        rfd4_strategy.generation_jobs(
+            temp_dir=str(tmp_path), design_mode="linear",
+            options={"peptideFixedModifications": [{"position": 7, "ccd": "MSE"}], "peptideLengthMin": 12},
+            target_sequence="T" * 20, pocket_author_contacts=[], template_inputs=TARGET, spec=None,
+            generation=1, num_designs=2)
+
+
+def test_fixed_residues_ignore_incomplete_entries():
+    assert rfd4_strategy.fixed_residues({"peptideFixedModifications": [
+        {"position": 3, "ccd": " nle "}, {"position": 0, "ccd": "NLE"}, {"position": "4", "ccd": "NLE"},
+        {"ccd": "NLE"}, "junk",
+    ]}) == {3: "NLE"}
+
+
+def test_a_generated_binder_reports_its_non_standard_residues():
+    sequence, modifications, cys = rfd4_adapter.binder_from_cif_text(generated_cif(("ALA", "NLE", "MSE", "PTR", "CYS")))
+    assert sequence == "ALMYC"
+    assert modifications == [
+        {"position": 2, "ccd": "NLE", "baseResidue": "L"},
+        {"position": 3, "ccd": "MSE", "baseResidue": "M"},
+        {"position": 4, "ccd": "PTR", "baseResidue": "Y"},
+    ]
+    assert cys == [5]
+
+
+def test_only_residues_the_engine_keeps_can_be_fixed():
+    assert rfd4_adapter.seed_residues(["nle", "PTR"]) == ["NLE", "PTR"]
+    with pytest.raises(ValueError, match=r"\['MSE', 'ZZZZ'\].*closest standard residue.*Use ESM3"):
+        rfd4_adapter.seed_residues(["NLE", "MSE", "ZZZZ"])
+
+
+def test_every_seed_residue_is_a_platform_preset_the_reader_resolves():
+    assert set(rfd4_adapter.SEED_RESIDUES) <= set(rfd4_adapter.residue_parents())
+
+
+@pytest.mark.parametrize("mapping, expected", [
+    ({"7": "nle", "12": "PTR"}, {7: "NLE", 12: "PTR"}),
+    ({7: "NLE"}, {7: "NLE"}),
+    (None, {}), ({}, {}),
+])
+def test_fixed_residue_positions_survive_the_task_payload(mapping, expected):
+    assert rfd4_strategy.integer_keys(json.loads(json.dumps(mapping))) == expected
+
+
+def test_a_fixed_residue_position_that_is_not_a_number_is_refused():
+    with pytest.raises(ValueError, match="must be integers"):
+        rfd4_strategy.integer_keys({"first": "NLE"})

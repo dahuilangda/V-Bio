@@ -956,6 +956,8 @@ def main():
                         seed=worker_seed,
                         task_id=worker_task_id,
                         num_designs=worker_predict_args.get("rfd4_num_designs"),
+                        fixed_residues=worker_predict_args.get("rfd4_fixed_residues"),
+                        fixed_length=worker_predict_args.get("rfd4_fixed_length"),
                     )
                 else:
                     worker_engine = structure_backend(worker_backend)

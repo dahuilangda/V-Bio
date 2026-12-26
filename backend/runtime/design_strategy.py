@@ -132,6 +132,8 @@ class Rfd4Strategy(DesignStrategy):
                     "rfd4_spec": job["spec"],
                     "rfd4_num_designs": job["num_designs"],
                     "template_inputs": job["template_inputs"],
+                    "rfd4_fixed_residues": job.get("fixed_residues"),
+                    "rfd4_fixed_length": job.get("fixed_length"),
                 },
                 "model_name": None,
                 "backend": "rfd4",

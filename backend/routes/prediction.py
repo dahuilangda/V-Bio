@@ -539,6 +539,13 @@ def register_prediction_routes(
                 return jsonify({'error': (
                     f"RFD4 bicyclic design cannot close with the linker {_linker}; use one of "
                     f"{sorted(c for c in _bcl.LINKERS if _bcl.supported_by(c, 'rfd4'))}.")}), 400
+        if proposer_uses_rfd4 and design_mode != 'bicyclic':
+            from backend.runtime.rfd4_strategy import fixed_residues as _rfd4_fixed
+            from backend.runtime.rfd4_adapter import seed_residues as _rfd4_seeds
+            try:
+                _rfd4_seeds(_rfd4_fixed(peptide_design_options).values())
+            except ValueError as exc:
+                return jsonify({'error': str(exc)}), 400
         if workflow == 'peptide_design':
             from backend.runtime.peptide_oral import request_error as oral_request_error
             oral_error = oral_request_error(

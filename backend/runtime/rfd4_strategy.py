@@ -9,7 +9,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 import numpy as np
 import yaml
@@ -35,6 +35,31 @@ from backend.runtime.backends.support import (
 from backend.worker.docker_cmd import ensure_image
 
 
+def integer_keys(mapping: Optional[Mapping[Any, str]]) -> Dict[int, str]:
+    if not mapping:
+        return {}
+    try:
+        return {int(key): str(value).strip().upper() for key, value in mapping.items()}
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"fixed residue positions must be integers: {sorted(mapping)}") from exc
+
+
+def seeded_spec(
+    staged_target: Path, input_dir: Path, target_length: int,
+    fixed_residues: Dict[int, str], length: Optional[int],
+) -> str:
+    chain, first, last = rfd4_adapter.target_chain_range(staged_target, target_length)
+    centres = rfd4_adapter.chain_centroids(staged_target)
+    seeds = rfd4_adapter.build_seed_skeleton(
+        fixed_residues, centres[chain],
+        rfd4_adapter.seed_chain_names(centres, len(fixed_residues)))
+    seed_cif = input_dir / "rfd4_seeds.cif"
+    centres = rfd4_adapter.write_seed_structure(seed_cif, "rfd4_seeds", seeds, staged_target)
+    return rfd4_adapter.fixed_spec(
+        length or max(fixed_residues), sorted(seeds), [seeds[position][0] for position in sorted(seeds)],
+        chain, (first, last), centres, template="/workspace/input/rfd4_seeds.cif")
+
+
 def run_rfd4_backend(
     temp_dir: str,
     yaml_content: str,
@@ -44,7 +69,10 @@ def run_rfd4_backend(
     seed: Optional[int] = None,
     task_id: Optional[str] = None,
     num_designs: Optional[int] = None,
+    fixed_residues: Optional[Dict[int, str]] = None,
+    fixed_length: Optional[int] = None,
 ) -> None:
+    fixed_residues = integer_keys(fixed_residues)
     rfd4_image = str(RFD4_DOCKER_IMAGE or "").strip()
     ensure_image(rfd4_image)
     print("Using RFD4-Proteina backend", file=sys.stderr)
@@ -66,8 +94,12 @@ def run_rfd4_backend(
     if target_entry is None:
         raise ValueError("RFD4 生成任务需要在 yaml 中提供靶点蛋白链。")
     target_length = len(str(target_entry.get("sequence", "")))
-    spec_text = (str(rfd4_spec) if rfd4_spec
-                 else rfd4_adapter.default_spec(target_length, RFD4_CONTIG, staged_target))
+    if rfd4_spec:
+        spec_text = str(rfd4_spec)
+    elif fixed_residues:
+        spec_text = seeded_spec(staged_target, input_dir, target_length, fixed_residues, fixed_length)
+    else:
+        spec_text = rfd4_adapter.default_spec(target_length, RFD4_CONTIG, staged_target)
     spec_path = input_dir / "rfd4_spec.yaml"
     spec_path.write_text(spec_text, encoding="utf-8")
 
@@ -131,7 +163,12 @@ def generation_jobs(
     root = Path(temp_dir) / "rfd4_generation" / f"gen_{generation:03d}"
     root.mkdir(parents=True, exist_ok=True)
     if design_mode != "bicyclic":
-        return [_job(root / "linear", spec, template_inputs, num_designs)]
+        fixed = fixed_residues(options)
+        if not fixed:
+            return [_job(root / "linear", spec, template_inputs, num_designs)]
+        length = requested_length(options, fixed)
+        rfd4_adapter.seed_residues(fixed.values())
+        return [_job(root / "linear", spec, template_inputs, num_designs, fixed, length)]
 
     seed_letters = re.sub(r"[^A-Z]", "", str(
         options.get("peptideSequenceMask") or options.get("peptide_sequence_mask") or "").upper())
@@ -215,7 +252,10 @@ def generation_jobs(
     return jobs
 
 
-def _job(job_dir: Path, spec: Optional[str], template_inputs, num_designs: int) -> Dict[str, Any]:
+def _job(
+    job_dir: Path, spec: Optional[str], template_inputs, num_designs: int,
+    fixed: Optional[Dict[int, str]] = None, fixed_length: Optional[int] = None,
+) -> Dict[str, Any]:
     job_dir.mkdir(parents=True, exist_ok=True)
     return {
         "dir": job_dir,
@@ -223,35 +263,62 @@ def _job(job_dir: Path, spec: Optional[str], template_inputs, num_designs: int) 
         "spec": spec,
         "template_inputs": template_inputs,
         "num_designs": num_designs,
+        "fixed_residues": fixed,
+        "fixed_length": fixed_length,
     }
+
+
+BINDER_LENGTH_RANGE = (12, 22)
+
+
+def requested_length(options: Dict[str, Any], fixed: Mapping[int, str]) -> int:
+    try:
+        low = int(options.get("peptideLengthMin") or 0)
+        high = int(options.get("peptideLengthMax") or 0)
+    except (TypeError, ValueError):
+        low = high = 0
+    length = low or high or BINDER_LENGTH_RANGE[0]
+    if not BINDER_LENGTH_RANGE[0] <= length <= BINDER_LENGTH_RANGE[1]:
+        raise ValueError(
+            f"RFD4 designs peptides of {BINDER_LENGTH_RANGE[0]}-{BINDER_LENGTH_RANGE[1]} residues; set "
+            f"peptideLengthMin within that range for a peptide with fixed residues (got {length}).")
+    if length < max(fixed):
+        raise ValueError(
+            f"peptideLengthMin={length} ends before the last fixed residue at position {max(fixed)}.")
+    return length
+
+
+def fixed_residues(options: Dict[str, Any]) -> Dict[int, str]:
+    raw = options.get("peptideFixedModifications") or []
+    fixed: Dict[int, str] = {}
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        position, ccd = item.get("position"), str(item.get("ccd") or "").strip().upper()
+        if isinstance(position, int) and position >= 1 and ccd:
+            fixed[position] = ccd
+    return fixed
 
 
 def read_generation_archive(archive: Path, bicyclic: bool) -> List[Dict[str, Any]]:
     with zipfile.ZipFile(archive) as generated:
-        names = generated.namelist()
-        if bicyclic:
-            candidates = []
-            for name in sorted(n for n in names if n.endswith("_generated.cif")):
-                sequence, modifications, cys_positions = rfd4_adapter.binder_from_cif_text(
-                    generated.read(name).decode("utf-8"))
-                if len(cys_positions) != 3:
-                    print(f"[rfd4] 跳过 {name}：双环肽需要恰好 3 个 Cys 锚点，得到 {cys_positions}",
-                          file=sys.stderr)
-                    continue
-                candidates.append({
-                    "sequence": sequence,
-                    "modifications": modifications,
-                    "cys_positions": cys_positions,
-                })
-            return candidates
-        summary_name = next((n for n in names if n.endswith("summary.json")), None)
-        if not summary_name:
-            raise RuntimeError(f"RFD4 生成归档缺少 summary.json：{archive}")
-        summary = json.loads(generated.read(summary_name).decode("utf-8"))
-        return [
-            {"sequence": candidate["sequence"], "modifications": [], "cys_positions": []}
-            for candidate in rfd4_adapter.candidates_from_summary(summary)
-        ]
+        structures = sorted(n for n in generated.namelist() if n.endswith("_generated.cif"))
+        candidates = []
+        for name in structures:
+            sequence, modifications, cys_positions = rfd4_adapter.binder_from_cif_text(
+                generated.read(name).decode("utf-8"))
+            if bicyclic and len(cys_positions) != 3:
+                print(f"[rfd4] 跳过 {name}：双环肽需要恰好 3 个 Cys 锚点，得到 {cys_positions}",
+                      file=sys.stderr)
+                continue
+            candidates.append({
+                "sequence": sequence,
+                "modifications": modifications,
+                "cys_positions": cys_positions,
+            })
+    if not structures:
+        raise RuntimeError(f"RFD4 生成归档不含结构：{archive}")
+    return candidates
 
 
 def assert_bond_capable_scorer(design_mode: str, score_backend: str) -> None:

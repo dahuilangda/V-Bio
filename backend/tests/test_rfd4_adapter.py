@@ -309,3 +309,120 @@ def test_staged_pdb_target_is_readable_by_the_spec_builder(tmp_path):
     target = rb.stage_target(tmp_path, template)
     assert rb.target_chain_range(target, 15) == ("A", 17, 31)
     assert yaml.safe_load(rb.default_spec(15, "", target))["binder"]["contig"] == "12-22, /0, A17-31"
+
+
+def _atom_site_rows(path: Path) -> list[tuple[str, ...]]:
+    block = gemmi.cif.read_string(path.read_text()).sole_block()
+    return [tuple(row) for row in block.find(
+        "_atom_site.", ["group_PDB", "id", "type_symbol", "label_comp_id", "label_asym_id", "label_seq_id"])]
+
+
+def _two_chain_target(path: Path, chains: str = "AB") -> Path:
+    structure = gemmi.Structure()
+    structure.add_model(gemmi.Model("1"))
+    for name in chains:
+        chain = structure[0].add_chain(name)
+        for index in range(6):
+            residue = chain.add_residue(gemmi.Residue())
+            residue.name = "ALA"
+            residue.seqid = gemmi.SeqId(index + 1, " ")
+            residue.het_flag = "A"
+            for atom_name, element in (("N", "N"), ("CA", "C"), ("C", "C"), ("O", "O")):
+                atom = residue.add_atom(gemmi.Atom())
+                atom.name, atom.element = atom_name, gemmi.Element(element)
+                atom.pos = gemmi.Position(index * 3.8 + (0.9 if atom_name != "N" else 0.0), 0.0, 0.0)
+    return rb.pdb_to_mmcif(structure.make_pdb_string().encode())
+
+
+def test_a_seed_is_an_extended_residue_with_its_side_chain():
+    residue = rb.build_chain_skeleton(1, {1: "NLE"})[0]
+    assert residue[0] == "NLE"
+    assert set(residue[1]) == {"N", "CA", "C", "O", *rb.NCAA_ATOMS["NLE"]}
+    backbone = [np.linalg.norm(residue[1][first] - residue[1][second]) for first, second in (("N", "CA"), ("CA", "C"))]
+    assert np.allclose(backbone, [rb.B_N_CA, rb.B_CA_C], atol=1e-6)
+
+
+def test_a_chain_keeps_ideal_peptide_geometry_and_places_residues_by_position():
+    chain = rb.build_chain_skeleton(12, {7: "NLE", 2: "ORN"})
+    assert [name for name, _ in chain] == ["ALA", "ORN"] + ["ALA"] * 4 + ["NLE"] + ["ALA"] * 5
+    steps = [np.linalg.norm(chain[i + 1][1]["CA"] - chain[i][1]["CA"]) for i in range(11)]
+    bonds = [np.linalg.norm(chain[i + 1][1]["N"] - chain[i][1]["C"]) for i in range(11)]
+    assert np.allclose(steps, 3.8, atol=0.05) and np.allclose(bonds, rb.B_C_N, atol=1e-6)
+
+
+@pytest.mark.parametrize("position", [0, 13, -1])
+def test_a_residue_outside_the_chain_is_refused(position):
+    with pytest.raises(ValueError, match="lies outside"):
+        rb.build_chain_skeleton(12, {position: "NLE"})
+
+
+def test_seed_chains_never_take_a_name_the_target_uses():
+    assert rb.seed_chain_names(["A", "B", "D"], 3) == ["E", "F", "G"]
+    assert rb.seed_chain_names([], 2) == ["D", "E"]
+    with pytest.raises(ValueError, match="no chain name left"):
+        rb.seed_chain_names([c for c in "ABCDEFGHIJKLMNO"], 12)
+
+
+def test_the_contig_walks_the_peptide_through_its_seeds():
+    centres = {"A": (0.0, 0.0, 0.0), "D": (14.0, 0.0, 0.0), "E": (17.8, 0.0, 0.0)}
+    spec = yaml.safe_load(rb.fixed_spec(8, [2, 5], ["D", "E"], "A", (1, 6), centres, template="/in.cif"))["binder"]
+    assert spec["contig"] == "1, D1, 2, E1, 3, /0, A1-6"
+    assert spec["conditions"]["C_SEQ"] == {"true": [
+        {"select": "sel('A')"}, {"select": "sel('D/*/*')"}, {"select": "sel('E/*/*')"}]}
+    assert spec["conditions"]["C_CRDGRP"] == {"1": [{"select": "sel('A/*/*/[N,CA,C,O]')"}]}
+    assert spec["input"] == "/in.cif"
+
+
+def test_seeds_at_both_ends_need_no_generated_stretch():
+    spec = yaml.safe_load(rb.fixed_spec(4, [1, 4], ["D", "E"], "A", (1, 6), {}, template="/in.cif"))["binder"]
+    assert spec["contig"] == "D1, 2, E1, /0, A1-6"
+
+
+def test_the_seed_structure_keeps_target_chain_names_and_spaces_the_seeds(tmp_path):
+    target = tmp_path / "target.cif"
+    target.write_text(_two_chain_target(target))
+    seeds = rb.build_seed_skeleton({2: "NLE", 5: "ORN"}, rb.chain_centroids(target)["A"], ["D", "E"])
+
+    centres = rb.write_seed_structure(tmp_path / "seeds.cif", "seeds", seeds, target)
+
+    rows = _atom_site_rows(tmp_path / "seeds.cif")
+    assert sorted({row[4] for row in rows}) == ["A", "B", "D", "E"]
+    assert {row[4] for row in rows if row[3] == "NLE"} == {"D"}
+    assert {row[4] for row in rows if row[3] == "ORN"} == {"E"}
+    assert set(centres) == {"A", "B", "D", "E"}
+    gap = np.linalg.norm(np.array(centres["D"]) - np.array(centres["E"]))
+    assert 3.5 < gap < 4.1
+    assert np.linalg.norm(np.array(centres["D"]) - np.array(centres["A"])) > 10.0
+
+
+def test_a_combined_structure_without_a_bicyclic_peptide_leaves_B_to_the_target(tmp_path):
+    target = tmp_path / "target.cif"
+    target.write_text(_two_chain_target(target, "BC"))
+    seeds = rb.build_seed_skeleton({1: "NLE"}, rb.chain_centroids(target)["B"], ["D"])
+    rb.write_seed_structure(tmp_path / "seeds.cif", "seeds", seeds, target)
+    assert sorted({row[4] for row in _atom_site_rows(tmp_path / "seeds.cif")}) == ["B", "C", "D"]
+
+
+def test_seed_residues_carry_standard_names_and_a_backbone_from_the_dictionary():
+    geometry = rb.residue_geometry(rb.SEED_RESIDUES)
+    assert set(geometry) == set(rb.SEED_RESIDUES)
+    for code, atoms in geometry.items():
+        assert {"N", "CA", "C", "O"} <= set(atoms), code
+        assert "OXT" not in atoms, code
+    assert set(geometry["NLE"]) == {"N", "CA", "C", "O", "CB", "CG", "CD", "CE"}
+    assert {"P", "O1P", "O2P", "O3P"} <= set(geometry["PTR"])
+    assert np.allclose(
+        [np.linalg.norm(geometry["NLE"][first] - geometry["NLE"][second]) for first, second in (("N", "CA"), ("CA", "C"))],
+        [1.46, 1.52], atol=0.03)
+
+
+def test_a_same_named_dictionary_entry_that_is_not_the_platform_residue_is_never_a_seed():
+    with pytest.raises(ValueError, match="closest standard residue"):
+        rb.build_seed_skeleton({7: "CIT"}, (0.0, 0.0, 0.0), ["D"])
+
+
+def test_every_seed_residue_is_one_the_platform_defines_and_the_reader_resolves():
+    from backend.runtime.peptide_design_backend import PEPTIDE_PRESET_BASE_RESIDUE
+
+    assert set(rb.SEED_RESIDUES) <= set(PEPTIDE_PRESET_BASE_RESIDUE)
+    assert set(rb.SEED_RESIDUES) <= set(rb.residue_parents())

@@ -308,6 +308,25 @@ class PredictRouteDesignRequirementTests(unittest.TestCase):
                 self.assertIn("ZBR", response.get_json()["error"])
         predict_task.apply_async.assert_not_called()
 
+    def test_an_rfd4_peptide_cannot_fix_a_residue_the_engine_would_replace(self):
+        options = {"peptideProposerBackend": "rfd4", "peptideDesignMode": "linear", "peptideLengthMin": 12,
+                   "peptideFixedModifications": [{"position": 7, "ccd": "MSE"}]}
+        app, predict_task = _app(normalize_chain_id_list=normalize_chain_id_list,
+                                 extract_template_meta_from_yaml=extract_template_meta_from_yaml)
+        response = _post(app, backend="rfd4", workflow="peptide_design",
+                         peptide_design_options=json.dumps(options), **_target())
+        self.assertEqual(response.status_code, 400, response.get_json())
+        self.assertIn("['MSE']", response.get_json()["error"])
+        self.assertIn("ESM3", response.get_json()["error"])
+        predict_task.apply_async.assert_not_called()
+
+        options["peptideFixedModifications"] = [{"position": 7, "ccd": "NLE"}]
+        app, predict_task = _app(normalize_chain_id_list=normalize_chain_id_list,
+                                 extract_template_meta_from_yaml=extract_template_meta_from_yaml)
+        response = _post(app, backend="rfd4", workflow="peptide_design",
+                         peptide_design_options=json.dumps(options), **_target())
+        self.assertEqual(response.status_code, 202, response.get_json())
+
     def test_an_unknown_bicyclic_linker_is_refused_for_every_proposer(self):
         for proposer in ("esm3", "rfd4"):
             options = {"peptideProposerBackend": proposer, "peptideDesignMode": "bicyclic",
