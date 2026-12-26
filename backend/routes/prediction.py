@@ -539,13 +539,6 @@ def register_prediction_routes(
                 return jsonify({'error': (
                     f"RFD4 bicyclic design cannot close with the linker {_linker}; use one of "
                     f"{sorted(c for c in _bcl.LINKERS if _bcl.supported_by(c, 'rfd4'))}.")}), 400
-        if proposer_uses_rfd4 and design_mode != 'bicyclic':
-            from backend.runtime.rfd4_strategy import fixed_residues as _rfd4_fixed
-            from backend.runtime.rfd4_adapter import seed_residues as _rfd4_seeds
-            try:
-                _rfd4_seeds(_rfd4_fixed(peptide_design_options).values())
-            except ValueError as exc:
-                return jsonify({'error': str(exc)}), 400
         if workflow == 'peptide_design':
             from backend.runtime.peptide_oral import request_error as oral_request_error
             oral_error = oral_request_error(
@@ -681,6 +674,11 @@ def register_prediction_routes(
                 return jsonify({'error': missing_target, 'backend': backend}), 400
         if not is_structure_backend(scoring_backend):
             return jsonify({'error': f"'{scoring_backend}' is not a structure engine.", 'backend': backend}), 400
+        if workflow == 'peptide_design' and proposer_backend_sel == 'rfd4':
+            from backend.runtime.rfd4_strategy import request_error as _rfd4_request_error
+            _rfd4_error = _rfd4_request_error(design_mode, peptide_design_options, custom_ccd_molecules)
+            if _rfd4_error:
+                return jsonify({'error': _rfd4_error}), 400
         try:
             if workflow == 'peptide_design' and peptide_design_options.get('peptideOralDelivery') is True:
                 from backend.runtime.peptide_design_backend import oral_residue_donors

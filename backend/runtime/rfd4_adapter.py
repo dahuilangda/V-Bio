@@ -3,21 +3,16 @@
 from __future__ import annotations
 
 import base64
+import functools
 import math
 import string
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
 
-NCAA_ATOMS = {
-    "NLE": ["CB", "CG", "CD", "CE"],
-    "AIB": ["CB1", "CB2"],
-    "HYP": ["CB", "CG", "CD", "OD1"],
-    "ORN": ["CB", "CG", "CD", "NZ"],
-    "CIT": ["CB", "CG", "CD", "NE", "CZ", "NH1", "NH2"],
-}
 def residue_parents() -> Dict[str, str]:
     from backend.runtime.peptide_design_backend import PEPTIDE_PRESET_BASE_RESIDUE
 
@@ -148,13 +143,15 @@ def default_spec(target_length: int, contig_override: str = "",
 
 def build_spec(stem: str, seed_len: int, has_ncaa: bool, pep_len: int,
                target_chains: Sequence[Tuple[str, int]],
-               centroids: Dict[str, Tuple[float, float, float]]) -> str:
+               centroids: Dict[str, Tuple[float, float, float]],
+               pinned: Sequence[int] = ()) -> str:
     """Bicyclic RFD4 spec."""
     seed_end = 1 + seed_len
     fixed = [f"sel('B/*/1')", f"sel('B/*/[2-{seed_end}]')",
              f"sel('B/*/{seed_end + 1}')"]
     if has_ncaa:
         fixed.append(f"sel('B/*/{seed_end + 2}')")
+    fixed += [f"sel('B/*/{position}')" for position in sorted(set(pinned))]
     fixed.append(f"sel('B/*/{pep_len}')")
     cseq_lines = "\n".join(f'        - {{select: "{s}"}}' for s in fixed)
     contig = f"B1-{pep_len}, /0, C1, /0, " + ", /0, ".join(
@@ -210,7 +207,10 @@ def candidates_from_summary(summary: Dict[str, Any]) -> List[Dict[str, str]]:
     return candidates
 
 
-def binder_from_cif_text(cif_text: str) -> Tuple[str, List[Dict[str, Any]], List[int]]:
+def binder_from_cif_text(
+    cif_text: str,
+    residues: Optional[Mapping[str, Tuple[str, str]]] = None,
+) -> Tuple[str, List[Dict[str, Any]], List[int]]:
     """Extract the shortest polymer chain of a generated structure: one-letter
     sequence, NCAA modifications, Cys positions."""
     import gemmi
@@ -229,13 +229,19 @@ def binder_from_cif_text(cif_text: str) -> Tuple[str, List[Dict[str, Any]], List
     mods: List[Dict[str, Any]] = []
     cys: List[int] = []
     unknown: List[str] = []
+    seeded = {str(engine).strip().upper(): (str(code).strip().upper(), str(parent).strip().upper()[:1] or "A")
+              for engine, (code, parent) in (residues or {}).items()}
     for res in chain:
         if res.het_flag == "H":
             continue
         name = res.name.strip().upper()
         pos = len(letters) + 1
         parents = residue_parents()
-        if name not in AA3_TO_AA1 and name in parents:
+        if name in seeded:
+            code, parent = seeded[name]
+            mods.append({"position": pos, "ccd": code, "baseResidue": parent})
+            letters.append(parent)
+        elif name not in AA3_TO_AA1 and name in parents:
             mods.append({"position": pos, "ccd": name, "baseResidue": parents[name]})
             letters.append(parents[name])
         elif name in AA3_TO_AA1:
@@ -364,10 +370,21 @@ def load_anchor_skeleton(runtime_dir: Path, linker_ccd: str) -> Tuple[Dict[int, 
 
 
 SEED_CHAINS = tuple("DEFGHIJKLMNOPQRSTUVWXYZ")
+SEED_PREFIX = "X"
+SEED_SPACING = 3.8
+SEED_SPACING_STEPS = 3
+SEED_CLEARANCE = 7.0
+SEED_AXIS_RADIUS = 8.0
+BACKBONE_ATOMS = ("N", "CA", "C", "O")
 
-EXTENDED_PHI, EXTENDED_PSI = math.radians(-150), math.radians(150)
 
-SEED_RESIDUES = ("AIB", "CSO", "HYP", "MLY", "NLE", "ORN", "PTR", "SEC", "SEP", "TPO")
+@dataclass(frozen=True)
+class SeedResidue:
+    code: str
+    alias: str
+    parent: str
+    atoms: Dict[str, np.ndarray]
+    elements: Dict[str, str]
 
 
 def seed_chain_names(taken: Iterable[str], count: int) -> List[str]:
@@ -378,123 +395,210 @@ def seed_chain_names(taken: Iterable[str], count: int) -> List[str]:
     return free[:count]
 
 
-def residue_geometry(codes: Iterable[str]) -> Dict[str, Dict[str, np.ndarray]]:
+@functools.lru_cache(maxsize=1)
+def dictionary_codes() -> frozenset:
     from backend.core.config import PROTENIX_COMMON_CACHE_DIR
     import gemmi
 
-    wanted = {str(code).strip().upper() for code in codes}
-    geometry: Dict[str, Dict[str, np.ndarray]] = {}
-    columns = ["atom_id", "pdbx_model_Cartn_x_ideal", "pdbx_model_Cartn_y_ideal", "pdbx_model_Cartn_z_ideal"]
-    for block in gemmi.cif.read(str(Path(PROTENIX_COMMON_CACHE_DIR) / "components.cif")):
-        code = block.find_value("_chem_comp.id")
-        if code not in wanted:
+    dictionary = gemmi.cif.read(str(Path(PROTENIX_COMMON_CACHE_DIR) / "components.cif"))
+    return frozenset(block.find_value("_chem_comp.id") for block in dictionary)
+
+
+def seed_code(code: str, known: frozenset, taken: set) -> str:
+    if code not in known:
+        return code
+    alias = code
+    while alias in known or alias in taken:
+        alias = SEED_PREFIX + alias
+    return alias
+
+
+def seed_aliases(codes: Iterable[str], known: frozenset) -> Dict[str, str]:
+    taken = {str(code).strip().upper() for code in codes}
+    aliases: Dict[str, str] = {}
+    for code in sorted(taken):
+        aliases[code] = seed_code(code, known, taken)
+        taken.add(aliases[code])
+    return aliases
+
+
+def residue_parent(molecule: Mapping[str, Any]) -> str:
+    base = str(molecule.get("base_residue") or molecule.get("baseResidue") or "").strip().upper()[:1]
+    return base if base in AA3_TO_AA1.values() else "A"
+
+
+def seed_molecules(molecules: Mapping[str, Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    aliases = seed_aliases(molecules, dictionary_codes())
+    return [{"ccd": aliases[code], "smiles": str(molecules[code].get("smiles") or ""), "kind": "residue",
+             "base_residue": residue_parent(molecules[code]), "backbone": molecules[code].get("backbone")}
+            for code in sorted(aliases)]
+
+
+def build_seed_residues(molecules: Mapping[str, Mapping[str, Any]]) -> Dict[str, SeedResidue]:
+    import gemmi
+    from backend.runtime.custom_ccd_builder import build_custom_ccd_bundle
+
+    bundle, _built = build_custom_ccd_bundle(seed_molecules(molecules))
+    columns = ["comp_id", "atom_id", "type_symbol", "charge", "pdbx_model_Cartn_x_ideal",
+               "pdbx_model_Cartn_y_ideal", "pdbx_model_Cartn_z_ideal", "pdbx_leaving_atom_flag"]
+    blocks = {block.find_value("_chem_comp.id"): block for block in gemmi.cif.read_string(bundle)}
+    seeds: Dict[str, SeedResidue] = {}
+    for code, alias in seed_aliases(molecules, dictionary_codes()).items():
+        rows = [row for row in blocks[alias].find("_chem_comp_atom.", columns) if row[7] != "Y"]
+        atoms = {row[1]: np.array([float(row[4]), float(row[5]), float(row[6])]) for row in rows}
+        seeds[code] = SeedResidue(code, alias, residue_parent(molecules[code]), atoms,
+                                  {row[1]: row[2].upper() for row in rows})
+    return seeds
+
+
+def residue_definition(molecules: Mapping[str, Mapping[str, Any]]) -> str:
+    from backend.runtime.custom_ccd_builder import build_custom_ccd_bundle
+
+    return component_categories(build_custom_ccd_bundle(seed_molecules(molecules))[0])
+
+
+def component_categories(bundle: str) -> str:
+    pair_tags: List[str] = []
+    pair_rows: List[List[str]] = []
+    loops: Dict[str, Tuple[List[str], List[str]]] = {}
+    loop: Optional[Tuple[List[str], List[str]]] = None
+    for line in bundle.splitlines():
+        if line.startswith("data_"):
+            pair_rows.append([])
+            loop = None
+        elif line == "loop_":
+            loop = ([], [])
+        elif line == "#":
             continue
-        atoms = {}
-        for row in block.find("_chem_comp_atom.", columns):
-            name, x, y, z = (row[i] for i in range(4))
-            if not name or name.startswith("H") or name == "OXT" or "?" in (x, y, z) or "." in (x, y, z):
-                continue
-            atoms[name] = np.array([float(x), float(y), float(z)])
-        geometry[code] = atoms
-    return geometry
+        elif line.startswith("_") and loop is not None:
+            loop = loops.setdefault(line.split(".")[0], loop)
+            if line not in loop[0]:
+                loop[0].append(line)
+        elif line.startswith("_"):
+            tag, value = line.split(None, 1)
+            row = pair_rows[-1]
+            if len(row) < len(pair_tags):
+                if tag != pair_tags[len(row)]:
+                    raise ValueError(f"component definitions disagree on the tag order: {tag} follows {row[-1]!r}")
+            else:
+                pair_tags.append(tag)
+            row.append(value)
+        elif loop is not None:
+            loop[1].append(line)
+    lines = ["loop_", *pair_tags, *(value for row in pair_rows for value in row), "#"]
+    for tags, rows in loops.values():
+        lines += ["loop_", *tags, *rows, "#"]
+    return "\n".join(lines) + "\n"
 
 
-def seed_residues(codes: Iterable[str]) -> List[str]:
-    wanted = {str(code).strip().upper() for code in codes}
-    unsupported = sorted(wanted - set(SEED_RESIDUES))
-    if unsupported:
-        raise ValueError(
-            f"RFD4 keeps only {', '.join(SEED_RESIDUES)} as fixed residues; {unsupported} would be "
-            "replaced by the closest standard residue. Use ESM3 to design with them.")
-    return sorted(wanted)
+def residue_elements(seeds: Iterable[SeedResidue]) -> Dict[Tuple[str, str], str]:
+    elements: Dict[Tuple[str, str], str] = {}
+    for seed in seeds:
+        elements.update({(seed.alias, name): symbol for name, symbol in seed.elements.items()
+                         if name not in BACKBONE_ATOMS})
+        elements.update({(seed.alias, name): symbol for name, symbol in zip(BACKBONE_ATOMS, "NCCO")})
+    return elements
 
 
-def ncaa_sidechain(atoms: Dict[str, np.ndarray], ccd: str) -> Dict[str, np.ndarray]:
-    out = {k: v for k, v in atoms.items() if k != "CB"}
-    if ccd == "HYP":
-        ring_side = 1.5
-        n, ca = atoms["N"], atoms["CA"]
-        axis = np.cross(ca - n, np.array([0.0, 0.0, 1.0]))
-        axis /= (np.linalg.norm(axis) or 1.0)
-        centre = (n + ca) / 2 + axis * (ring_side / (2 * math.tan(math.pi / 5)))
-        radius = ring_side / (2 * math.sin(math.pi / 5))
-        base_dir = (n - centre) / np.linalg.norm(n - centre)
-        perp = np.cross(base_dir, axis)
-        for k, name in enumerate(("N", "CA", "CB", "CG", "CD")):
-            angle = math.radians(72 * k)
-            pos = centre + radius * (math.cos(angle) * base_dir
-                                     + math.sin(angle) * perp)
-            if name not in out:
-                out[name] = pos
-        od = out["CD"] + 1.4 * (out["CD"] - out["CG"]) / np.linalg.norm(out["CD"] - out["CG"])
-        out["OD1"] = od
-        return out
-    cb = _nerf(atoms["C"], atoms["N"], atoms["CA"],
-               B_CA_CB, A_N_CA_CB, T_C_N_CA_CB)
-    d = cb - atoms["CA"]
-    d = d / np.linalg.norm(d)
-    for k, name in enumerate(NCAA_ATOMS[ccd]):
-        out[name] = cb + 0.9 * k * d
-    return out
+def seed_names(molecules: Mapping[str, Mapping[str, Any]]) -> Dict[str, Tuple[str, str]]:
+    aliases = seed_aliases(molecules, dictionary_codes())
+    return {alias: (code, residue_parent(molecules[code])) for code, alias in aliases.items()}
 
 
-def build_chain_skeleton(
-    length: int,
-    modifications: Dict[int, str],
-    origin: Sequence[float] = (0.0, 0.0, 0.0),
-) -> List[Tuple[str, Dict[str, np.ndarray]]]:
-    residues: List[Tuple[str, Dict[str, np.ndarray]]] = []
-    prev_n = np.asarray(origin, dtype=float)
-    prev_ca = prev_n + np.array([B_N_CA, 0.0, 0.0])
-    prev_c = prev_ca + np.array([B_CA_C * math.cos(A_N_CA_C), B_CA_C * math.sin(A_N_CA_C), 0.0])
-    prev_o = prev_c + np.array([B_CA_C_O * math.cos(A_CA_C_O), -B_CA_C_O * math.sin(A_CA_C_O), 0.0])
-    residues.append((AA1_TO_AA3["A"], {"N": prev_n, "CA": prev_ca, "C": prev_c, "O": prev_o}))
-    for _ in range(2, length + 1):
-        cur_n = _nerf(prev_n, prev_ca, prev_c, B_C_N, A_CA_C_N, EXTENDED_PSI)
-        cur_ca = _nerf(prev_ca, prev_c, cur_n, B_N_CA, A_C_N_CA, math.pi)
-        cur_c = _nerf(prev_c, cur_n, cur_ca, B_CA_C, A_N_CA_C, EXTENDED_PHI)
-        cur_o = _nerf(cur_n, cur_ca, cur_c, B_CA_C_O, A_CA_C_O, EXTENDED_PSI + math.pi)
-        residues.append((AA1_TO_AA3["A"], {"N": cur_n, "CA": cur_ca, "C": cur_c, "O": cur_o}))
-        prev_n, prev_ca, prev_c = cur_n, cur_ca, cur_c
-    for position, ccd in sorted(modifications.items()):
-        if not 1 <= position <= length:
-            raise ValueError(f"residue position {position} lies outside a chain of {length} residues.")
-        residues[position - 1] = (ccd, ncaa_sidechain(residues[position - 1][1], ccd))
-    return residues
+def translated(seed: SeedResidue, centre: Sequence[float]) -> Dict[str, np.ndarray]:
+    shift = np.asarray(centre, dtype=float) - _centroid(np.array(list(seed.atoms.values())))
+    return {name: point + shift for name, point in seed.atoms.items()}
+
+
+def superposed(seed: SeedResidue, backbone: Mapping[str, np.ndarray]) -> Dict[str, np.ndarray]:
+    names = [name for name in ("N", "CA", "C") if name in seed.atoms]
+    mobile = np.array([seed.atoms[name] for name in names])
+    target = np.array([backbone[name] for name in names])
+    mobile_centre, target_centre = _centroid(mobile), _centroid(target)
+    rotation = np.eye(3)
+    if len(names) == 3:
+        u, _values, vt = np.linalg.svd((mobile - mobile_centre).T @ (target - target_centre))
+        handedness = np.sign(np.linalg.det(vt.T @ u.T))
+        rotation = vt.T @ np.diag([1.0, 1.0, handedness]) @ u.T
+    placed = {name: (point - mobile_centre) @ rotation.T + target_centre
+              for name, point in seed.atoms.items()}
+    return {**{name: backbone[name] for name in BACKBONE_ATOMS if name in backbone},
+            **{name: point for name, point in placed.items() if name not in BACKBONE_ATOMS}}
+
+
+def target_atoms(target_cif: Path) -> np.ndarray:
+    import gemmi
+    blk = gemmi.cif.read(str(target_cif)).sole_block()
+    return np.array([[float(row[0]), float(row[1]), float(row[2])] for row in blk.find(
+        "_atom_site.", ["Cartn_x", "Cartn_y", "Cartn_z"])])
+
+
+def _unit(vector: np.ndarray) -> np.ndarray:
+    return vector / np.linalg.norm(vector)
+
+
+def seed_frame(points: np.ndarray, pocket: Optional[Sequence[float]] = None) -> Tuple[np.ndarray, np.ndarray]:
+    centre = _centroid(points)
+    if pocket is None:
+        outward = np.array([1.0, 0.0, 0.0])
+        relative = points - centre
+        along = relative @ outward
+        across = np.linalg.norm(relative - np.outer(along, outward), axis=1)
+        near = along[across < SEED_AXIS_RADIUS]
+        reached = float(near.max()) if len(near) else float(along.max())
+        origin = centre + outward * (reached + SEED_CLEARANCE)
+    else:
+        pocket_centre = np.asarray(pocket, dtype=float)
+        outward = _unit(pocket_centre - centre)
+        origin = pocket_centre + SEED_CLEARANCE * outward
+    reference = np.array([0.0, 0.0, 1.0]) if abs(outward[2]) < 0.9 else np.array([1.0, 0.0, 0.0])
+    return origin, _unit(np.cross(outward, reference))
 
 
 def build_seed_skeleton(
     modifications: Mapping[int, str],
-    target_centre: Sequence[float],
-    chain_names: Sequence[str],
-    offset: float = 14.0,
-) -> Dict[int, Tuple[str, str, Dict[str, np.ndarray]]]:
-    geometry = residue_geometry(seed_residues(modifications.values()))
-    origin = np.asarray(target_centre, dtype=float) + np.array([offset, 0.0, 0.0])
-    seeds: Dict[int, Tuple[str, str, Dict[str, np.ndarray]]] = {}
-    for (position, ccd), chain in zip(sorted(modifications.items()), chain_names):
-        anchor = geometry[ccd]["CA"]
-        atoms = {name: point - anchor + origin + np.array([3.8 * len(seeds), 0.0, 0.0])
-                 for name, point in geometry[ccd].items()}
-        seeds[position] = (chain, ccd, atoms)
+    molecules: Mapping[str, Mapping[str, Any]],
+    origin: Sequence[float],
+    axis: Sequence[float],
+    chain: str,
+) -> Dict[int, Tuple[str, int, SeedResidue]]:
+    wanted = {str(code).strip().upper() for code in modifications.values()}
+    missing = sorted(wanted - set(molecules))
+    if missing:
+        raise ValueError(f"RFD4 cannot place the fixed residues {missing}: the request carries no definition for them.")
+    residues = build_seed_residues({code: molecules[code] for code in wanted})
+    ordered = sorted(modifications.items())
+    steps = [SEED_SPACING * min(later[0] - earlier[0], SEED_SPACING_STEPS)
+             for earlier, later in zip(ordered, ordered[1:])]
+    offsets = np.cumsum([0.0, *steps]) - sum(steps) / 2
+    direction = _unit(np.asarray(axis, dtype=float))
+    seeds: Dict[int, Tuple[str, int, SeedResidue]] = {}
+    for index, ((position, code), offset) in enumerate(zip(ordered, offsets)):
+        seed = residues[str(code).strip().upper()]
+        seeds[position] = (chain, index + 1, SeedResidue(
+            seed.code, seed.alias, seed.parent,
+            translated(seed, np.asarray(origin, dtype=float) + offset * direction), seed.elements))
     return seeds
 
 
 def write_seed_structure(
     path: Path,
     stem: str,
-    seeds: Mapping[int, Tuple[str, str, Dict[str, np.ndarray]]],
+    seeds: Mapping[int, Tuple[str, int, SeedResidue]],
     target_cif: Path,
+    molecules: Mapping[str, Mapping[str, Any]],
 ) -> Dict[str, Tuple[float, float, float]]:
-    combined = [(chain, 1, name, atoms) for chain, name, atoms in seeds.values()]
-    write_combined_cif(path, stem, [], [], "ZBR", target_cif, seed_residues=combined)
+    combined = [(chain, index, seed.alias, seed.atoms) for chain, index, seed in seeds.values()]
+    write_combined_cif(path, stem, [], [], "ZBR", target_cif, seed_residues=combined,
+                       definitions=[residue_definition(molecules)],
+                       elements=residue_elements(seed for _chain, _index, seed in seeds.values()))
     return chain_centroids(path)
 
 
 def fixed_spec(
     length: int,
     positions: Sequence[int],
-    seeds: Sequence[str],
+    seeds: Sequence[Tuple[str, int]],
     target_chain: str,
     target_range: Tuple[int, int],
     centres: Mapping[str, Tuple[float, float, float]],
@@ -506,11 +610,11 @@ def fixed_spec(
     ordered = sorted(zip(positions, seeds))
     pieces: List[str] = []
     previous = 0
-    for position, chain in ordered:
+    for position, (chain, index) in ordered:
         before = position - previous - 1
         if before > 0:
             pieces.append(str(before))
-        pieces.append(f"{chain}1")
+        pieces.append(f"{chain}{index}")
         previous = position
     if length - previous > 0:
         pieces.append(str(length - previous))
@@ -525,7 +629,8 @@ def fixed_spec(
             "contig": ", ".join(pieces),
             "conditions": {
                 "C_CRDGRP": {"1": [select(target_chain + "/*/*/[N,CA,C,O]")]},
-                "C_SEQ": {"true": [select(target_chain)] + [select(chain + "/*/*") for _, chain in ordered]},
+                "C_SEQ": {"true": [select(target_chain)]
+                                    + [select(name) for name in dict.fromkeys(link[0] for _p, link in ordered)]},
                 "C_CENTROID": {
                     "%.3f,%.3f,%.3f" % centre: [select(name)] for name, centre in sorted(centres.items())},
             },
@@ -534,23 +639,48 @@ def fixed_spec(
     return yaml.safe_dump(spec, sort_keys=False)
 
 
+def bicyclic_placements(
+    seed: str,
+    fixed: Mapping[int, str],
+    ncaa: Optional[str],
+    length: int,
+) -> Dict[int, str]:
+    if length - len(seed) - 3 < MIN_CLOSURE_RESIDUES:
+        raise ValueError(
+            f"length too short: seed {len(seed)} + 3 Cys + closure ring of at "
+            f"least {MIN_CLOSURE_RESIDUES} requires total >= "
+            f"{len(seed) + 3 + MIN_CLOSURE_RESIDUES}, got {length}")
+    placed = dict(fixed)
+    if ncaa:
+        if len(seed) + 3 in placed:
+            raise ValueError(
+                f"the residue {ncaa} and the fixed residue {placed[len(seed) + 3]} "
+                f"both take position {len(seed) + 3} of the bicyclic peptide.")
+        placed[len(seed) + 3] = ncaa
+    for position, code in sorted(placed.items()):
+        if not 1 <= position <= length:
+            raise ValueError(f"fixed residue position {position} lies outside a bicyclic peptide of {length} residues.")
+        if position in (1, len(seed) + 2, length):
+            raise ValueError(
+                f"position {position} of the bicyclic peptide is a Cys anchor and cannot hold the fixed residue "
+                f"{code}; move it to another position of a ring.")
+    return placed
+
+
 def build_bicyclic_skeleton(
     seed: str,
-    ncaa_ccd: Optional[str],
+    fixed: Mapping[int, SeedResidue],
+    ncaa: Optional[SeedResidue],
     length: int,
     anchors: Dict[int, Dict[str, np.ndarray]],
     linker_atoms: List[Tuple[str, np.ndarray]],
 ) -> Tuple[List[Tuple[str, Dict[str, np.ndarray]]], List[Tuple[str, np.ndarray]], str, Tuple[float, float]]:
     """Build the skeleton: anchor1 -[seed]- anchor2 -[NCAA + fillers]- anchor3."""
+    residues_by_code = {residue.code: residue for residue in [*fixed.values(), *([ncaa] if ncaa else [])]}
+    placements = bicyclic_placements(
+        seed, {position: residue.code for position, residue in fixed.items()},
+        ncaa.code if ncaa else None, length)
     closure_n = length - len(seed) - 3
-    if closure_n < MIN_CLOSURE_RESIDUES:
-        raise ValueError(
-            f"length too short: seed {len(seed)} + 3 Cys + closure ring of at "
-            f"least {MIN_CLOSURE_RESIDUES} requires total >= "
-            f"{len(seed) + 3 + MIN_CLOSURE_RESIDUES}, got {length}")
-    if ncaa_ccd and ncaa_ccd not in NCAA_ATOMS:
-        raise ValueError(f"unsupported NCAA CCD: {ncaa_ccd} "
-                         f"(supported: {sorted(NCAA_ATOMS)})")
 
     cys1, cys2, cys3 = anchors[1], anchors[2], anchors[3]
     obstacles = [cys1["SG"], cys2["SG"], cys3["SG"]] + [p for _, p in linker_atoms]
@@ -576,16 +706,14 @@ def build_bicyclic_skeleton(
     residues: List[Tuple[str, Dict[str, np.ndarray]]] = [("CYS", cys1)]
     residues += [(AA1_TO_AA3[ch], r) for ch, r in zip(seed, seed_ring)]
     residues.append(("CYS", cys2))
-    for i, r in enumerate(closure_ring):
-        if i == 0 and ncaa_ccd:
-            residues.append((ncaa_ccd, ncaa_sidechain(r, ncaa_ccd)))
-        else:
-            residues.append(("ALA", r))
+    residues += [("ALA", r) for r in closure_ring]
     residues.append(("CYS", cys3))
 
     letters = ["C"] + list(seed) + ["C"] + ["X"] * closure_n + ["C"]
-    if ncaa_ccd:
-        letters[len(seed) + 2] = residue_parents()[ncaa_ccd]
+    for position, code in sorted(placements.items()):
+        residue = residues_by_code[code]
+        residues[position - 1] = (residue.alias, superposed(residue, residues[position - 1][1]))
+        letters[position - 1] = residue.parent
     return residues, linker_atoms, "".join(letters), (bond1, bond2)
 
 
@@ -617,9 +745,12 @@ def pocket_centroid(target_cif: Path,
 def write_combined_cif(path: Path, stem: str, residues, linker_heavy,
                        linker_ccd: str, target_cif: Path,
                        seed_residues: Sequence[Tuple[str, int, str, Dict[str, np.ndarray]]] = (),
+                       definitions: Sequence[str] = (),
+                       elements: Optional[Mapping[Tuple[str, str], str]] = None,
                        ) -> List[Tuple[str, int]]:
     """Write the combined cif (B peptide + C linker + target chains)."""
     import gemmi
+    elements = elements or {}
     blk = gemmi.cif.read(str(target_cif)).sole_block()
     rows = blk.find("_atom_site.",
                     ["group_PDB", "type_symbol", "label_atom_id", "label_comp_id",
@@ -630,7 +761,10 @@ def write_combined_cif(path: Path, stem: str, residues, linker_heavy,
             "pdbx_PDB_ins_code", "pdbx_PDB_model_num", "Cartn_x", "Cartn_y",
             "Cartn_z", "occupancy", "B_iso_or_equiv", "auth_seq_id",
             "auth_asym_id", "auth_comp_id", "auth_atom_id"]
-    lines = [f"data_{stem}", "#", "loop_"]
+    lines = [f"data_{stem}", "#"]
+    if definitions:
+        lines.append("".join(dict.fromkeys(definitions)).rstrip("\n"))
+    lines.append("loop_")
     lines += [f"_atom_site.{t}" for t in tags]
     atom_id = 0
 
@@ -640,12 +774,14 @@ def write_combined_cif(path: Path, stem: str, residues, linker_heavy,
         lines.append(f"{group} {atom_id} {sym} {atom} {comp} {asym} {entity} {seq} ? 1 "
                      f"{x:.3f} {y:.3f} {z:.3f} 1.00 20.00 {seq} {asym} {comp} {atom}")
 
+    def write(comp, atoms, asym, entity, seq):
+        for name, p in atoms.items():
+            emit("ATOM", elements.get((comp, name), name[0]), name, comp, asym, entity, seq, p[0], p[1], p[2])
+
     for seq_id, (comp, atoms) in enumerate(residues, start=1):
-        for name, p in atoms.items():
-            emit("ATOM", name[0], name, comp, "B", "1", seq_id, p[0], p[1], p[2])
+        write(comp, atoms, "B", "1", seq_id)
     for chain_name, seq_id, comp, atoms in seed_residues:
-        for name, p in atoms.items():
-            emit("ATOM", name[0], name, comp, chain_name, "1", seq_id, p[0], p[1], p[2])
+        write(comp, atoms, chain_name, "1", seq_id)
     for name, p in linker_heavy:
         sym = "S" if name.startswith("S") else "C"
         emit("HETATM", sym, name, linker_ccd, "C", "2", 1, p[0], p[1], p[2])

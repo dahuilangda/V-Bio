@@ -958,6 +958,8 @@ def main():
                         num_designs=worker_predict_args.get("rfd4_num_designs"),
                         fixed_residues=worker_predict_args.get("rfd4_fixed_residues"),
                         fixed_length=worker_predict_args.get("rfd4_fixed_length"),
+                        residue_definitions=worker_predict_args.get("rfd4_residue_definitions"),
+                        seed_pocket=worker_predict_args.get("rfd4_seed_pocket"),
                     )
                 else:
                     worker_engine = structure_backend(worker_backend)

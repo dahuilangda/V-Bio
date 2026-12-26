@@ -10,9 +10,11 @@ import yaml
 import pytest
 
 from backend.runtime import rfd4_adapter as rb
+from backend.runtime import rfd4_strategy
 
 RUNTIME_DIR = Path(rb.__file__).resolve().parent
 SEED = "AARFKVWW"
+CHA1 = {"ccd": "CHA1", "smiles": "N[C@@H](CC1CCCCC1)C(=O)O", "baseResidue": "L", "kind": "residue"}
 
 CIF_TAGS = ["group_PDB", "id", "type_symbol", "label_atom_id", "label_alt_id",
             "label_comp_id", "label_asym_id", "label_entity_id", "label_seq_id",
@@ -31,15 +33,30 @@ def write_cif(path, rows):
     path.write_text("\n".join(lines) + "\n")
 
 
+def generated_cif(residues):
+    rows = []
+    for index, name in enumerate(residues, start=1):
+        for atom_name, symbol in (("N", "N"), ("CA", "C"), ("C", "C"), ("O", "O")):
+            rows.append(cif_atom(len(rows) + 1, symbol, atom_name, name, "B", index, 0.0, 0.0, index))
+    return "\n".join(["data_g", "#", "loop_"] + [f"_atom_site.{t}" for t in CIF_TAGS] + rows) + "\n"
+
+
 _SKELETON_CACHE = {}
 
 
-def build(seed=SEED, ncaa="NLE", length=15):
+def molecules(*codes):
+    return rfd4_strategy.residue_definitions(codes, [CHA1])
+
+
+def build(seed=SEED, ncaa="NLE", length=15, fixed=None):
     """Memoized skeleton build: closures cost ~100 s each."""
-    key = (seed, ncaa, length)
+    key = (seed, ncaa, length, tuple(sorted((fixed or {}).items())))
     if key not in _SKELETON_CACHE:
         anchors, sez = rb.load_anchor_skeleton(RUNTIME_DIR, "ZBR")
-        _SKELETON_CACHE[key] = rb.build_bicyclic_skeleton(seed, ncaa, length, anchors, sez)
+        residues = rb.build_seed_residues(molecules(*[*(fixed or {}).values(), *([ncaa] if ncaa else [])]))
+        _SKELETON_CACHE[key] = rb.build_bicyclic_skeleton(
+            seed, {position: residues[code] for position, code in (fixed or {}).items()},
+            residues[ncaa] if ncaa else None, length, anchors, sez)
     return _SKELETON_CACHE[key]
 
 
@@ -76,7 +93,7 @@ class TestChirality:
         stretched = {1: dict(anchors[1]), 2: dict(anchors[2]), 3: dict(anchors[3])}
         stretched[1]["C"] = anchors[1]["C"] + np.array([40.0, 0.0, 0.0])
         with pytest.raises(ValueError, match="unreachable"):
-            rb.build_bicyclic_skeleton(SEED, "NLE", 15, stretched, sez)
+            rb.build_bicyclic_skeleton(SEED, {}, rb.build_seed_residues(molecules("NLE"))["NLE"], 15, stretched, sez)
 
 
 class TestSkeleton:
@@ -95,8 +112,8 @@ class TestSkeleton:
         assert letters.endswith("C")
         assert letters.count("C") == 3
         assert _bond_violations(residues) == []
-        ncaa_atoms = next(atoms for comp, atoms in residues if comp == "NLE")
-        assert set(ncaa_atoms) == {"N", "CA", "C", "O"} | set(rb.NCAA_ATOMS["NLE"])
+        ncaa_atoms = next(atoms for comp, atoms in residues if comp == "XNLE")
+        assert {"N", "CA", "C", "O"} <= set(ncaa_atoms) and len(ncaa_atoms) == 8
 
     def test_no_ncaa(self):
         residues, _sez, letters, _bonds = build(ncaa=None)
@@ -104,8 +121,19 @@ class TestSkeleton:
 
     def test_aib_sidechain_atoms(self):
         residues, _sez, _letters, _bonds = build(ncaa="AIB")
-        atoms = next(a for comp, a in residues if comp == "AIB")
-        assert set(atoms) == {"N", "CA", "C", "O", "CB1", "CB2"}
+        atoms = next(a for comp, a in residues if comp == "XAIB")
+        assert {"N", "CA", "C", "O"} <= set(atoms) and len(atoms) == 6
+        assert all(1.4 < np.linalg.norm(p - atoms["CA"]) < 1.7
+                   for name, p in atoms.items() if name not in ("N", "CA", "C", "O"))
+
+    def test_fixed_residues_join_the_rings_with_their_real_atoms(self):
+        residues, _sez, letters, _bonds = build(ncaa="CHA1", fixed={3: "AIB", 12: "MSE"})
+        assert letters == "CAARFKVWWCLMXXC"
+        assert [comp for comp, _atoms in residues if comp in ("XAIB", "CHA1", "XMSE")] == ["XAIB", "CHA1", "XMSE"]
+        selenomethionine = next(atoms for comp, atoms in residues if comp == "XMSE")
+        assert {"N", "CA", "C", "O", "C2", "C3", "SE1", "C4"} <= set(selenomethionine)
+        assert 2.5 < np.linalg.norm(selenomethionine["SE1"] - selenomethionine["CA"]) < 5.0
+        assert 1.4 < np.linalg.norm(selenomethionine["C2"] - selenomethionine["CA"]) < 1.7
 
     def test_too_short_rejected(self):
         with pytest.raises(ValueError, match="length too short"):
@@ -185,6 +213,24 @@ class TestCombinedAndSpec:
         text = rb.build_spec("s", len(SEED), False, 15, [("A", 10)], {})
         assert "sel('B/*/11')" not in text
 
+    def test_fixed_residues_of_the_closure_ring_are_pinned(self):
+        text = rb.build_spec("s", len(SEED), False, 15, [("A", 10)], {}, pinned=[12, 14])
+        assert "sel('B/*/12')" in text and "sel('B/*/14')" in text and "sel('B/*/13')" not in text
+
+    def test_the_combined_structure_carries_the_definitions_of_its_residues(self, tmp_path):
+        residues, sez, _letters, _bonds = build(ncaa="CHA1", fixed={12: "MSE"})
+        target = tmp_path / "t.cif"
+        write_cif(target, [cif_atom(1, "N", "N", "GLY", "A", 1, 0, 0, 0)])
+        combined = tmp_path / "combined.cif"
+        placed = list(rb.build_seed_residues(molecules("CHA1", "MSE")).values())
+        rb.write_combined_cif(combined, "stem", residues, sez, "ZBR", target,
+                              definitions=[rb.residue_definition(molecules("CHA1", "MSE"))],
+                              elements=rb.residue_elements(placed))
+        block = gemmi.cif.read_string(combined.read_text()).sole_block()
+        assert set(block.get_mmcif_category("_chem_comp.")["id"]) == {"XMSE", "CHA1"}
+        assert [tuple(row) for row in block.find("_atom_site.", ["label_atom_id", "type_symbol"])
+                if row[0] == "SE1"] == [("SE1", "SE")]
+
 
 class TestBinderExtraction:
     def test_binder_and_yaml(self):
@@ -200,6 +246,16 @@ class TestBinderExtraction:
         assert binder == "CALCGC"
         assert mods == [{"position": 3, "ccd": "NLE", "baseResidue": "L"}]
         assert cys == [1, 4, 6]
+
+    def test_engine_codes_are_reported_under_the_requested_code(self):
+        cif = generated_cif(("CYS", "ALA", "XMSE", "CHA1", "CYS", "GLY", "CYS"))
+        with pytest.raises(ValueError, match=r"unrecognized residues in binder chain: \[.CHA1., .XMSE.\]"):
+            rb.binder_from_cif_text(cif)
+        binder, mods, cys = rb.binder_from_cif_text(cif, {"XMSE": ("MSE", "M"), "CHA1": ("CHA1", "L")})
+        assert binder == "CAMLCGC"
+        assert mods == [{"position": 3, "ccd": "MSE", "baseResidue": "M"},
+                        {"position": 4, "ccd": "CHA1", "baseResidue": "L"}]
+        assert cys == [1, 5, 7]
 
 
 def test_combined_template_input(tmp_path):
@@ -334,26 +390,66 @@ def _two_chain_target(path: Path, chains: str = "AB") -> Path:
     return rb.pdb_to_mmcif(structure.make_pdb_string().encode())
 
 
-def test_a_seed_is_an_extended_residue_with_its_side_chain():
-    residue = rb.build_chain_skeleton(1, {1: "NLE"})[0]
-    assert residue[0] == "NLE"
-    assert set(residue[1]) == {"N", "CA", "C", "O", *rb.NCAA_ATOMS["NLE"]}
-    backbone = [np.linalg.norm(residue[1][first] - residue[1][second]) for first, second in (("N", "CA"), ("CA", "C"))]
-    assert np.allclose(backbone, [rb.B_N_CA, rb.B_CA_C], atol=1e-6)
+def test_a_seed_carries_the_platform_geometry_of_its_residue():
+    seeds = rb.build_seed_residues(molecules("NLE", "MSE", "CHA1"))
+    assert {code: seed.alias for code, seed in seeds.items()} == {"NLE": "XNLE", "MSE": "XMSE", "CHA1": "CHA1"}
+    assert {code: seed.parent for code, seed in seeds.items()} == {"NLE": "L", "MSE": "M", "CHA1": "L"}
+    for seed in seeds.values():
+        assert {"N", "CA", "C", "O"} <= set(seed.atoms) and "OXT" not in seed.atoms
+        bonds = [np.linalg.norm(seed.atoms[a] - seed.atoms[b]) for a, b in (("N", "CA"), ("CA", "C"))]
+        assert np.allclose(bonds, [1.46, 1.52], atol=0.05)
+    assert seeds["MSE"].elements["SE1"] == "SE"
+    assert len(seeds["CHA1"].atoms) == 11
 
 
-def test_a_chain_keeps_ideal_peptide_geometry_and_places_residues_by_position():
-    chain = rb.build_chain_skeleton(12, {7: "NLE", 2: "ORN"})
-    assert [name for name, _ in chain] == ["ALA", "ORN"] + ["ALA"] * 4 + ["NLE"] + ["ALA"] * 5
-    steps = [np.linalg.norm(chain[i + 1][1]["CA"] - chain[i][1]["CA"]) for i in range(11)]
-    bonds = [np.linalg.norm(chain[i + 1][1]["N"] - chain[i][1]["C"]) for i in range(11)]
-    assert np.allclose(steps, 3.8, atol=0.05) and np.allclose(bonds, rb.B_C_N, atol=1e-6)
+def test_a_code_the_dictionary_uses_is_aliased_and_a_free_code_is_kept():
+    known = rb.dictionary_codes()
+    five_letter = sorted(code for code in known if len(code) == 5)[0]
+    assert rb.seed_code("CHA1", known, {"CHA1"}) == "CHA1"
+    assert rb.seed_code("NLE", known, {"NLE"}) == "XNLE"
+    assert rb.seed_code("MSE", known, {"MSE", "XMSE"}) == "XXMSE"
+    assert rb.seed_code(five_letter, known, {five_letter}) == "X" + five_letter
+    assert rb.seed_aliases(["MSE", "XMSE", "NLE", "CHA1"], known) == {
+        "MSE": "XXMSE", "XMSE": "XMSE", "NLE": "XNLE", "CHA1": "CHA1"}
+    assert rb.seed_names(molecules("MSE", "CHA1")) == {"XMSE": ("MSE", "M"), "CHA1": ("CHA1", "L")}
 
 
-@pytest.mark.parametrize("position", [0, 13, -1])
-def test_a_residue_outside_the_chain_is_refused(position):
-    with pytest.raises(ValueError, match="lies outside"):
-        rb.build_chain_skeleton(12, {position: "NLE"})
+def test_the_definitions_of_every_residue_are_merged_into_loops_of_one_block():
+    block = gemmi.cif.read_string("data_x\n#\n" + rb.residue_definition(molecules("NLE", "MSE", "CHA1"))).sole_block()
+    assert sorted(block.get_mmcif_category("_chem_comp.")["id"]) == ["CHA1", "XMSE", "XNLE"]
+    assert sorted(block.get_mmcif_category("_chem_comp.")["mon_nstd_parent_comp_id"]) == ["L", "L", "M"]
+    assert sorted(set(block.get_mmcif_category("_chem_comp_atom.")["comp_id"])) == ["CHA1", "XMSE", "XNLE"]
+    assert sorted(set(block.get_mmcif_category("_chem_comp_bond.")["comp_id"])) == ["CHA1", "XMSE", "XNLE"]
+    assert set(block.get_mmcif_category("_chem_comp_atom.")["type_symbol"]) == {"C", "N", "O", "SE"}
+    assert rb.residue_elements(rb.build_seed_residues(molecules("NLE", "MSE")).values())[("XMSE", "SE1")] == "SE"
+    assert rb.residue_elements(rb.build_seed_residues(molecules("NLE", "MSE")).values())[("XNLE", "CA")] == "C"
+
+
+def test_seed_residues_missing_a_definition_are_refused():
+    with pytest.raises(ValueError, match=r"\['CHA1'\]"):
+        rb.build_seed_skeleton({3: "NLE", 7: "CHA1"}, molecules("NLE"), (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), "D")
+
+
+def test_the_seed_chain_holds_the_fixed_residues_in_peptide_order():
+    seeds = rb.build_seed_skeleton({11: "CHA1", 3: "NLE", 7: "MSE"}, molecules("NLE", "MSE", "CHA1"),
+                                   (0.0, 20.0, 0.0), (1.0, 0.0, 0.0), "D")
+    assert [(position, seeds[position][0], seeds[position][1], seeds[position][2].alias) for position in sorted(seeds)] == [
+        (3, "D", 1, "XNLE"), (7, "D", 2, "XMSE"), (11, "D", 3, "CHA1")]
+    centres = [np.mean(list(seeds[position][2].atoms.values()), axis=0) for position in sorted(seeds)]
+    assert np.allclose([np.linalg.norm(centres[1] - centres[0]), np.linalg.norm(centres[2] - centres[1])],
+                       [3 * rb.SEED_SPACING, 3 * rb.SEED_SPACING])
+    assert np.allclose(centres[1], [0.0, 20.0, 0.0], atol=0.3)
+
+
+def test_a_residue_takes_the_backbone_of_its_ring_position():
+    seed = rb.build_seed_residues(molecules("MSE"))["MSE"]
+    shift = np.array([5.0, 2.0, -1.0])
+    backbone = {name: seed.atoms[name] + shift for name in ("N", "CA", "C", "O")}
+    backbone["CB"] = np.array([30.0, 30.0, 30.0])
+    placed = rb.superposed(seed, backbone)
+    assert placed.keys() == seed.atoms.keys()
+    for name, point in seed.atoms.items():
+        assert np.allclose(placed[name], point + shift), name
 
 
 def test_seed_chains_never_take_a_name_the_target_uses():
@@ -363,66 +459,79 @@ def test_seed_chains_never_take_a_name_the_target_uses():
         rb.seed_chain_names([c for c in "ABCDEFGHIJKLMNO"], 12)
 
 
-def test_the_contig_walks_the_peptide_through_its_seeds():
-    centres = {"A": (0.0, 0.0, 0.0), "D": (14.0, 0.0, 0.0), "E": (17.8, 0.0, 0.0)}
-    spec = yaml.safe_load(rb.fixed_spec(8, [2, 5], ["D", "E"], "A", (1, 6), centres, template="/in.cif"))["binder"]
-    assert spec["contig"] == "1, D1, 2, E1, 3, /0, A1-6"
-    assert spec["conditions"]["C_SEQ"] == {"true": [
-        {"select": "sel('A')"}, {"select": "sel('D/*/*')"}, {"select": "sel('E/*/*')"}]}
+def test_the_contig_walks_the_peptide_through_its_seed_chain():
+    centres = {"A": (0.0, 0.0, 0.0), "D": (14.0, 0.0, 0.0)}
+    spec = yaml.safe_load(rb.fixed_spec(
+        14, [3, 7, 11], [("D", 1), ("D", 2), ("D", 3)], "A", (1, 384), centres, template="/in.cif"))["binder"]
+    assert spec["contig"] == "2, D1, 3, D2, 3, D3, 3, /0, A1-384"
+    assert spec["conditions"]["C_SEQ"] == {"true": [{"select": "sel('A')"}, {"select": "sel('D')"}]}
     assert spec["conditions"]["C_CRDGRP"] == {"1": [{"select": "sel('A/*/*/[N,CA,C,O]')"}]}
+    assert spec["conditions"]["C_CENTROID"] == {
+        "0.000,0.000,0.000": [{"select": "sel('A')"}], "14.000,0.000,0.000": [{"select": "sel('D')"}]}
     assert spec["input"] == "/in.cif"
 
 
 def test_seeds_at_both_ends_need_no_generated_stretch():
-    spec = yaml.safe_load(rb.fixed_spec(4, [1, 4], ["D", "E"], "A", (1, 6), {}, template="/in.cif"))["binder"]
-    assert spec["contig"] == "D1, 2, E1, /0, A1-6"
+    spec = yaml.safe_load(rb.fixed_spec(4, [1, 4], [("D", 1), ("D", 2)], "A", (1, 6), {}, template="/in.cif"))["binder"]
+    assert spec["contig"] == "D1, 2, D2, /0, A1-6"
 
 
-def test_the_seed_structure_keeps_target_chain_names_and_spaces_the_seeds(tmp_path):
+def _seed_cif(tmp_path, target_chains, modifications):
     target = tmp_path / "target.cif"
-    target.write_text(_two_chain_target(target))
-    seeds = rb.build_seed_skeleton({2: "NLE", 5: "ORN"}, rb.chain_centroids(target)["A"], ["D", "E"])
+    target.write_text(_two_chain_target(target, target_chains))
+    codes = sorted(set(modifications.values()))
+    seeds = rb.build_seed_skeleton(modifications, molecules(*codes), (0.0, 20.0, 0.0), (1.0, 0.0, 0.0), "D")
+    centres = rb.write_seed_structure(tmp_path / "seeds.cif", "seeds", seeds, target, molecules(*codes))
+    return tmp_path / "seeds.cif", centres
 
-    centres = rb.write_seed_structure(tmp_path / "seeds.cif", "seeds", seeds, target)
 
-    rows = _atom_site_rows(tmp_path / "seeds.cif")
-    assert sorted({row[4] for row in rows}) == ["A", "B", "D", "E"]
-    assert {row[4] for row in rows if row[3] == "NLE"} == {"D"}
-    assert {row[4] for row in rows if row[3] == "ORN"} == {"E"}
-    assert set(centres) == {"A", "B", "D", "E"}
-    gap = np.linalg.norm(np.array(centres["D"]) - np.array(centres["E"]))
-    assert 3.5 < gap < 4.1
+def test_the_seed_structure_keeps_target_chain_names_and_defines_its_residues(tmp_path):
+    seeds_cif, centres = _seed_cif(tmp_path, "AB", {2: "NLE", 5: "MSE"})
+
+    rows = [tuple(row) for row in gemmi.cif.read_string(seeds_cif.read_text()).sole_block().find(
+        "_atom_site.", ["group_PDB", "label_atom_id", "label_comp_id", "label_asym_id", "label_seq_id"])]
+    assert sorted({row[3] for row in rows}) == ["A", "B", "D"]
+    assert [(row[2], row[4]) for row in rows if row[3] == "D" and row[1] == "CA"] == [("XNLE", "1"), ("XMSE", "2")]
+    assert set(centres) == {"A", "B", "D"}
+    assert np.linalg.norm(np.array(centres["D"]) - np.array([0.0, 20.0, 0.0])) < 4.0
     assert np.linalg.norm(np.array(centres["D"]) - np.array(centres["A"])) > 10.0
+    block = gemmi.cif.read_string(seeds_cif.read_text()).sole_block()
+    assert sorted(block.get_mmcif_category("_chem_comp.")["id"]) == ["XMSE", "XNLE"]
 
 
 def test_a_combined_structure_without_a_bicyclic_peptide_leaves_B_to_the_target(tmp_path):
-    target = tmp_path / "target.cif"
-    target.write_text(_two_chain_target(target, "BC"))
-    seeds = rb.build_seed_skeleton({1: "NLE"}, rb.chain_centroids(target)["B"], ["D"])
-    rb.write_seed_structure(tmp_path / "seeds.cif", "seeds", seeds, target)
-    assert sorted({row[4] for row in _atom_site_rows(tmp_path / "seeds.cif")}) == ["B", "C", "D"]
+    seeds_cif, _centres = _seed_cif(tmp_path, "BC", {1: "NLE"})
+    assert sorted({row[4] for row in _atom_site_rows(seeds_cif)}) == ["B", "C", "D"]
 
 
-def test_seed_residues_carry_standard_names_and_a_backbone_from_the_dictionary():
-    geometry = rb.residue_geometry(rb.SEED_RESIDUES)
-    assert set(geometry) == set(rb.SEED_RESIDUES)
-    for code, atoms in geometry.items():
-        assert {"N", "CA", "C", "O"} <= set(atoms), code
-        assert "OXT" not in atoms, code
-    assert set(geometry["NLE"]) == {"N", "CA", "C", "O", "CB", "CG", "CD", "CE"}
-    assert {"P", "O1P", "O2P", "O3P"} <= set(geometry["PTR"])
-    assert np.allclose(
-        [np.linalg.norm(geometry["NLE"][first] - geometry["NLE"][second]) for first, second in (("N", "CA"), ("CA", "C"))],
-        [1.46, 1.52], atol=0.03)
+def test_the_seed_selenium_is_written_as_selenium(tmp_path):
+    seeds_cif, _centres = _seed_cif(tmp_path, "AB", {1: "MSE"})
+    block = gemmi.cif.read_string(seeds_cif.read_text()).sole_block()
+    assert [tuple(row) for row in block.find("_atom_site.", ["label_atom_id", "type_symbol"])
+            if row[0] == "SE1"] == [("SE1", "SE")]
 
 
-def test_a_same_named_dictionary_entry_that_is_not_the_platform_residue_is_never_a_seed():
-    with pytest.raises(ValueError, match="closest standard residue"):
-        rb.build_seed_skeleton({7: "CIT"}, (0.0, 0.0, 0.0), ["D"])
+def test_seeds_are_placed_beside_the_surface_or_beside_the_pocket():
+    grid = np.array([[x, y, z] for x in range(-10, 11, 2) for y in range(-4, 5, 2) for z in (0.0, 1.0)])
+    origin, axis = rb.seed_frame(grid)
+    assert np.allclose(origin, [17.0, 0.0, 0.5]) and np.allclose(axis, [0.0, -1.0, 0.0])
+    origin, axis = rb.seed_frame(grid, pocket=(0.0, 4.0, 0.5))
+    assert np.allclose(origin, [0.0, 11.0, 0.5]) and np.allclose(axis, [1.0, 0.0, 0.0])
 
 
-def test_every_seed_residue_is_one_the_platform_defines_and_the_reader_resolves():
-    from backend.runtime.peptide_design_backend import PEPTIDE_PRESET_BASE_RESIDUE
+class TestBicyclicPlacement:
+    def test_fixed_residues_take_ring_positions_and_the_ncaa_leads_the_closure_ring(self):
+        assert rb.bicyclic_placements(SEED, {3: "AIB", 12: "MSE"}, "NLE", 15) == {3: "AIB", 11: "NLE", 12: "MSE"}
+        assert rb.bicyclic_placements(SEED, {}, None, 15) == {}
 
-    assert set(rb.SEED_RESIDUES) <= set(PEPTIDE_PRESET_BASE_RESIDUE)
-    assert set(rb.SEED_RESIDUES) <= set(rb.residue_parents())
+    @pytest.mark.parametrize("fixed, ncaa, length, message", [
+        ({1: "AIB"}, None, 15, "Cys anchor"),
+        ({10: "AIB"}, None, 15, "Cys anchor"),
+        ({15: "AIB"}, None, 15, "Cys anchor"),
+        ({16: "AIB"}, None, 15, "lies outside"),
+        ({11: "AIB"}, "NLE", 15, "both take position 11"),
+        ({}, None, 14, "length too short"),
+    ])
+    def test_a_residue_on_an_anchor_or_outside_the_peptide_is_refused(self, fixed, ncaa, length, message):
+        with pytest.raises(ValueError, match=message):
+            rb.bicyclic_placements(SEED, fixed, ncaa, length)

@@ -9,7 +9,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 import yaml
@@ -46,18 +46,19 @@ def integer_keys(mapping: Optional[Mapping[Any, str]]) -> Dict[int, str]:
 
 def seeded_spec(
     staged_target: Path, input_dir: Path, target_length: int,
-    fixed_residues: Dict[int, str], length: Optional[int],
+    fixed_residues: Dict[int, str], definitions: Mapping[str, Dict[str, Any]], length: Optional[int],
+    pocket: Optional[Sequence[float]] = None,
 ) -> str:
-    chain, first, last = rfd4_adapter.target_chain_range(staged_target, target_length)
+    target_chain, first, last = rfd4_adapter.target_chain_range(staged_target, target_length)
     centres = rfd4_adapter.chain_centroids(staged_target)
+    origin, axis = rfd4_adapter.seed_frame(rfd4_adapter.target_atoms(staged_target), pocket)
     seeds = rfd4_adapter.build_seed_skeleton(
-        fixed_residues, centres[chain],
-        rfd4_adapter.seed_chain_names(centres, len(fixed_residues)))
+        fixed_residues, definitions, origin, axis, rfd4_adapter.seed_chain_names(centres, 1)[0])
     seed_cif = input_dir / "rfd4_seeds.cif"
-    centres = rfd4_adapter.write_seed_structure(seed_cif, "rfd4_seeds", seeds, staged_target)
+    centres = rfd4_adapter.write_seed_structure(seed_cif, "rfd4_seeds", seeds, staged_target, definitions)
     return rfd4_adapter.fixed_spec(
-        length or max(fixed_residues), sorted(seeds), [seeds[position][0] for position in sorted(seeds)],
-        chain, (first, last), centres, template="/workspace/input/rfd4_seeds.cif")
+        length or max(fixed_residues), sorted(seeds), [seeds[position][:2] for position in sorted(seeds)],
+        target_chain, (first, last), centres, template="/workspace/input/rfd4_seeds.cif")
 
 
 def run_rfd4_backend(
@@ -71,6 +72,8 @@ def run_rfd4_backend(
     num_designs: Optional[int] = None,
     fixed_residues: Optional[Dict[int, str]] = None,
     fixed_length: Optional[int] = None,
+    residue_definitions: Optional[Mapping[str, Dict[str, Any]]] = None,
+    seed_pocket: Optional[Sequence[float]] = None,
 ) -> None:
     fixed_residues = integer_keys(fixed_residues)
     rfd4_image = str(RFD4_DOCKER_IMAGE or "").strip()
@@ -97,7 +100,9 @@ def run_rfd4_backend(
     if rfd4_spec:
         spec_text = str(rfd4_spec)
     elif fixed_residues:
-        spec_text = seeded_spec(staged_target, input_dir, target_length, fixed_residues, fixed_length)
+        spec_text = seeded_spec(
+            staged_target, input_dir, target_length, fixed_residues, residue_definitions or {}, fixed_length,
+            seed_pocket)
     else:
         spec_text = rfd4_adapter.default_spec(target_length, RFD4_CONTIG, staged_target)
     spec_path = input_dir / "rfd4_spec.yaml"
@@ -159,53 +164,27 @@ def generation_jobs(
     spec: Optional[str],
     generation: int,
     num_designs: int,
+    molecules: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     root = Path(temp_dir) / "rfd4_generation" / f"gen_{generation:03d}"
     root.mkdir(parents=True, exist_ok=True)
     if design_mode != "bicyclic":
-        fixed = fixed_residues(options)
-        if not fixed:
+        plan = linear_plan(options, molecules)
+        if not plan["fixed"]:
             return [_job(root / "linear", spec, template_inputs, num_designs)]
-        length = requested_length(options, fixed)
-        rfd4_adapter.seed_residues(fixed.values())
-        return [_job(root / "linear", spec, template_inputs, num_designs, fixed, length)]
+        pocket = None
+        if pocket_author_contacts and template_inputs:
+            try:
+                staged = rfd4_adapter.stage_target(root, template_inputs)
+                pocket = rfd4_adapter.pocket_centroid(staged, pocket_author_contacts).tolist()
+            except ValueError as exc:
+                print(f"[rfd4] 固定残基未按口袋放置：{exc}", file=sys.stderr)
+        return [_job(root / "linear", spec, template_inputs, num_designs,
+                     plan["fixed"], plan["length"], plan["definitions"], pocket)]
 
-    seed_letters = re.sub(r"[^A-Z]", "", str(
-        options.get("peptideSequenceMask") or options.get("peptide_sequence_mask") or "").upper())
-    if not seed_letters:
-        raise ValueError(
-            "双环 rfd4 设计需要种子序列：peptide_design_options.peptideSequenceMask"
-            "（一字母，如 AARFKVWW）。")
-    bad_letters = sorted(
-        set(seed_letters) - set(rfd4_adapter.AA1_TO_AA3) | ({"C"} & set(seed_letters)))
-    if bad_letters:
-        raise ValueError(
-            f"种子序列含不支持字母 {bad_letters}：只允许标准氨基酸一字母且不含 C"
-            "（三个 Cys 锚点由平台自动放置）。")
-
-    ncaa_raw = options.get("peptideNcaaCcds") or options.get("peptide_ncaa_ccds") or []
-    if isinstance(ncaa_raw, str):
-        ncaa_list = [x.strip().upper() for x in ncaa_raw.split(",") if x.strip()]
-    else:
-        ncaa_list = [str(x).strip().upper() for x in ncaa_raw if str(x).strip()]
-
-    linker_ccd = bicyclic_linkers.linker_for(options, "rfd4", "peptideBicyclicLinkerCcd", "peptide_bicyclic_linker_ccd")
-    if not bicyclic_linkers.supported_by(linker_ccd, "rfd4"):
-        raise ValueError(
-            f"RFD4 双环设计不支持连接子 {linker_ccd}：没有对应的锚定骨架，"
-            f"可用 {sorted(code for code in bicyclic_linkers.LINKERS if bicyclic_linkers.supported_by(code, 'rfd4'))}。")
-
-    len_lo = int(options.get("peptideLengthMin") or options.get("peptide_length_min") or 0)
-    len_hi = int(options.get("peptideLengthMax") or options.get("peptide_length_max") or 0)
-    if len_lo <= 0 or len_hi < len_lo:
-        raise ValueError("双环 rfd4 设计需要 peptideLengthMin/Max（Min>0 且 Max≥Min）。")
-    min_len = len(seed_letters) + 3 + MIN_CLOSURE_RESIDUES
-    if len_lo < min_len:
-        raise ValueError(
-            f"双环总长窗口过短：种子 {seed_letters}（{len(seed_letters)}）要求总长 ≥"
-            f" {min_len}（闭环环 ~8.4Å 跨距至少 {MIN_CLOSURE_RESIDUES} 残基），"
-            f"得到 Min={len_lo}。")
-
+    plan = bicyclic_plan(options, molecules)
+    seed_letters, ncaa_list, linker_ccd = plan["seed"], plan["ncaa"], plan["linker"]
+    len_lo, len_hi = plan["lengths"]
     if not template_inputs:
         raise ValueError(
             "双环 rfd4 设计需要带坐标靶标结构（template_files）；仅有序列时请先"
@@ -217,6 +196,7 @@ def generation_jobs(
     if not target_sequence:
         raise ValueError("rfd4 设计需要 yaml 中的靶标蛋白序列。")
 
+    residues = rfd4_adapter.build_seed_residues(plan["definitions"])
     anchors, sez_atoms = rfd4_adapter.load_anchor_skeleton(Path(__file__).resolve().parent, linker_ccd)
     staged_target = rfd4_adapter.stage_target(root, template_inputs)
     pocket_center = rfd4_adapter.pocket_centroid(staged_target, pocket_author_contacts)
@@ -230,23 +210,29 @@ def generation_jobs(
             stem = f"bicyc_{ncaa or 'none'}_L{length}"
             job_dir = root / stem
             job_dir.mkdir(parents=True, exist_ok=True)
-            residues, sez, _letters, _bonds = rfd4_adapter.build_bicyclic_skeleton(
-                seed_letters, ncaa, length, anchors, sez_atoms)
-            motif_points = np.array([point for _chain, atoms in residues for point in atoms.values()])
-            shift = pocket_center - motif_points.mean(axis=0)
+            skeleton, sez, _letters, _bonds = rfd4_adapter.build_bicyclic_skeleton(
+                seed_letters, {position: residues[code] for position, code in plan["fixed"].items()},
+                residues[ncaa] if ncaa else None, length, anchors, sez_atoms)
+            shift = pocket_center - np.array(
+                [point for _chain, atoms in skeleton for point in atoms.values()]).mean(axis=0)
             combined_cif = job_dir / f"{stem}_combined.cif"
+            placed = [residues[code] for code in [*plan["fixed"].values(), *([ncaa] if ncaa else [])]]
             target_chains = rfd4_adapter.write_combined_cif(
                 combined_cif, stem,
                 [(chain, {name: point + shift for name, point in atoms.items()})
-                 for chain, atoms in residues],
+                 for chain, atoms in skeleton],
                 [(name, point + shift) for name, point in sez],
-                linker_ccd, staged_target)
+                linker_ccd, staged_target,
+                definitions=[rfd4_adapter.residue_definition(plan["definitions"])],
+                elements=rfd4_adapter.residue_elements(placed))
             spec_text = rfd4_adapter.build_spec(
-                stem, len(seed_letters), bool(ncaa), len(residues), target_chains,
-                rfd4_adapter.chain_centroids(combined_cif))
+                stem, len(seed_letters), bool(ncaa), len(skeleton), target_chains,
+                rfd4_adapter.chain_centroids(combined_cif),
+                pinned=[position for position in plan["fixed"] if position > len(seed_letters) + 2])
             jobs.append(_job(
                 job_dir, spec_text,
-                [rfd4_adapter.combined_template_input(combined_cif)], per_job))
+                [rfd4_adapter.combined_template_input(combined_cif)], per_job,
+                definitions=plan["definitions"]))
     if not jobs:
         raise ValueError("双环 rfd4 设计的长度窗口为空。")
     return jobs
@@ -255,6 +241,8 @@ def generation_jobs(
 def _job(
     job_dir: Path, spec: Optional[str], template_inputs, num_designs: int,
     fixed: Optional[Dict[int, str]] = None, fixed_length: Optional[int] = None,
+    definitions: Optional[Mapping[str, Dict[str, Any]]] = None,
+    seed_pocket: Optional[Sequence[float]] = None,
 ) -> Dict[str, Any]:
     job_dir.mkdir(parents=True, exist_ok=True)
     return {
@@ -265,7 +253,110 @@ def _job(
         "num_designs": num_designs,
         "fixed_residues": fixed,
         "fixed_length": fixed_length,
+        "residue_definitions": definitions,
+        "residues": rfd4_adapter.seed_names(definitions) if definitions else None,
+        "seed_pocket": seed_pocket,
     }
+
+
+def residue_definitions(
+    codes: Iterable[str], molecules: Optional[List[Dict[str, Any]]],
+) -> Dict[str, Dict[str, Any]]:
+    from backend.runtime.peptide_design_backend import (
+        PEPTIDE_PRESET_BASE_RESIDUE,
+        PEPTIDE_PRESET_CUSTOM_CCD_MOLECULES,
+    )
+
+    wanted = {str(code).strip().upper() for code in codes}
+    submitted = {str(item.get("ccd") or "").strip().upper(): dict(item)
+                 for item in molecules or [] if isinstance(item, dict)}
+    definitions: Dict[str, Dict[str, Any]] = {}
+    for code in sorted(wanted):
+        if code in submitted:
+            definitions[code] = submitted[code]
+        elif code in PEPTIDE_PRESET_CUSTOM_CCD_MOLECULES:
+            preset = PEPTIDE_PRESET_CUSTOM_CCD_MOLECULES[code]
+            definitions[code] = {
+                "ccd": code,
+                "smiles": str(preset.get("smiles") or ""),
+                "base_residue": PEPTIDE_PRESET_BASE_RESIDUE.get(code, "A"),
+                "label": str(preset.get("label") or code),
+                "kind": "residue",
+            }
+    missing = sorted(wanted - set(definitions))
+    if missing:
+        raise ValueError(
+            f"RFD4 places a fixed residue from its SMILES definition: {missing} is not a platform preset "
+            "and has no entry in custom_ccd_molecules. Define it there or choose a preset.")
+    ligands = sorted(code for code, molecule in definitions.items()
+                     if str(molecule.get("kind") or "residue").strip().lower() != "residue")
+    if ligands:
+        raise ValueError(f"RFD4 fixes residues, not ligands: {ligands}.")
+    return definitions
+
+
+def linear_plan(options: Dict[str, Any], molecules: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
+    fixed = fixed_residues(options)
+    if not fixed:
+        return {"fixed": {}, "length": None, "definitions": {}}
+    definitions = residue_definitions(fixed.values(), molecules)
+    return {"fixed": fixed, "length": requested_length(options, fixed), "definitions": definitions}
+
+
+def bicyclic_plan(options: Dict[str, Any], molecules: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
+    seed = re.sub(r"[^A-Z]", "", str(
+        options.get("peptideSequenceMask") or options.get("peptide_sequence_mask") or "").upper())
+    if not seed:
+        raise ValueError(
+            "双环 rfd4 设计需要种子序列：peptide_design_options.peptideSequenceMask"
+            "（一字母，如 AARFKVWW）。")
+    bad_letters = sorted(
+        set(seed) - set(rfd4_adapter.AA1_TO_AA3) | ({"C"} & set(seed)))
+    if bad_letters:
+        raise ValueError(
+            f"种子序列含不支持字母 {bad_letters}：只允许标准氨基酸一字母且不含 C"
+            "（三个 Cys 锚点由平台自动放置）。")
+
+    ncaa_raw = options.get("peptideNcaaCcds") or options.get("peptide_ncaa_ccds") or []
+    if isinstance(ncaa_raw, str):
+        ncaa = [x.strip().upper() for x in ncaa_raw.split(",") if x.strip()]
+    else:
+        ncaa = [str(x).strip().upper() for x in ncaa_raw if str(x).strip()]
+
+    linker = bicyclic_linkers.linker_for(options, "rfd4", "peptideBicyclicLinkerCcd", "peptide_bicyclic_linker_ccd")
+    if not bicyclic_linkers.supported_by(linker, "rfd4"):
+        raise ValueError(
+            f"RFD4 双环设计不支持连接子 {linker}：没有对应的锚定骨架，"
+            f"可用 {sorted(code for code in bicyclic_linkers.LINKERS if bicyclic_linkers.supported_by(code, 'rfd4'))}。")
+
+    len_lo = int(options.get("peptideLengthMin") or options.get("peptide_length_min") or 0)
+    len_hi = int(options.get("peptideLengthMax") or options.get("peptide_length_max") or 0)
+    if len_lo <= 0 or len_hi < len_lo:
+        raise ValueError("双环 rfd4 设计需要 peptideLengthMin/Max（Min>0 且 Max≥Min）。")
+    min_len = len(seed) + 3 + MIN_CLOSURE_RESIDUES
+    if len_lo < min_len:
+        raise ValueError(
+            f"双环总长窗口过短：种子 {seed}（{len(seed)}）要求总长 ≥"
+            f" {min_len}（闭环环 ~8.4Å 跨距至少 {MIN_CLOSURE_RESIDUES} 残基），"
+            f"得到 Min={len_lo}。")
+
+    fixed = fixed_residues(options)
+    definitions = residue_definitions([*fixed.values(), *ncaa], molecules)
+    for length in range(len_lo, len_hi + 1):
+        for code in ncaa or [None]:
+            rfd4_adapter.bicyclic_placements(seed, fixed, code, length)
+    return {"seed": seed, "ncaa": ncaa, "linker": linker, "lengths": (len_lo, len_hi),
+            "fixed": fixed, "definitions": definitions}
+
+
+def request_error(
+    design_mode: str, options: Mapping[str, Any], molecules: Optional[List[Dict[str, Any]]],
+) -> Optional[str]:
+    try:
+        (bicyclic_plan if design_mode == "bicyclic" else linear_plan)(options, molecules)
+    except ValueError as exc:
+        return str(exc)
+    return None
 
 
 BINDER_LENGTH_RANGE = (12, 22)
@@ -300,13 +391,15 @@ def fixed_residues(options: Dict[str, Any]) -> Dict[int, str]:
     return fixed
 
 
-def read_generation_archive(archive: Path, bicyclic: bool) -> List[Dict[str, Any]]:
+def read_generation_archive(
+    archive: Path, bicyclic: bool, residues: Optional[Mapping[str, Tuple[str, str]]] = None,
+) -> List[Dict[str, Any]]:
     with zipfile.ZipFile(archive) as generated:
         structures = sorted(n for n in generated.namelist() if n.endswith("_generated.cif"))
         candidates = []
         for name in structures:
             sequence, modifications, cys_positions = rfd4_adapter.binder_from_cif_text(
-                generated.read(name).decode("utf-8"))
+                generated.read(name).decode("utf-8"), residues)
             if bicyclic and len(cys_positions) != 3:
                 print(f"[rfd4] 跳过 {name}：双环肽需要恰好 3 个 Cys 锚点，得到 {cys_positions}",
                       file=sys.stderr)

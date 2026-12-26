@@ -91,6 +91,7 @@ class Rfd4Strategy(DesignStrategy):
         spec: Optional[str],
         parent_task_id: str,
         queue: str,
+        molecules: Optional[list] = None,
     ) -> None:
         self._temp_dir = temp_dir
         self._yaml_content = yaml_content
@@ -102,6 +103,7 @@ class Rfd4Strategy(DesignStrategy):
         self._spec = spec
         self._parent_task_id = parent_task_id
         self._queue = queue
+        self._molecules = molecules
         self._generated: dict[str, bytes] = {}
 
     def propose(self, generation: int, _elites: list, count: int) -> Iterable[Candidate]:
@@ -115,6 +117,7 @@ class Rfd4Strategy(DesignStrategy):
             spec=self._spec,
             generation=generation,
             num_designs=count,
+            molecules=self._molecules,
         )
         self._completed: list[dict] = []
 
@@ -134,6 +137,8 @@ class Rfd4Strategy(DesignStrategy):
                     "template_inputs": job["template_inputs"],
                     "rfd4_fixed_residues": job.get("fixed_residues"),
                     "rfd4_fixed_length": job.get("fixed_length"),
+                    "rfd4_residue_definitions": job.get("residue_definitions"),
+                    "rfd4_seed_pocket": job.get("seed_pocket"),
                 },
                 "model_name": None,
                 "backend": "rfd4",
@@ -161,7 +166,7 @@ class Rfd4Strategy(DesignStrategy):
                         self._generated[f"rfd4_generated/{job['dir'].name}/{Path(name).name}"] = (
                             generated.read(name))
             for row in rfd4_strategy.read_generation_archive(
-                    archive, bicyclic=self._design_mode == "bicyclic"):
+                    archive, bicyclic=self._design_mode == "bicyclic", residues=job.get("residues")):
                 candidates.append(Candidate(
                     sequence=row["sequence"],
                     modifications=list(row["modifications"]),

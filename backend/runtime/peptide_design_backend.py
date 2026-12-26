@@ -3987,6 +3987,7 @@ def run_peptide_design_backend(
             spec=predict_args.get("rfd4_spec"),
             parent_task_id=parent_task_id,
             queue=rfd4_generation_queue(),
+            molecules=custom_molecules,
         )
     else:
         strategy = _build_esm3_strategy(

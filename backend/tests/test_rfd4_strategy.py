@@ -57,7 +57,7 @@ class FinishedResult:
         self.result = result
 
 
-def make_strategy(tmp_path, design_mode="linear", options=None) -> Rfd4Strategy:
+def make_strategy(tmp_path, design_mode="linear", options=None, molecules=None) -> Rfd4Strategy:
     return Rfd4Strategy(
         temp_dir=str(tmp_path),
         yaml_content="version: 1\nsequences: []\n",
@@ -68,7 +68,12 @@ def make_strategy(tmp_path, design_mode="linear", options=None) -> Rfd4Strategy:
         template_inputs=TARGET,
         spec=None,
         parent_task_id="parent-1",
-        queue="cap.rfd4.default")
+        queue="cap.rfd4.default",
+        molecules=molecules)
+
+
+CHA1 = {"ccd": "CHA1", "smiles": "N[C@@H](CC1CCCCC1)C(=O)O", "baseResidue": "L", "kind": "residue"}
+FIXED = [{"position": 3, "ccd": "MSE"}, {"position": 9, "ccd": "CHA1"}]
 
 
 @pytest.fixture
@@ -104,9 +109,26 @@ def test_linear_generation_runs_as_one_subtask_and_reads_summary_candidates(tmp_
     assert payload["parent_task_id"] == "parent-1"
     assert payload["predict_args"] == {
         "rfd4_spec": None, "rfd4_num_designs": 3, "template_inputs": TARGET,
-        "rfd4_fixed_residues": None, "rfd4_fixed_length": None}
+        "rfd4_fixed_residues": None, "rfd4_fixed_length": None,
+        "rfd4_residue_definitions": None, "rfd4_seed_pocket": None}
     assert candidates == [Candidate("CREEECWA", [], [1, 6], "rfd4")]
     assert set(strategy.artifacts()) == {"rfd4_generated/linear/model_generated.cif"}
+
+
+def test_a_custom_fixed_residue_is_designed_with_its_definition_and_reported_under_its_code(tmp_path, dispatched):
+    strategy = make_strategy(tmp_path, options={"peptideFixedModifications": FIXED, "peptideLengthMin": 14},
+                             molecules=[CHA1])
+    linear_archive(tmp_path / "rfd4_generation" / "gen_001" / "linear" / "generation.zip",
+                   binders=[("GLY", "ALA", "XMSE", "ALA", "ALA", "ALA", "ALA", "ALA", "CHA1", "ALA", "ALA", "ALA",
+                             "ALA", "CYS")])
+
+    assert list(strategy.propose(1, [], 2)) == [
+        Candidate("GAMAAAAALAAAAC", [{"position": 3, "ccd": "MSE", "baseResidue": "M"},
+                                      {"position": 9, "ccd": "CHA1", "baseResidue": "L"}], [14], "rfd4")]
+    payload = json.loads(json.dumps(dispatched[0][1]["predict_args"]))
+    assert (payload["rfd4_fixed_residues"], payload["rfd4_fixed_length"]) == ({"3": "MSE", "9": "CHA1"}, 14)
+    assert payload["rfd4_residue_definitions"]["CHA1"] == CHA1
+    assert payload["rfd4_residue_definitions"]["MSE"]["base_residue"] == "M"
 
 
 def test_bicyclic_candidates_carry_modifications_and_anchors(tmp_path, dispatched, monkeypatch):
@@ -159,7 +181,8 @@ def test_linear_generation_job(tmp_path):
         "dir": tmp_path / "rfd4_generation" / "gen_001" / "linear",
         "archive": tmp_path / "rfd4_generation" / "gen_001" / "linear" / "generation.zip",
         "spec": "spec: 1", "template_inputs": TARGET, "num_designs": 4,
-        "fixed_residues": None, "fixed_length": None}]
+        "fixed_residues": None, "fixed_length": None, "residue_definitions": None,
+        "residues": None, "seed_pocket": None}]
 
 
 @pytest.mark.parametrize("options, message", [
@@ -207,7 +230,10 @@ def test_candidate_worker_runs_rfd4_generation_with_the_requested_budget(tmp_pat
         "yaml_content": "version: 1\nsequences: []\n",
         "output_archive_path": str(archive),
         "predict_args": {"rfd4_spec": "spec: 1", "rfd4_num_designs": 3, "template_inputs": TARGET,
-                         "rfd4_fixed_residues": {7: "NLE"}, "rfd4_fixed_length": 12},
+                         "rfd4_fixed_residues": {7: "NLE"}, "rfd4_fixed_length": 12,
+                         "rfd4_residue_definitions": {"NLE": {"ccd": "NLE", "smiles": "N[C@@H](CCCC)C(=O)O",
+                                                              "base_residue": "L", "kind": "residue"}},
+                         "rfd4_seed_pocket": [4.0, 5.0, 6.0]},
         "model_name": None,
         "backend": "rfd4",
         "__peptide_worker_acquire_gpu__": True,
@@ -221,6 +247,8 @@ def test_candidate_worker_runs_rfd4_generation_with_the_requested_budget(tmp_pat
     generation = calls[0]
     assert (generation["num_designs"], generation["rfd4_spec"]) == (3, "spec: 1")
     assert (generation["fixed_residues"], generation["fixed_length"]) == ({"7": "NLE"}, 12)
+    assert generation["residue_definitions"]["NLE"]["smiles"] == "N[C@@H](CCCC)C(=O)O"
+    assert generation["seed_pocket"] == [4.0, 5.0, 6.0]
     assert generation["template_inputs"] == TARGET
     assert generation["task_id"] == "cand-1"
 
@@ -362,13 +390,70 @@ def test_fixed_residues_without_a_requested_length_take_the_shortest_peptide(tmp
     assert (jobs[0]["fixed_residues"], jobs[0]["fixed_length"]) == ({12: "NLE"}, 12)
 
 
-def test_a_fixed_residue_the_engine_would_replace_is_refused_before_generation(tmp_path):
-    with pytest.raises(ValueError, match="closest standard residue"):
+def test_any_residue_the_platform_defines_is_a_fixed_residue(tmp_path):
+    options = {"peptideFixedModifications": FIXED, "peptideLengthMin": 14, "peptideLengthMax": 14}
+    jobs = rfd4_strategy.generation_jobs(
+        temp_dir=str(tmp_path), design_mode="cyclic", options=options, target_sequence="T" * 20,
+        pocket_author_contacts=[], template_inputs=TARGET, spec=None, generation=1, num_designs=2,
+        molecules=[CHA1])
+    job = jobs[0]
+    assert (job["fixed_residues"], job["fixed_length"]) == ({3: "MSE", 9: "CHA1"}, 14)
+    assert job["residue_definitions"]["MSE"] == {
+        "ccd": "MSE", "smiles": "N[C@@H](CC[Se]C)C(=O)O", "base_residue": "M",
+        "label": "selenomethionine", "kind": "residue"}
+    assert job["residue_definitions"]["CHA1"] == CHA1
+    assert job["residues"] == {"XMSE": ("MSE", "M"), "CHA1": ("CHA1", "L")}
+    assert job["seed_pocket"] is None
+
+
+def test_fixed_residues_are_seeded_at_the_pocket_the_request_names(tmp_path):
+    target = [{"file_name": "target.pdb", "format": "pdb",
+               "content_base64": base64.b64encode(_TARGET_PDB.encode()).decode()}]
+    jobs = rfd4_strategy.generation_jobs(
+        temp_dir=str(tmp_path), design_mode="linear", options={"peptideFixedModifications": NORLEUCINE},
+        target_sequence="T" * 20, pocket_author_contacts=[("A", 1)], template_inputs=target, spec=None,
+        generation=1, num_designs=2)
+    assert len(jobs[0]["seed_pocket"]) == 3
+
+
+def test_a_fixed_residue_without_a_definition_is_refused_before_generation(tmp_path):
+    with pytest.raises(ValueError, match=r"\['ZZZZ'\].*not a platform preset"):
         rfd4_strategy.generation_jobs(
             temp_dir=str(tmp_path), design_mode="linear",
-            options={"peptideFixedModifications": [{"position": 7, "ccd": "MSE"}], "peptideLengthMin": 12},
+            options={"peptideFixedModifications": [{"position": 7, "ccd": "MSE"}, {"position": 3, "ccd": "ZZZZ"}],
+                     "peptideLengthMin": 12},
             target_sequence="T" * 20, pocket_author_contacts=[], template_inputs=TARGET, spec=None,
             generation=1, num_designs=2)
+
+
+def test_definitions_come_from_the_request_first_and_then_from_the_presets():
+    override = {"ccd": "MSE", "smiles": "N[C@@H](CC[Se]C)C(=O)O", "kind": "residue"}
+    assert rfd4_strategy.residue_definitions(["mse", "NLE"], None) == {
+        "MSE": {"ccd": "MSE", "smiles": "N[C@@H](CC[Se]C)C(=O)O", "base_residue": "M",
+                "label": "selenomethionine", "kind": "residue"},
+        "NLE": {"ccd": "NLE", "smiles": "N[C@@H](CCCC)C(=O)O", "base_residue": "L", "label": "norleucine",
+                "kind": "residue"}}
+    assert rfd4_strategy.residue_definitions(["MSE"], [override]) == {"MSE": override}
+    with pytest.raises(ValueError, match=r"not ligands: \['LIG'\]"):
+        rfd4_strategy.residue_definitions(["LIG"], [{"ccd": "LIG", "smiles": "C", "kind": "ligand"}])
+
+
+def test_request_error_names_what_a_design_cannot_place():
+    assert rfd4_strategy.request_error("linear", {"peptideFixedModifications": NORLEUCINE}, None) is None
+    assert "12-22" in rfd4_strategy.request_error(
+        "linear", {"peptideFixedModifications": NORLEUCINE, "peptideLengthMin": 8}, None)
+    assert "position 15" in rfd4_strategy.request_error(
+        "linear", {"peptideFixedModifications": [{"position": 15, "ccd": "NLE"}]}, None)
+
+
+def test_a_bicyclic_fixed_residue_is_placed_before_any_skeleton_is_built(tmp_path):
+    options = {"peptideSequenceMask": "AARFKVWW", "peptideLengthMin": 15, "peptideLengthMax": 16,
+               "peptideFixedModifications": [{"position": 10, "ccd": "MSE"}]}
+    assert "Cys anchor" in rfd4_strategy.request_error("bicyclic", options, [])
+    with pytest.raises(ValueError, match="Cys anchor"):
+        rfd4_strategy.generation_jobs(
+            temp_dir=str(tmp_path), design_mode="bicyclic", options=options, target_sequence="T" * 20,
+            pocket_author_contacts=[("A", 41)], template_inputs=TARGET, spec=None, generation=1, num_designs=2)
 
 
 def test_fixed_residues_ignore_incomplete_entries():
@@ -389,14 +474,12 @@ def test_a_generated_binder_reports_its_non_standard_residues():
     assert cys == [5]
 
 
-def test_only_residues_the_engine_keeps_can_be_fixed():
-    assert rfd4_adapter.seed_residues(["nle", "PTR"]) == ["NLE", "PTR"]
-    with pytest.raises(ValueError, match=r"\['MSE', 'ZZZZ'\].*closest standard residue.*Use ESM3"):
-        rfd4_adapter.seed_residues(["NLE", "MSE", "ZZZZ"])
+def test_every_platform_preset_can_be_fixed():
+    from backend.runtime.peptide_design_backend import PEPTIDE_PRESET_CUSTOM_CCD_MOLECULES
 
-
-def test_every_seed_residue_is_a_platform_preset_the_reader_resolves():
-    assert set(rfd4_adapter.SEED_RESIDUES) <= set(rfd4_adapter.residue_parents())
+    definitions = rfd4_strategy.residue_definitions(PEPTIDE_PRESET_CUSTOM_CCD_MOLECULES, [])
+    assert set(definitions) == set(PEPTIDE_PRESET_CUSTOM_CCD_MOLECULES)
+    assert all(molecule["smiles"] for molecule in definitions.values())
 
 
 @pytest.mark.parametrize("mapping, expected", [

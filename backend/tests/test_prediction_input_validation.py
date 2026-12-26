@@ -308,24 +308,30 @@ class PredictRouteDesignRequirementTests(unittest.TestCase):
                 self.assertIn("ZBR", response.get_json()["error"])
         predict_task.apply_async.assert_not_called()
 
-    def test_an_rfd4_peptide_cannot_fix_a_residue_the_engine_would_replace(self):
+    def test_an_rfd4_peptide_fixes_any_residue_the_platform_defines(self):
+        custom = {"ccd": "CHA1", "smiles": "N[C@@H](CC1CCCCC1)C(=O)O", "baseResidue": "L"}
         options = {"peptideProposerBackend": "rfd4", "peptideDesignMode": "linear", "peptideLengthMin": 12,
                    "peptideFixedModifications": [{"position": 7, "ccd": "MSE"}]}
+        for residue, molecules in (({"position": 7, "ccd": "MSE"}, None),
+                                   ({"position": 7, "ccd": "CHA1", "custom": custom}, [custom])):
+            with self.subTest(residue=residue):
+                app, predict_task = _app(normalize_chain_id_list=normalize_chain_id_list,
+                                         extract_template_meta_from_yaml=extract_template_meta_from_yaml)
+                options["peptideFixedModifications"] = [residue]
+                fields = {"custom_ccd_molecules": json.dumps(molecules)} if molecules else {}
+                response = _post(app, backend="rfd4", workflow="peptide_design",
+                                 peptide_design_options=json.dumps(options), **fields, **_target())
+                self.assertEqual(response.status_code, 202, response.get_json())
+
+        options["peptideFixedModifications"] = [{"position": 7, "ccd": "MSE"}, {"position": 3, "ccd": "ZZZZ"}]
         app, predict_task = _app(normalize_chain_id_list=normalize_chain_id_list,
                                  extract_template_meta_from_yaml=extract_template_meta_from_yaml)
         response = _post(app, backend="rfd4", workflow="peptide_design",
                          peptide_design_options=json.dumps(options), **_target())
         self.assertEqual(response.status_code, 400, response.get_json())
-        self.assertIn("['MSE']", response.get_json()["error"])
-        self.assertIn("ESM3", response.get_json()["error"])
+        self.assertIn("['ZZZZ']", response.get_json()["error"])
+        self.assertIn("custom_ccd_molecules", response.get_json()["error"])
         predict_task.apply_async.assert_not_called()
-
-        options["peptideFixedModifications"] = [{"position": 7, "ccd": "NLE"}]
-        app, predict_task = _app(normalize_chain_id_list=normalize_chain_id_list,
-                                 extract_template_meta_from_yaml=extract_template_meta_from_yaml)
-        response = _post(app, backend="rfd4", workflow="peptide_design",
-                         peptide_design_options=json.dumps(options), **_target())
-        self.assertEqual(response.status_code, 202, response.get_json())
 
     def test_an_unknown_bicyclic_linker_is_refused_for_every_proposer(self):
         for proposer in ("esm3", "rfd4"):
