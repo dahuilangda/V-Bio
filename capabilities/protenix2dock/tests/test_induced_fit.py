@@ -120,3 +120,43 @@ def test_docking_modes_are_opt_in_and_exclusive():
                   ["--d_target_template", "--no_guidance"], ["--peptide_pocket", "A:3"]):
         with pytest.raises(SystemExit):
             parse_args(args + flags)
+
+
+def test_fixed_receptor_rejects_uniform_translation():
+    path, state = fixture("mirror")
+    state["coords"][state["receptor_mask"]] += [0.5, 0., 0.]
+    assert check_docked_geometry(path, state, induced_fit=False) == "receptor_drift"
+
+
+@pytest.mark.parametrize("code,branch", [("ILE", "CG1"), ("THR", "OG1")])
+def test_receptor_template_rejects_inverted_beta_centers(code, branch):
+    _, state = fixture("mirror")
+    info, coords = state["info"], state["coords"]
+    rows = np.flatnonzero((info["comp_ids"] == code) & state["receptor_mask"])
+    atoms = {info["atom_names"][i]: i for i in rows if info["res_id"][i] == info["res_id"][rows[0]]}
+    a, b = atoms[branch], atoms["CG2"]
+    coords[[a, b]] = coords[[b, a]]
+    with pytest.raises(ValueError, match="beta chirality"):
+        receptor_template(info, coords, state["receptor_mask"], d_target=True)
+
+
+@pytest.mark.parametrize("reason", ["interface_clash", "internal_clash", "bond_length", "bond_angle"])
+def test_fixed_template_checks_the_supplied_distance_bounds(reason):
+    path, state = fixture("mirror")
+    rows = state["info"]["entity_rows"][1]
+    a, b = (0 if reason == "interface_clash" else rows[-1]), rows[0]
+    length = np.linalg.norm(state["coords"][a] - state["coords"][b])
+    bounds = {
+        "pairwise_distance_index": np.array([[a], [b]]),
+        "pairwise_distance_lower_bound": np.array([length - 0.1]),
+        "pairwise_distance_upper_bound": np.array([length + 0.1]),
+        "pairwise_distance_is_bond": np.array([reason == "bond_length"]),
+        "pairwise_distance_is_angle": np.array([reason == "bond_angle"]),
+    }
+    state["distance_bounds"] = bounds
+    assert check_docked_geometry(path, state, induced_fit=False) is None
+    if reason.startswith("bond_"):
+        bounds["pairwise_distance_upper_bound"][0] = length - 0.05
+    else:
+        bounds["pairwise_distance_lower_bound"][0] = length + 0.05
+    assert check_docked_geometry(path, state, induced_fit=False) == reason

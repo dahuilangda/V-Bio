@@ -8,6 +8,9 @@ import numpy as np
 from core.ccd import component
 from core.geometry_tables import STD_AA_BONDS
 
+_GEOMETRY_TOLERANCE = 0.01
+_PAIR_CHUNK_SIZE = 65_536
+
 
 def _residues(info, rows):
     groups = {}
@@ -127,6 +130,13 @@ def receptor_template(info, coords, receptor_mask, *, d_target):
             volume = _volume(coords, [atoms[k] for k in ("N", "C", "CB", "CA")])
             if not np.isfinite(volume) or expected_sign * volume <= 0.5:
                 raise ValueError(f"Unexpected receptor chirality at {code} token {token + 1}")
+        if d_target and code in {"ILE", "THR"}:
+            branch = "CG1" if code == "ILE" else "OG1"
+            if branch not in atoms or "CG2" not in atoms:
+                raise ValueError(f"Incomplete receptor side chain for {code} token {token + 1}")
+            beta = _volume(coords, [atoms[k] for k in ("CA", branch, "CG2", "CB")])
+            if not np.isfinite(beta) or beta >= -0.5:
+                raise ValueError(f"Unexpected receptor beta chirality at {code} token {token + 1}")
         types[0, token] = STD_RESIDUES_WITH_GAP[code]
         slots = [ATOM14[code].index(name) for name in frame]
         positions[0, token, slots] = coords[rows]
@@ -137,6 +147,30 @@ def receptor_template(info, coords, receptor_mask, *, d_target):
     if d_target:
         template["receptor_tokens"] = np.unique(tokens[np.flatnonzero(receptor_mask)])
     return template
+
+
+def _distance_violation(coords, bounds, pinned):
+    first, second = bounds["pairwise_distance_index"]
+    lower = bounds["pairwise_distance_lower_bound"]
+    upper = bounds["pairwise_distance_upper_bound"]
+    for start in range(0, len(first), _PAIR_CHUNK_SIZE):
+        block = slice(start, start + _PAIR_CHUNK_SIZE)
+        delta = coords[first[block]] - coords[second[block]]
+        distance = np.linalg.norm(delta, axis=-1)
+        outside = (distance < lower[block] - _GEOMETRY_TOLERANCE) | (
+            distance > upper[block] + _GEOMETRY_TOLERANCE
+        )
+        if not outside.any():
+            continue
+        i = start + int(outside.argmax())
+        if bounds["pairwise_distance_is_bond"][i]:
+            return "bond_length"
+        if bounds["pairwise_distance_is_angle"][i]:
+            return "bond_angle"
+        if pinned[first[i]] != pinned[second[i]]:
+            return "interface_clash"
+        return "internal_clash"
+    return None
 
 
 def check_docked_geometry(path, state, *, induced_fit):
@@ -169,8 +203,12 @@ def check_docked_geometry(path, state, *, induced_fit):
         if np.any(separated & (np.linalg.norm(initial[a] - initial[b], axis=-1) >= 2.0)):
             return "receptor_clash"
     delta = coords[pinned] - state["coords"][pinned]
-    if np.max(np.linalg.norm(delta - delta.mean(axis=0), axis=-1)) > 0.01:
+    if induced_fit:
+        delta -= delta.mean(axis=0)
+    if np.max(np.linalg.norm(delta, axis=-1)) > _GEOMETRY_TOLERANCE:
         return "receptor_drift"
+    if not induced_fit and state.get("distance_bounds") is not None:
+        return _distance_violation(coords, state["distance_bounds"], state["receptor_mask"])
     return None
 
 

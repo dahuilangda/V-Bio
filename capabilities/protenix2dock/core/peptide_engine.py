@@ -360,6 +360,7 @@ def write_engine_state(
         "mask": mask,
         "info": info,
         "receptor_mask": ref_mask,
+        "distance_bounds": pairwise if d_target_template else None,
         "peptide_entity": peptide_entity,
         "linker_entity": linker_entity,
         "entity_chain_names": entity_chain_names,
