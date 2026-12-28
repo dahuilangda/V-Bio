@@ -22,7 +22,7 @@ Run `capabilities` and read the engines whose `peptide_roles` holds `design`: `d
 | Length | `peptideLengthMin` and `peptideLengthMax`, or `peptideBinderLength` | linear and cyclic: 12–22 by default, set by the operator; `peptideLengthMin` fixes the length once a residue is pinned; bicyclic: the length options |
 | Pinned residues, residue pool | `peptideSequenceMask`, `peptideFixedModifications`, `peptideResiduePool` | `peptideFixedModifications` in every mode and `peptideSequenceMask` in bicyclic design; `peptideResiduePool` is not read |
 | Non-natural residues | `peptideResiduePool` with `peptideFixedModifications` | any preset or custom residue, fixed at its position with `peptideFixedModifications` in every mode; `peptideNcaaCcds` also places one at the head of the second ring of a bicyclic design |
-| Pocket | optional | required in bicyclic design; in linear and cyclic design it places a peptide that has fixed residues |
+| Pocket | Optional for linear and cyclic design. Required for bicyclic design. | Required for bicyclic design. In linear and cyclic design it guides placement of fixed residues. |
 | Permeability and Solubility | shape the proposals and rank the candidates | rank only |
 
 Choose ESM3 when the request starts from a sequence, a reference peptide, a D-peptide, a residue to sample from a pool or a permeability recipe. Choose RFD4 when the request starts from a target structure and asks for binders against it in one pass; either proposer keeps a residue fixed at a position. When the user names an engine, use it and state what the request asks of it that it ignores.
@@ -49,7 +49,9 @@ Use ESM3 with `backend` set to `protenix2dock` and `peptideChirality` set to `d`
 | `d_target_template` | Mirrored, with internal pair features restored at each Pairformer block and coordinates fixed during diffusion | L in mirror space |
 | `induced_fit` | Native template with fixed backbone and flexible local side chains | D in the original frame |
 
-For blind docking, omit the initial peptide structure. The peptide starts from noise. Both template modes search the whole receptor by default. Specify receptor residues to guide sampling toward a pocket. A supplied pose selects local refinement.
+Omit the initial peptide structure to sample from noise. A supplied pose selects local refinement.
+
+For linear and cyclic design, both template modes search the whole receptor by default. Set `peptidePocketResidues` or `peptidePocketCenter` to guide sampling. Bicyclic design requires a pocket and a sequence mask.
 
 In `d_target_template`, only receptor–receptor pairs are restored. The two chains exchange information throughout the stack. Diffusion rotates the complex as a unit. During blind docking, a receptor handedness mismatch triggers a rigid correction of the predicted peptide pose. This preserves peptide chirality. All modes return an L receptor and a D peptide. The template modes are experimental. Check the interface and pose across seeds.
 
@@ -108,7 +110,7 @@ When a request needs what the chosen engine ignores, keep the engine the user na
 A sequence the user brings is an input to Prediction. Design rebuilds around a reference at most: ESM3 seeds from it, RFD4 does not read it.
 
 1. Write a Prediction document with the target as one protein chain and the peptide as another, `msa: empty` on the peptide. See [Prediction](examples.md#prediction).
-2. Submit the same document to each blind scoring engine, one task per engine. `protenix2dock` needs a pocket, so submit it once the blind engines agree on a site.
+2. Submit one task per engine. For `protenix2dock`, supply a receptor template or identify the peptide chain with `properties[].binder`. Add a [pocket constraint](engine-inputs.md#scaffold-prediction) only if the site is known.
 3. Compare the top sample of each task: the chain-pair ipTM, ipSAE, and where the peptide sits on the target. A peptide that drifts with a low interface confidence in most engines is not a predicted binder.
 4. To design at a site that several engines agree on, use it as `peptidePocketResidues` for bicyclic design.
 
