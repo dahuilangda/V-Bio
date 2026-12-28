@@ -151,15 +151,13 @@ def _init_task_parameter_schema() -> Dict[str, Dict[str, Any]]:
     "affinityBinding": {"type": "affinity_binding"},
     "lowVram": {"type": "bool"},
     "peptideDesignMode": {"type": "enum", "values": ["linear", "cyclic", "bicyclic"]},
-    "peptideChirality": {
-        "type": "enum", "values": ["l", "d"],
+    "peptideChirality": {"type": "enum", "values": ["l", "d"]},
+    "peptideDockingMode": {
+        "type": "enum", "values": ["fixed", "d_target_template", "induced_fit"],
         "description": (
-            "d designs D-peptides via the mirror workflow: the target is "
-            "mirrored x->-x into a D-target, the candidate L-peptide is "
-            "placed at the pocket and refined against the pinned receptor, "
-            "then the product is flipped back to L-target + D-peptide. "
-            "Works with linear, cyclic and bicyclic modes; requires a "
-            "docking backend (protenix2dock or mol1)."
+            "ESM3 D-peptides with protenix2dock. fixed uses rigid mirror docking. "
+            "d_target_template also conditions Pairformer on the mirrored receptor. "
+            "induced_fit docks a D-peptide on a native receptor with flexible side chains."
         ),
     },
     "peptideBinderLength": {"type": "int", "min": 5, "max": 120},
@@ -216,6 +214,7 @@ WORKFLOW_PARAMETER_KEYS: Dict[str, List[str]] = {
         "seed",
         "peptideDesignMode",
         "peptideChirality",
+        "peptideDockingMode",
         "peptideBinderLength",
         "peptideLengthMin",
         "peptideLengthMax",

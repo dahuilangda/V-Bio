@@ -44,6 +44,7 @@ const FRIENDLY_PARAM_LABELS: Record<string, string> = {
   ...ENGINE_FRIENDLY_LABELS,
   backend: '',
   peptideChirality: 'Chirality',
+  peptideDockingMode: 'Receptor',
   d: 'D-peptide',
   l: 'L-peptide',
   peptideDesignMode: 'Mode',

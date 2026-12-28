@@ -39,6 +39,18 @@ A ring needs a Protenix engine, and so does a D-peptide: another scoring engine 
 
 `rfd4` proposes and never scores. `backend: rfd4` without `peptideProposerBackend: rfd4` is rejected. The Command Builder keeps `backend: rfd4` and names the scoring engine in `peptideScorerBackend`. A manifest may instead put the scoring engine in `backend` and leave `peptideScorerBackend` out. Without either, Protenix scores.
 
+## D-peptide docking
+
+Use ESM3 with `backend` set to `protenix2dock` and `peptideChirality` set to `d`. Supply the original L receptor. If provided, the initial D-peptide pose must share its coordinate frame.
+
+| `peptideDockingMode` | Receptor | Peptide |
+| --- | --- | --- |
+| `fixed` (default) | Mirrored and pinned during diffusion | L in mirror space |
+| `d_target_template` | Mirrored, supplied to each Pairformer cycle and pinned during diffusion | L in mirror space |
+| `induced_fit` | Native template with fixed backbone and flexible local side chains | D in the original frame |
+
+Both template modes use supplied pocket positions during sampling. Without a peptide pose, sampling starts from noise. All modes return an L receptor and a D peptide. Template modes are experimental. Verify the interface before interpreting model confidence.
+
 ## Meet the requirements
 
 | Requirement | In the manifest |

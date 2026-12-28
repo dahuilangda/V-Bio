@@ -1,3 +1,4 @@
+import type { PeptideDockingMode } from '../../types/models';
 import type { Dispatch, SetStateAction } from 'react';
 import type { MolstarResiduePick } from '../../components/project/MolstarViewer';
 import type { AffinityDockPocket, InputComponent, PeptideFixedModification, PeptideResiduePoolSelection, PredictionConstraint, PredictionOptions } from '../../types/models';
@@ -393,6 +394,7 @@ export function handleRuntimeBackendChangeAction<TDraft extends DraftLike>(param
             ? (() => {
                 const updatedOptions = {
                   ...options,
+                  ...(nextBackend !== 'protenix2dock' ? { peptideDockingMode: 'fixed' as const } : {}),
                   peptideDesignMode: normalizePeptideModeValue(options.peptideDesignMode)
                 };
                 return {
@@ -530,12 +532,26 @@ export function handleRuntimePeptideChiralityChangeAction<TDraft extends DraftLi
   setDraft((d) => {
     if (!d) return d;
     const options = d.inputConfig.options ?? { seed: null };
-    const nextOptions = { ...options, peptideChirality, ...(peptideChirality !== 'l' ? { peptideOralDelivery: false } : {}) };
+    const nextOptions = {
+      ...options,
+      peptideChirality,
+      ...(peptideChirality === 'd' ? { peptideOralDelivery: false } : { peptideDockingMode: 'fixed' as const })
+    };
     return {
       ...d,
       inputConfig: { ...d.inputConfig, options: nextOptions },
     };
   });
+}
+
+export function handleRuntimePeptideDockingModeChangeAction<TDraft extends DraftLike>(params: {
+  peptideDockingMode: PeptideDockingMode;
+  setDraft: Dispatch<SetStateAction<TDraft | null>>;
+}): void {
+  patchDraftOptions(params.setDraft, (options) => ({
+    ...options,
+    peptideDockingMode: options.peptideChirality === 'd' ? params.peptideDockingMode : 'fixed'
+  }));
 }
 
 export function handleRuntimePeptideStructureModeChangeAction<TDraft extends DraftLike>(params: {
@@ -725,6 +741,7 @@ export function handleRuntimePeptideProposerBackendChangeAction<TDraft extends D
   const { peptideProposerBackend, setDraft } = params;
   patchDraftOptions(setDraft, (options) => ({
     ...options,
+    ...(peptideProposerBackend === 'rfd4' ? { peptideDockingMode: 'fixed' as const } : {}),
     peptideProposerBackend: peptideProposerBackend === 'rfd4' ? 'rfd4' : 'esm3'
   }));
 }
@@ -889,7 +906,8 @@ export function handleRuntimePeptideOralDeliveryChangeAction<TDraft extends Draf
       ...options,
       peptideOralDelivery,
       ...(options.peptideDesignMode === 'bicyclic' ? {} : { peptideDesignMode: 'cyclic' as const }),
-      peptideChirality: 'l' as const
+      peptideChirality: 'l' as const,
+      peptideDockingMode: 'fixed' as const
     });
     return { ...next, ...normalizePeptideInitializationOptions(next) };
   });

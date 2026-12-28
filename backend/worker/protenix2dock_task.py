@@ -116,6 +116,13 @@ def _validated_request(score_args: dict) -> tuple[str, int]:
     requested_mode = str(score_args.get("mode") or "dock").strip().lower()
     if requested_mode not in VALID_P2D_MODES:
         raise ValueError(f"Unsupported protenix2dock mode {requested_mode!r}")
+    from backend.runtime.peptide_docking import DOCKING_MODES
+
+    docking = score_args.get("peptide_docking_mode", "fixed")
+    if docking not in DOCKING_MODES or (docking != "fixed" and requested_mode != "peptide"):
+        raise ValueError("Invalid peptide docking mode")
+    if score_args.get("peptide_pocket") and docking == "fixed":
+        raise ValueError("Peptide pocket requires a receptor template")
     unsupported = sorted(POCKET_KEYS & score_args.keys())
     if unsupported:
         raise ValueError(
@@ -165,7 +172,17 @@ def _write_dpeptide_contract(task_id: str, score_args: dict, output_dir: str, pe
     contract_root = str(task_storage().scratch.task_dir(task_id, "dpeptide_task", unique=False))
     out_root = os.path.join(contract_root, "out")
     tag = str(score_args.get("staged_filename") or "d_space_staged").strip() or "staged"
-    structure_dir = os.path.join(out_root, "fixed", tag)
+    docking = score_args.get("peptide_docking_mode", "fixed")
+    accepted = None
+    best = {}
+    if docking != "fixed":
+        with open(os.path.join(output_dir, "protenix2dock_summary.json"), encoding="utf-8") as fh:
+            report = json.load(fh)
+        if report.get("docked_mode") != docking:
+            raise RuntimeError(f"Missing docking result for {docking}")
+        accepted = {(row["seed"], str(row["sample"])) for row in report["confidences"]}
+        best = report.get("best_by_interface") or report.get("best") or {}
+    structure_dir = os.path.join(out_root, docking, tag)
     os.makedirs(structure_dir, exist_ok=True)
     scored = []
     scored_meta = []
@@ -175,6 +192,8 @@ def _write_dpeptide_contract(task_id: str, score_args: dict, output_dir: str, pe
     ):
         stem = os.path.basename(cif_path)[:-4]
         base, _, sample = stem.rpartition("_sample_")
+        if accepted is not None and (Path(cif_path).parent.parent.name, sample) not in accepted:
+            continue
         conf_meta = os.path.join(
             os.path.dirname(cif_path),
             f"{base}_summary_confidence_sample_{sample}.json",
@@ -217,7 +236,7 @@ def _write_dpeptide_contract(task_id: str, score_args: dict, output_dir: str, pe
     best_iptm, best_path = scored[0]
     sample_no = os.path.basename(best_path).rsplit("_model_", 1)[1][:-4]
     payload = {"iptm": best_iptm, "structure_dir": structure_dir,
-               "best_cif": best_path, "docked_mode": "fixed",
+               "best_cif": best_path, "docked_mode": docking,
                "engine": "protenix-v2",
                "blind_peptide": bool(score_args.get("blind_peptide"))}
     try:
@@ -252,8 +271,14 @@ def _write_dpeptide_contract(task_id: str, score_args: dict, output_dir: str, pe
             "dpeptide contract: ipSAE metrics omitted (extraction "
             "failed) — the design loop ranks without them",
             exc_info=True)
-    with open(os.path.join(out_root, "confidence.json"), "w", encoding="utf-8") as fh:
+    if docking != "fixed":
+        payload["interface"] = best
+        payload["peptide_chain"] = peptide_chain
+        payload["samples"] = [os.path.basename(path) for _, path in scored]
+    result_path = os.path.join(out_root, "confidence.json")
+    with open(result_path + ".tmp", "w", encoding="utf-8") as fh:
         json.dump(payload, fh)
+    os.replace(result_path + ".tmp", result_path)
     logger.info("Task %s: dpeptide contract written (best iptm=%.3f).", task_id, best_iptm)
 
 
@@ -334,6 +359,11 @@ def protenix2dock_task(self, score_args: dict):
         peptide_chain = str(score_args.get("peptide_chain") or "B").strip()
         if requested_mode == "peptide":
             entry.extend(["--peptide_chain", peptide_chain])
+            docking = score_args.get("peptide_docking_mode", "fixed")
+            if docking != "fixed":
+                entry.append(f"--{docking}")
+                if score_args.get("peptide_pocket"):
+                    entry.extend(["--peptide_pocket", str(score_args["peptide_pocket"])])
             linker_chain = str(score_args.get("linker_chain") or "").strip()
             linker_ccd = str(score_args.get("linker_ccd") or "SEZ").strip().upper()
             bond_pairs = str(score_args.get("bond_pairs") or "").strip()

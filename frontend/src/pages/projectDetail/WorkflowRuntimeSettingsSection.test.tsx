@@ -20,6 +20,7 @@ function settings(overrides: Partial<Props> = {}): string {
     isLowVram: false,
     peptideDesignMode: 'cyclic',
     peptideChirality: 'l',
+    peptideDockingMode: 'fixed',
     peptideStructureMode: 'auto',
     peptideBinderLength: 12,
     peptideLengthMin: 6,
@@ -61,6 +62,7 @@ function settings(overrides: Partial<Props> = {}): string {
     onLowVramChange: noop,
     onPeptideDesignModeChange: noop,
     onPeptideChiralityChange: noop,
+    onPeptideDockingModeChange: noop,
     onPeptideStructureModeChange: noop,
     onPeptideLengthRange: noop,
     onPeptideUseInitialSequenceChange: noop,
@@ -160,4 +162,12 @@ it('offers custom structures at fixed positions independently of pool selection'
   expect(html).toContain('value="U1234567" selected=""');
   expect(html).toContain('Create custom residue…');
   expect(html).toContain('+ Custom residue');
+});
+
+it('offers receptor templates only for D-peptide docking', () => {
+  expect(settings({})).not.toContain('Fixed with template');
+  const html = settings({ peptideChirality: 'd', peptideDockingMode: 'induced_fit' });
+  expect(html).toContain('Fixed with template');
+  expect(html).toContain('Induced fit');
+  expect(settings({ peptideChirality: 'd', backend: 'mol1' })).not.toContain('Induced fit');
 });

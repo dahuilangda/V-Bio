@@ -1,3 +1,5 @@
+import { PeptideDockingField } from './projectDetail/PeptideDockingField';
+import type { PeptideDockingMode } from '../types/models';
 import { ORAL_DELIVERY_BICYCLIC_MIN_LENGTH, ORAL_DELIVERY_MAX_LENGTH, ORAL_DELIVERY_MIN_LENGTH } from '../utils/peptideOralDelivery';
 import {
   createApiToken as createApiTokenServer,
@@ -210,6 +212,7 @@ export function ApiAccessPage() {
   const [builderResultPath, setBuilderResultPath] = useState('./result.zip');
   const [builderPredictionBackend, setBuilderPredictionBackend] = useState<PredictionBackend>('boltz');
   const [builderPeptideDesignMode, setBuilderPeptideDesignMode] = useState<'linear' | 'cyclic' | 'bicyclic'>('bicyclic');
+  const [builderDocking, setBuilderDocking] = useState<PeptideDockingMode>('fixed');
   const [builderPeptideChirality, setBuilderPeptideChirality] = useState<'l' | 'd'>('l');
   const [builderDesignStrategy, setBuilderDesignStrategy] = useState<'esm3' | 'rfd4'>('esm3');
   const [builderSolubility, setBuilderSolubility] = useState(false);
@@ -1422,7 +1425,10 @@ fi
 `;
   const bicyclic = builderPeptideDesignMode === 'bicyclic';
   const oralMin = bicyclic ? ORAL_DELIVERY_BICYCLIC_MIN_LENGTH : ORAL_DELIVERY_MIN_LENGTH;
+  const canSelectReceptor = builderDesignStrategy === 'esm3' && builderPeptideChirality === 'd' &&
+    effectivePredictionBackend === 'protenix2dock';
   const peptideOptions = {
+    ...(canSelectReceptor ? { peptideDockingMode: builderDocking } : {}),
     peptideDesignMode: builderPeptideDesignMode,
     peptideChirality: builderDesignStrategy === 'rfd4' ? 'l' : builderPeptideChirality,
     peptideProposerBackend: builderDesignStrategy,
@@ -1921,10 +1927,11 @@ ${submitTaskIdCapture}`;
                           onChange={(e) => setBuilderPeptideChirality(e.target.value as 'l' | 'd')}
                         >
                           <option value="l">L (natural)</option>
-                          <option value="d" disabled={oralDesign}>D (mirror)</option>
+                          <option value="d" disabled={oralDesign}>D</option>
                         </select>
                       </Field>
                     )}
+                    {canSelectReceptor && <PeptideDockingField value={builderDocking} onChange={setBuilderDocking} />}
                   </>
                 )}
                 {isPeptideDesignWorkflow && (

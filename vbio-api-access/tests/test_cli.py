@@ -204,6 +204,22 @@ class ClientTest(unittest.TestCase):
         self.assertIn("peptide_design_options", error)
         self.assertFalse(self.gateway.requests)
 
+    def test_d_peptide_docking_modes(self):
+        for mode in ("fixed", "d_target_template", "induced_fit"):
+            options = {"peptideChirality": "d", "peptideDockingMode": mode}
+            fields = {"backend": "protenix2dock", "peptide_design_options": options, "peptide_design_target_chain": "A"}
+            self.manifest("peptide_design", fields)
+            preview = json.loads(self.cli("submit", "job.json", "--dry-run").stdout)
+            self.assertEqual(preview["fields"]["peptide_design_options"], options)
+        for key, value in (("peptideChirality", "l"), ("peptideProposerBackend", "rfd4"),
+                           ("peptideDockingMode", "unknown")):
+            fields["peptide_design_options"] = {**options, key: value}
+            self.manifest("peptide_design", fields)
+            self.cli("submit", "job.json", "--dry-run", code=1)
+        self.manifest("peptide_design", {**fields, "backend": "mol1", "peptide_design_options": options})
+        self.cli("submit", "job.json", "--dry-run", code=1)
+        self.assertFalse(self.gateway.requests)
+
     def test_peptide_objectives_are_independent(self):
         for permeability in (False, True):
             for solubility in (False, True):

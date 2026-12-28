@@ -1,3 +1,4 @@
+import type { PeptideDockingMode } from '../../types/models';
 import { useCallback } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 import type {
@@ -30,6 +31,7 @@ import {
   handleRuntimePeptideBinderLengthChangeAction,
   handleRuntimePeptideDesignModeChangeAction,
   handleRuntimePeptideChiralityChangeAction,
+  handleRuntimePeptideDockingModeChangeAction,
   handleRuntimePeptideStructureModeChangeAction,
   handleRuntimePeptideStructureUploadChangeAction,
   handleRuntimePeptideEliteSizeChangeAction,
@@ -78,6 +80,7 @@ export interface UseProjectEditorHandlersResult {
   handleRuntimeLowVramChange: (lowVram: boolean) => void;
   handleRuntimePeptideDesignModeChange: (mode: 'linear' | 'cyclic' | 'bicyclic') => void;
   handleRuntimePeptideChiralityChange: (chirality: 'l' | 'd') => void;
+  handleRuntimePeptideDockingModeChange: (mode: PeptideDockingMode) => void;
   handleRuntimePeptideStructureModeChange: (
     mode: 'auto' | 'helix' | 'hairpin' | 'strand_loop'
   ) => void;
@@ -207,6 +210,10 @@ export function useProjectEditorHandlers<TDraft extends ProjectWorkspaceDraft>({
       peptideDesignMode: mode,
       setDraft
     });
+  }, [setDraft]);
+
+  const handleRuntimePeptideDockingModeChange = useCallback((peptideDockingMode: PeptideDockingMode) => {
+    handleRuntimePeptideDockingModeChangeAction({ peptideDockingMode, setDraft });
   }, [setDraft]);
 
   const handleRuntimePeptideChiralityChange = useCallback((chirality: 'l' | 'd') => {
@@ -442,6 +449,7 @@ export function useProjectEditorHandlers<TDraft extends ProjectWorkspaceDraft>({
     handleRuntimeLowVramChange,
     handleRuntimePeptideDesignModeChange,
     handleRuntimePeptideChiralityChange,
+    handleRuntimePeptideDockingModeChange,
     handleRuntimePeptideStructureModeChange,
     handleRuntimePeptideStructureUploadChange,
     handleRuntimePeptideBinderLengthChange,

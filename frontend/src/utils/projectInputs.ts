@@ -499,6 +499,7 @@ export function buildDefaultInputConfig(workflowKey: string | null | undefined =
       affinityMode: DEFAULT_AFFINITY_MODE as 'score' | 'pose' | 'refine' | 'interface' | 'dock',
       peptideDesignMode: DEFAULT_PEPTIDE_DESIGN_MODE,
       peptideChirality: 'l' as 'l' | 'd',
+      peptideDockingMode: 'fixed' as const,
       peptideStructureMode: 'auto' as const,
       peptideBinderLength: DEFAULT_PEPTIDE_BINDER_LENGTH,
       peptideUseInitialSequence: DEFAULT_PEPTIDE_USE_INITIAL_SEQUENCE,
@@ -641,6 +642,9 @@ function normalizeOptions(value: unknown): PredictionOptions {
     String(raw.peptideChirality ?? rawObj.peptide_chirality ?? 'l').trim().toLowerCase() === 'd'
       ? 'd'
       : 'l';
+  const peptideDockingMode = peptideChirality === 'd' &&
+    (raw.peptideDockingMode === 'd_target_template' || raw.peptideDockingMode === 'induced_fit')
+    ? raw.peptideDockingMode : 'fixed';
   const structureModeRaw = String(
     raw.peptideStructureMode ?? rawObj.peptide_structure_mode ?? 'auto'
   ).trim().toLowerCase();
@@ -795,6 +799,7 @@ function normalizeOptions(value: unknown): PredictionOptions {
       notifyEmail,
       peptideDesignMode,
       peptideChirality,
+      peptideDockingMode,
       peptideStructureMode,
       peptideStructureUpload: isPeptideStructureUpload(raw.peptideStructureUpload)
         ? raw.peptideStructureUpload
@@ -854,6 +859,7 @@ function normalizeOptions(value: unknown): PredictionOptions {
     notifyEmail,
     peptideDesignMode,
     peptideChirality,
+    peptideDockingMode,
     peptideStructureMode,
     peptideStructureUpload: isPeptideStructureUpload(raw.peptideStructureUpload)
       ? raw.peptideStructureUpload

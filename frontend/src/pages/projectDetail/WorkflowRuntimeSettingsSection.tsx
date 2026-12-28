@@ -1,3 +1,5 @@
+import { PeptideDockingField } from './PeptideDockingField';
+import type { PeptideDockingMode } from '../../types/models';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { CustomResidueEditorModal } from './CustomResidueEditorModal';
@@ -103,6 +105,7 @@ export interface WorkflowRuntimeSettingsSectionProps {
   isLowVram: boolean;
   peptideDesignMode: 'linear' | 'cyclic' | 'bicyclic';
   peptideChirality: 'l' | 'd';
+  peptideDockingMode: PeptideDockingMode;
   peptideStructureMode: 'auto' | 'helix' | 'hairpin' | 'strand_loop';
   peptideBinderLength: number;
   peptideLengthMin: number;
@@ -150,6 +153,7 @@ export interface WorkflowRuntimeSettingsSectionProps {
   onLowVramChange: (isLowVram: boolean) => void;
   onPeptideDesignModeChange: (mode: 'linear' | 'cyclic' | 'bicyclic') => void;
   onPeptideChiralityChange: (chirality: 'l' | 'd') => void;
+  onPeptideDockingModeChange: (mode: PeptideDockingMode) => void;
   onPeptideStructureModeChange: (
     mode: 'auto' | 'helix' | 'hairpin' | 'strand_loop'
   ) => void;
@@ -191,6 +195,7 @@ export function WorkflowRuntimeSettingsSection({
   isLowVram,
   peptideDesignMode,
   peptideChirality,
+  peptideDockingMode,
   peptideStructureMode,
   peptideBinderLength,
   peptideLengthMin,
@@ -234,6 +239,7 @@ export function WorkflowRuntimeSettingsSection({
   onLowVramChange,
   onPeptideDesignModeChange,
   onPeptideChiralityChange,
+  onPeptideDockingModeChange,
   onPeptideStructureModeChange,
   onPeptideLengthRange,
   onPeptideUseInitialSequenceChange,
@@ -284,6 +290,7 @@ export function WorkflowRuntimeSettingsSection({
   const normalizedBackend = isAffinityWorkflow ? 'boltz' : normalizePredictionBackend(backend);
   const hasPropertyObjective = isPeptideOralDelivery || isPeptideSolubility;
   const isRfd4Strategy = isPeptideDesignWorkflow && peptideProposerBackend === 'rfd4';
+  const showReceptor = peptideChirality === 'd' && normalizedBackend === 'protenix2dock' && !isRfd4Strategy;
   const dChiralityAvailable =
     engineSupportsChirality(peptideProposerBackend, 'd') &&
     engineSupportsChirality(isRfd4Strategy ? peptideScorerBackend : normalizedBackend, 'd');
@@ -1103,7 +1110,7 @@ export function WorkflowRuntimeSettingsSection({
               <div className="peptide-runtime-grid">
                 <div className="peptide-settings-block">
                   <div className="peptide-settings-block-head">Backbone</div>
-                  <div className="peptide-settings-columns peptide-settings-columns-3">
+                  <div className={showReceptor ? 'peptide-settings-columns' : 'peptide-settings-columns peptide-settings-columns-3'}>
                     <Field label="Peptide Design Mode">
                       <select
                         value={peptideDesignMode}
@@ -1125,7 +1132,7 @@ export function WorkflowRuntimeSettingsSection({
                     </Field>
                     <Field
                       label="Peptide Chirality"
-                      hint="D-peptides require a docking engine and use mirrored structures."
+                      hint="D-peptides require a compatible docking engine."
                     >
                       <select
                         value={peptideChirality}
@@ -1142,7 +1149,7 @@ export function WorkflowRuntimeSettingsSection({
                             ? 'Both engines must support D-peptides'
                             : isPeptideOralDelivery
                               ? 'Permeability supports L-peptides only'
-                              : 'D-design runs the mirror workflow'}
+                              : undefined}
                         >
                           D-peptide
                         </option>
@@ -1167,6 +1174,13 @@ export function WorkflowRuntimeSettingsSection({
                         <option value="strand_loop">Strand-loop</option>
                       </select>
                     </Field>
+                    {showReceptor && (
+                      <PeptideDockingField
+                        value={peptideDockingMode}
+                        onChange={onPeptideDockingModeChange}
+                        disabled={!isEditable}
+                      />
+                    )}
                   </div>
                   <div className="peptide-objectives">
                     <div className="peptide-runtime-switch polar-help-label">

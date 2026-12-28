@@ -25,6 +25,7 @@ from rdkit import Chem
 import numpy as np
 
 from backend.core.errors import DpeptideStaleWorkerError
+from backend.runtime.peptide_docking import docking_mode
 from backend.scheduling.dispatch import dispatch_task
 
 from backend.runtime.design_constants import (
@@ -2082,6 +2083,8 @@ def _dpeptide_prepare_reference_peptide(
     predict_args: Dict[str, Any],
     out_dir: Path,
     binder_length: int,
+    *,
+    mirror: bool = True,
 ) -> Optional[Path]:
     entry = predict_args.get("peptide_structure_input")
     if not isinstance(entry, dict) or not entry.get("content_base64"):
@@ -2103,16 +2106,20 @@ def _dpeptide_prepare_reference_peptide(
             if chain.name == chain_id:
                 pep_chain = chain
                 break
+
+    def is_residue(residue):
+        return {"N", "C", "CA"} <= {atom.name for atom in residue}
+
     if pep_chain is None:
         polys = sorted(
-            (c for c in st[0] if sum(1 for r in c if r.het_flag != "H") >= 3),
-            key=lambda c: sum(1 for r in c if r.het_flag != "H"))
+            (c for c in st[0] if sum(1 for r in c if is_residue(r)) >= 3),
+            key=lambda c: sum(1 for r in c if is_residue(r)))
         if polys:
             pep_chain = polys[0]
     if pep_chain is None:
         raise ValueError(
             "上传的初始肽结构中没有可识别的肽链（需要至少 3 个残基的多聚链）。")
-    residues = [r for r in pep_chain if r.het_flag != "H"]
+    residues = [r for r in pep_chain if is_residue(r)]
     if not (3 <= len(residues) <= 120):
         raise ValueError(
             f"初始肽结构残基数 {len(residues)} 超出设计范围（3-120）。")
@@ -2123,8 +2130,9 @@ def _dpeptide_prepare_reference_peptide(
     for ordinal, residue in enumerate(residues, start=1):
         clone = residue.clone()
         clone.seqid = gemmi.SeqId(ordinal, " ")
-        for atom in clone:
-            atom.pos = gemmi.Position(-atom.pos.x, atom.pos.y, atom.pos.z)
+        if mirror:
+            for atom in clone:
+                atom.pos = gemmi.Position(-atom.pos.x, atom.pos.y, atom.pos.z)
         chain.add_residue(clone)
     model.add_chain(chain)
     out.add_model(model)
@@ -2144,8 +2152,7 @@ def _dpeptide_prepare_reference_peptide(
             )
             serial += 1
     out_path.write_text("\n".join(lines) + "\nEND\n", encoding="utf-8")
-    print(f"[d-peptide] reference peptide mirrored for mode-anchored design "
-          f"({len(residues)} residues)", file=sys.stderr)
+    print(f"[d-peptide] reference peptide ({len(residues)} residues)", file=sys.stderr)
     return out_path
 
 
@@ -2157,6 +2164,7 @@ def _dpeptide_prepare_d_target(
     backend: str,
     work_root: Path,
     seed: int,
+    staged_positions: Optional[Dict[Tuple[str, int], Tuple[str, int]]] = None,
 ) -> Tuple[Path, Path]:
     work_root.mkdir(parents=True, exist_ok=True)
     uploaded = _dpeptide_uploaded_target_structure(predict_args, work_root)
@@ -2193,16 +2201,15 @@ def _dpeptide_prepare_d_target(
             f"文件大小 {uploaded.stat().st_size} bytes. "
             "请上传有效的 PDB/CIF 结构文件。")
 
-    target_d = gemmi.read_structure(str(uploaded))
-    target_d.setup_entities()
-    target_d.remove_alternative_conformations()
+    induced_fit = options.get("peptideDockingMode") == "induced_fit"
     peplm_root = str(_resolve_capability_dir("peptide_lm"))
     if peplm_root not in sys.path:
         sys.path.insert(0, peplm_root)
-    from peplm.dpeptide import mirror as dpm
-    dpm.mirror_structure(target_d)
+    if not induced_fit:
+        from peplm.dpeptide import mirror as dpm
+        dpm.mirror_structure(target_l)
 
-    d_path = work_root / "d_target.pdb"
+    d_path = work_root / ("l_target.pdb" if induced_fit else "d_target.pdb")
     lines: List[str] = []
     serial = 1
     poly_chains_written = 0
@@ -2213,7 +2220,7 @@ def _dpeptide_prepare_d_target(
             return False
         return residue.name == "GLY" or "CB" in names
 
-    for chain in target_d[0]:
+    for chain in target_l[0]:
         polymer = [r for r in chain if r.het_flag != "H"]
         if len(polymer) < 3:
             continue
@@ -2227,6 +2234,8 @@ def _dpeptide_prepare_d_target(
             continue
         chain_letter = chr(ord("A") + poly_chains_written)
         for ordinal, residue in enumerate(polymer[head:tail], start=1):
+            if staged_positions is not None:
+                staged_positions[(chain.name, head + ordinal)] = (chain_letter, ordinal)
             for atom in residue:
                 if atom.element.name == "H":
                     continue
@@ -2253,12 +2262,16 @@ def _dpeptide_stage_conformer_in_pocket(
     linker_ccd: str = "SEZ",
     reference_peptide_path: Optional[Path] = None,
     pose_matters: bool = True,
+    docking: str = "fixed",
 ) -> Path:
     target = gemmi.read_structure(str(d_target_path))
     target.setup_entities()
     conf = gemmi.read_structure(str(conformer_path))
     conf.setup_entities()
     conf.remove_alternative_conformations()
+    if docking == "induced_fit":
+        from peplm.dpeptide.mirror import mirror_structure
+        mirror_structure(conf)
 
     rec_chains = [ch for ch in target[0]
                   if sum(1 for r in ch if r.het_flag != "H") >= 3]
@@ -2271,7 +2284,7 @@ def _dpeptide_stage_conformer_in_pocket(
     wanted_any_pos = {n for _, n in pocket_sequence_contacts}
     for ch in rec_chains:
         for ordinal, residue in enumerate(ch, start=1):
-            if (ch.name, ordinal) not in wanted and ordinal not in wanted_any_pos:
+            if (ch.name, ordinal) not in wanted and (docking != "fixed" or ordinal not in wanted_any_pos):
                 continue
             ca = residue.find_atom("CA", "*")
             if ca is not None:
@@ -2286,7 +2299,7 @@ def _dpeptide_stage_conformer_in_pocket(
         raise ValueError(
             "pocket residues "
             + ",".join(f"{c}:{n}" for c, n in pocket_sequence_contacts)
-            + " not found on the mirrored D-target")
+            + " not found on the receptor")
     if not pocket_pts and not has_reference and pose_matters:
         raise ValueError(
             "D-肽 staging 需要口袋定义(残基或中心)或参考肽结构;无口袋时不存在"
@@ -2540,6 +2553,8 @@ def _dpeptide_dispatch_refine(
     receptor_chain_letters: str = "A",
     msa: Optional[Dict[str, Any]] = None,
     residues: Optional[Dict[str, Any]] = None,
+    docking: str = "fixed",
+    pocket: Optional[List[Tuple[str, int]]] = None,
 ) -> Any:
     bond_pairs = _staged_bicyclic_bond_pairs(staged_path)
     if cyclic_headtail and not bond_pairs:
@@ -2553,7 +2568,11 @@ def _dpeptide_dispatch_refine(
                 "carries no polymer chains")
         poly.sort(key=lambda kv: kv[1])
         pep_letter, pep_len = poly[0]
-        if pep_len >= 4 and (len(poly) == 1 or pep_len * 3 < poly[1][1]):
+        if docking != "fixed":
+            pep_letter = peptide_chain_letter
+            pep_len = dict(poly)[pep_letter]
+            bond_pairs = f"{pep_letter}:1:N,{pep_letter}:{pep_len}:C"
+        elif pep_len >= 4 and (len(poly) == 1 or pep_len * 3 < poly[1][1]):
             bond_pairs = f"{pep_letter}:1:N,{pep_letter}:{pep_len}:C"
     linker_ccd = "SEZ"
     if bond_pairs:
@@ -2595,6 +2614,8 @@ def _dpeptide_dispatch_refine(
                 else {}
             ),
             "blind_peptide": bool(blind),
+            "peptide_docking_mode": docking,
+            **({"peptide_pocket": ",".join(f"{c}:{n}" for c, n in pocket)} if pocket and docking != "fixed" else {}),
             "dpeptide_contract": True,
             **(msa or {}),
             **(residues or {}),
@@ -2678,6 +2699,7 @@ def _dpeptide_collect_refine(
     staged_path: Path,
     refined_cif: Path,
     expect_blind: bool = False,
+    docking: str = "fixed",
 ) -> Dict[str, Any]:
     scratch = task_storage().scratch
     task_tmp = scratch.task_path(str(async_result.id), "dpeptide_task")
@@ -2699,6 +2721,8 @@ def _dpeptide_collect_refine(
         time.sleep(4.0)
 
     metrics = json.loads(conf_path.read_text())
+    if metrics.get("docked_mode", "fixed") != docking:
+        raise DpeptideStaleWorkerError(f"Expected {docking} docking, received {metrics.get('docked_mode')}")
     if expect_blind and not metrics.get("blind_peptide"):
         raise DpeptideStaleWorkerError(
             "protenix worker 未执行 blind_peptide 契约回显不符(期望 blind=True, "
@@ -2706,13 +2730,13 @@ def _dpeptide_collect_refine(
             "运行的是旧任务代码(更新代码后未重启,fork 子进程不会重新加载文件)。"
             "请重启 protenix GPU worker 容器后重跑任务。")
     try:
-        _res = async_result.result
-        _best = (_res.get("best_by_interface") or _res.get("best") or {}) \
-            if isinstance(_res, dict) else {}
-        metrics["interface_score"] = _best.get("interface_score")
-        metrics["ipsae_dom"] = _best.get("ipsae_dom")
-        metrics["ligand_ipsae_max"] = _best.get("ligand_ipsae_max")
-        metrics["chain_iptm"] = _best.get("chain_iptm")
+        if docking == "fixed":
+            result = async_result.result
+            best = (result.get("best_by_interface") or result.get("best") or {}) if isinstance(result, dict) else {}
+        else:
+            best = metrics["interface"]
+        for key in ("interface_score", "ipsae_dom", "ligand_ipsae_max", "chain_iptm"):
+            metrics[key] = best.get(key)
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(f"D-space refine 结果缺少 ipSAE 读数 ({exc})") from exc
     if not isinstance(metrics.get("interface_score"), (int, float)):
@@ -2729,15 +2753,16 @@ def _dpeptide_collect_refine(
         keep_name = f"{keep_name}_{_cand_dir.name}"
     keep_dir = task_storage().scratch.ensure(keep_name)
     shutil.copyfile(staged_path, keep_dir / "staged.pdb")
-    structure_dir = Path(str(metrics.get("structure_dir") or ""))
-    if not str(structure_dir):
-        raise RuntimeError("metrics.structure_dir missing; cannot locate confidence files")
+    if not metrics.get("structure_dir"):
+        raise RuntimeError("Missing refinement structure directory")
+    structure_dir = Path(metrics["structure_dir"])
+    accepted = set(metrics["samples"]) if docking != "fixed" else None
     scored = []
     for conf_json in sorted(structure_dir.glob("confidence_*_model_*.json")):
         payload = json.loads(conf_json.read_text())
         iptm = float(payload.get("iptm") or 0.0)
         cif = structure_dir / conf_json.name.replace("confidence_", "").replace(".json", ".cif")
-        if cif.is_file():
+        if cif.is_file() and (accepted is None or cif.name in accepted):
             scored.append((iptm, cif))
     if not scored:
         raise RuntimeError(
@@ -2765,6 +2790,10 @@ def _dpeptide_collect_refine(
     metrics["shipped_interface_contacts"] = best[7]
     metrics["interface_metric_sample_consistent"] = _apply_shipped_sample_ipsae(
         Path(best[5]), metrics)
+    if docking != "fixed":
+        if not metrics["interface_metric_sample_consistent"] or not isinstance(metrics.get("ipsae_dom"), (int, float)):
+            raise RuntimeError("Missing ipSAE for the selected docking sample")
+        shutil.copyfile(refined_cif, keep_dir / refined_cif.name)
     for r in ranked:
         shutil.copyfile(r[5], keep_dir / Path(r[5]).name)
     if best[6]:
@@ -2931,8 +2960,9 @@ def _apply_shipped_sample_ipsae(shipped_cif: Path, metrics: dict) -> bool:
     for key in ("ipsae_dom", "ligand_ipsae_max"):
         if isinstance(meta.get(key), (int, float)):
             metrics[key] = meta[key]
-    if isinstance(meta.get("ipsae_dom"), (int, float)):
-        metrics["interface_score"] = meta["ipsae_dom"]
+    if not isinstance(meta.get("ipsae_dom"), (int, float)):
+        return False
+    metrics["interface_score"] = meta["ipsae_dom"]
     return True
 
 
@@ -3292,9 +3322,10 @@ def _pocket_collect_refine(
     chirality_label: str,
     expect_blind: bool = False,
     linker_ccd: str = "SEZ",
+    docking: str = "fixed",
 ) -> Dict[str, Any]:
     metrics = _dpeptide_collect_refine(
-        async_result, staged_path, refined_cif, expect_blind=expect_blind)
+        async_result, staged_path, refined_cif, expect_blind=expect_blind, docking=docking)
     refined_path = str(refined_cif)
 
     integrity = _structure_integrity_report(Path(refined_path))
@@ -3403,6 +3434,7 @@ def _assert_product_chirality(
     product_pdb: Path,
     reference_structure_path: Optional[Path] = None,
     rmsd_limit: Optional[float] = 0.5,
+    strict: bool = False,
 ) -> Dict[str, Any]:
     peplm_root = str(_resolve_capability_dir("peptide_lm"))
     if peplm_root not in sys.path:
@@ -3412,11 +3444,17 @@ def _assert_product_chirality(
     st = gemmi.read_structure(str(product_pdb))
     st.setup_entities()
 
-    protein_chains = [
-        chain for chain in st[0]
-        if sum(1 for res in chain if res.het_flag != "H") >= 3
-    ]
-    protein_chains.sort(key=lambda c: -sum(1 for r in c if r.het_flag != "H"))
+    if strict:
+        protein_chains = [
+            chain for chain in st[0]
+            if any({"CA", "C", "N"} <= {a.name for a in residue} for residue in chain)
+        ]
+    else:
+        protein_chains = [
+            chain for chain in st[0]
+            if sum(1 for res in chain if res.het_flag != "H") >= 3
+        ]
+        protein_chains.sort(key=lambda c: -sum(1 for r in c if r.het_flag != "H"))
     if len(protein_chains) < 2:
         raise RuntimeError(
             f"D-peptide product gate failed: expected >=2 protein chains, got "
@@ -3425,11 +3463,18 @@ def _assert_product_chirality(
     receptor_chains = protein_chains[:-1]
     peptide_chain = protein_chains[-1]
 
+    if strict:
+        receptor_chains.sort(key=len, reverse=True)
     rec_report = chirality_report(st, receptor_chains[0].name)
     pep_report = chirality_report(st, peptide_chain.name)
     from peplm.dpeptide import chirality_violations
     rec_bad = chirality_violations(st, receptor_chains[0].name, "L")
     pep_bad = chirality_violations(st, peptide_chain.name, "D")
+    if strict:
+        for chain in receptor_chains[1:]:
+            rec_bad.extend(chirality_violations(st, chain.name, "L"))
+        if rec_bad or pep_bad:
+            raise RuntimeError(f"Invalid docking chirality on {len(rec_bad) + len(pep_bad)} residues")
     if rec_report.n_scored <= 0 or pep_report.n_scored <= 0:
         raise RuntimeError(
             "D-peptide product gate: no scorable CA chiral volumes "
@@ -3646,6 +3691,8 @@ def run_peptide_design_backend(
     proposer_backend_sel = str(
         options.get("peptideProposerBackend")
         or options.get("peptide_proposer_backend") or "esm3").strip().lower()
+    docking = docking_mode(options, "protenix2dock" if peptide_backend == "protenix" else backend, proposer_backend_sel)
+    induced_fit = docking == "induced_fit"
     oral_error = peptide_oral.request_error(options, design_mode, peptide_chirality, proposer_backend_sel)
     if oral_error:
         raise ValueError(oral_error)
@@ -3860,6 +3907,7 @@ def run_peptide_design_backend(
             _ckpt_root.mkdir(parents=True, exist_ok=True)
             payload = json.dumps({
                 "generation": gen,
+                "docked_mode": docking,
                 "completed_tasks": completed_tasks,
                 "evaluated": sorted(evaluated_sequences),
                 "elite_population": elite_population,
@@ -3877,6 +3925,8 @@ def run_peptide_design_backend(
     if _ckpt_path.is_file():
         try:
             _saved = json.loads(_ckpt_path.read_text())
+            if _saved.get("docked_mode", "fixed") != docking:
+                raise RuntimeError("Checkpoint receptor mode differs from the current design")
             if _saved.get("pareto_objectives", [] if solubility else objectives) != objectives:
                 raise RuntimeError("Checkpoint objectives differ from the requested peptide objectives")
             if "pareto_objectives" not in _saved and oral and not solubility:
@@ -4032,12 +4082,23 @@ def run_peptide_design_backend(
         if template_inputs:
             predict_args = dict(predict_args)
             predict_args["template_inputs"] = template_inputs
+        staged_positions = {}
         l_target, d_target_staged = _dpeptide_prepare_d_target(
             predict_args, base_yaml_data, options, target_chain_id,
             normalize_peptide_backend(backend),
             Path(temp_dir) / "d_target_prep", int(seed if isinstance(seed, int) else 7),
+            staged_positions=staged_positions,
         )
-        dpeptide_reference_target = l_target
+        if docking != "fixed" and pocket_sequence_contacts:
+            chains = {chain for chain, _ in staged_positions}
+            mapped = []
+            for chain, pos in pocket_sequence_contacts:
+                key = (next(iter(chains)) if len(chains) == 1 else chain, pos)
+                if key not in staged_positions:
+                    raise ValueError(f"Pocket residue {chain}:{pos} is absent from the staged receptor")
+                mapped.append(staged_positions[key])
+            pocket_sequence_contacts = mapped
+        dpeptide_reference_target = d_target_staged if induced_fit else l_target
         d_reference_peptide = None
         if predict_args.get("peptide_structure_input"):
             if not template_inputs:
@@ -4046,13 +4107,13 @@ def run_peptide_design_backend(
                     "坐标系，而从头预测的靶标坐标帧无法与参考肽匹配。")
             d_reference_peptide = _dpeptide_prepare_reference_peptide(
                 predict_args, Path(temp_dir) / "d_peptide_ref_prep",
-                binder_length=binder_length)
+                binder_length=binder_length, mirror=not induced_fit)
     else:
         d_reference_peptide = None
     blind_linear_route = (
         peptide_chirality == 'd' and d_reference_peptide is None)
     if (peptide_chirality == 'd' and not pocket_sequence_contacts
-            and not blind_linear_route):
+            and not blind_linear_route and docking == "fixed"):
         raise ValueError(
             "D-肽设计(双环/参考锚定)必须提供口袋定义或上传初始肽结构。")
 
@@ -4537,6 +4598,7 @@ def run_peptide_design_backend(
                             require_bonds=(design_mode == "bicyclic"),
                             chirality_label="d",
                             expect_blind=blind_linear_route,
+                            docking=docking,
                             linker_ccd=linker_ccd,
                         )
                         d_space_refined = gate_result["refined"]
@@ -4548,6 +4610,7 @@ def run_peptide_design_backend(
                             Path(ctx["staged_path"]),
                             Path(ctx["refined_cif"]),
                             expect_blind=blind_linear_route,
+                            docking=docking,
                         )
                         d_space_refined = str(ctx["refined_cif"])
                         if design_mode == "bicyclic":
@@ -4577,8 +4640,11 @@ def run_peptide_design_backend(
                                     "reject_reason": "refined_ring_bonds_broken",
                                 })
                                 return
-                    chirality_penalty = _dpeptide_refined_chirality_gate(
-                        Path(d_space_refined))
+                    if induced_fit:
+                        _assert_product_chirality(Path(d_space_refined), strict=True)
+                        chirality_penalty = 0.0
+                    else:
+                        chirality_penalty = _dpeptide_refined_chirality_gate(Path(d_space_refined))
                     if design_mode == "cyclic":
                         ring = cyclic_headtail_bond_report(Path(d_space_refined))
                         if not ring.get("all_bonded"):
@@ -4706,11 +4772,11 @@ def run_peptide_design_backend(
                             "拒绝以空值评分(评分目标=ipSAE): "
                             f"{sorted(d_space_metrics.keys())}")
                     pair_iptm = float(refined_ipsae)
-                    pair_iptm_formula = "d_space_refined_ipsae"
+                    pair_iptm_formula = "induced_fit_ipsae" if induced_fit else "d_space_refined_ipsae"
                     chain_plddt = d_space_metrics.get("chain_mean_plddt")
-                    _pep_key = (sorted(chain_plddt)[-1]
-                                if isinstance(chain_plddt, dict) and chain_plddt
-                                else None)
+                    _pep_key = d_space_metrics.get("peptide_chain")
+                    if not _pep_key and isinstance(chain_plddt, dict) and chain_plddt:
+                        _pep_key = sorted(chain_plddt)[-1]
                     if (not isinstance(chain_plddt, dict)
                             or _pep_key is None
                             or not isinstance(chain_plddt.get(_pep_key), (int, float))
@@ -4813,6 +4879,7 @@ def run_peptide_design_backend(
                 "pair_iptm_target_binder": pair_iptm_target_binder,
                 "pair_iptm_target_linker": pair_iptm_target_linker,
                 "pair_iptm_formula": pair_iptm_formula,
+                **({"docked_mode": docking} if peptide_chirality == "d" else {}),
                 "pair_iptm_resolved": pair_iptm is not None,
                 "ipsae_dom": metrics.get("ipsae_dom"),
                 "ligand_ipsae_max": metrics.get("ligand_ipsae_max"),
@@ -5067,6 +5134,7 @@ def run_peptide_design_backend(
                         linker_ccd=linker_ccd,
                         reference_peptide_path=d_reference_peptide,
                         pose_matters=not blind_linear_route,
+                        docking=docking,
                     )
                     refined_cif = str(Path(candidate_dir) / "d_space_refined.cif")
                     if pocket_sequence_contacts and d_reference_peptide is not None:
@@ -5089,21 +5157,23 @@ def run_peptide_design_backend(
                     _staged_for_dispatch = Path(staged_path)
                     _seed_for_dispatch = _seed_v
 
-                    def dispatch(_staged: Path = _staged_for_dispatch, _seed: int = _seed_for_dispatch):  # noqa: E731
+                    def dispatch(_staged=_staged_for_dispatch, _seed=_seed_for_dispatch,
+                                 _mods=job.get("modifications")):
                         _st = gemmi.read_structure(str(_staged))
                         _st.setup_entities()
                         _poly = [ch.name for ch in _st[0]
                                  if sum(1 for r in ch if r.het_flag != "H") >= 3]
                         _pep_letter = _poly[-1] if _poly else "B"
-                        _rec_letters = ",".join(_poly[:-1]) if len(_poly) > 1 else "A"
+                        _rec_letters = "".join(_poly[:-1]) if len(_poly) > 1 else "A"
                         return _dpeptide_dispatch_refine(
                             _staged, _seed, build_capability_queue("protenix", "default"),
                             blind=blind_linear_route,
+                            docking=docking, pocket=pocket_sequence_contacts,
                             cyclic_headtail=(design_mode == "cyclic"),
                             peptide_chain_letter=_pep_letter,
                             receptor_chain_letters=_rec_letters,
                             msa=MsaPolicy.from_args(predict_args).as_args(),
-                            residues=_refine_residues(job.get("modifications"), _pep_letter, ccd_resolution))
+                            residues=_refine_residues(_mods, _pep_letter, ccd_resolution))
                 except (RuntimeError, ValueError) as d_exc:
                     stage_contexts.append({
                         "reject": (
@@ -5308,7 +5378,7 @@ def run_peptide_design_backend(
                             break
                         keep_staged = keep_dir / "staged.pdb"
                         keep_samples = sorted(keep_dir.glob("d_space_staged_model_*.cif"))
-                        if keep_staged.is_file() and keep_samples:
+                        if docking == "fixed" and keep_staged.is_file() and keep_samples:
                             if _pdb_peptide_sequence(keep_staged) == \
                                     str(next_row.get("sequence") or "").strip().upper():
                                 staged_path = str(keep_samples[0])
@@ -5322,9 +5392,12 @@ def run_peptide_design_backend(
                         file=sys.stderr)
                     structure_source_for_rank = ""
                 else:
-                    from peplm.dpeptide import flip_product as _row_flip
                     display_path = Path(temp_dir) / f"_display_rank_{rank:02d}.pdb"
-                    _row_flip(Path(staged_path), display_path)
+                    if induced_fit:
+                        gemmi.read_structure(str(staged_path)).write_pdb(str(display_path))
+                    else:
+                        from peplm.dpeptide import flip_product
+                        flip_product(Path(staged_path), display_path)
                     if dpeptide_reference_target and Path(dpeptide_reference_target).is_file():
                         rmsd = _dpeptide_align_product_to_input(
                             display_path, Path(dpeptide_reference_target))
@@ -5395,6 +5468,7 @@ def run_peptide_design_backend(
                         if dpeptide_reference_target and Path(dpeptide_reference_target).is_file()
                         else None),
                     rmsd_limit=None,
+                    strict=docking != "fixed",
                 )
                 integrity = _structure_integrity_report(_prod_path)
                 if not integrity.get("all_intact"):
@@ -5410,8 +5484,9 @@ def run_peptide_design_backend(
                 if _prod_path.exists():
                     zipf.write(str(_prod_path), "structures/product_Ltarget_Dpeptide.pdb")
                     product_note = {
-                        "flip_product": "structures/product_Ltarget_Dpeptide.pdb",
-                        "route": "d_target_mirror_pocket_inpaint",
+                        "product" if induced_fit else "flip_product": "structures/product_Ltarget_Dpeptide.pdb",
+                        "route": "native_d_peptide" if induced_fit else "d_target_mirror_pocket_inpaint",
+                        "docked_mode": docking,
                         "product_chirality": gate,
                         "linker_bonds": bond_report,
                     }

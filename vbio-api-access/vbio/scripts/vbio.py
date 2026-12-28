@@ -274,6 +274,13 @@ def validate_peptide_design(fields, files):
     if mode not in ("linear", "cyclic", "bicyclic"):
         raise ValueError("Select a peptideDesignMode of linear, cyclic or bicyclic.")
     proposer, scorer = peptide_engines(fields, options)
+    docking = options.get("peptideDockingMode", "fixed")
+    if docking not in ("fixed", "d_target_template", "induced_fit"):
+        raise ValueError("Invalid peptideDockingMode.")
+    if docking != "fixed" and (
+        proposer != "esm3" or fields["backend"] != "protenix2dock" or options.get("peptideChirality") != "d"
+    ):
+        raise ValueError("Receptor templates require D-peptide design with ESM3 and protenix2dock.")
     if mode != "linear" and scorer not in PROTENIX_ENGINES:
         raise ValueError("Cyclic and bicyclic design need a Protenix scoring engine: protenix or protenix2dock.")
     solubility = options.get("peptideSolubility", False)

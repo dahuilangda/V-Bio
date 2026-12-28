@@ -1,3 +1,4 @@
+import type { PeptideDockingMode } from '../../types/models';
 import type { CSSProperties, Dispatch, KeyboardEvent, PointerEvent, ReactNode, RefObject, SetStateAction } from 'react';
 import type {
   AffinityDockPocket,
@@ -158,6 +159,7 @@ interface UseProjectWorkflowSectionPropsInput {
   lowVram: boolean;
   peptideDesignMode: 'linear' | 'cyclic' | 'bicyclic';
   peptideChirality: 'l' | 'd';
+  peptideDockingMode: PeptideDockingMode;
   peptideStructureMode: 'auto' | 'helix' | 'hairpin' | 'strand_loop';
   peptideBinderLength: number;
   peptideLengthMin: number;
@@ -217,6 +219,7 @@ interface UseProjectWorkflowSectionPropsInput {
   onLowVramChange: (lowVram: boolean) => void;
   onPeptideDesignModeChange: (mode: 'linear' | 'cyclic' | 'bicyclic') => void;
   onPeptideChiralityChange: (chirality: 'l' | 'd') => void;
+  onPeptideDockingModeChange: (mode: PeptideDockingMode) => void;
   onPeptideStructureModeChange: (mode: 'auto' | 'helix' | 'hairpin' | 'strand_loop') => void;
   onPeptideLengthRange: (min: number, max: number) => void;
   onPeptideUseInitialSequenceChange: (value: boolean) => void;
@@ -386,6 +389,7 @@ export function useProjectWorkflowSectionProps({
   onLowVramChange,
   peptideDesignMode,
   peptideChirality,
+  peptideDockingMode,
   peptideStructureMode,
   peptideBinderLength,
   peptideLengthMin,
@@ -430,6 +434,7 @@ export function useProjectWorkflowSectionProps({
   peptideBicyclicCys3Pos,
   onPeptideDesignModeChange,
   onPeptideChiralityChange,
+  onPeptideDockingModeChange,
   onPeptideStructureModeChange,
   onPeptideLengthRange,
   onPeptideUseInitialSequenceChange,
@@ -688,6 +693,7 @@ export function useProjectWorkflowSectionProps({
         isLowVram: lowVram,
         peptideDesignMode,
         peptideChirality,
+        peptideDockingMode,
         peptideStructureMode,
         peptideBinderLength,
         peptideLengthMin,
@@ -729,6 +735,7 @@ export function useProjectWorkflowSectionProps({
         onLowVramChange,
         onPeptideDesignModeChange,
         onPeptideChiralityChange,
+        onPeptideDockingModeChange,
         onPeptideStructureModeChange,
         onPeptideLengthRange,
         onPeptideUseInitialSequenceChange,

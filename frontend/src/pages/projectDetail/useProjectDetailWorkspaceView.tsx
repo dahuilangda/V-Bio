@@ -1034,6 +1034,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     handleRuntimeLowVramChange,
     handleRuntimePeptideDesignModeChange,
     handleRuntimePeptideChiralityChange,
+    handleRuntimePeptideDockingModeChange,
     handleRuntimePeptideStructureModeChange,
     handleRuntimePeptideStructureUploadChange,
     handleRuntimePeptideBinderLengthChange,
@@ -1416,6 +1417,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     lowVram: draft.inputConfig.options.lowVram ?? false,
     peptideDesignMode: draft.inputConfig.options.peptideDesignMode ?? 'linear',
     peptideChirality: draft.inputConfig.options.peptideChirality ?? 'l',
+    peptideDockingMode: draft.inputConfig.options.peptideDockingMode ?? 'fixed',
     peptideStructureMode: draft.inputConfig.options.peptideStructureMode ?? 'auto',
     peptideBinderLength: draft.inputConfig.options.peptideBinderLength ?? 20,
     peptideLengthMin: draft.inputConfig.options.peptideLengthMin
@@ -1468,6 +1470,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     onLowVramChange: handleRuntimeLowVramChange,
     onPeptideDesignModeChange: handleRuntimePeptideDesignModeChange,
     onPeptideChiralityChange: handleRuntimePeptideChiralityChange,
+    onPeptideDockingModeChange: handleRuntimePeptideDockingModeChange,
     onPeptideStructureModeChange: handleRuntimePeptideStructureModeChange,
     onPeptideStructureUploadChange: handleRuntimePeptideStructureUploadChange,
     onPeptideLengthRange: handleRuntimePeptideLengthRange,
@@ -1739,6 +1742,10 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       const peptideChirality = readText(patch.peptideChirality).trim().toLowerCase();
       if (peptideChirality === 'l' || peptideChirality === 'd') {
         handleRuntimePeptideChiralityChange(peptideChirality as 'l' | 'd');
+      }
+      const docking = patch.peptideDockingMode;
+      if (docking === 'fixed' || docking === 'induced_fit' || docking === 'd_target_template') {
+        handleRuntimePeptideDockingModeChange(docking);
       }
       const peptideBicyclicLinkerCcd = readText(patch.peptideBicyclicLinkerCcd).trim();
       if (peptideBicyclicLinkerCcd === 'SEZ' || peptideBicyclicLinkerCcd === '29N' || peptideBicyclicLinkerCcd === 'ZBR') {

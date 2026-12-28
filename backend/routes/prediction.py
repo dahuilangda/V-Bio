@@ -540,7 +540,12 @@ def register_prediction_routes(
                     f"RFD4 bicyclic design cannot close with the linker {_linker}; use one of "
                     f"{sorted(c for c in _bcl.LINKERS if _bcl.supported_by(c, 'rfd4'))}.")}), 400
         if workflow == 'peptide_design':
+            from backend.runtime.peptide_docking import docking_mode
             from backend.runtime.peptide_oral import request_error as oral_request_error
+            try:
+                docking_mode(peptide_design_options, backend, proposer_backend_sel)
+            except ValueError as exc:
+                return jsonify({'error': str(exc)}), 400
             oral_error = oral_request_error(
                 peptide_design_options, design_mode,
                 str(peptide_design_options.get('peptideChirality')

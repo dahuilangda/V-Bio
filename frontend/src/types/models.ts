@@ -141,6 +141,8 @@ export interface VirtualScreeningPredictionRecord {
   resultBundleHydrated?: boolean;
 }
 
+export type PeptideDockingMode = 'fixed' | 'd_target_template' | 'induced_fit';
+
 export interface PredictionOptions {
   seed: number | null;
   virtualScreeningInput?: string;
@@ -153,6 +155,7 @@ export interface PredictionOptions {
   notifyEmail?: string | null;
   peptideDesignMode?: PeptideDesignMode;
   peptideChirality?: 'l' | 'd';
+  peptideDockingMode?: PeptideDockingMode;
   peptideProposerBackend?: 'esm3' | 'rfd4';
   peptideScorerBackend?: string;
   peptideStructureMode?: 'auto' | 'helix' | 'hairpin' | 'strand_loop';

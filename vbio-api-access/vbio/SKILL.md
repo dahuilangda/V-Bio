@@ -1,6 +1,6 @@
 ---
 name: vbio
-description: Use this skill when a user mentions V-Bio, Command Builder, an API token, a project, a draft, a task ID, a result ZIP or a .vbio file, or asks to predict a structure, design a peptide (linear, cyclic, bicyclic, permeable, soluble, ESM3, RFD4), dock or screen through V-Bio. It prepares, validates, submits and tracks these jobs through API Access and downloads their results. Not for rendering structures (use the pymol skill) or for submitting Lead Optimization jobs (web app only).
+description: Use this skill when a user mentions V-Bio, Command Builder, an API token, a project, a draft, a task ID, a result ZIP or a .vbio file, or asks to predict a structure, design a peptide (linear, cyclic, bicyclic, D-peptide, induced fit, permeable, soluble, ESM3, RFD4), dock or screen through V-Bio. It prepares, validates, submits and tracks these jobs through API Access and downloads their results. Not for rendering structures (use the pymol skill) or for submitting Lead Optimization jobs (web app only).
 license: Apache-2.0
 compatibility: Requires Python 3.8+, curl on PATH and network access to the V-Bio gateway from the machine that runs the assistant. A local copy of V-Bio is not needed.
 metadata:

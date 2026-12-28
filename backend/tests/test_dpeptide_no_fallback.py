@@ -270,11 +270,9 @@ def test_product_gate_mixed_peptide_rejects(tmp_dir):
 
 def test_blind_peptide_flag_parses_and_defaults_off():
     import capabilities.protenix2dock.protenix2dock as p2d
-    parser = p2d.build_parser() if hasattr(p2d, "build_parser") else None
-    if parser is None:
-        pytest.skip("argparse not exposed as build_parser")
-    args = parser.parse_args(["--mode", "peptide", "--input", "x.pdb"])
-    assert args.blind_peptide is False
+    args = ["--mode", "peptide", "--input", "x.pdb", "--output_dir", "out"]
+    assert not p2d.parse_args(args).blind_peptide
+    assert p2d.parse_args([*args, "--blind_peptide"]).blind_peptide
 
 
 def test_auto_msa_mode_length_boundary():
