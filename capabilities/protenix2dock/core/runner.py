@@ -73,12 +73,16 @@ def run_protenix(
     sigma_max: float,
     guidance_enable: bool,
     low_vram: bool,
+    deterministic: bool = False,
 ) -> Path:
     """Run one Protenix inference job via the stock InferenceRunner."""
     import os
 
     if low_vram:
         os.environ.setdefault("PROTENIX_LOW_VRAM", "1")
+
+    if deterministic:
+        os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
 
     from runner.inference import InferenceRunner, infer_predict
 
@@ -94,6 +98,8 @@ def run_protenix(
         guidance_enable=guidance_enable,
     )
     runner = InferenceRunner(configs)
+    if deterministic:
+        configs.deterministic = True
     infer_predict(runner, configs)
     return output_dir
 

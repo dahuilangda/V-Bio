@@ -3,7 +3,7 @@ import type { PeptideDockingMode } from '../../types/models';
 
 const hints = {
   fixed: 'Mirror the target and keep it rigid during diffusion.',
-  d_target_template: 'Use the mirrored target in every Pairformer cycle and keep it rigid during diffusion.',
+  d_target_template: 'Both chains interact in every Pairformer block. The mirrored receptor stays fixed.',
   induced_fit: 'Dock a D-peptide on the native target. Nearby side chains can rotate while the backbone stays fixed.'
 };
 

@@ -54,6 +54,24 @@ class ProteinChainData:
     residues: list[dict] = field(default_factory=list)
     seqids: list[tuple[int, str]] = field(default_factory=list)
 
+    @classmethod
+    def from_sequence(cls, chain_name: str, sequence: str, codes: dict[str, dict[str, str]]) -> ProteinChainData:
+        if set(codes) - {str(i) for i in range(1, len(sequence) + 1)}:
+            raise ValueError(f"Residue code outside chain {chain_name}")
+        residues = []
+        for position, letter in enumerate(sequence, 1):
+            entry = codes.get(str(position))
+            if entry is None:
+                if letter not in THREE_TO_ONE.values():
+                    raise ValueError(f"Unknown residue {letter} at {chain_name}:{position}")
+                residues.append({"ccd": None})
+            else:
+                code = str(entry["ccd"]).strip().upper()
+                if not code or str(entry["base"]).strip().upper() != letter:
+                    raise ValueError(f"Residue code conflicts with sequence at {chain_name}:{position}")
+                residues.append({"ccd": code, "residue_name": code})
+        return cls(chain_name, sequence, residues)
+
     @property
     def modifications(self) -> list[dict]:
         return [

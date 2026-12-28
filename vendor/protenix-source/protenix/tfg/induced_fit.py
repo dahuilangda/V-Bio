@@ -22,6 +22,9 @@ def condition_reference(features, channels):
     template = Templates.from_data_dict(channels)
     if template.aatype.shape[1] != features["asym_id"].numel():
         raise ValueError("Receptor template and model token tables differ")
+    if "receptor_tokens" in channels:
+        features["p2d_receptor_tokens"] = torch.as_tensor(
+            channels["receptor_tokens"], dtype=torch.long, device=ref.device)
     for key, value in template.as_protenix_dict().items():
         if key not in {"template_atom_mask", "template_atom_positions"}:
             features[key] = torch.as_tensor(value, device=ref.device)

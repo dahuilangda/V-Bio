@@ -26,7 +26,7 @@ from core.geometry_tables import ideal_bond_length
 from core.induced_fit import peptide_stereo, receptor_template, receptor_torsions
 from core.input_prep import build_peptide_complex_input, resolve_msa
 from core.scaffold import predict_scaffold
-from core.structure import load_residue_codes, parse_protein_chains
+from core.structure import ProteinChainData, load_residue_codes, parse_protein_chains
 from core.topology import free_atom_bonds
 
 log = logging.getLogger("protenix2dock")
@@ -259,6 +259,8 @@ def write_engine_state(
         d_entities = (peptide_entity,)
     coords, mask, info = align_complex_init_coords(
         input_json, complex_path, entity_chain_names, require_complete=score_only, d_entities=d_entities)
+    peptide_rows = info["entity_rows"][peptide_entity]
+    infer_disulfides = bool(mask[peptide_rows].any())
     if complete_from_reference or d_entities:
         ref = info["ref_pos"].copy()
         for entity in d_entities:
@@ -270,13 +272,13 @@ def write_engine_state(
                 log.info("entity %d: %d atom(s) placed from the CCD reference geometry",
                          entity, completed)
     elements = np.char.upper(np.asarray(info["elements"]).astype(str))
-    peptide_rows = info["entity_rows"][peptide_entity]
     free_entities = {peptide_entity, *((linker_entity,) if linker_entity is not None else ())}
     headtail = _headtail_flags(
         staged_bond_pairs, [entity_chain_names[peptide_entity]],
         int(info["res_id"][peptide_rows].max()))
     pairwise = compute_free_chain_tfg_constraints(
-        info, coords, mask, free_entities=free_entities, cyclic_chains=any(headtail))
+        info, coords, mask, free_entities=free_entities, cyclic_chains=any(headtail),
+        detect_disulfides=infer_disulfides)
     vdw = compute_vdw_shell_constraints(
         info, peptide_rows,
         interchain_bond_pairs=_interchain_bond_rows(info, covalent_bonds) or None)
@@ -307,12 +309,15 @@ def write_engine_state(
                  restrict_to_projected(constraints))
 
     init_mask = mask.copy()
+    init_coords = coords
     if blind_peptide:
+        init_coords = coords.copy()
+        init_coords[peptide_rows] = 0.0
         init_mask[peptide_rows] = 0.0
         log.info("blind peptide: %d peptide atoms start from pure noise (full schedule)",
                  int((mask[peptide_rows] > 0).sum()))
     init_npz = work_dir / "init_coords.npz"
-    np.savez(init_npz, coords=coords, mask=init_mask)
+    np.savez(init_npz, coords=init_coords, mask=init_mask)
     os.environ["PROTENIX_INIT_COORDS_PATH"] = str(init_npz)
 
     ref_mask = np.zeros(len(coords), dtype=np.float32)
@@ -346,7 +351,7 @@ def write_engine_state(
     if "pairwise_distance_index" in constraints:
         motion = ((mask > 0) & (ref_mask <= 0)).astype(np.float32)
         topology = free_atom_bonds(
-            info, coords, mask, ref_mask,
+            info, coords if infer_disulfides else None, mask, ref_mask,
             [(first, second) for first, second, _ in staged])
         save_engine_channel(work_dir, info, constraints, topology, motion)
 
@@ -465,33 +470,34 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
     complex_path = center_complex_on_receptor(
         complex_path, work_dir, peptide_letters, linker_letters)
 
-    if not peptide_letters:
-        raise SystemExit("peptide mode requires --peptide_chain")
+    if len(peptide_letters) != 1:
+        raise SystemExit("peptide mode requires one --peptide_chain")
+    peptide_id = peptide_letters[0]
+    codes = load_residue_codes(getattr(args, "residue_codes", None)).get(peptide_id.upper(), {})
+    chains = parse_protein_chains(complex_path, residue_codes={peptide_id.upper(): codes})
+    peptide_chains = [c for c in chains if c.chain_name.upper() == peptide_id.upper()]
+    if len(peptide_chains) > 1:
+        raise SystemExit(f"Ambiguous peptide chain {peptide_id}")
     receptor_letters = [
-        c for c in parse_protein_chains(complex_path)
-        if c.chain_name not in peptide_letters and c.chain_name not in linker_letters
+        c for c in chains if c.chain_name.upper() != peptide_id.upper() and c.chain_name not in linker_letters
     ]
     receptor_names = [c.chain_name for c in receptor_letters]
     if not receptor_names:
         raise SystemExit("peptide mode requires at least one receptor protein chain")
 
-    peptide_chains = parse_protein_chains(
-        complex_path, keep_chains=peptide_letters,
-        residue_codes=load_residue_codes(getattr(args, "residue_codes", None)))
-    if len(peptide_chains) != 1:
-        raise SystemExit(
-            f"peptide mode expects exactly one peptide chain, got "
-            f"{[c.chain_name for c in peptide_chains]}"
-        )
-    peptide = peptide_chains[0]
-    if args.peptide_sequence:
-        authoritative = str(args.peptide_sequence).strip().upper()
-        if len(authoritative) != len(peptide.sequence):
+    sequence = str(args.peptide_sequence or "").strip().upper()
+    if not peptide_chains:
+        if not args.blind_peptide or not sequence:
+            raise SystemExit(f"Missing chain {peptide_id}. Receptor-only input requires --blind_peptide and --peptide_sequence.")
+        peptide = ProteinChainData.from_sequence(peptide_id, sequence, codes)
+    else:
+        peptide = peptide_chains[0]
+        if sequence and len(sequence) != len(peptide.sequence):
             raise SystemExit(
-                f"--peptide_sequence length {len(authoritative)} does not match "
+                f"--peptide_sequence length {len(sequence)} does not match "
                 f"the parsed peptide chain ({len(peptide.sequence)})"
             )
-        peptide.sequence = authoritative
+        peptide.sequence = sequence or peptide.sequence
 
     msa_cache = Path(args.msa_cache_dir) if args.msa_cache_dir else None
     msa_paths = {
@@ -547,7 +553,7 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
         score_only=bool(getattr(args, "score_only", False)),
         induced_fit=bool(getattr(args, "induced_fit", False)),
         d_target_template=bool(getattr(args, "d_target_template", False)),
-        complete_from_reference=False,
+        complete_from_reference=not peptide_chains,
         work_dir=work_dir,
     )
     return input_json, state

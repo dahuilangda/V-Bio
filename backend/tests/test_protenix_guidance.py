@@ -386,6 +386,38 @@ def test_the_last_diffusion_step_ends_on_the_projected_structure():
     assert torch.allclose(earlier, noisy - 1.5 * (noisy - goal))
 
 
+@pytest.mark.parametrize("template", [False, True])
+def test_joint_rotation_restores_the_pinned_frame_before_projection(monkeypatch, template):
+    torch = pytest.importorskip("torch")
+    engine = _engine("protenix.tfg.engine")
+    rotation = torch.tensor([[0., 1., 0.], [-1., 0., 0.], [0., 0., 1.]])
+    noisy = torch.arange(12, dtype=torch.float32).reshape(1, 4, 3)
+    reference = noisy[0] + 5
+    pin = torch.tensor([True, False, True, False])
+    features = {"p2d_pin": pin, "p2d_ref": reference}
+    if template:
+        features["p2d_receptor_tokens"] = torch.tensor([0, 2])
+
+    def denoise(**kwargs):
+        x = kwargs["x_noisy"]
+        torch.testing.assert_close(x, noisy @ rotation if template else noisy)
+        return 2 * x
+
+    def project(coords, feats, params):
+        torch.testing.assert_close(coords[:, pin], reference[None, pin])
+        torch.testing.assert_close(coords[:, ~pin], 2 * noisy[:, ~pin])
+        return torch.zeros_like(coords)
+
+    monkeypatch.setattr(engine, "augment_complex", lambda x: (x @ rotation, rotation))
+    with torch.no_grad():
+        result = _engine_with(project, name="ShiftPotential").step(
+            denoise, x=noisy, t_hat=torch.tensor([0.02]), c_tau=torch.tensor([0.0]),
+            step_scale_eta=1.5, step_i=0, num_diffusion_steps=1, input_feature_dict=features,
+            s_inputs=None, s_trunk=None, z_trunk=None, pair_z=None, p_lm=None, c_l=None,
+            chunk_size=None, inplace_safe=False, enable_efficient_fusion=False)
+    torch.testing.assert_close(result, torch.where(pin[:, None], reference, 2 * noisy))
+
+
 def test_disabling_guidance_under_a_pocket_is_refused(monkeypatch):
     with pytest.raises(RuntimeError, match="without an enforcement path"):
         _guidance(monkeypatch, PROTENIX_POCKET_GUIDANCE="1", PROTENIX_DISABLE_TFG="1")

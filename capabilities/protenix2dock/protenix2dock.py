@@ -96,22 +96,15 @@ def parse_args(argv=None):
                    help="D-peptide docking with flexible receptor side chains in the native target frame")
     p.add_argument("--peptide_pocket", help="Receptor contacts by chain and sequence position, e.g. A:10,A:23")
     p.add_argument("--blind_peptide", action="store_true",
-                   help="peptide mode: peptide denoises from PURE NOISE "
-                        "(receptor still pinned = blind inpainting). The "
-                        "PairFormer trunk + MSA conditioning produce the "
-                        "binding pose; staged peptide coordinates are only "
-                        "used for the chemistry (bond/angle) TFG constraints. "
-                        "Uses the FULL noise schedule (sigma_max 160, 200 "
-                        "steps) instead of the local refine schedule"
-                        "guidance is pose-independent and composes with it.")
+                   help="Start the peptide from noise. With receptor-only input, supply --peptide_sequence.")
     p.add_argument("--peptide_chain",
-                   help="peptide chain(s) in the input complex (free, proteinChain)")
+                   help="chain ID for the free peptide")
     p.add_argument("--linker_chain",
                    help="bicyclic linker chain in the input complex (CCD ligand)")
     p.add_argument("--linker_ccd", default="SEZ",
                    help="CCD code of the linker (default SEZ)")
     p.add_argument("--peptide_sequence",
-                   help="authoritative one-letter peptide sequence (default: parsed from the complex)")
+                   help="one-letter peptide sequence, required with receptor-only --blind_peptide")
     p.add_argument("--residue_codes",
                    help="JSON mapping each chain to polymer positions that name a CCD code "
                         "and its parent letter, for residues whose PDB name is truncated")
@@ -139,6 +132,8 @@ def parse_args(argv=None):
         args.mode != "peptide" or args.score_only or args.no_guidance
     ):
         p.error("Receptor templates require guided peptide diffusion")
+    if args.blind_peptide and args.score_only:
+        p.error("--blind_peptide and --score_only are mutually exclusive")
     if args.peptide_pocket and not (args.induced_fit or args.d_target_template):
         p.error("--peptide_pocket requires --induced_fit or --d_target_template")
     if args.d_target_template and not args.input:
@@ -395,6 +390,8 @@ def main(argv=None):
 
     peptide_info = None
     if args.mode in ("peptide", "rediffuse"):
+        if args.d_target_template:
+            np.random.seed(args.seed % (2**32))
         input_json, peptide_info = run_engine(args, work_dir)
         coords, mask = peptide_info["coords"], peptide_info["mask"]
         log.info(
@@ -464,6 +461,7 @@ def main(argv=None):
         sigma_max=sigma_max if sigma_max > 0 else 160.0,
         guidance_enable=guidance,
         low_vram=args.low_vram,
+        deterministic=args.d_target_template,
     )
 
     summary = collect_results(output_dir)

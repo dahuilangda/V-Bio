@@ -133,7 +133,10 @@ def receptor_template(info, coords, receptor_mask, *, d_target):
         mask[0, token, slots] = 1
     if not mask.any():
         raise ValueError("No receptor template frames")
-    return {"template_aatype": types, "template_atom_positions": positions, "template_atom_mask": mask}
+    template = {"template_aatype": types, "template_atom_positions": positions, "template_atom_mask": mask}
+    if d_target:
+        template["receptor_tokens"] = np.unique(tokens[np.flatnonzero(receptor_mask)])
+    return template
 
 
 def check_docked_geometry(path, state, *, induced_fit):

@@ -48,6 +48,10 @@ def test_template_is_receptor_only_and_requires_the_expected_handedness(name, mi
     assert np.all(template["template_atom_mask"][0, :83].sum(-1) >= 3)
     assert not template["template_atom_mask"][0, 83:].any()
     assert not template["template_atom_positions"][0, 83:].any()
+    if mirror:
+        np.testing.assert_array_equal(template["receptor_tokens"], np.arange(83))
+    else:
+        assert "receptor_tokens" not in template
     with pytest.raises(ValueError, match="chirality"):
         receptor_template(info, coords, mask, d_target=not mirror)
     assert check_docked_geometry(path, state, induced_fit=not mirror) is None
@@ -111,7 +115,8 @@ def test_docking_modes_are_opt_in_and_exclusive():
     args = ["--mode", "peptide", "--input", "pose.pdb", "--output_dir", "out"]
     default = parse_args(args)
     assert not default.d_target_template and not default.induced_fit
-    for flags in (["--d_target_template", "--induced_fit"], ["--score_only", "--induced_fit"],
+    for flags in (["--blind_peptide", "--score_only"],
+                  ["--d_target_template", "--induced_fit"], ["--score_only", "--induced_fit"],
                   ["--d_target_template", "--no_guidance"], ["--peptide_pocket", "A:3"]):
         with pytest.raises(SystemExit):
             parse_args(args + flags)

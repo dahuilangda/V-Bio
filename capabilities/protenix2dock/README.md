@@ -64,11 +64,27 @@ The design worker prepares the coordinates expected by the standalone command.
 | d_target_template | --d_target_template | D receptor and L peptide | Fixed |
 | induced_fit | --induced_fit | L receptor and D peptide | Fixed backbone and Cβ with local side-chain rotations |
 
-Both opt-in modes use a single receptor template in every Pairformer cycle.
-The template contains intrachain distances and local frame directions. It excludes
-the peptide and linker. The joint trunk updates both cross-chain feature blocks.
-Diffusion reuses these features and enforces the coordinate constraints.
-The template requires a compatible checkpoint and an intact receptor frame.
+For blind docking, the standalone peptide command accepts a receptor-only
+`--input` with `--peptide_chain`, `--peptide_sequence` and `--blind_peptide`.
+Use an unused chain ID for the peptide. With `--d_target_template` the CLI
+expects the mirrored receptor. The design API handles mirroring itself.
+A supplied peptide pose is optional. The blind path clears peptide coordinates
+and their initialization mask before denoising.
+
+Both template modes supply receptor distances and local frame directions
+before each Pairformer cycle. The template excludes the peptide and linker.
+A compatible checkpoint and intact receptor frames are required.
+
+With `--d_target_template`, the first template and MSA pass supplies the
+receptor pair features. Each cycle advances a copy through the same blocks
+as the full complex. Each block restores only its matching receptor pairs
+before single attention. Both cross-chain directions and both chains' single
+features remain free to update.
+
+The denoiser sees a common random rotation of the complex. The inverse rotation
+restores the input frame before projection. Diffusion fixes the receptor
+coordinates at every step. This mode enables deterministic PyTorch operations
+for repeat runs on the same hardware.
 
 Induced fit projects predicted side-chain torsions onto the receptor. Rotations
 are fully applied within 6 Å of the peptide, taper to zero at 10 Å and exclude

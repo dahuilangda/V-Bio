@@ -96,6 +96,46 @@ def test_platform_entries_are_validated_before_the_engine_runs(tmp_path):
         run_engine(Namespace(input_json="x", entity_chains="A", peptide_chain="B"), tmp_path / "work")
 
 
+def test_blind_peptide_from_sequence_preserves_modifications(tmp_path, monkeypatch):
+    import core.peptide_engine as engine
+
+    codes = tmp_path / "codes.json"
+    codes.write_text(json.dumps({"B": {"2": {"ccd": "NLE", "base": "L"}}}))
+    args = _args(tmp_path, input_json=None, linker_chain="", peptide_sequence=" alg ",
+                 residue_codes=str(codes), d_target_template=True, msa_cache_dir="",
+                 msa_server_url=None, msa_mode="auto")
+    monkeypatch.setattr(engine, "write_engine_state", lambda **state: state)
+    monkeypatch.setattr(engine, "resolve_msa", lambda *args, **kwargs: None)
+    work = tmp_path / "work"
+    work.mkdir()
+    path, state = run_engine(args, work)
+
+    receptor, peptide = json.loads(path.read_text())[0]["sequences"]
+    assert receptor["proteinChain"]["sequence"] == "AAA"
+    assert peptide["proteinChain"] == {
+        "sequence": "ALG", "count": 1, "modifications": [{"ptmPosition": 2, "ptmType": "CCD_NLE"}]
+    }
+    assert state["entity_chain_names"] == ["A", "B"]
+    assert state["blind_peptide"] and state["d_target_template"] and state["complete_from_reference"]
+
+
+@pytest.mark.parametrize("blind,sequence", [(False, "ALG"), (True, "")])
+def test_missing_peptide_requires_blind_sampling_and_sequence(tmp_path, blind, sequence):
+    args = _args(tmp_path, input_json=None, linker_chain="", blind_peptide=blind, peptide_sequence=sequence)
+    with pytest.raises(SystemExit, match="Receptor-only input"):
+        run_engine(args, tmp_path)
+
+
+@pytest.mark.parametrize("sequence,codes", [
+    ("A?", {}), ("AA", {"3": {"ccd": "NLE", "base": "L"}}), ("AA", {"2": {"ccd": "NLE", "base": "L"}})
+])
+def test_invalid_blind_peptide_is_rejected(sequence, codes):
+    from core.structure import ProteinChainData
+
+    with pytest.raises(ValueError):
+        ProteinChainData.from_sequence("B", sequence, codes)
+
+
 def test_a_missing_chain_is_laid_along_trans_peptide_bonds():
     ref_pos, res_id, names, rows = _chain(4)
     coords = np.zeros((20, 3), dtype=np.float32)
@@ -176,7 +216,9 @@ def test_engine_state_starts_a_blind_binder_from_noise_and_pins_the_receptor(mon
     assert state["peptide_entity"] == 1 and state["linker_entity"] is None
     assert init["mask"].tolist() == [1.0] * 5 + [0.0] * 4
     assert pin["pin"].tolist() == [1.0] * 5 + [0.0] * 4
-    assert np.array_equal(init["coords"], state["coords"])
+    assert np.array_equal(init["coords"][:5], state["coords"][:5])
+    assert not np.any(init["coords"][5:])
+    assert np.any(state["coords"][5:])
     assert os.environ["PROTENIX_INIT_COORDS_PATH"] == str(tmp_path / "work" / "init_coords.npz")
     assert os.environ["PROTENIX_PIN_MASK_PATH"] == str(tmp_path / "work" / "pin_mask.npz")
 

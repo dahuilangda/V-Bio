@@ -595,7 +595,7 @@ class TFGEngine:
                 # The denoiser is treated as a black box in this branch.
                 noisy = x_work + xt_shift
                 rotation = None
-                if "p2d_peptide" in input_feature_dict:
+                if "p2d_peptide" in input_feature_dict or "p2d_receptor_tokens" in input_feature_dict:
                     with _full_precision():
                         noisy, rotation = augment_complex(noisy)
                 x0 = denoise_net(
