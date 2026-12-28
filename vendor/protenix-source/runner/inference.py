@@ -33,6 +33,7 @@ from configs.configs_inference import inference_configs
 from configs.configs_model_type import model_configs
 from protenix.config.config import parse_configs, parse_sys_args
 from protenix.data.inference.infer_dataloader import get_inference_dataloader
+from protenix.model.generator import InferenceNoiseScheduler
 from protenix.model.protenix import Protenix
 from protenix.utils.distributed import DIST_WRAPPER
 from protenix.utils.seed import seed_everything
@@ -358,6 +359,9 @@ class InferenceRunner(object):
         OOMs -- so sync the baked attribute here.
         """
         self.model.configs = new_configs
+        self.model.inference_noise_scheduler = InferenceNoiseScheduler(
+            **new_configs.inference_noise_scheduler
+        )
         msa_cfg = getattr(getattr(new_configs, "model", None), "msa_module", None)
         chunk_size = getattr(msa_cfg, "msa_chunk_size", None)
         msa_module = getattr(self.model, "msa_module", None)

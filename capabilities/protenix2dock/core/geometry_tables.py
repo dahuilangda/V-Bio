@@ -25,8 +25,7 @@ STD_AA_BONDS = {
             ('CE', 'NZ')],
     'MET': [('CA', 'CB'), ('CB', 'CG'), ('CG', 'SD'), ('SD', 'CE')],
     'PHE': [('CA', 'CB'), ('CB', 'CG'), ('CG', 'CD1'), ('CG', 'CD2'),
-            ('CD1', 'CE1'), ('CD2', 'CE2'), ('CE1', 'CZ'), ('CE2', 'CZ'),
-            ('CZ', 'CG')],
+            ('CD1', 'CE1'), ('CD2', 'CE2'), ('CE1', 'CZ'), ('CE2', 'CZ')],
     'PRO': [('CA', 'CB'), ('CB', 'CG'), ('CG', 'CD'), ('CD', 'N')],
     'SER': [('CA', 'CB'), ('CB', 'OG')],
     'THR': [('CA', 'CB'), ('CB', 'OG1'), ('CB', 'CG2')],
@@ -35,7 +34,7 @@ STD_AA_BONDS = {
             ('CE2', 'CZ2'), ('CE3', 'CZ3'), ('CZ2', 'CH2'), ('CH2', 'CZ3')],
     'TYR': [('CA', 'CB'), ('CB', 'CG'), ('CG', 'CD1'), ('CG', 'CD2'),
             ('CD1', 'CE1'), ('CD2', 'CE2'), ('CE1', 'CZ'), ('CE2', 'CZ'),
-            ('CZ', 'CG'), ('CZ', 'OH')],
+            ('CZ', 'OH')],
     'VAL': [('CA', 'CB'), ('CB', 'CG1'), ('CB', 'CG2')],
 }
 
