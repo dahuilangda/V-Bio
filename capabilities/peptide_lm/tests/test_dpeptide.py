@@ -29,6 +29,15 @@ def load(path):
     return st
 
 
+@pytest.mark.parametrize("path", [NATIVE, MIRROR])
+def test_resolved_dpmi_residues(path):
+    chain = load(path)[0]["B"]
+    assert [r.seqid.num for r in chain] == list(range(2, 13))
+    assert gemmi.one_letter_code([r.name for r in chain]) == "NWYANLEKLLR"
+    for residue in (chain[0], chain[4]):
+        assert {a.name for a in residue} == {"N", "CA", "C", "O", "CB", "CG", "OD1", "ND2"}
+
+
 class TestMirrorRoundTrip:
     def test_double_mirror_is_identity(self):
         st = load(NATIVE)

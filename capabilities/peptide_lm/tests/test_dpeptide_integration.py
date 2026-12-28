@@ -93,7 +93,7 @@ class TestChiralityOptionParsing:
         yaml_data = {
             "sequences": [
                 {"protein": {"id": "A", "sequence": "MKTAYIAKQRQISFVKSHFSRQ"}},
-                {"protein": {"id": "B", "sequence": "SWYASLEKLLR"}},
+                {"protein": {"id": "B", "sequence": "NWYANLEKLLR"}},
             ]
         }
         assert worker._dpeptide_target_sequence(yaml_data, "A") == "MKTAYIAKQRQISFVKSHFSRQ"
