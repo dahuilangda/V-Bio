@@ -404,49 +404,34 @@ class Protenix(nn.Module):
                 # (~2.4 GB each at c_z=256). In the default path z_init_dev is just an alias onto
                 # the persistent z_init, so deleting the name frees nothing there.
                 del z_init_dev, z_cycle
-                if inplace_safe:
-                    if self.template_embedder.n_blocks > 0:
-                        with offloader.staged(input_feature_dict, tpl_keys):
-                            z += self.template_embedder(
-                                input_feature_dict,
-                                z,
-                                triangle_multiplicative=self.configs.triangle_multiplicative,
-                                triangle_attention=self.configs.triangle_attention,
-                                inplace_safe=inplace_safe,
-                                chunk_size=chunk_size,
-                            )
-                    z = self.msa_module(
-                        input_feature_dict,
-                        z,
-                        s_inputs,
-                        pair_mask=None,
-                        triangle_multiplicative=self.configs.triangle_multiplicative,
-                        triangle_attention=self.configs.triangle_attention,
-                        inplace_safe=inplace_safe,
-                        chunk_size=chunk_size,
-                    )
-                else:
-                    if self.template_embedder.n_blocks > 0:
-                        with offloader.staged(input_feature_dict, tpl_keys):
-                            z = z + self.template_embedder(
-                                input_feature_dict,
-                                z,
-                                triangle_multiplicative=self.configs.triangle_multiplicative,
-                                triangle_attention=self.configs.triangle_attention,
-                                inplace_safe=inplace_safe,
-                                chunk_size=chunk_size,
-                            )
-                    z = self.msa_module(
-                        input_feature_dict,
-                        z,
-                        s_inputs,
-                        pair_mask=None,
-                        triangle_multiplicative=self.configs.triangle_multiplicative,
-                        triangle_attention=self.configs.triangle_attention,
-                        inplace_safe=inplace_safe,
-                        chunk_size=chunk_size,
-                    )
-                if receptor_tokens is not None and receptor is None:
+                if self.template_embedder.n_blocks > 0:
+                    with offloader.staged(input_feature_dict, tpl_keys):
+                        template = self.template_embedder(
+                            input_feature_dict,
+                            z,
+                            triangle_multiplicative=self.configs.triangle_multiplicative,
+                            triangle_attention=self.configs.triangle_attention,
+                            inplace_safe=inplace_safe,
+                            chunk_size=chunk_size,
+                        )
+                        if inplace_safe:
+                            z += template
+                        else:
+                            z = z + template
+                        del template
+                capture_receptor = receptor_tokens is not None and receptor is None
+                z = self.msa_module(
+                    input_feature_dict,
+                    z,
+                    s_inputs,
+                    pair_mask=None,
+                    full_depth=capture_receptor,
+                    triangle_multiplicative=self.configs.triangle_multiplicative,
+                    triangle_attention=self.configs.triangle_attention,
+                    inplace_safe=inplace_safe,
+                    chunk_size=chunk_size,
+                )
+                if capture_receptor:
                     receptor = ReceptorPairs.capture(z, receptor_tokens)
                 s = s_init + self.linear_no_bias_s(self.layernorm_s(s))
                 s, z = self.pairformer_stack(

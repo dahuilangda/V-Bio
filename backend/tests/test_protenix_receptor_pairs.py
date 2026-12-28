@@ -108,3 +108,89 @@ def test_template_mirroring_preserves_distances_and_reverses_local_handedness(mo
     for key in ("template_pseudo_beta_mask", "template_backbone_frame_mask", "template_unit_vector", "template_distogram"):
         assert not mirrored[key][:, 1].any()
         assert not mirrored[key][:, :, 1].any()
+
+
+@pytest.mark.parametrize("cutoff, depth", [(0, 7), (3, 3), (16, 7)])
+def test_receptor_msa_depth_respects_budget_and_preserves_recycle_sampling(monkeypatch, cutoff, depth):
+    torch = pytest.importorskip("torch")
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device == "cpu":
+        monkeypatch.setenv("LAYERNORM_TYPE", "torch")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "vendor" / "protenix-source"))
+    pairformer = pytest.importorskip("protenix.model.modules.pairformer")
+    sample = pairformer.sample_msa_feature_dict_random_without_replacement
+    observed = []
+
+    def record(**kwargs):
+        rows = sample(**kwargs)
+        observed.append(rows["msa"][:, 0].clone())
+        torch.testing.assert_close(rows["msa"].float(), rows["deletion_value"])
+        return rows
+
+    monkeypatch.setattr(pairformer, "sample_msa_feature_dict_random_without_replacement", record)
+    with torch.random.fork_rng(), torch.no_grad():
+        module = pairformer.MSAModule(
+            n_blocks=1,
+            c_m=16,
+            c_z=32,
+            c_s_inputs=16,
+            msa_configs={"min_size": {"test": 1}, "sample_cutoff": {"test": cutoff}},
+        ).eval().to(device)
+        msa = torch.arange(7, device=device).unsqueeze(1).expand(7, 4)
+        inputs = {"msa": msa, "has_deletion": msa.bool(), "deletion_value": msa.float()}
+        z = torch.randn(4, 4, 32, device=device)
+        s = torch.randn(4, 16, device=device)
+        torch.manual_seed(13)
+        module(inputs, z, s, None, full_depth=True)
+        module(inputs, z, s, None)
+        torch.manual_seed(13)
+        module(inputs, z, s, None)
+        module(inputs, z, s, None)
+        assert observed[0].unique().numel() == depth
+        torch.testing.assert_close(observed[1], observed[3])
+        torch.testing.assert_close(module({}, z, s, None, full_depth=True), z)
+
+
+@pytest.mark.parametrize("inplace", [False, True])
+def test_full_msa_only_for_receptor_capture(monkeypatch, inplace):
+    from types import SimpleNamespace
+
+    torch = pytest.importorskip("torch")
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "vendor" / "protenix-source"))
+    protenix = pytest.importorskip("protenix.model.protenix")
+    depths = []
+    references = []
+
+    def msa(features, z, s, *, full_depth, **kwargs):
+        depths.append(full_depth)
+        return z + len(depths)
+
+    def stack(s, z, *, receptor, **kwargs):
+        references.append(receptor)
+        return s, z
+
+    identity = torch.nn.Identity()
+    template = torch.nn.Identity()
+    template.n_blocks = 1
+    template.forward = lambda features, z, **kwargs: torch.ones_like(z)
+    model = SimpleNamespace(
+        training=False, train_confidence_only=False,
+        configs=SimpleNamespace(triangle_multiplicative="torch", triangle_attention="torch"),
+        input_embedder=lambda features, **kwargs: torch.zeros(4, 2),
+        linear_no_bias_sinit=identity, linear_no_bias_zinit1=identity, linear_no_bias_zinit2=identity,
+        linear_no_bias_token_bond=identity, relative_position_encoding=identity,
+        layernorm_z_cycle=identity, linear_no_bias_z_cycle=identity, layernorm_s=identity, linear_no_bias_s=identity,
+        msa_module=msa, pairformer_stack=stack, template_embedder=template,
+    )
+    features = {"relp": torch.zeros(4, 4, 2), "token_bonds": torch.zeros(4, 4)}
+    forward = protenix.Protenix.get_pairformer_output
+    forward(model, features, N_cycle=2, inplace_safe=inplace)
+    assert depths == [False, False]
+    assert references == [None, None]
+    depths.clear()
+    references.clear()
+    features["p2d_receptor_tokens"] = torch.tensor([0, 2])
+    forward(model, features, N_cycle=3, inplace_safe=inplace)
+    assert depths == [True, False, False]
+    assert references[0] is references[1] is references[2]
+    torch.testing.assert_close(references[0].values, torch.full((2, 2, 2), 2.0))

@@ -869,6 +869,7 @@ class MSAModule(nn.Module):
         triangle_attention: str = "torch",
         inplace_safe: bool = False,
         chunk_size: Optional[int] = None,
+        full_depth: bool = False,
     ) -> torch.Tensor:
         """
         Args:
@@ -904,19 +905,16 @@ class MSAModule(nn.Module):
         # IndexError: Dimension out of range (expected to be in range of [-1, 0], but got -2)
         if input_feature_dict["msa"].dim() < 2:
             return z
+        phase = "train" if self.training else "test"
+        cutoff = self.msa_configs[f"{phase}_cutoff"]
+        lower_bound = self.msa_configs[f"{phase}_lowerb"]
+        if full_depth and not self.training:
+            lower_bound = cutoff if cutoff > 0 else input_feature_dict["msa"].size(-2)
         msa_feat = sample_msa_feature_dict_random_without_replacement(
             feat_dict=input_feature_dict,
             dim_dict={feat_name: -2 for feat_name in self.input_feature},
-            cutoff=(
-                self.msa_configs["train_cutoff"]
-                if self.training
-                else self.msa_configs["test_cutoff"]
-            ),
-            lower_bound=(
-                self.msa_configs["train_lowerb"]
-                if self.training
-                else self.msa_configs["test_lowerb"]
-            ),
+            cutoff=cutoff,
+            lower_bound=lower_bound,
             strategy=self.msa_configs["strategy"],
         )
         # pylint: disable=E1102
