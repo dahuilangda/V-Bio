@@ -39,6 +39,7 @@ import torch
 from protenix.tfg.config import Term, TFGConfig, validate_features
 
 from protenix.tfg.induced_fit import augment_complex, fit_sidechains
+from protenix.tfg.motion import motion_space
 from protenix.tfg.potentials import Potential
 from protenix.utils.logger import get_logger
 
@@ -416,6 +417,9 @@ class TFGEngine:
     ) -> torch.Tensor:
         """One pass of ``rounds`` projection rounds, replayed from a recording when the setup allows."""
         if not (coords.is_cuda and not torch.is_grad_enabled()):
+            return _projection_rounds(coords, feats, terms, rounds)
+        motion = motion_space(feats)
+        if motion is not None and not motion.supports_graph(math.prod(coords.shape[:-2])):
             return _projection_rounds(coords, feats, terms, rounds)
         key = (
             _storage_key(feats),

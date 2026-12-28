@@ -480,9 +480,21 @@ def _zigzag(torch, atoms):
     return potentials, points, feats
 
 
-@pytest.mark.parametrize("build", [lambda torch: _open_ring(60.0, 1), lambda torch: _open_ring(60.0, 3000),
-                                   lambda torch: _zigzag(torch, 400)])
-def test_the_recorded_projection_replays_bitwise(build):
+def _separate_pairs(torch, groups, samples):
+    potentials, points, feats = _zigzag(torch, groups * 2)
+    feats["p2d_bonds"] = feats["p2d_bonds"][:, ::2]
+    feats["p2d_rotatable"] = feats["p2d_rotatable"][::2]
+    return potentials, points.repeat(samples, 1, 1), feats
+
+
+@pytest.mark.parametrize("build,recorded", [
+    (lambda torch: _open_ring(60.0, 1), True),
+    (lambda torch: _open_ring(60.0, 3000), True),
+    (lambda torch: _zigzag(torch, 400), True),
+    (lambda torch: _separate_pairs(torch, 22, 5), False),
+    (lambda torch: _separate_pairs(torch, 4, 17), False),
+])
+def test_cuda_projection_matches_eager_rounds(build, recorded):
     torch = pytest.importorskip("torch")
     if not torch.cuda.is_available():
         pytest.skip("needs a GPU")
@@ -504,3 +516,4 @@ def test_the_recorded_projection_replays_bitwise(build):
         expected = engine._projection_rounds(coords, feats, list(instance._projection_terms_sorted), 3)
         assert torch.equal(instance._project(coords, feats, step_i=0), expected)
         assert torch.equal(instance._project(coords, feats, step_i=0), expected)
+        assert bool(instance._recorded) == recorded

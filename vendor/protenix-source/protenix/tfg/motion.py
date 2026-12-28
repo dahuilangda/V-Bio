@@ -328,6 +328,13 @@ class MotionSpace:
             flat[:, atoms] = flat[:, pivots] + turned[:, turn, slot]
         return flat.reshape(shape)
 
+    @property
+    def degrees(self) -> int:
+        return 6 * len(self.groups) + len(self.torsions)
+
+    def supports_graph(self, batch: int) -> bool:
+        return self.degrees <= 16 or (self.degrees <= 128 and batch <= 16)
+
     def project(
         self,
         coords: torch.Tensor,
@@ -340,7 +347,7 @@ class MotionSpace:
         n_atom = coords.shape[-2]
         flat = coords.reshape(-1, n_atom, 3)
         batch = flat.shape[0]
-        degrees = 6 * len(self.groups) + len(self.torsions)
+        degrees = self.degrees
         if degrees == 0:
             return torch.zeros_like(flat).reshape(coords.shape)
         live = mask.reshape(batch, index.shape[1])
