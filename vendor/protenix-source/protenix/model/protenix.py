@@ -147,6 +147,8 @@ def _apply_p2d_features(
     if "pin" in p2d:
         input_feature_dict["p2d_pin"] = torch.from_numpy(p2d["pin"]).to(device).bool()
         input_feature_dict["p2d_ref"] = torch.from_numpy(p2d["coords"]).to(device)
+        if "receptor_tokens" in channels and not np.any(p2d["mask"][p2d["pin"] == 0]):
+            input_feature_dict["p2d_frame"] = ReceptorFrame.from_features(input_feature_dict)
     if "motion" in channels:
         input_feature_dict["p2d_free"] = torch.from_numpy(
             np.asarray(channels["motion"])).to(device).float()
@@ -165,6 +167,7 @@ from protenix.model.utils import simple_merge_dict_list
 from protenix.tfg.config import parse_tfg_config, protenix2dock_guidance
 from protenix.tfg.induced_fit import condition_reference, prepare_induced_fit
 from protenix.tfg.pocket import pocket_guidance_features
+from protenix.tfg.receptor_frame import ReceptorFrame
 from protenix.utils.logger import get_logger
 from protenix.utils.offload import TensorOffloader
 from protenix.utils.permutation.permutation import SymmetricPermutation

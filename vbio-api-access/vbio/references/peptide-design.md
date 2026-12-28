@@ -49,9 +49,9 @@ Use ESM3 with `backend` set to `protenix2dock` and `peptideChirality` set to `d`
 | `d_target_template` | Mirrored, with internal pair features restored at each Pairformer block and coordinates fixed during diffusion | L in mirror space |
 | `induced_fit` | Native template with fixed backbone and flexible local side chains | D in the original frame |
 
-For blind docking, omit the initial peptide structure. The peptide starts from noise. Pocket contacts are optional in both template modes. A supplied pose selects local refinement.
+For blind docking, omit the initial peptide structure. The peptide starts from noise. Both template modes search the whole receptor by default. Specify receptor residues to guide sampling toward a pocket. A supplied pose selects local refinement.
 
-In `d_target_template`, only receptor–receptor pairs are restored. The two chains exchange information throughout the stack. Diffusion rotates the complex as a unit and restores the receptor frame after denoising. All modes return an L receptor and a D peptide. The template modes are experimental. Check the interface and pose across seeds.
+In `d_target_template`, only receptor–receptor pairs are restored. The two chains exchange information throughout the stack. Diffusion rotates the complex as a unit. During blind docking, a receptor handedness mismatch triggers a rigid correction of the predicted peptide pose. This preserves peptide chirality. All modes return an L receptor and a D peptide. The template modes are experimental. Check the interface and pose across seeds.
 
 ## Meet the requirements
 

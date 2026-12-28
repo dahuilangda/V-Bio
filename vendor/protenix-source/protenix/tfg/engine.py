@@ -615,6 +615,9 @@ class TFGEngine:
                 if rotation is not None:
                     with _full_precision():
                         x0 = x0 @ rotation.transpose(-1, -2)
+                        frame = input_feature_dict.get("p2d_frame")
+                        if frame is not None:
+                            x0 = frame.align_binder(x0)
             _nan_report("x0_denoise", x0)
 
             # 3) projection

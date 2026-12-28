@@ -81,10 +81,16 @@ as the full complex. Each block restores only its matching receptor pairs
 before single attention. Both cross-chain directions and both chains' single
 features remain free to update.
 
-The denoiser sees a common random rotation of the complex. The inverse rotation
-restores the input frame before projection. Diffusion fixes the receptor
-coordinates at every step. This mode enables deterministic PyTorch operations
-for repeat runs on the same hardware.
+The denoiser sees a common random rotation of the complex. After undoing the
+rotation, blind docking checks the handedness of the predicted receptor
+against the input receptor. If they differ, the sampler uses the receptor
+frame to place the predicted peptide by rotation and translation. This
+preserves peptide chirality. Each step restores the input receptor coordinates.
+This mode enables deterministic PyTorch operations on the same hardware.
+
+Pocket residues are optional. Without a pocket the whole receptor is available.
+Pass receptor positions with `--peptide_pocket` to guide sampling from noise.
+A supplied starting pose uses local refinement and skips frame correction.
 
 Induced fit projects predicted side-chain torsions onto the receptor. Rotations
 are fully applied within 6 Å of the peptide, taper to zero at 10 Å and exclude

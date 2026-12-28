@@ -96,13 +96,16 @@ def test_platform_entries_are_validated_before_the_engine_runs(tmp_path):
         run_engine(Namespace(input_json="x", entity_chains="A", peptide_chain="B"), tmp_path / "work")
 
 
-def test_blind_peptide_from_sequence_preserves_modifications(tmp_path, monkeypatch):
+@pytest.mark.parametrize("pocket", [None, "A:2"])
+def test_blind_peptide_from_sequence_preserves_modifications(tmp_path, monkeypatch, pocket):
     import core.peptide_engine as engine
+
+    monkeypatch.setenv("PROTENIX_POCKET_GUIDANCE", "0")
 
     codes = tmp_path / "codes.json"
     codes.write_text(json.dumps({"B": {"2": {"ccd": "NLE", "base": "L"}}}))
     args = _args(tmp_path, input_json=None, linker_chain="", peptide_sequence=" alg ",
-                 residue_codes=str(codes), d_target_template=True, msa_cache_dir="",
+                 residue_codes=str(codes), d_target_template=True, peptide_pocket=pocket, msa_cache_dir="",
                  msa_server_url=None, msa_mode="auto")
     monkeypatch.setattr(engine, "write_engine_state", lambda **state: state)
     monkeypatch.setattr(engine, "resolve_msa", lambda *args, **kwargs: None)
@@ -110,7 +113,16 @@ def test_blind_peptide_from_sequence_preserves_modifications(tmp_path, monkeypat
     work.mkdir()
     path, state = run_engine(args, work)
 
-    receptor, peptide = json.loads(path.read_text())[0]["sequences"]
+    job = json.loads(path.read_text())[0]
+    receptor, peptide = job["sequences"]
+    if pocket:
+        assert job["constraint"]["pocket"] == {
+            "binder_chain": {"entity": 2, "copy": 1},
+            "contact_residues": [{"entity": 1, "copy": 1, "position": 2}],
+            "max_distance": 8.0,
+        }
+    else:
+        assert "pocket" not in job.get("constraint", {})
     assert receptor["proteinChain"]["sequence"] == "AAA"
     assert peptide["proteinChain"] == {
         "sequence": "ALG", "count": 1, "modifications": [{"ptmPosition": 2, "ptmType": "CCD_NLE"}]
