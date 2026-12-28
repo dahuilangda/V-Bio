@@ -23,6 +23,7 @@ from core.constraints import (
     restrict_to_projected,
 )
 from core.geometry_tables import ideal_bond_length
+from core.induced_fit import peptide_stereo, receptor_template, receptor_torsions
 from core.input_prep import build_peptide_complex_input, resolve_msa
 from core.scaffold import predict_scaffold
 from core.structure import load_residue_codes, parse_protein_chains
@@ -247,15 +248,24 @@ def write_engine_state(
     blind_peptide: bool,
     score_only: bool,
     complete_from_reference: bool,
+    induced_fit: bool = False,
+    d_target_template: bool = False,
     work_dir: Path,
 ) -> dict[str, Any]:
     """Align the staged complex onto the assembled atoms and write every side channel."""
+    receptor_entities = tuple(i for i in range(len(entity_chain_names)) if i not in (peptide_entity, linker_entity))
+    d_entities = receptor_entities if d_target_template else ()
+    if induced_fit:
+        d_entities = (peptide_entity,)
     coords, mask, info = align_complex_init_coords(
-        input_json, complex_path, entity_chain_names, require_complete=score_only)
-    if complete_from_reference:
+        input_json, complex_path, entity_chain_names, require_complete=score_only, d_entities=d_entities)
+    if complete_from_reference or d_entities:
+        ref = info["ref_pos"].copy()
+        for entity in d_entities:
+            ref[info["entity_rows"][entity]] *= -1
         for entity, rows in info["entity_rows"].items():
             completed = complete_reference_atoms(
-                info["ref_pos"], info["res_id"], info["atom_names"], rows, coords, mask)
+                ref, info["res_id"], info["atom_names"], rows, coords, mask)
             if completed:
                 log.info("entity %d: %d atom(s) placed from the CCD reference geometry",
                          entity, completed)
@@ -306,8 +316,6 @@ def write_engine_state(
     os.environ["PROTENIX_INIT_COORDS_PATH"] = str(init_npz)
 
     ref_mask = np.zeros(len(coords), dtype=np.float32)
-    receptor_entities = [
-        entity for entity in range(len(entity_chain_names)) if entity not in free_entities]
     for entity in receptor_entities:
         rows = info["entity_rows"][entity]
         ref_mask[rows] = mask[rows]
@@ -318,8 +326,22 @@ def write_engine_state(
     pin_npz = work_dir / "pin_mask.npz"
     np.savez(pin_npz, pin=ref_mask)
     os.environ["PROTENIX_PIN_MASK_PATH"] = str(pin_npz)
-    log.info("pinned %d/%d receptor atoms (fixed-target inpainting; only "
-             "the peptide is generated)", int(ref_mask.sum()), len(ref_mask))
+    if d_entities:
+        if n_unreferenced:
+            raise ValueError("Receptor template requires complete receptor coordinates")
+        if "pairwise_distance_index" not in constraints:
+            raise ValueError("Receptor template requires peptide geometry constraints")
+        constraints.update(receptor_template(info, coords, ref_mask, d_target=d_target_template))
+    if d_target_template:
+        constraints["invert_reference"] = ref_mask.astype(bool)
+    if induced_fit:
+        constraints.update(peptide_stereo(info, peptide_rows))
+        constraints.update(receptor_torsions(info, coords, ref_mask))
+        log.info("induced fit: %d D centers, %d receptor side chains",
+                 constraints["d_chiral_index"].shape[1],
+                 constraints["chi_atoms_0"].shape[1] if "chi_atoms_0" in constraints else 0)
+    else:
+        log.info("pinned %d receptor atoms", int(ref_mask.sum()))
 
     if "pairwise_distance_index" in constraints:
         motion = ((mask > 0) & (ref_mask <= 0)).astype(np.float32)
@@ -332,6 +354,7 @@ def write_engine_state(
         "coords": coords,
         "mask": mask,
         "info": info,
+        "receptor_mask": ref_mask,
         "peptide_entity": peptide_entity,
         "linker_entity": linker_entity,
         "entity_chain_names": entity_chain_names,
@@ -522,6 +545,8 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
         staged_bond_pairs=staged_bond_pairs,
         blind_peptide=bool(getattr(args, "blind_peptide", False)),
         score_only=bool(getattr(args, "score_only", False)),
+        induced_fit=bool(getattr(args, "induced_fit", False)),
+        d_target_template=bool(getattr(args, "d_target_template", False)),
         complete_from_reference=False,
         work_dir=work_dir,
     )
@@ -562,13 +587,42 @@ def run_platform_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
         staged_bond_pairs=staged_bond_pairs,
         blind_peptide=bool(args.blind_peptide),
         score_only=bool(args.score_only),
+        induced_fit=bool(getattr(args, "induced_fit", False)),
+        d_target_template=bool(getattr(args, "d_target_template", False)),
         complete_from_reference=True,
         work_dir=work_dir,
     )
     return input_json, state
 
 
+def peptide_pocket(job, chains, peptide, contacts):
+    lengths = {
+        name: len(entity.get("proteinChain", {}).get("sequence", ""))
+        for name, entity in zip(chains, job["sequences"])
+    }
+    residues = []
+    for contact in dict.fromkeys(contacts.split(",")):
+        chain, _, position = contact.strip().partition(":")
+        if chain == peptide or not position.isdigit() or not 1 <= int(position) <= lengths.get(chain, 0):
+            raise ValueError(f"Invalid receptor position {contact}")
+        residues.append({"entity": chains.index(chain) + 1, "copy": 1, "position": int(position)})
+    return {
+        "binder_chain": {"entity": chains.index(peptide) + 1, "copy": 1},
+        "max_distance": 8.0,
+        "contact_residues": residues,
+    }
+
+
 def run_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
-    if getattr(args, "input_json", None):
-        return run_platform_engine(args, work_dir)
-    return run_peptide_engine(args, work_dir)
+    engine = run_platform_engine if getattr(args, "input_json", None) else run_peptide_engine
+    path, state = engine(args, work_dir)
+    if getattr(args, "peptide_pocket", None):
+        job = json.loads(path.read_text())[0]
+        constraints = job.setdefault("constraint", {})
+        if "pocket" in constraints:
+            raise ValueError("Specify the peptide pocket only once")
+        constraints["pocket"] = peptide_pocket(
+            job, state["entity_chain_names"], args.peptide_chain, args.peptide_pocket)
+        path.write_text(json.dumps([job], indent=2), encoding="utf-8")
+        os.environ["PROTENIX_POCKET_GUIDANCE"] = "1"
+    return path, state

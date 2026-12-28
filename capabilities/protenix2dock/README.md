@@ -11,7 +11,7 @@ in benchmarks.
 | `refine` | Flexible refinement | 0.03 / 10 / 5 |
 | `interface` | Interface-focused refinement | 0.04 / 12 / 5 |
 | `dock` | SMILES to pocket placement ensemble against a rigid receptor: one rotation per diffusion sample, steric-floor anchors, contact-guided sampling (the small-sigma ladder keeps the TFG guidance projection well-conditioned) | 160 / 200 / 5 |
-| `peptide` | Receptor-fixed peptide inpainting: the peptide enters as a proteinChain, the receptor is fixed every step, and bicyclic linkers carry explicit covalent-bond constraints. Used for mirror-space D-peptide design. | 0.05 / 12 / 8 |
+| `peptide` | Receptor-fixed peptide inpainting: the peptide enters as a proteinChain, the receptor is fixed by default, and bicyclic linkers carry explicit covalent-bond constraints. Used for mirror-space D-peptide design. | 0.05 / 12 / 8 |
 
 Protenix's `InferenceNoiseScheduler` uses the same EDM parameterisation as
 Boltz2 (`sigma_data = 16`), so `s_max == sigma_max` reproduces the
@@ -51,6 +51,33 @@ peptide.
    belongs to the denoiser.
 
 `--no_guidance` disables the TFG engine; the receptor stays pinned.
+
+## D-peptide docking
+
+The design API accepts `peptideDockingMode` for ESM3 with Protenix2Dock and D chirality.
+Upload a native L receptor and, optionally, a D-peptide pose in the same frame.
+The design worker prepares the coordinates expected by the standalone command.
+
+| API value | Peptide CLI option | Staged input | Receptor during diffusion |
+| --- | --- | --- | --- |
+| fixed (default) | none | D receptor and L peptide | Fixed |
+| d_target_template | --d_target_template | D receptor and L peptide | Fixed |
+| induced_fit | --induced_fit | L receptor and D peptide | Fixed backbone and Cβ with local side-chain rotations |
+
+Both opt-in modes use a single receptor template in every Pairformer cycle.
+The template contains intrachain distances and local frame directions. It excludes
+the peptide and linker. The joint trunk updates both cross-chain feature blocks.
+Diffusion reuses these features and enforces the coordinate constraints.
+The template requires a compatible checkpoint and an intact receptor frame.
+
+Induced fit projects predicted side-chain torsions onto the receptor. Rotations
+are fully applied within 6 Å of the peptide, taper to zero at 10 Å and exclude
+disulfides and proline. The peptide needs identifiable alpha stereocenters
+except for glycine. Rejected structures are excluded from the ranked summary.
+
+Use --peptide_pocket A:12,A:19 for optional contacts in staged sequence numbering.
+With --blind_peptide the peptide starts from noise even when contacts are supplied.
+These modes are experimental. A known pose tests refinement only.
 
 ## Interface metrics (`--interface_chains`)
 

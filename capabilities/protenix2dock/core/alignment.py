@@ -201,6 +201,7 @@ def align_complex_init_coords(
     source_structure_path: Path,
     entity_chain_names: list[str],
     require_complete: bool = False,
+    d_entities: tuple[int, ...] = (),
 ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
     """Align the source complex's coordinates onto the assembled atom order."""
     with open(input_json_path, "r", encoding="utf-8") as fh:
@@ -249,8 +250,10 @@ def align_complex_init_coords(
             f"[Warning] {len(unmatched)} assembled atom(s) absent from the "
             f"source complex (first: {', '.join(unmatched[:10])})"
         )
-        completed = _complete_missing_atoms(
-            coords, mask, info["atom_to_token_idx"], info["ref_pos"])
+        ref = info["ref_pos"].copy()
+        for entity in d_entities:
+            ref[info["entity_rows"][entity]] *= -1
+        completed = _complete_missing_atoms(coords, mask, info["atom_to_token_idx"], ref)
         if completed:
             print(f"[Info] Rebuilt {completed} atom(s) from the CCD reference "
                   f"geometry.")

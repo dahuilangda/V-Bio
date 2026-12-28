@@ -196,11 +196,17 @@ def sample_diffusion(
     N_atom = input_feature_dict["atom_to_token_idx"].size(-1)
     batch_shape = s_inputs.shape[:-2]
     device = s_inputs.device
-    dtype = s_inputs.dtype
+    dtype = torch.float32 if "p2d_peptide" in input_feature_dict else s_inputs.dtype
     tfg_cfg = parse_tfg_config(guidance_configs)
     if tfg_cfg.enable:
         logger.info("Guidance is enabled.")
         tfg = TFGEngine(tfg_cfg, device=device, dtype=torch.float32)
+
+    if pin_mask is not None and input_feature_dict.get("p2d_sidechains"):
+        pin_mask = pin_mask.clone()
+        _, first_branches = input_feature_dict["p2d_sidechains"][0]
+        mobile_rows, _ = first_branches
+        pin_mask[mobile_rows] = 0
 
     def _chunk_sample_diffusion(chunk_n_sample, inplace_safe, chunk_offset=0):
         noise = noise_schedule[0] * torch.randn(

@@ -38,6 +38,7 @@ import torch
 
 from protenix.tfg.config import Term, TFGConfig, validate_features
 
+from protenix.tfg.induced_fit import augment_complex, fit_sidechains
 from protenix.tfg.potentials import Potential
 from protenix.utils.logger import get_logger
 
@@ -592,8 +593,13 @@ class TFGEngine:
             # 2) denoise with the x_t shift applied
             with torch.no_grad():
                 # The denoiser is treated as a black box in this branch.
+                noisy = x_work + xt_shift
+                rotation = None
+                if "p2d_peptide" in input_feature_dict:
+                    with _full_precision():
+                        noisy, rotation = augment_complex(noisy)
                 x0 = denoise_net(
-                    x_noisy=(x_work + xt_shift).to(orig_dtype),
+                    x_noisy=noisy.to(orig_dtype),
                     t_hat_noise_level=t_hat.to(orig_dtype),
                     input_feature_dict=input_feature_dict,
                     s_inputs=s_inputs,
@@ -606,6 +612,9 @@ class TFGEngine:
                     inplace_safe=inplace_safe,
                     enable_efficient_fusion=enable_efficient_fusion,
                 ).float()
+                if rotation is not None:
+                    with _full_precision():
+                        x0 = x0 @ rotation.transpose(-1, -2)
             _nan_report("x0_denoise", x0)
 
             # 3) projection
@@ -614,6 +623,9 @@ class TFGEngine:
             if "p2d_pin" in input_feature_dict:
                 fixed = input_feature_dict["p2d_pin"].unsqueeze(-1)
                 x0_ref = torch.where(fixed, input_feature_dict["p2d_ref"].to(x0_ref.dtype), x0_ref)
+            if input_feature_dict.get("p2d_sidechains"):
+                with _full_precision():
+                    x0_ref = fit_sidechains(x0.detach(), x0_ref, input_feature_dict)
             x0_ref = x0_ref + self._project(x0_ref, input_feature_dict, step_i=step_i, final=final)
             _nan_report("x0_projected", x0_ref)
 

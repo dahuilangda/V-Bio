@@ -44,6 +44,7 @@ from core.alignment import (
 from core.modes import SUPPORTED_MODES, built_in_config
 from core.interface_metrics import add_interface_metrics
 from core.peptide_engine import run_engine
+from core.induced_fit import filter_docked_samples
 from core.runner import collect_results, run_protenix
 from core.structure import is_polymer_residue, parse_protein_chains
 
@@ -88,6 +89,12 @@ def parse_args(argv=None):
     p.add_argument("--low_vram", action="store_true")
     p.add_argument("--no_guidance", action="store_true",
                    help="disable TFG guidance")
+    docking = p.add_mutually_exclusive_group()
+    docking.add_argument("--d_target_template", action="store_true",
+                         help="Condition Pairformer on a fixed D receptor paired with an L peptide")
+    docking.add_argument("--induced_fit", action="store_true",
+                   help="D-peptide docking with flexible receptor side chains in the native target frame")
+    p.add_argument("--peptide_pocket", help="Receptor contacts by chain and sequence position, e.g. A:10,A:23")
     p.add_argument("--blind_peptide", action="store_true",
                    help="peptide mode: peptide denoises from PURE NOISE "
                         "(receptor still pinned = blind inpainting). The "
@@ -127,7 +134,16 @@ def parse_args(argv=None):
                         "second group's ligand chain and pair_iptm the "
                         "weakest cross-group pair; default derives the "
                         "ligand chain from the entity order")
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    if (args.induced_fit or args.d_target_template) and (
+        args.mode != "peptide" or args.score_only or args.no_guidance
+    ):
+        p.error("Receptor templates require guided peptide diffusion")
+    if args.peptide_pocket and not (args.induced_fit or args.d_target_template):
+        p.error("--peptide_pocket requires --induced_fit or --d_target_template")
+    if args.d_target_template and not args.input:
+        p.error("--d_target_template requires a staged D receptor")
+    return args
 
 
 def classify_complex_chains(complex_path: Path):
@@ -452,6 +468,10 @@ def main(argv=None):
 
     summary = collect_results(output_dir)
     summary["mode"] = args.mode
+    if args.induced_fit or args.d_target_template:
+        summary["docked_mode"] = "induced_fit" if args.induced_fit else "d_target_template"
+        if summary["confidences"]:
+            filter_docked_samples(summary, peptide_info, induced_fit=args.induced_fit)
     interface = (args.interface_chains or "").replace(" ", "").upper() or None
     if interface:
         ligand_chain = interface.split(",")[-1][0]

@@ -141,6 +141,8 @@ def _apply_p2d_features(
             int(np.asarray(channels["pairwise_distance_is_bond"]).sum()),
             int(np.asarray(channels["pairwise_distance_is_angle"]).sum()),
         )
+    if "d_chiral_index" in channels:
+        prepare_induced_fit(input_feature_dict, channels, device)
     if "pin" in p2d:
         input_feature_dict["p2d_pin"] = torch.from_numpy(p2d["pin"]).to(device).bool()
         input_feature_dict["p2d_ref"] = torch.from_numpy(p2d["coords"]).to(device)
@@ -160,6 +162,7 @@ from protenix.model.modules.primitives import LinearNoBias
 from protenix.model.triangular.layers import LayerNorm
 from protenix.model.utils import simple_merge_dict_list
 from protenix.tfg.config import parse_tfg_config, protenix2dock_guidance
+from protenix.tfg.induced_fit import condition_reference, prepare_induced_fit
 from protenix.tfg.pocket import pocket_guidance_features
 from protenix.utils.logger import get_logger
 from protenix.utils.offload import TensorOffloader
@@ -1297,6 +1300,12 @@ class Protenix(nn.Module):
         input_feature_dict = self.relative_position_encoding.generate_relp(
             input_feature_dict
         )
+        if mode == "inference" and os.environ.get("PROTENIX_TFG_CONSTRAINTS_PATH"):
+            channels = _load_p2d_side_channels().get("tfg_constraints", {})
+            if "invert_reference" in channels:
+                if self.template_embedder.n_blocks < 1:
+                    raise ValueError("Docking with receptor geometry requires a template-enabled checkpoint")
+                condition_reference(input_feature_dict, channels)
         input_feature_dict = update_input_feature_dict(input_feature_dict)
 
         if mode == "train":
