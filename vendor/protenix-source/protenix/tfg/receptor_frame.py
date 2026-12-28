@@ -3,11 +3,70 @@ from typing import NamedTuple
 import torch
 
 
+def _rigid_transform(points, source, target, weight=None):
+    if weight is None:
+        start = source.mean(dim=-2, keepdim=True)
+        end = target.mean(dim=-2, keepdim=True)
+    else:
+        start = (weight * source).sum(dim=-2, keepdim=True)
+        end = (weight * target).sum(dim=-2, keepdim=True)
+    delta = points - start
+    if source.shape[-2] < 3:
+        return delta + end
+    centered = source - start
+    if weight is not None:
+        centered = centered * weight
+    u, singular, vh = torch.linalg.svd(centered.transpose(-2, -1) @ (target - end))
+    signs = torch.ones_like(singular)
+    signs[..., -1] = torch.linalg.det(u @ vh).sign()
+    rotation = (u * signs.unsqueeze(-2)) @ vh
+    resolved = singular[..., 1] > torch.finfo(singular.dtype).eps * singular[..., 0]
+    return torch.where(resolved[..., None, None], delta @ rotation, delta) + end
+
+
+class InterfaceContacts(NamedTuple):
+    anchor: torch.Tensor
+    mobile: torch.Tensor
+    distance: torch.Tensor
+    weight: torch.Tensor
+    sigma_data: float
+
+    @classmethod
+    def from_distogram(cls, frame, logits, bins, sigma_data):
+        distribution = logits.float().softmax(dim=-1)
+        contact_bins = (bins < 8.0).sum()
+        probability = distribution[..., :contact_bins].sum(dim=-1)
+        i, j = torch.where(probability > 0.5)
+        if i.unique().numel() < 3 or j.unique().numel() < 3:
+            return None
+        weight = 2 * probability[i, j] - 1
+        median = (distribution[i, j].cumsum(dim=-1) < 0.5).sum(dim=-1)
+        return cls(
+            frame.reference[i],
+            frame.binder[j],
+            bins.to(logits.device)[median, None],
+            (weight / weight.sum()).unsqueeze(-1),
+            sigma_data,
+        )
+
+    def align(self, prediction, sigma):
+        source = prediction.index_select(-2, self.mobile)
+        delta = self.anchor - source
+        distance = delta.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+        excess = (1 - self.distance / distance).clamp_min(0)
+        variance = sigma.float().square()
+        strength = variance / (variance + self.sigma_data**2)
+        target = source + strength[..., None, None] * delta * excess
+        fitted = _rigid_transform(prediction, source, target, self.weight)
+        active = (excess > 0).any(dim=-2, keepdim=True) & (strength > 0)[..., None, None]
+        return torch.where(active, fitted, prediction)
+
+
 class ReceptorFrame(NamedTuple):
     receptor: torch.Tensor
     binder: torch.Tensor
     center: torch.Tensor
-    anchors: torch.Tensor
+    reference: torch.Tensor
 
     @classmethod
     def from_features(cls, features):
@@ -19,12 +78,12 @@ class ReceptorFrame(NamedTuple):
             return None
         target = features["p2d_ref"].index_select(-2, receptor).float()
         center = target.mean(dim=-2, keepdim=True)
-        return cls(receptor, binder, center, target - center)
+        return cls(receptor, binder, center, target)
 
     def align_binder(self, prediction):
         receptor = prediction.index_select(-2, self.receptor)
         origin = receptor.mean(dim=-2, keepdim=True)
-        covariance = (receptor - origin).transpose(-2, -1) @ self.anchors
+        covariance = (receptor - origin).transpose(-2, -1) @ (self.reference - self.center)
         u, singular, vh = torch.linalg.svd(covariance)
         frame = u @ vh
         resolved = singular[..., -1] > torch.finfo(singular.dtype).eps * singular[..., 0]
@@ -32,15 +91,5 @@ class ReceptorFrame(NamedTuple):
 
         binder = prediction.index_select(-2, self.binder)
         target = (binder - origin) @ frame + self.center
-        start = binder.mean(dim=-2, keepdim=True)
-        end = target.mean(dim=-2, keepdim=True)
-        delta = prediction - start
-        if self.binder.numel() >= 3:
-            covariance = (binder - start).transpose(-2, -1) @ (target - end)
-            u, singular, vh = torch.linalg.svd(covariance)
-            signs = torch.ones_like(singular)
-            signs[..., -1] = torch.linalg.det(u @ vh).sign()
-            rotation = (u * signs.unsqueeze(-2)) @ vh
-            resolved = singular[..., 1] > torch.finfo(singular.dtype).eps * singular[..., 0]
-            delta = torch.where(resolved[..., None, None], delta @ rotation, delta)
-        return torch.where(mirrored[..., None, None], delta + end, prediction)
+        fitted = _rigid_transform(prediction, binder, target)
+        return torch.where(mirrored[..., None, None], fitted, prediction)

@@ -622,6 +622,9 @@ class TFGEngine:
                         frame = input_feature_dict.get("p2d_frame")
                         if frame is not None:
                             x0 = frame.align_binder(x0)
+                            contacts = input_feature_dict.get("p2d_contacts")
+                            if contacts is not None:
+                                x0 = contacts.align(x0, t_hat)
             _nan_report("x0_denoise", x0)
 
             # 3) projection

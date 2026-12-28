@@ -88,9 +88,18 @@ frame to place the predicted peptide by rotation and translation. This
 preserves peptide chirality. Each step restores the input receptor coordinates.
 This mode enables deterministic PyTorch operations on the same hardware.
 
-Pocket residues are optional. Without a pocket the whole receptor is available.
-Pass receptor positions with `--peptide_pocket` to guide sampling from noise.
-A supplied starting pose uses local refinement and skips frame correction.
+For 8–40 free representative atoms and no pocket or starting pose,
+`--d_target_template` uses the final Pairformer distogram to guide the
+peptide as a rigid body. Contacts with
+more than 50% probability below 8 Å must span at least three representative
+atoms on each side. Their median distances act as soft upper bounds. The
+correction fades as noise falls. Weaker evidence leaves sampling unchanged.
+
+Pass receptor positions with `--peptide_pocket` to use a known pocket instead.
+A supplied pose uses local refinement and skips both rigid corrections.
+Before ranking, this mode checks peptide stereocenters, fixed receptor
+coordinates in the centered input frame, and the original bond, angle and
+nonbonded distance bounds. Coordinates and bounds allow 0.01 Å of drift.
 
 Induced fit projects predicted side-chain torsions onto the receptor. Rotations
 are fully applied within 6 Å of the peptide, taper to zero at 10 Å and exclude

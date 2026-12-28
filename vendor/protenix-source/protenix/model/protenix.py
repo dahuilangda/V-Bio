@@ -167,7 +167,7 @@ from protenix.model.utils import simple_merge_dict_list
 from protenix.tfg.config import parse_tfg_config, protenix2dock_guidance
 from protenix.tfg.induced_fit import condition_reference, prepare_induced_fit
 from protenix.tfg.pocket import pocket_guidance_features
-from protenix.tfg.receptor_frame import ReceptorFrame
+from protenix.tfg.receptor_frame import InterfaceContacts, ReceptorFrame
 from protenix.utils.logger import get_logger
 from protenix.utils.offload import TensorOffloader
 from protenix.utils.permutation.permutation import SymmetricPermutation
@@ -473,6 +473,30 @@ class Protenix(nn.Module):
             )
 
         return s_inputs, s, z
+
+    def _interface_contacts(
+        self, features: dict[str, Any], z: torch.Tensor, frame: ReceptorFrame
+    ) -> Optional[InterfaceContacts]:
+        if not 8 <= frame.binder.numel() <= 40:
+            return None
+        pocket = features.get("constraint_feature", {}).get("pocket")
+        if pocket is not None and torch.any(pocket):
+            return None
+        tokens = features["atom_to_token_idx"]
+        receptor = tokens[frame.receptor].long().to(z.device)
+        binder = tokens[frame.binder].long().to(z.device)
+        device = tokens.device
+        forward = self.distogram_head.linear(z[receptor[:, None], binder].to(device))
+        reverse = self.distogram_head.linear(z[binder[:, None], receptor].to(device))
+        bins = sample_confidence.get_bin_centers(
+            **sample_confidence.get_bin_params(self.configs.loss.distogram)
+        )
+        return InterfaceContacts.from_distogram(
+            frame,
+            forward + reverse.transpose(0, 1),
+            bins,
+            self.inference_noise_scheduler.sigma_data,
+        )
 
     def sample_diffusion(self, **kwargs: Any) -> torch.Tensor:
         """
@@ -835,6 +859,11 @@ class Protenix(nn.Module):
                     int(pocket_guidance["pocket_pair_group"].max().item()) + 1,
                 )
         _apply_p2d_features(p2d, input_feature_dict, s_inputs.device)
+        frame = input_feature_dict.get("p2d_frame")
+        if frame is not None:
+            input_feature_dict["p2d_contacts"] = self._interface_contacts(
+                input_feature_dict, z, frame
+            )
 
         if p2d.get("score_only") and p2d_coords is not None:
             # Score mode: skip diffusion entirely and evaluate the confidence

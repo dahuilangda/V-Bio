@@ -53,7 +53,9 @@ Omit the initial peptide structure to sample from noise. A supplied pose selects
 
 For linear and cyclic design, both template modes search the whole receptor by default. Set `peptidePocketResidues` or `peptidePocketCenter` to guide sampling. Bicyclic design requires a pocket and a sequence mask.
 
-In `d_target_template`, only receptor–receptor pairs are restored. The two chains exchange information throughout the stack. Diffusion rotates the complex as a unit. During blind docking, a receptor handedness mismatch triggers a rigid correction of the predicted peptide pose. This preserves peptide chirality. All modes return an L receptor and a D peptide. The template modes are experimental. Check the interface and pose across seeds.
+In `d_target_template`, each Pairformer block restores receptor pairs while both chains exchange information. Blind docking corrects receptor handedness mismatches by rotating and translating the peptide. For 8–40 free representative atoms, confident cross-chain distances guide early sampling unless you supply a pocket or starting pose. Candidates must pass chirality, fixed-coordinate and distance checks before ranking.
+
+All modes return an L receptor and a D peptide. The template modes are experimental. Check the interface and pose across seeds.
 
 ## Meet the requirements
 
