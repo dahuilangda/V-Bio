@@ -73,7 +73,7 @@ def _args(tmp_path: Path, **overrides) -> Namespace:
     job = tmp_path / "input.json"
     job.write_text(json.dumps([{"name": "job", "sequences": [
         {"proteinChain": {"sequence": "AAA", "count": 1}}, {"proteinChain": {"sequence": "LLLL", "count": 1}}]}]))
-    values = dict(input=str(complex_path), input_json=str(job), entity_chains="A,B", peptide_chain="B",
+    values = dict(mode="fixed", input=str(complex_path), input_json=str(job), entity_chains="A,B", peptide_chain="B",
                   bond_pairs="", blind_peptide=True, score_only=False, seed=1)
     values.update(overrides)
     return Namespace(**values)
@@ -105,7 +105,7 @@ def test_blind_peptide_from_sequence_preserves_modifications(tmp_path, monkeypat
     codes = tmp_path / "codes.json"
     codes.write_text(json.dumps({"B": {"2": {"ccd": "NLE", "base": "L"}}}))
     args = _args(tmp_path, input_json=None, linker_chain="", peptide_sequence=" alg ",
-                 residue_codes=str(codes), d_target_template=True, peptide_pocket=pocket, msa_cache_dir="",
+                 residue_codes=str(codes), peptide_pocket=pocket, msa_cache_dir="",
                  msa_server_url=None, msa_mode="auto")
     monkeypatch.setattr(engine, "write_engine_state", lambda **state: state)
     monkeypatch.setattr(engine, "resolve_msa", lambda *args, **kwargs: None)
@@ -128,7 +128,7 @@ def test_blind_peptide_from_sequence_preserves_modifications(tmp_path, monkeypat
         "sequence": "ALG", "count": 1, "modifications": [{"ptmPosition": 2, "ptmType": "CCD_NLE"}]
     }
     assert state["entity_chain_names"] == ["A", "B"]
-    assert state["blind_peptide"] and state["d_target_template"] and state["complete_from_reference"]
+    assert state["blind_peptide"] and state["mode"] == "fixed" and state["complete_from_reference"]
 
 
 @pytest.mark.parametrize("blind,sequence", [(False, "ALG"), (True, "")])
@@ -196,7 +196,7 @@ def test_atoms_without_an_anchor_stay_unmatched():
     assert mask.tolist() == [1.0, 1.0, 0.0, 0.0, 0.0]
 
 
-def _state(monkeypatch, tmp_path, *, cyclic, constraints=None):
+def _state(monkeypatch, tmp_path, *, cyclic, constraints=None, flexible=False, blind=True):
     import core.peptide_engine as engine
 
     names = np.array(["N", "CA", "C", "O", "CB", "N", "CA", "C", "O"])
@@ -209,6 +209,11 @@ def _state(monkeypatch, tmp_path, *, cyclic, constraints=None):
     monkeypatch.setattr(engine, "compute_free_chain_tfg_constraints", lambda *args, **kwargs: constraints)
     for name in ("compute_vdw_shell_constraints", "compute_stereo_peptide_bonds"):
         monkeypatch.setattr(engine, name, lambda *args, **kwargs: None)
+    info["atom_to_token_idx"] = np.repeat([0, 1], [5, 4])
+    for name, xyz in zip(("N", "C", "CB"), np.eye(3)):
+        info["ref_pos"][np.flatnonzero(names == name)[0]] = xyz
+    monkeypatch.setattr(engine, "mirrored_receptor", lambda *args: False)
+    monkeypatch.setattr(engine, "receptor_template", lambda *args, **kwargs: {})
     pairs = parse_bond_pairs("B:1:N,B:1:C" if cyclic else "", ["B"])
     work = tmp_path / "work"
     work.mkdir()
@@ -216,15 +221,25 @@ def _state(monkeypatch, tmp_path, *, cyclic, constraints=None):
     state = engine.write_engine_state(
         input_json=tmp_path / "input.json", complex_path=tmp_path / "complex.pdb", entity_chain_names=["A", "B"],
         peptide_entity=1, linker_entity=None, covalent_bonds=[], staged_bond_pairs=pairs,
-        blind_peptide=True, score_only=False,
+        blind_peptide=blind, score_only=False, mode="fit" if flexible else "fixed",
         complete_from_reference=False, work_dir=work)
-    return state, np.load(work / "init_coords.npz"), np.load(work / "pin_mask.npz")
+    init = np.load(work / "init_coords.npz") if (work / "init_coords.npz").exists() else None
+    pin = np.load(work / "pin_mask.npz") if (work / "pin_mask.npz").exists() else None
+    return state, init, pin
 
 
 def test_engine_state_starts_a_blind_binder_from_noise_and_pins_the_receptor(monkeypatch, tmp_path):
     import os
 
-    state, init, pin = _state(monkeypatch, tmp_path, cyclic=False)
+    bounds = {
+        "pairwise_distance_index": np.array([[5], [6]]),
+        "pairwise_distance_upper_bound": np.array([1.6]),
+        "pairwise_distance_lower_bound": np.array([1.3]),
+        "pairwise_distance_is_bond": np.array([1]),
+        "pairwise_distance_is_angle": np.array([0]),
+        "projected_rows": np.array([0]),
+    }
+    state, init, pin = _state(monkeypatch, tmp_path, cyclic=False, constraints=bounds)
     assert state["peptide_entity"] == 1 and state["linker_entity"] is None
     assert init["mask"].tolist() == [1.0] * 5 + [0.0] * 4
     assert pin["pin"].tolist() == [1.0] * 5 + [0.0] * 4
@@ -233,6 +248,30 @@ def test_engine_state_starts_a_blind_binder_from_noise_and_pins_the_receptor(mon
     assert np.any(state["coords"][5:])
     assert os.environ["PROTENIX_INIT_COORDS_PATH"] == str(tmp_path / "work" / "init_coords.npz")
     assert os.environ["PROTENIX_PIN_MASK_PATH"] == str(tmp_path / "work" / "pin_mask.npz")
+
+
+@pytest.mark.parametrize("blind", [True, False])
+def test_flexible_receptor_has_no_pinned_atoms(monkeypatch, tmp_path, blind):
+    import os
+
+    monkeypatch.setenv("PROTENIX_PIN_MASK_PATH", "stale")
+    monkeypatch.setenv("PROTENIX_INIT_COORDS_PATH", "stale")
+    bounds = {
+        "pairwise_distance_index": np.array([[5], [6]]),
+        "pairwise_distance_upper_bound": np.array([1.6]),
+        "pairwise_distance_lower_bound": np.array([1.2]),
+        "pairwise_distance_is_bond": np.array([1]),
+        "pairwise_distance_is_angle": np.array([0]),
+        "projected_rows": np.array([0]),
+    }
+    state, init, pin = _state(monkeypatch, tmp_path, cyclic=False, constraints=bounds, flexible=True, blind=blind)
+    assert pin is None and "PROTENIX_PIN_MASK_PATH" not in os.environ
+    assert (init is None) == blind
+    assert ("PROTENIX_INIT_COORDS_PATH" not in os.environ) == blind
+    assert state["distance_bounds"] is not None
+    with np.load(os.environ["PROTENIX_TFG_CONSTRAINTS_PATH"]) as graph:
+        assert graph["flexible_receptor"].tolist() == [True] * 5 + [False] * 4
+        assert "chi_atoms_0" not in graph
 
 
 def test_engine_state_keeps_a_ring_seam_as_a_projected_bond(monkeypatch, tmp_path):
@@ -293,6 +332,10 @@ def test_stock_job_bonds_resolve_to_auto_chain_letters():
                 "entity2": 3, "copy2": 1, "position2": 3, "atom2": "SG"}]}
 
     assert engine._job_bond_refs(job) == [(("B", 1, "N"), ("D", 6, "C")), (("C", 1, "CZ2"), ("D", 3, "SG"))]
+    assert engine._job_bond_refs(job, ["X", "Y", "Z", "P"]) == [
+        (("Y", 1, "N"), ("P", 6, "C")), (("Z", 1, "CZ2"), ("P", 3, "SG"))]
+    with pytest.raises(ValueError, match="unknown chain"):
+        engine._job_bond_refs(job, ["X", "Y", "Z"])
     assert engine._job_bond_refs({"sequences": [{"proteinChain": {"sequence": "A"}}]}) == []
 
 

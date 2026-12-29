@@ -1,114 +1,133 @@
-# protenix2dock
+# Protenix2Dock
 
-Protein–ligand structure workflow on the Protenix engine, with mode
-semantics matching Boltz2Score so the two engines are directly comparable
-in benchmarks.
+## Peptide modes
 
-| Mode | Function | Schedule (sigma_max / steps / samples) |
-| --- | --- | --- |
-| `score` | Confidence scoring of an input pose. Diffusion is bypassed; the confidence heads evaluate the input coordinates. | — / — / 1 |
-| `pose` | Refinement constrained to stay near the input pose | 0.02 / 8 / 5 |
-| `refine` | Flexible refinement | 0.03 / 10 / 5 |
-| `interface` | Interface-focused refinement | 0.04 / 12 / 5 |
-| `dock` | SMILES to pocket placement ensemble against a rigid receptor: one rotation per diffusion sample, steric-floor anchors, contact-guided sampling (the small-sigma ladder keeps the TFG guidance projection well-conditioned) | 160 / 200 / 5 |
-| `peptide` | Receptor-fixed peptide inpainting: the peptide enters as a proteinChain, the receptor is fixed by default, and bicyclic linkers carry explicit covalent-bond constraints. Used for mirror-space D-peptide design. | 0.05 / 12 / 8 |
-
-Protenix's `InferenceNoiseScheduler` uses the same EDM parameterisation as
-Boltz2 (`sigma_data = 16`), so `s_max == sigma_max` reproduces the
-Boltz2Score schedule range (first-step noise = `16 × s_max` Å).
-
-## Geometry constraints during diffusion
-
-The peptide route keeps the receptor at its input pose by conditioning: the
-receptor atoms are reset to the input coordinates after every step and enter
-the denoiser at the current noise level, so the peptide is generated against a
-fixed target while the sampler itself stays the upstream one. Nothing rewrites
-the emitted state. Every constraint acts on the denoiser's x0 prediction inside
-the TFG engine, through the projections alone. The energy refinement stays off
-(`mu = 0`): it moves x0 atom by atom, which bends the covalent geometry of the
-peptide.
-
-1. Covalent chemistry. The featurizer constrains every non-standard residue as
-   a whole (RDKit distance bounds, torsions including the sp2 ring terms,
-   chiral centers, planar impropers). On top of that the capability supplies
-   the chain chemistry the featurizer leaves out: the standard residues, the
-   peptide bonds between residues and the declared bonds (`--bond_pairs`:
-   linker anchors, side-chain crosslinks; the head-tail closure is the same
-   kind of bond), each with the angles it encloses. A pair never carries two
-   target sets.
-2. Chirality. A center the denoiser puts on the wrong side is restored by
-   mirroring its smallest off-backbone substituent branch, an exact isometry:
-   the backbone and the amide planes stay where they are. A center without
-   such a branch keeps the upstream linearized projection.
-3. Deep burial. A free atom closer than 2.6 Å to a receptor atom or to another
-   residue of its chain is moved out on the degrees of freedom of its covalent
-   graph: the rigid motion of a free chain and the rotation about its single
-   bonds outside every ring. Each step is applied as an exact rigid rotation,
-   so bond lengths and bond angles are untouched. `core/topology.py` derives the
-   graph from the chemical components and the declared bonds and ships it with
-   the constraints; `protenix/tfg/motion.py` consumes it. A chain bonded to
-   the receptor turns only about that bond. The packing band above 2.6 Å
-   belongs to the denoiser.
-
-`--no_guidance` disables the TFG engine; the receptor stays pinned.
-
-## D-peptide docking
-
-The design API accepts `peptideDockingMode` for ESM3 with Protenix2Dock and D chirality.
-Upload a native L receptor and, optionally, a D-peptide pose in the same frame.
-The design worker prepares the coordinates expected by the standalone command.
-
-| API value | Peptide CLI option | Staged input | Receptor during diffusion |
+| Mode | Input | Receptor | Output |
 | --- | --- | --- | --- |
-| fixed (default) | none | D receptor and L peptide | Fixed |
-| d_target_template | --d_target_template | D receptor and L peptide | Fixed |
-| induced_fit | --induced_fit | L receptor and D peptide | Fixed backbone and Cβ with local side-chain rotations |
+| `score` | Existing complex | Unchanged | Confidence for the supplied coordinates |
+| `fixed` | Receptor and peptide sequence, or a complex | Pinned after centering | Peptide docked against the supplied receptor |
+| `fit` | Native L receptor and peptide sequence, or an L receptor–D peptide complex | Flexible backbone and side chains | L receptor and D peptide |
 
-For blind docking, the standalone peptide command accepts a receptor-only
-`--input` with `--peptide_chain`, `--peptide_sequence` and `--blind_peptide`.
-Use an unused chain ID for the peptide. With `--d_target_template` the CLI
-expects the mirrored receptor. The design API handles mirroring itself.
-A supplied peptide pose is optional. The blind path clears peptide coordinates
-and their initialization mask before denoising.
+V-Bio offers **Fixed** and **Fit** for D-peptide design with ESM3 and
+Protenix2Dock. Upload the original L receptor for either choice. Fixed mirrors
+it before docking and reflects the whole complex back on export. Fit uses the
+native receptor directly. Score evaluates a pose and does not generate one.
 
-Both template modes supply receptor distances and local frame directions
-before each Pairformer cycle. The template excludes the peptide and linker.
-A compatible checkpoint and intact receptor frames are required.
+The CLI centers docking inputs on the receptor when its centroid is at
+least 1 Å from the origin. This translates all chains together. The output
+retains that frame. Score skips centering. For mirror-space docking,
+pass a mirrored receptor to Fixed and reflect the entire output once to obtain
+the L receptor–D peptide product. Fixed also accepts an L receptor for L-peptide
+docking. Fit needs no reflection on input or export.
 
-With `--d_target_template`, the first template and MSA pass supplies the
-receptor pair features. Each cycle advances a copy through the same blocks
-as the full complex. Each block restores only its matching receptor pairs
-before single attention. Both cross-chain directions and both chains' single
-features remain free to update.
+### Run without a starting pose
 
-The denoiser sees a common random rotation of the complex. After undoing the
-rotation, blind docking checks the handedness of the predicted receptor
-against the input receptor. If they differ, the sampler uses the receptor
-frame to place the predicted peptide by rotation and translation. This
-preserves peptide chirality. Each step restores the input receptor coordinates.
-This mode enables deterministic PyTorch operations on the same hardware.
+Run these examples in the Protenix runtime from `capabilities/protenix2dock`.
+Use a free chain ID for the peptide. The input contains only receptor chain A.
+A pocket is optional. To specify contacts, add `--peptide_pocket A:10,A:23`
+using one-based positions within the receptor chain.
 
-For 8–40 free representative atoms and no pocket or starting pose,
-`--d_target_template` uses the final Pairformer distogram to guide the
-peptide as a rigid body. Contacts with
-more than 50% probability below 8 Å must span at least three representative
-atoms on each side. Their median distances act as soft upper bounds. The
-correction fades as noise falls. Weaker evidence leaves sampling unchanged.
+```bash
+python protenix2dock.py --mode fixed --input receptor_mirror.cif \
+  --blind_peptide --peptide_chain B --peptide_sequence NWALTWAGLLR \
+  --interface_chains A,B --output_dir out/fixed
 
-Pass receptor positions with `--peptide_pocket` to use a known pocket instead.
-A supplied pose uses local refinement and skips both rigid corrections.
-Before ranking, this mode checks peptide stereocenters, fixed receptor
-coordinates in the centered input frame, and the original bond, angle and
-nonbonded distance bounds. Coordinates and bounds allow 0.01 Å of drift.
+python protenix2dock.py --mode fit --input receptor.cif \
+  --blind_peptide --peptide_chain B --peptide_sequence NWALTWAGLLR \
+  --interface_chains A,B --output_dir out/fit
+```
 
-Induced fit projects predicted side-chain torsions onto the receptor. Rotations
-are fully applied within 6 Å of the peptide, taper to zero at 10 Å and exclude
-disulfides and proline. The peptide needs identifiable alpha stereocenters
-except for glycine. Rejected structures are excluded from the ranked summary.
+With `--blind_peptide`, sampling starts from noise. Coordinates of the
+peptide and linker are excluded even if present in the input. For local
+refinement, supply a complex with a peptide pose in the receptor frame
+and omit `--blind_peptide`. Neither path aligns the chains to a reference
+pose. Fit can change the receptor's absolute position and orientation.
 
-Use --peptide_pocket A:12,A:19 for optional contacts in staged sequence numbering.
-With --blind_peptide the peptide starts from noise even when contacts are supplied.
-These modes are experimental. A known pose tests refinement only.
+| Schedule | Maximum noise parameter | Steps | Samples per seed |
+| --- | ---: | ---: | ---: |
+| Blind Fixed or Fit | 160 | 200 | 5 |
+| Local Fixed or Fit | 0.05 | 12 | 5 |
+| Score | 0 | 0 | 1 |
+
+### Score a complex
+
+```bash
+python protenix2dock.py --mode score --input complex.cif \
+  --peptide_chain B --interface_chains A,B --output_dir out/score
+```
+
+Score bypasses diffusion. Supply all modeled atoms, including linker atoms
+when applicable. Use the IDs in the actual input file. Include the same
+residue definitions and explicit covalent bonds used for docking.
+
+### Modified residues and rings
+
+Use parent letters in `--peptide_sequence`. Pass `--residue_codes residues.json`
+to replace positions by CCD identifiers, including custom entries installed
+in the runtime component cache. For example, with chain B and parent residues
+A, G and L at positions 7–9:
+
+```json
+{"B":{"7":{"ccd":"AIB","base":"A"},"8":{"ccd":"SAR","base":"G"},"9":{"ccd":"NLE","base":"L"}}}
+```
+
+The component must define the polymer attachment atoms, bond graph, atom
+names and reference geometry with the intended stereochemistry. A name alone
+cannot define a new residue. Use mmCIF for long identifiers. Side-chain
+stereocenters come from the component graph. Achiral residues need no Cβ.
+
+Use `--bond_pairs` for explicit closures. Each endpoint is
+`chain:position:atom`. Positions are one-based. For a head-to-tail ring,
+add `--bond_pairs 'B:1:N,B:11:C'` to the 11-residue example above. For a
+bicyclic peptide, declare the linker and all three attachment sites:
+
+```bash
+python protenix2dock.py --mode fit --input receptor.cif \
+  --blind_peptide --peptide_chain B --peptide_sequence CWALTCAGLLC \
+  --linker_chain L --linker_ccd SEZ \
+  --bond_pairs 'B:1:SG,L:1:CD;B:6:SG,L:1:C1;B:11:SG,L:1:C2' \
+  --interface_chains A,B --output_dir out/bicyclic
+```
+
+### Conditioning and validation
+
+- Fixed uses a receptor-only template for a mirrored target. The first MSA
+  pass uses the configured depth limit. Each Pairformer block processes
+  both chains together, then restores the receptor–receptor pair features.
+  Cross-chain features remain free to update. Diffusion restores the fixed
+  coordinates at each step.
+- Fit uses the receptor as a template. Two evaluations of the denoiser
+  share a noise state at each step. One updates the receptor, the reflected
+  view updates the peptide and its linker. The predictions are combined
+  directly in the sampled frame. Fit costs two denoiser calls per step.
+- Both paths retain random rotations. Bond lengths, angles, declared
+  crosslinks, chirality and steric exclusions constrain the denoised structure.
+  There is no rigid-body registration or pose matching between predictions.
+
+Before confidence scoring, the sampler checks the joint distance and
+signed-volume constraints. A local least-squares projection resolves residual
+violations while penalizing displacement. Fixed excludes the receptor from
+the variables. Fit preserves local receptor distances and separates new
+nonadjacent contacts. Updates over 0.75 Å per atom are discarded. This adds
+no diffusion steps and requires no reference peptide pose.
+
+Inspect `protenix2dock_summary.json`. For docking, `structures` and
+`confidences` contain the samples that passed geometry checks.
+`rejected_samples` records the seed, sample and first failure. Checks include
+signed volumes, distance bounds and receptor drift (Fixed) or newly introduced
+receptor clashes (Fit). If every sample fails, the job fails. Raw prediction
+files can still include rejected samples. A confidence score does not establish
+binding or guarantee the correct interface.
+
+## Small-molecule modes
+
+| Mode | Function | Maximum noise parameter / steps / samples |
+| --- | --- | --- |
+| `score` | Evaluate an existing pose | 0 / 0 / 1 |
+| `pose` | Refine near the initial pose | 0.02 / 8 / 5 |
+| `refine` | Flexible refinement | 0.03 / 10 / 5 |
+| `interface` | Interface refinement | 0.04 / 12 / 5 |
+| `dock` | Dock from SMILES | 160 / 200 / 5 |
 
 ## Interface metrics (`--interface_chains`)
 
@@ -257,8 +276,9 @@ docker run --rm --entrypoint= --gpus device=0 \
   vbio-protenix-v2-runtime:2.0.0 \
   /usr/local/micromamba/envs/protenix/bin/python \
   /workspace/vbio/capabilities/protenix2dock/protenix2dock.py \
-  --mode peptide --input $WORK/complex.pdb \
-  --peptide_chain B --bond_pairs 'B:1:N,B:12:C' --blind_peptide \
+  --mode fit --input $WORK/receptor.cif \
+  --peptide_chain B --blind_peptide --peptide_sequence NWALTWAGLLR \
+  --interface_chains A,B --bond_pairs 'B:1:N,B:11:C' \
   --output_dir $OUT --seed 42 --low_vram
 ```
 
@@ -271,18 +291,16 @@ docker run --rm --entrypoint= --gpus device=0 \
 
 ## Platform peptide route
 
-The V-Bio `protenix2dock` backend submits a Protenix input json together
-with `--input_json` and `--entity_chains` (`backend/runtime/backends/protenix2dock.py`),
-so residue modifications, custom residues, covalent bonds and pocket
-constraints travel through the same adapter as the `protenix` backend.
+The structure prediction adapter uses `--input_json` and `--entity_chains`
+to pass the Protenix entities, modifications, covalent bonds and pocket
+constraints. An uploaded receptor supplies the fixed coordinates. When
+the adapter requests a scaffold without `--input`, `core/scaffold.py`
+predicts the complex first and saves the samples under `<work_dir>/scaffold/`.
 
-- `--input` present: the file stages the receptor chains; they are pinned at
-  their uploaded coordinates and the binder is generated from noise.
-- `--input` omitted: `core/scaffold.py` first runs a stock Protenix
-  prediction of the whole complex on the full schedule, the best-ranked
-  sample becomes the staged complex and every sample is kept under
-  `<work_dir>/scaffold/`; the peptide route then pins its receptor. The
-  binder is the chain named by the json pocket constraint.
+For D-peptide design choose `peptideDockingMode` in
+`peptide_design_options`. The default is `fixed`. Set `fit` for a flexible
+native receptor. The design workflow handles receptor preparation and
+product export. See [Peptide design](../../docs/peptide-design.md).
 
 ### ipSAE on Protenix poses
 

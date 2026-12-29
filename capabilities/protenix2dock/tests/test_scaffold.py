@@ -173,7 +173,7 @@ def _platform_args(tmp_path: Path) -> Namespace:
     job = tmp_path / "input.json"
     job.write_text(json.dumps([{"name": "job", "sequences": [
         {"proteinChain": {"sequence": "AAA", "count": 1}}, {"proteinChain": {"sequence": "LLLL", "count": 1}}]}]))
-    return Namespace(input=None, input_json=str(job), entity_chains="A,B", peptide_chain="B", bond_pairs="",
+    return Namespace(mode="fixed", input=None, input_json=str(job), entity_chains="A,B", peptide_chain="B", bond_pairs="",
                      blind_peptide=True, score_only=False, seed=1,
                      model_name="protenix-v2", checkpoint_dir="/workspace/model", low_vram=False)
 

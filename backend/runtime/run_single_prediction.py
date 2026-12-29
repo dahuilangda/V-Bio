@@ -999,20 +999,7 @@ def main():
         backend = str(predict_args.pop("backend", "boltz")).strip().lower()
         if backend in {"nesso1", "nesso-1"}:
             backend = "nesso"
-        if (str(predict_args.get("workflow") or "").strip().lower()
-                in {"peptide_design", "peptide", "peptide_designer", "designer"}
-                and backend == "protenix"
-                and str((predict_args.get("peptide_design_options") or {}).get(
-                    "peptideChirality",
-                    (predict_args.get("peptide_design_options") or {}).get(
-                        "peptide_chirality", "l"))).strip().lower() == "d"):
-            raise ValueError(
-                "D-peptide design runs the mirror/refine workflow and requires "
-                "the protenix2dock backend; use protenix only for L designs.")
-        raw_workflow = str(predict_args.get("workflow") or "prediction").strip().lower()
-        if backend == "protenix2dock" and raw_workflow not in {"prediction", "lead_optimization"}:
-            backend = "protenix"
-        elif backend == "boltz2dock":
+        if backend == "boltz2dock":
             backend = "boltz"
         if backend not in ("boltz", "alphafold3", "protenix", "protenix2dock", "nesso",
                            "mol1", "rfd4", "esmfold2"):

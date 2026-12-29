@@ -189,7 +189,7 @@ def refill_candidate(sequence: str, parent_cif: Path, cfg: OracleConfig,
                 if cfg.cyclic else "")
         cmd, container_name = _docker_base(uid, gpu, run_dir, mount, cfg)
         cmd += [
-            "--mode", "rediffuse",
+            "--mode", "fixed",
             "--sigma_max", str(cfg.refill_sigma_max),
             "--sampling_steps", str(cfg.refill_steps),
             "--diffusion_samples", str(cfg.diffusion_samples),
@@ -215,7 +215,7 @@ def refill_candidate(sequence: str, parent_cif: Path, cfg: OracleConfig,
         pred = (run_dir / "out" / "protenix2dock_peptide" / f"seed_{seed}"
                 / "predictions")
         if not pred.exists():
-            pred = (run_dir / "out" / "protenix2dock_rediffuse" / f"seed_{seed}"
+            pred = (run_dir / "out" / "protenix2dock_peptide" / f"seed_{seed}"
                     / "predictions")
         if not pred.exists():
             cands = list(run_dir.rglob("predictions"))
@@ -243,7 +243,7 @@ def dock_candidate(sequence: str, cfg: OracleConfig, run_dir: Path,
                 if cfg.cyclic else "")
         cmd, container_name = _docker_base(uid, gpu, run_dir, mount, cfg)
         cmd += [
-            "--mode", "peptide",
+            "--mode", "fixed",
             "--output_dir", f"{mount}/out",
             "--work_dir", f"{mount}/work",
             "--msa_cache_dir", "/data/msa_cache",

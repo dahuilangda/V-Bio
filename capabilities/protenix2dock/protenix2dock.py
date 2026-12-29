@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
-"""protenix2dock — protein-ligand structure workflow on the Protenix engine.
+"""Protenix2Dock
 
-Six modes with Boltz2Score-compatible semantics:
-    score      score an input complex as-is (diffusion bypassed)
-    pose       refine around the input pose        (sigma_max 0.02)
-    refine     general flexible refinement         (sigma_max 0.03)
-    interface  interface-weighted refinement       (sigma_max 0.04)
-    dock       native blind inpainting — receptor pinned, ligand from
-                                                   pure noise, full schedule
-    peptide    receptor-fixed peptide inpainting   (mirror-space D-peptide design)
+Peptides
+    score      Evaluate an existing complex without diffusion.
+    fixed      Dock with the receptor held fixed.
+    fit        Dock a D-peptide with a flexible native receptor.
 
-Pipeline: parse inputs -> MSA -> featurize/align -> engine (docker image,
-vendored source) -> per-sample confidence + IPSAE -> ranked summary JSON.
-
-Runs inside vbio-protenix-v2-runtime with PYTHONPATH pointing at
-vendor/protenix-source; see README.md for the full invocation contract.
+Small molecules
+    score      Evaluate an existing pose.
+    pose       Refine near the input pose.
+    refine     Refine with flexible coordinates.
+    interface  Refine the interface.
+    dock       Dock a ligand from SMILES.
 """
 
 from __future__ import annotations
@@ -41,10 +38,10 @@ from core.alignment import (
     align_init_coords,
 )
 
-from core.modes import SUPPORTED_MODES, built_in_config
+from core.modes import PEPTIDE_DOCKING_MODES, SUPPORTED_MODES, built_in_config
 from core.interface_metrics import add_interface_metrics
 from core.peptide_engine import run_engine
-from core.induced_fit import filter_docked_samples
+from core.peptide_geometry import filter_docked_samples
 from core.runner import collect_results, run_protenix
 from core.structure import is_polymer_residue, parse_protein_chains
 
@@ -89,18 +86,13 @@ def parse_args(argv=None):
     p.add_argument("--low_vram", action="store_true")
     p.add_argument("--no_guidance", action="store_true",
                    help="disable TFG guidance")
-    docking = p.add_mutually_exclusive_group()
-    docking.add_argument("--d_target_template", action="store_true",
-                         help="Condition Pairformer on a fixed D receptor paired with an L peptide")
-    docking.add_argument("--induced_fit", action="store_true",
-                   help="D-peptide docking with flexible receptor side chains in the native target frame")
     p.add_argument("--peptide_pocket", help="Receptor contacts by chain and sequence position, e.g. A:10,A:23")
     p.add_argument("--blind_peptide", action="store_true",
                    help="Start the peptide from noise. With receptor-only input, supply --peptide_sequence.")
     p.add_argument("--peptide_chain",
                    help="chain ID for the free peptide")
     p.add_argument("--linker_chain",
-                   help="bicyclic linker chain in the input complex (CCD ligand)")
+                   help="Chain ID of the bicyclic linker")
     p.add_argument("--linker_ccd", default="SEZ",
                    help="CCD code of the linker (default SEZ)")
     p.add_argument("--peptide_sequence",
@@ -109,16 +101,10 @@ def parse_args(argv=None):
                    help="JSON mapping each chain to polymer positions that name a CCD code "
                         "and its parent letter, for residues whose PDB name is truncated")
     p.add_argument("--bond_pairs",
-                   help="bicyclic bonds as 'chain:resnum:atom,chain:resnum:atom;...' "
-                        "(peptide SG <-> linker anchor), e.g. 'B:1:SG,L:1:CD;B:9:SG,L:1:C1'")
-    p.add_argument("--input_json",
-                   help="peptide mode: Protenix input json prepared by the platform; "
-                        "the complex then stages the receptor chains only")
+                   help="Covalent pairs by chain, position and atom, e.g. 'B:1:N,B:11:C'. Separate pairs with ';'.")
+    p.add_argument("--input_json", help="Protenix job JSON with chain definitions and optional covalent bonds")
     p.add_argument("--entity_chains",
                    help="chain ids of the input json entities in entity order, comma-separated")
-    p.add_argument("--score_only", action="store_true",
-                   help="peptide mode: bypass diffusion, score the input pose "
-                        "with the confidence heads (bit-exact pass-through)")
     p.add_argument("--interface_chains",
                    help="chain groups defining the reported interface, as two "
                         "comma-separated groups of auto chain letters — "
@@ -128,16 +114,20 @@ def parse_args(argv=None):
                         "weakest cross-group pair; default derives the "
                         "ligand chain from the entity order")
     args = p.parse_args(argv)
-    if (args.induced_fit or args.d_target_template) and (
-        args.mode != "peptide" or args.score_only or args.no_guidance
-    ):
-        p.error("Receptor templates require guided peptide diffusion")
-    if args.blind_peptide and args.score_only:
-        p.error("--blind_peptide and --score_only are mutually exclusive")
-    if args.peptide_pocket and not (args.induced_fit or args.d_target_template):
-        p.error("--peptide_pocket requires --induced_fit or --d_target_template")
-    if args.d_target_template and not args.input:
-        p.error("--d_target_template requires a staged D receptor")
+    args.score_only = args.mode == "score"
+    if args.score_only and args.input_json and not args.peptide_chain:
+        p.error("A peptide job requires --peptide_chain")
+    if args.mode in PEPTIDE_DOCKING_MODES:
+        if args.no_guidance:
+            p.error("Peptide docking requires geometry guidance")
+        if not args.peptide_chain:
+            p.error("Peptide docking requires --peptide_chain")
+        if not args.input and not args.input_json:
+            p.error("Peptide docking requires --input or --input_json")
+    elif args.peptide_pocket or args.blind_peptide:
+        p.error("Pocket and blind sampling options require fixed or fit")
+    if args.score_only and args.input_json and not args.input:
+        p.error("Score requires an input pose")
     return args
 
 
@@ -367,31 +357,21 @@ def main(argv=None):
     )
     args = parse_args(argv)
 
-    config = built_in_config(args.mode)
+    config = built_in_config(args.mode, blind=args.blind_peptide)
     output_dir = Path(args.output_dir).expanduser().resolve()
     work_dir = (Path(args.work_dir).expanduser().resolve()
                 if args.work_dir else output_dir / "_work")
     output_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    if (args.mode == "score" and args.input
-            and not getattr(args, "_rerouted", False)):
-        polymers, nonpolymers = classify_complex_chains(
-            Path(args.input).expanduser().resolve())
+    if args.score_only and args.input and not args.peptide_chain:
+        polymers, nonpolymers = classify_complex_chains(Path(args.input).expanduser().resolve())
         if len(polymers) >= 2 and not nonpolymers:
-            log.info(
-                "score mode: protein complex (%d polymer chains) -> "
-                "peptide-engine scoring (proteinChains + MSA)", len(polymers))
-            args.mode = "peptide"
-            args.score_only = True
-            args._rerouted = True
-            if not args.peptide_chain or args.peptide_chain == "B":
-                args.peptide_chain = polymers[-1]
+            args.peptide_chain = polymers[-1]
 
     peptide_info = None
-    if args.mode in ("peptide", "rediffuse"):
-        if args.d_target_template:
-            np.random.seed(args.seed % (2**32))
+    if args.mode in PEPTIDE_DOCKING_MODES or (args.score_only and args.peptide_chain):
+        np.random.seed(args.seed % (2**32))
         input_json, peptide_info = run_engine(args, work_dir)
         coords, mask = peptide_info["coords"], peptide_info["mask"]
         log.info(
@@ -406,10 +386,9 @@ def main(argv=None):
             args, protein_path, ligand_sdf, ligand_mol, work_dir
         )
 
-    os.environ["PROTENIX_INIT_COORDS_PATH"] = str(work_dir / "init_coords.npz")
-    if args.mode == "score":
-        os.environ["PROTENIX_SCORE_ONLY"] = "1"
-    if args.mode == "peptide" and args.score_only:
+    if peptide_info is None:
+        os.environ["PROTENIX_INIT_COORDS_PATH"] = str(work_dir / "init_coords.npz")
+    if args.score_only:
         os.environ["PROTENIX_SCORE_ONLY"] = "1"
     if args.affinity_head_ckpt:
         os.environ["PROTENIX_AFFINITY_CKPT"] = str(
@@ -417,7 +396,7 @@ def main(argv=None):
 
     guidance = not args.no_guidance
     os.environ["PROTENIX_DISABLE_TFG"] = "0" if guidance else "1"
-    if args.mode not in ("peptide", "rediffuse"):
+    if peptide_info is None:
         if args.mode == "dock":
             lig_rows = info["ligand_rows"]
             dock_ref_mask = np.zeros(len(coords), dtype=np.float32)
@@ -442,11 +421,6 @@ def main(argv=None):
                     if args.diffusion_samples is not None else config["diffusion_samples"])
     sigma_max = float(args.sigma_max
                       if args.sigma_max is not None else config["sigma_max"])
-    if getattr(args, "blind_peptide", False) and args.mode == "peptide":
-        if args.sigma_max is None:
-            sigma_max = 160.0
-        if args.sampling_steps is None:
-            n_steps = 200
     log.info("mode=%s sigma_max=%.3f steps=%d samples=%d guidance=%s",
              args.mode, sigma_max, n_steps, n_samples, guidance)
 
@@ -461,15 +435,13 @@ def main(argv=None):
         sigma_max=sigma_max if sigma_max > 0 else 160.0,
         guidance_enable=guidance,
         low_vram=args.low_vram,
-        deterministic=args.d_target_template,
+        deterministic=args.mode in PEPTIDE_DOCKING_MODES,
     )
 
     summary = collect_results(output_dir)
     summary["mode"] = args.mode
-    if args.induced_fit or args.d_target_template:
-        summary["docked_mode"] = "induced_fit" if args.induced_fit else "d_target_template"
-        if summary["confidences"]:
-            filter_docked_samples(summary, peptide_info, induced_fit=args.induced_fit)
+    if args.mode in PEPTIDE_DOCKING_MODES and summary["confidences"]:
+        filter_docked_samples(summary, peptide_info)
     interface = (args.interface_chains or "").replace(" ", "").upper() or None
     if interface:
         ligand_chain = interface.split(",")[-1][0]

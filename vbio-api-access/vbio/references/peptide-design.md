@@ -35,27 +35,24 @@ Choose ESM3 when the request starts from a sequence, a reference peptide, a D-pe
 | `cyclic` | a head-to-tail ring, closed by a covalent constraint while scoring | nothing beyond the target | `protenix2dock`, `protenix` |
 | `bicyclic` | three Cys anchors joined by one three-arm linker, which form two rings | seed, pocket, length window | `protenix2dock`, `protenix` |
 
-A ring needs a Protenix engine, and so does a D-peptide: another scoring engine is refused.
+Cyclic and bicyclic peptides require a Protenix engine. For D-peptides, select Protenix2Dock.
 
 `rfd4` proposes and never scores. `backend: rfd4` without `peptideProposerBackend: rfd4` is rejected. The Command Builder keeps `backend: rfd4` and names the scoring engine in `peptideScorerBackend`. A manifest may instead put the scoring engine in `backend` and leave `peptideScorerBackend` out. Without either, Protenix scores.
 
 ## D-peptide docking
 
-Use ESM3 with `backend` set to `protenix2dock` and `peptideChirality` set to `d`. Supply the original L receptor. If provided, the initial D-peptide pose must share its coordinate frame.
+For ESM3 with `backend` set to `protenix2dock`, set `peptideChirality` to `d` in `peptide_design_options`. Supply the original L receptor. Choose one `peptideDockingMode`.
 
-| `peptideDockingMode` | Receptor | Peptide |
+| Mode | Receptor | Result |
 | --- | --- | --- |
-| `fixed` (default) | Mirrored and pinned during diffusion | L in mirror space |
-| `d_target_template` | Mirrored, with internal pair features restored at each Pairformer block and coordinates fixed during diffusion | L in mirror space |
-| `induced_fit` | Native template with fixed backbone and flexible local side chains | D in the original frame |
+| `fixed` (default) | V-Bio mirrors the receptor and pins its atoms | The entire complex is reflected back on export |
+| `fit` | Native template with flexible backbone and side chains | The D peptide and L receptor are saved directly |
 
-Omit the initial peptide structure to sample from noise. A supplied pose selects local refinement.
+Omit the peptide pose for blind docking. The default is five samples of 200 steps per seed. Fit uses two denoiser calls per step. Its output may move in the global frame. For local refinement, supply a D-peptide pose in the same coordinate frame as the L receptor.
 
-For linear and cyclic design, both template modes search the whole receptor by default. Set `peptidePocketResidues` or `peptidePocketCenter` to guide sampling. Bicyclic design requires a pocket and a sequence mask.
+For linear and cyclic design, use `peptidePocketResidues` or `peptidePocketCenter` to specify an optional pocket. Bicyclic design requires a pocket and a sequence mask. Use parent letters and position-specific modifications for custom residues. Keep mmCIF files to preserve long component IDs and crosslinks.
 
-In `d_target_template`, each Pairformer block restores receptor pairs while both chains exchange information. Blind docking corrects receptor handedness mismatches by rotating and translating the peptide. For 8–40 free representative atoms, confident cross-chain distances guide early sampling unless you supply a pocket or starting pose. Candidates must pass chirality, fixed-coordinate and distance checks before ranking.
-
-All modes return an L receptor and a D peptide. The template modes are experimental. Check the interface and pose across seeds.
+Score evaluates supplied coordinates in the Protenix2Dock CLI. It is not a value for `peptideDockingMode`.
 
 ## Meet the requirements
 

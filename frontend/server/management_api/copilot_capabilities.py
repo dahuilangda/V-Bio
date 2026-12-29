@@ -153,12 +153,8 @@ def _init_task_parameter_schema() -> Dict[str, Dict[str, Any]]:
     "peptideDesignMode": {"type": "enum", "values": ["linear", "cyclic", "bicyclic"]},
     "peptideChirality": {"type": "enum", "values": ["l", "d"]},
     "peptideDockingMode": {
-        "type": "enum", "values": ["fixed", "d_target_template", "induced_fit"],
-        "description": (
-            "ESM3 D-peptides with protenix2dock. fixed uses rigid mirror docking. "
-            "d_target_template also conditions Pairformer on the mirrored receptor. "
-            "induced_fit docks a D-peptide on a native receptor with flexible side chains."
-        ),
+        "type": "enum", "values": ["fixed", "fit"],
+        "description": "D-peptide docking with ESM3 and Protenix2Dock. Fixed pins the mirrored receptor. Fit keeps D-peptide chirality with a flexible native receptor.",
     },
     "peptideBinderLength": {"type": "int", "min": 5, "max": 120},
     "peptideLengthMin": {"type": "int", "min": 5, "max": 120},

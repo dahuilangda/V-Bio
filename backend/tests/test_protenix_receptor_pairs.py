@@ -77,7 +77,7 @@ def test_template_mirroring_preserves_distances_and_reverses_local_handedness(mo
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "vendor" / "protenix-source"))
     pytest.importorskip("protenix.data.template.template_featurizer")
     from protenix.data.constants import ATOM14, STD_RESIDUES_WITH_GAP
-    from protenix.tfg.induced_fit import condition_reference
+    from protenix.tfg.peptide import condition_reference, reflected_features
 
     coords = np.zeros((1, 3, 24, 3), dtype=np.float32)
     mask = np.zeros(coords.shape[:-1], dtype=np.float32)
@@ -104,6 +104,11 @@ def test_template_mirroring_preserves_distances_and_reverses_local_handedness(mo
     assert mirrored["template_distogram"][0, 0, 2].sum() == 1
     direction = original["template_unit_vector"]
     assert direction[0, 0, 2, 2].abs() > 0.5
+    original.update(p2d_flexible_tokens=torch.tensor([0, 2]), d_lm=torch.ones(1, 3))
+    reflected = reflected_features(original)
+    torch.testing.assert_close(reflected["template_unit_vector"], mirrored["template_unit_vector"])
+    torch.testing.assert_close(reflected["ref_pos"], -original["ref_pos"])
+    torch.testing.assert_close(reflected["d_lm"], -original["d_lm"])
     torch.testing.assert_close(mirrored["template_unit_vector"], direction * torch.tensor([1., 1., -1.]))
     for key in ("template_pseudo_beta_mask", "template_backbone_frame_mask", "template_unit_vector", "template_distogram"):
         assert not mirrored[key][:, 1].any()

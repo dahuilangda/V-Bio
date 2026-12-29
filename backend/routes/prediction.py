@@ -542,10 +542,6 @@ def register_prediction_routes(
         if workflow == 'peptide_design':
             from backend.runtime.peptide_docking import docking_mode
             from backend.runtime.peptide_oral import request_error as oral_request_error
-            try:
-                docking_mode(peptide_design_options, backend, proposer_backend_sel)
-            except ValueError as exc:
-                return jsonify({'error': str(exc)}), 400
             oral_error = oral_request_error(
                 peptide_design_options, design_mode,
                 str(peptide_design_options.get('peptideChirality')
@@ -553,6 +549,10 @@ def register_prediction_routes(
                 proposer_backend_sel)
             if oral_error:
                 return jsonify({'error': oral_error}), 400
+            try:
+                docking_mode(peptide_design_options, backend, proposer_backend_sel)
+            except ValueError as exc:
+                return jsonify({'error': str(exc)}), 400
 
         priority = request.form.get('priority', 'default').lower()
         if priority not in ['high', 'default']:

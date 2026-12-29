@@ -643,7 +643,7 @@ function normalizeOptions(value: unknown): PredictionOptions {
       ? 'd'
       : 'l';
   const peptideDockingMode = peptideChirality === 'd' &&
-    (raw.peptideDockingMode === 'd_target_template' || raw.peptideDockingMode === 'induced_fit')
+    raw.peptideDockingMode === 'fit'
     ? raw.peptideDockingMode : 'fixed';
   const structureModeRaw = String(
     raw.peptideStructureMode ?? rawObj.peptide_structure_mode ?? 'auto'

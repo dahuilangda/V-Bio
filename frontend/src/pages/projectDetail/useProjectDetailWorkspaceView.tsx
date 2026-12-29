@@ -1744,7 +1744,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
         handleRuntimePeptideChiralityChange(peptideChirality as 'l' | 'd');
       }
       const docking = patch.peptideDockingMode;
-      if (docking === 'fixed' || docking === 'induced_fit' || docking === 'd_target_template') {
+      if (docking === 'fixed' || docking === 'fit') {
         handleRuntimePeptideDockingModeChange(docking);
       }
       const peptideBicyclicLinkerCcd = readText(patch.peptideBicyclicLinkerCcd).trim();

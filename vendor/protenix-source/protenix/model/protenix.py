@@ -142,13 +142,11 @@ def _apply_p2d_features(
             int(np.asarray(channels["pairwise_distance_is_bond"]).sum()),
             int(np.asarray(channels["pairwise_distance_is_angle"]).sum()),
         )
-    if "d_chiral_index" in channels:
-        prepare_induced_fit(input_feature_dict, channels, device)
+    if "flexible_receptor" in channels:
+        prepare_chirality(input_feature_dict, channels, device)
     if "pin" in p2d:
         input_feature_dict["p2d_pin"] = torch.from_numpy(p2d["pin"]).to(device).bool()
         input_feature_dict["p2d_ref"] = torch.from_numpy(p2d["coords"]).to(device)
-        if "receptor_tokens" in channels and not np.any(p2d["mask"][p2d["pin"] == 0]):
-            input_feature_dict["p2d_frame"] = ReceptorFrame.from_features(input_feature_dict)
     if "motion" in channels:
         input_feature_dict["p2d_free"] = torch.from_numpy(
             np.asarray(channels["motion"])).to(device).float()
@@ -165,9 +163,8 @@ from protenix.model.modules.primitives import LinearNoBias
 from protenix.model.triangular.layers import LayerNorm
 from protenix.model.utils import simple_merge_dict_list
 from protenix.tfg.config import parse_tfg_config, protenix2dock_guidance
-from protenix.tfg.induced_fit import condition_reference, prepare_induced_fit
+from protenix.tfg.peptide import condition_reference, prepare_chirality, reflected_features
 from protenix.tfg.pocket import pocket_guidance_features
-from protenix.tfg.receptor_frame import InterfaceContacts, ReceptorFrame
 from protenix.utils.logger import get_logger
 from protenix.utils.offload import TensorOffloader
 from protenix.utils.permutation.permutation import SymmetricPermutation
@@ -459,30 +456,6 @@ class Protenix(nn.Module):
 
         return s_inputs, s, z
 
-    def _interface_contacts(
-        self, features: dict[str, Any], z: torch.Tensor, frame: ReceptorFrame
-    ) -> Optional[InterfaceContacts]:
-        if not 8 <= frame.binder.numel() <= 40:
-            return None
-        pocket = features.get("constraint_feature", {}).get("pocket")
-        if pocket is not None and torch.any(pocket):
-            return None
-        tokens = features["atom_to_token_idx"]
-        receptor = tokens[frame.receptor].long().to(z.device)
-        binder = tokens[frame.binder].long().to(z.device)
-        device = tokens.device
-        forward = self.distogram_head.linear(z[receptor[:, None], binder].to(device))
-        reverse = self.distogram_head.linear(z[binder[:, None], receptor].to(device))
-        bins = sample_confidence.get_bin_centers(
-            **sample_confidence.get_bin_params(self.configs.loss.distogram)
-        )
-        return InterfaceContacts.from_distogram(
-            frame,
-            forward + reverse.transpose(0, 1),
-            bins,
-            self.inference_noise_scheduler.sigma_data,
-        )
-
     def sample_diffusion(self, **kwargs: Any) -> torch.Tensor:
         """
         Samples diffusion process based on the provided configurations.
@@ -657,6 +630,48 @@ class Protenix(nn.Module):
         # For token counts larger than the largest threshold, use smallest chunk_size
         return 32  # extreme case for very large proteins
 
+    def _diffusion_cache(self, input_feature_dict, z, low_vram):
+        cache = {}
+        pair_chunk = 64 if low_vram else None
+        if self.enable_diffusion_shared_vars_cache:
+            cache["pair_z"] = autocasting_disable_decorator(
+                self.configs.skip_amp.sample_diffusion
+            )(self.diffusion_module.diffusion_conditioning.prepare_cache)(
+                input_feature_dict["relp"], z, False, chunk_size=pair_chunk
+            )
+            if low_vram:
+                cache["pair_z"] = cache["pair_z"].to(torch.bfloat16)
+                z = z.cpu()
+            if low_vram and torch.cuda.is_available():
+                torch.cuda.empty_cache()
+                pz = cache["pair_z"]
+                logger.info(
+                    f"[mem] post-pair_z: alloc={torch.cuda.memory_allocated() / 1e9:.2f}G "
+                    f"peak={torch.cuda.max_memory_allocated() / 1e9:.2f}G | "
+                    f"pair_z={tuple(pz.shape)}{pz.dtype} "
+                    f"({pz.nelement() * pz.element_size() / 1e9:.2f}G)"
+                )
+            cache["p_lm"], cache["c_l"] = autocasting_disable_decorator(
+                self.configs.skip_amp.sample_diffusion
+            )(self.diffusion_module.atom_attention_encoder.prepare_cache)(
+                ref_pos=input_feature_dict["ref_pos"],
+                ref_charge=input_feature_dict["ref_charge"],
+                ref_mask=input_feature_dict["ref_mask"],
+                ref_element=input_feature_dict["ref_element"],
+                ref_atom_name_chars=input_feature_dict["ref_atom_name_chars"],
+                atom_to_token_idx=input_feature_dict["atom_to_token_idx"],
+                d_lm=input_feature_dict["d_lm"],
+                v_lm=input_feature_dict["v_lm"],
+                pad_info=input_feature_dict["pad_info"],
+                r_l=True,
+                z=cache["pair_z"],
+                inplace_safe=False,
+            )
+        else:
+            cache["pair_z"] = None
+            cache["p_lm"], cache["c_l"] = None, None
+        return cache, z
+
     def _main_inference_loop(
         self,
         input_feature_dict: dict[str, Any],
@@ -690,13 +705,20 @@ class Protenix(nn.Module):
         pred_dict = {}
         time_tracker = {}
 
-        s_inputs, s, z = self.get_pairformer_output(
-            input_feature_dict=input_feature_dict,
+        trunk_args = dict(
             N_cycle=N_cycle,
             inplace_safe=inplace_safe,
             chunk_size=chunk_size,
             mc_dropout=mc_dropout,
         )
+        reflected = reflected_features(input_feature_dict)
+        if reflected is not None:
+            device = reflected["ref_pos"].device
+            with torch.random.fork_rng(devices=[device] if device.type == "cuda" else []):
+                mirror_inputs, mirror_s, mirror_z = self.get_pairformer_output(
+                    input_feature_dict=reflected, **trunk_args
+                )
+        s_inputs, s, z = self.get_pairformer_output(input_feature_dict=input_feature_dict, **trunk_args)
 
         keys_to_delete = []
         for key in input_feature_dict.keys():
@@ -713,6 +735,8 @@ class Protenix(nn.Module):
 
         for key in keys_to_delete:
             del input_feature_dict[key]
+            if reflected is not None:
+                reflected.pop(key, None)
         step_trunk = time.time()
         time_tracker.update({"pairformer": step_trunk - step_st})
         # Sample diffusion
@@ -723,7 +747,6 @@ class Protenix(nn.Module):
         noise_schedule = self.inference_noise_scheduler(
             N_step=N_step, device=s_inputs.device, dtype=s_inputs.dtype
         )
-        cache = dict()
         low_vram = os.environ.get("PROTENIX_LOW_VRAM", "").strip().lower() in {
             "1",
             "true",
@@ -747,62 +770,18 @@ class Protenix(nn.Module):
                 f"{input_feature_dict['relp'].dtype} s={tuple(s.shape)} | "
                 f"top_feat=[" + ", ".join(f"{k}:{b:.2f}G" for k, b in feat_top) + "]"
             )
-        # Row-chunk the pair conditioning under low-VRAM: pair_z is built in fp32
-        # (autocasting disabled) and the cat/LayerNorm/transition region peaks at
-        # several [chunk, N, 2*c_z] fp32 tensors. With c_z=256 a 512-row chunk is
-        # already ~4.5G, so chunk small (64 rows) to keep the per-chunk peak <1G.
-        # chunk_layer still pre-allocates the full pair_z output -- that is unavoidable.
-        pair_chunk = 64 if low_vram else None
-        if self.enable_diffusion_shared_vars_cache:
-            # line 1-5 of algorithm 21 calculate z in diffusion conditioning
-            cache["pair_z"] = autocasting_disable_decorator(
-                self.configs.skip_amp.sample_diffusion
-            )(self.diffusion_module.diffusion_conditioning.prepare_cache)(
-                input_feature_dict["relp"], z, False, chunk_size=pair_chunk
+        cache, z = self._diffusion_cache(input_feature_dict, z, low_vram)
+        if reflected is not None:
+            mirror_cache, mirror_z = self._diffusion_cache(reflected, mirror_z, low_vram)
+            mirror_cache.update(
+                s_inputs=mirror_inputs,
+                s_trunk=mirror_s,
+                z_trunk=None if mirror_cache["pair_z"] is not None else mirror_z,
             )
-            # Keep pair_z in bf16 under low-VRAM: prepare_cache's Linears are precision=fp32
-            # so the output is fp32 (~8.8 GiB at c_z=256). Casting it to bf16 halves the cache
-            # and the per-step clone DiffusionConditioning.forward takes (17.6 -> 8.8 GiB
-            # across the 200-step denoise loop). f_forward skips its fp32 upcasts under
-            # low-VRAM, so this bf16 propagates into the transformer instead of being doubled
-            # back to fp32 each step.
-            if low_vram:
-                cache["pair_z"] = cache["pair_z"].to(torch.bfloat16)
-            # z is not consumed during diffusion (sample_diffusion gets z_trunk=None below
-            # because pair_z is cached), but the distogram/confidence heads after diffusion
-            # still read it. Park it on the host for the 200-step denoise loop and restore it
-            # before the heads -- frees the ~2.4 GiB pair tensor for diffusion (the margin it
-            # needs to fit) for a single cheap H2D copy, instead of dropping it for good.
-            if low_vram:
-                z = z.cpu()
-            if low_vram and torch.cuda.is_available():
-                torch.cuda.empty_cache()
-                pz = cache["pair_z"]
-                logger.info(
-                    f"[mem] post-pair_z: alloc={torch.cuda.memory_allocated() / 1e9:.2f}G "
-                    f"peak={torch.cuda.max_memory_allocated() / 1e9:.2f}G | "
-                    f"pair_z={tuple(pz.shape)}{pz.dtype} "
-                    f"({pz.nelement() * pz.element_size() / 1e9:.2f}G)"
-                )
-            cache["p_lm/c_l"] = autocasting_disable_decorator(
-                self.configs.skip_amp.sample_diffusion
-            )(self.diffusion_module.atom_attention_encoder.prepare_cache)(
-                ref_pos=input_feature_dict["ref_pos"],
-                ref_charge=input_feature_dict["ref_charge"],
-                ref_mask=input_feature_dict["ref_mask"],
-                ref_element=input_feature_dict["ref_element"],
-                ref_atom_name_chars=input_feature_dict["ref_atom_name_chars"],
-                atom_to_token_idx=input_feature_dict["atom_to_token_idx"],
-                d_lm=input_feature_dict["d_lm"],
-                v_lm=input_feature_dict["v_lm"],
-                pad_info=input_feature_dict["pad_info"],
-                r_l=True,
-                z=cache["pair_z"],
-                inplace_safe=False,
-            )
-        else:
-            cache["pair_z"] = None
-            cache["p_lm/c_l"] = [None, None]
+            if mirror_cache["pair_z"] is None:
+                mirror_cache["input_feature_dict"] = reflected
+            input_feature_dict["p2d_reflected"] = mirror_cache
+            del mirror_z, reflected, mirror_cache, mirror_inputs, mirror_s
         p2d = _load_p2d_side_channels()
         p2d_coords = None
         if "coords" in p2d:
@@ -844,12 +823,6 @@ class Protenix(nn.Module):
                     int(pocket_guidance["pocket_pair_group"].max().item()) + 1,
                 )
         _apply_p2d_features(p2d, input_feature_dict, s_inputs.device)
-        frame = input_feature_dict.get("p2d_frame")
-        if frame is not None:
-            input_feature_dict["p2d_contacts"] = self._interface_contacts(
-                input_feature_dict, z, frame
-            )
-
         if p2d.get("score_only") and p2d_coords is not None:
             # Score mode: skip diffusion entirely and evaluate the confidence
             # heads directly on the input coordinates. Ensembles carry no
@@ -873,8 +846,8 @@ class Protenix(nn.Module):
                 s_trunk=s,
                 z_trunk=None if cache["pair_z"] is not None else z,
                 pair_z=cache["pair_z"],
-                p_lm=cache["p_lm/c_l"][0],
-                c_l=cache["p_lm/c_l"][1],
+                p_lm=cache["p_lm"],
+                c_l=cache["c_l"],
                 N_sample=N_sample,
                 noise_schedule=noise_schedule,
                 inplace_safe=inplace_safe,
@@ -892,8 +865,15 @@ class Protenix(nn.Module):
                 init_noise_scale=float(p2d.get("noise_scale", 0.0)),
                 seed_rows=pocket_seed_rows,
             )
-            pred_dict["coordinate"] = self.sample_diffusion(**sample_kwargs)
+            coordinates = self.sample_diffusion(**sample_kwargs)
+            channels = p2d.get("tfg_constraints", {})
+            if "peptide_chiral_index" in channels:
+                from protenix.tfg.geometry import project_geometry
 
+                coordinates = project_geometry(coordinates, channels)
+            pred_dict["coordinate"] = coordinates
+
+        input_feature_dict.pop("p2d_reflected", None)
         step_diffusion = time.time()
         time_tracker.update({"diffusion": step_diffusion - step_trunk})
         # Bring the trunk pair tensor back to the GPU for the distogram/confidence heads

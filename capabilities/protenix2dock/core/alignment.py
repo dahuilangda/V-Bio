@@ -104,6 +104,7 @@ AMIDE = 1.33
 
 def _structure_atom_lookup(
     structure_path: Path,
+    linker_chain: str | None = None,
 ) -> dict[tuple[str, int, str], tuple[float, float, float]]:
     """{(chain, residue_ordinal, atom_name): (x, y, z)} heavy atoms."""
     import gemmi
@@ -114,7 +115,7 @@ def _structure_atom_lookup(
     structure.setup_entities()
     lookup: dict[tuple[str, int, str], tuple[float, float, float]] = {}
     for chain in structure[0]:
-        polymer = [residue for residue in chain if is_polymer_residue(residue)]
+        polymer = [residue for residue in chain if chain.name == linker_chain or is_polymer_residue(residue)]
         for ordinal, residue in enumerate(polymer, start=1):
             for atom in residue:
                 name = atom.name.strip()
@@ -153,19 +154,11 @@ def _complete_missing_atoms(
         rows = np.where((token_of == token) & (mask > 0))[0]
         if len(rows) < 3:
             continue
-        src = ref[rows]
-        if np.linalg.matrix_rank(src - src.mean(0)) < 2:
-            continue
-        m = src.mean(0)
-        t = coords[rows].mean(0)
-        H = (src - m).T @ (coords[rows] - t)
-        U, _, Vt = np.linalg.svd(H)
-        d = np.sign(np.linalg.det(Vt.T @ U.T))
-        R = Vt.T @ np.diag([1.0, 1.0, d]) @ U.T
-        for i in missing:
-            coords[i] = (ref[i] - m) @ R.T + t
-            mask[i] = 1.0
-            completed += 1
+        placed = _local_coordinates(ref[missing], ref[rows], coords[rows])
+        if placed is not None:
+            coords[missing] = placed
+            mask[missing] = 1.0
+            completed += len(missing)
     return completed
 
 
@@ -202,6 +195,8 @@ def align_complex_init_coords(
     entity_chain_names: list[str],
     require_complete: bool = False,
     d_entities: tuple[int, ...] = (),
+    linker_chain: str | None = None,
+    blind_entities: tuple[int, ...] = (),
 ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
     """Align the source complex's coordinates onto the assembled atom order."""
     with open(input_json_path, "r", encoding="utf-8") as fh:
@@ -213,7 +208,7 @@ def align_complex_init_coords(
     n = len(asym)
     coords = np.zeros((n, 3), dtype=np.float32)
     mask = np.zeros(n, dtype=np.float32)
-    lookup = _structure_atom_lookup(Path(source_structure_path))
+    lookup = _structure_atom_lookup(Path(source_structure_path), linker_chain)
 
     entity_ordinal: dict[tuple[int, int], int] = {}
     for i in range(n):
@@ -228,6 +223,10 @@ def align_complex_init_coords(
     for i in range(n):
         entity = asym_to_entity[int(asym[i])]
         if entity >= len(entity_chain_names):
+            continue
+        if entity in blind_entities:
+            coords[i] = info["ref_pos"][i]
+            mask[i] = 1
             continue
         staged_chain = entity_chain_names[entity]
         ordinal = entity_ordinal[(entity, int(res_id[i]))]
@@ -259,7 +258,7 @@ def align_complex_init_coords(
                   f"geometry.")
 
     print(
-        f"[Info] Complex init coords aligned: {matched}/{n} atoms "
+        f"[Info] Input atoms matched: {matched}/{n} atoms "
         f"({len(entity_chain_names)} entities)."
     )
     info["entity_rows"] = {
@@ -302,23 +301,26 @@ def _next_backbone(frame: tuple[np.ndarray, ...]) -> tuple[np.ndarray, ...]:
     return n, next_ca, c_next
 
 
-def _rigid_fit(source: np.ndarray, target: np.ndarray) -> tuple[np.ndarray, ...]:
-    """Rotation, source centre and target centre of the Kabsch map source -> target."""
-    source_center, target_center = source.mean(0), target.mean(0)
-    u, _, vt = np.linalg.svd((source - source_center).T @ (target - target_center))
-    rotation = vt.T @ np.diag([1.0, 1.0, np.sign(np.linalg.det(vt.T @ u.T))]) @ u.T
-    return rotation, source_center, target_center
+def _local_coordinates(points, reference, observed):
+    def axes(v, w):
+        normal = np.cross(v, w)
+        if np.linalg.norm(normal) < 1e-6:
+            return None
+        first, third = _unit(v), _unit(normal)
+        return np.stack([first, np.cross(third, first), third])
 
-
-def _place(block: np.ndarray, fit: tuple[np.ndarray, ...]) -> np.ndarray:
-    rotation, source_center, target_center = fit
-    return (block - source_center) @ rotation.T + target_center
+    for j in range(2, len(reference)):
+        ref = axes(reference[1] - reference[0], reference[j] - reference[0])
+        obs = axes(observed[1] - observed[0], observed[j] - observed[0])
+        if ref is not None and obs is not None:
+            return (points - reference[0]) @ ref.T @ obs + observed[0]
+    return None
 
 
 def _join_residue(block: np.ndarray, names: np.ndarray, frame: tuple[np.ndarray, ...]) -> np.ndarray:
     index = {str(name): i for i, name in enumerate(names)}
     local = block[[index[name] for name in _BACKBONE[:3]]]
-    return _place(block, _rigid_fit(local, np.asarray(_next_backbone(frame))))
+    return _local_coordinates(block, local, np.asarray(_next_backbone(frame)))
 
 
 def complete_reference_atoms(
@@ -344,9 +346,9 @@ def complete_reference_atoms(
             anchor = reference[start:end][~missing]
             placed = None
             if not missing.all():
-                if anchor.shape[0] >= 3 and np.linalg.matrix_rank(anchor - anchor.mean(0)) >= 2:
-                    placed = _place(reference[start:end], _rigid_fit(
-                        anchor, coords[rows[start:end][~missing]].astype(np.float64)))
+                if anchor.shape[0] >= 3:
+                    placed = _local_coordinates(
+                        reference[start:end], anchor, coords[rows[start:end][~missing]].astype(np.float64))
             elif frame is not None:
                 placed = _join_residue(reference[start:end], names[start:end], frame)
             elif not known.any():

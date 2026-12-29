@@ -11,6 +11,7 @@ import logging
 
 log = logging.getLogger("protenix2dock.core.constraints")
 
+from core.ccd import component
 from core.geometry_tables import (
     CLASH_OVERLAP,
     HYBRID_ANGLES,
@@ -156,16 +157,18 @@ def compute_free_chain_tfg_constraints(
                     if a in atoms and b in atoms:
                         bond(atoms[a], atoms[b], band=_BOND_BAND)
             else:
-                names = sorted(atoms)
-                for x in range(len(names)):
-                    for y in range(x + 1, len(names)):
-                        i, j = atoms[names[x]], atoms[names[y]]
-                        d = float(np.linalg.norm(coords[i] - coords[j]))
-                        has_S = 'S' in (elements[i], elements[j])
-                        has_SE = 'SE' in (elements[i], elements[j])
-                        cutoff = 2.2 if (has_S or has_SE) else 1.95
-                        if d <= cutoff:
-                            bond(i, j, rest=float(np.clip(d, 0.8, 2.4)))
+                entry = component(comp)
+                if entry is None:
+                    raise ValueError(f"Missing CCD bond graph for {comp}")
+                for a, b in entry.bonds:
+                    if a not in atoms or b not in atoms:
+                        continue
+                    i, j = atoms[a], atoms[b]
+                    ref = info.get("ref_pos", coords)
+                    distance = float(np.linalg.norm(ref[i] - ref[j]))
+                    if not np.isfinite(distance) or distance < 0.5:
+                        raise ValueError(f"Invalid reference bond {comp}.{a}-{b}")
+                    bond(i, j, rest=distance)
             if graph is not None:
                 for a, b in (('N', 'CA'), ('CA', 'C'), ('C', 'O'), ('C', 'OXT')):
                     if a in atoms and b in atoms:

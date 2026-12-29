@@ -154,12 +154,11 @@ def test_staging_pocket_placement_clash_free(tmp_dir, seed):
 
 
 def test_refined_gate_clean_mirror_complex_passes(tmp_dir):
-    gate = rsp._dpeptide_refined_chirality_gate(Path(MIRROR))
-    assert gate == 0.0
+    gate = rsp._assert_product_chirality(Path(MIRROR), mirrored=True)
+    assert gate["peptide_violations"] == 0
 
 
-def test_refined_gate_flipped_residue_penalized_not_killed(tmp_dir):
-    """1 CA flip in a 17-mer (6%) = inpainting artifact, NOT a design failure."""
+def test_refined_gate_rejects_one_inversion(tmp_dir):
     st = gemmi.read_structure(str(MIRROR)); st.setup_entities()
     chain = st[0]["B"]
     residue = next(r for r in chain if "CB" in r)
@@ -169,13 +168,11 @@ def test_refined_gate_flipped_residue_penalized_not_killed(tmp_dir):
                             2 * ca.z - cb.pos.z)
     bad_path = tmp_dir / "bad_refined.pdb"
     st.write_pdb(str(bad_path))
-    penalty = rsp._dpeptide_refined_chirality_gate(bad_path)
-    assert penalty > 0.0
-    assert penalty <= 0.15
+    with pytest.raises(RuntimeError, match="chirality"):
+        rsp._assert_product_chirality(bad_path, mirrored=True)
 
 
 def test_refined_gate_mass_flip_still_rejects(tmp_dir):
-    """>30% CA flips = sampler failure, hard reject maintained."""
     st = gemmi.read_structure(str(MIRROR)); st.setup_entities()
     chain = st[0]["B"]
     flipped = 0
@@ -191,8 +188,8 @@ def test_refined_gate_mass_flip_still_rejects(tmp_dir):
         flipped += 1
     bad_path = tmp_dir / "mass_flip.pdb"
     st.write_pdb(str(bad_path))
-    with pytest.raises(RuntimeError, match="手性"):
-        rsp._dpeptide_refined_chirality_gate(bad_path)
+    with pytest.raises(RuntimeError, match="chirality"):
+        rsp._assert_product_chirality(bad_path, mirrored=True)
 
 
 def test_composite_no_pocket_weights():
@@ -270,7 +267,7 @@ def test_product_gate_mixed_peptide_rejects(tmp_dir):
 
 def test_blind_peptide_flag_parses_and_defaults_off():
     import capabilities.protenix2dock.protenix2dock as p2d
-    args = ["--mode", "peptide", "--input", "x.pdb", "--output_dir", "out"]
+    args = ["--mode", "fixed", "--peptide_chain", "B", "--input", "x.pdb", "--output_dir", "out"]
     assert not p2d.parse_args(args).blind_peptide
     assert p2d.parse_args([*args, "--blind_peptide"]).blind_peptide
 
@@ -359,7 +356,7 @@ def test_dispatch_payload_is_accepted_by_the_worker(monkeypatch, tmp_dir, blind)
         peptide_chain_letter="B", receptor_chain_letters="A")
 
     assert [name for name, _ in sent] == ["backend.worker.tasks.protenix2dock_task"]
-    assert _validated_request(sent[0][1]) == ("peptide", 7)
+    assert _validated_request(sent[0][1]) == ("fixed", 7)
     assert sent[0][1]["blind_peptide"] is blind
 
 
@@ -415,11 +412,31 @@ def test_dispatch_carries_the_residue_definitions_of_a_modified_candidate(monkey
     assert {key: sent[0][key] for key in residues} == residues
 
 
-def test_every_refine_dispatch_in_the_design_loop_carries_the_task_policy():
-    import inspect
-    loop = inspect.getsource(rsp.run_peptide_design_backend)
-    assert loop.count("_dpeptide_dispatch_refine(") == 3
-    assert loop.count("msa=MsaPolicy.from_args(predict_args).as_args()") == 3
+@pytest.mark.parametrize("mode", ["fixed", "fit"])
+@pytest.mark.parametrize("topology,bonds", [
+    ("linear", ""),
+    ("cyclic", "B:1:N,B:11:C"),
+    ("bicyclic", "B:1:SG,L:1:CD;B:6:SG,L:1:C1;B:11:SG,L:1:C2"),
+])
+def test_blind_dispatch_uses_only_receptor_and_candidate_chemistry(monkeypatch, tmp_dir, mode, topology, bonds):
+    from backend.runtime import peptide_design_backend as design
+
+    source = MIRROR if mode == "fixed" else NATIVE
+    staged = _write_single_chain(source, "A", tmp_dir / "receptor.pdb")
+    monkeypatch.setattr(design, "_dispatch_design_subtask", lambda task, kwargs, queue: kwargs["score_args"])
+    args = design._dispatch_candidate_docking(
+        staged, 7, {"sequence": "CWALTCAGLLC", "modifications": [{"position": 3, "ccd": "PHG"}]},
+        design_mode=topology, docking=mode, blind=True, receptor_only=True,
+        pocket=[], linker_ccd="SEZ", msa={"use_msa_server": False, "msa_mode": "none"},
+        ccd_resolution={"remap": {"PHG": "U6B44E61"}, "molecules": [PHENYLGLYCINE]})
+    assert args["mode"] == mode and args["blind_peptide"]
+    assert args["input_file_content"] == staged.read_text()
+    assert [c.name for c in gemmi.read_pdb_string(args["input_file_content"])[0]] == ["A"]
+    assert args["peptide_sequence"] == "CWFLTCAGLLC"
+    assert args["interface_chains"] == "A,B" and args["bond_pairs"] == bonds
+    assert args["msa_mode"] == "none" and not args["use_msa_server"]
+    assert args["custom_ccd_molecules"] == [PHENYLGLYCINE]
+    assert args["residue_codes"]["B"]["3"] == {"ccd": "U6B44E61", "base": "F"}
 
 
 def test_worker_passes_blind_flag():
@@ -440,13 +457,11 @@ def test_dock_mode_has_no_hand_rolled_search():
     assert "native blind inpainting" in src
 
 
-def test_blind_peptide_flag_full_schedule_default():
+@pytest.mark.parametrize("mode", ["fixed", "fit"])
+def test_blind_peptide_flag_full_schedule_default(mode):
     from core.modes import built_in_config
-    dock_cfg = built_in_config("dock")
-    assert float(dock_cfg["sigma_max"]) == 160.0
-    assert int(dock_cfg["sampling_steps"]) == 200
-    import capabilities.protenix2dock.protenix2dock as p2d
-    import inspect
-    src = inspect.getsource(p2d)
-    assert 'getattr(args, "blind_peptide", False) and args.mode == "peptide"' in src
-    assert "sigma_max = 160.0" in src
+    cfg = built_in_config(mode, blind=True)
+    assert cfg["sigma_max"] == 160.0
+    assert cfg["sampling_steps"] == 200
+    assert cfg["diffusion_samples"] == 5
+    assert built_in_config(mode)["sampling_steps"] == 12

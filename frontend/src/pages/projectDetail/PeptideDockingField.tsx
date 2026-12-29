@@ -2,9 +2,8 @@ import { Field } from '../../components/common/Field';
 import type { PeptideDockingMode } from '../../types/models';
 
 const hints = {
-  fixed: 'Mirror the target and keep it rigid during diffusion.',
-  d_target_template: 'Both chains interact in every Pairformer block. The mirrored receptor stays fixed.',
-  induced_fit: 'Dock a D-peptide on the native target. Nearby side chains can rotate while the backbone stays fixed.'
+  fixed: 'Keep the mirrored receptor fixed.',
+  fit: 'The receptor can move. D-peptide chirality stays fixed.'
 };
 
 interface Props {
@@ -15,11 +14,10 @@ interface Props {
 
 export function PeptideDockingField({ value, onChange, disabled }: Props) {
   return (
-    <Field label="Receptor" hint={hints[value]} hintAlign="end">
+    <Field label="Docking" hint={hints[value]} hintAlign="end">
       <select value={value} disabled={disabled} onChange={(event) => onChange(event.target.value as PeptideDockingMode)}>
         <option value="fixed">Fixed</option>
-        <option value="d_target_template">Fixed with template</option>
-        <option value="induced_fit">Induced fit</option>
+        <option value="fit">Fit</option>
       </select>
     </Field>
   );

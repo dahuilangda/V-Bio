@@ -129,13 +129,12 @@ def _side_channel():
     functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
                  and node.name in ("_stack_index", "_apply_p2d_features")]
     space = {"np": np, "torch": torch, "Any": Any, "logger": logging.getLogger("protenix")}
-    space["ReceptorFrame"] = _engine("protenix.tfg.receptor_frame").ReceptorFrame
     exec(compile(ast.Module(body=functions, type_ignores=[]), "protenix.py", "exec"), space)
     return space["_apply_p2d_features"]
 
 
 @pytest.mark.parametrize("template,pose", [(True, False), (True, True), (False, False)])
-def test_frame_registration_requires_a_blind_receptor_template(template, pose):
+def test_receptor_mask_does_not_register_the_peptide(template, pose):
     import numpy as np
 
     torch = pytest.importorskip("torch")
@@ -148,7 +147,9 @@ def test_frame_registration_requires_a_blind_receptor_template(template, pose):
         "tfg_constraints": {"receptor_tokens": np.arange(4)} if template else {},
     }
     _side_channel()(side_channel, features, torch.device("cpu"))
-    assert (features.get("p2d_frame") is not None) == (template and not pose)
+    assert "p2d_frame" not in features and "p2d_contacts" not in features
+    assert torch.equal(features["p2d_pin"], torch.as_tensor(pin).bool())
+    assert torch.equal(features["p2d_ref"], torch.as_tensor(side_channel["coords"]))
 
 
 def test_injected_stereo_rows_follow_the_rows_of_the_featurizer():

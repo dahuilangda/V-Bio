@@ -7,9 +7,11 @@ POSE_MODE = "pose"
 REFINE_MODE = "refine"
 INTERFACE_MODE = "interface"
 DOCK_MODE = "dock"
-PEPTIDE_MODE = "peptide"
+FIXED_MODE = "fixed"
+FIT_MODE = "fit"
+PEPTIDE_DOCKING_MODES = (FIXED_MODE, FIT_MODE)
 
-SUPPORTED_MODES = (SCORE_MODE, POSE_MODE, REFINE_MODE, INTERFACE_MODE, DOCK_MODE, PEPTIDE_MODE, "rediffuse")
+SUPPORTED_MODES = (SCORE_MODE, POSE_MODE, REFINE_MODE, INTERFACE_MODE, DOCK_MODE, *PEPTIDE_DOCKING_MODES)
 
 MODE_DESCRIPTIONS = {
     SCORE_MODE: "confidence scoring of an input pose (no diffusion)",
@@ -17,8 +19,8 @@ MODE_DESCRIPTIONS = {
     REFINE_MODE: "general flexible refinement",
     INTERFACE_MODE: "interface-focused flexible refinement",
     DOCK_MODE: "flexible docking from SMILES (no external docking software needed)",
-    PEPTIDE_MODE: "receptor-fixed peptide inpainting (peptide as proteinChain, "
-                  "receptor pinned to the input pose, covalent bond TFG for bicyclic)",
+    FIXED_MODE: "dock a peptide with a fixed receptor",
+    FIT_MODE: "dock a D-peptide with a flexible native receptor",
 }
 
 MODE_CONFIGS: dict[str, dict[str, object]] = {
@@ -52,17 +54,14 @@ MODE_CONFIGS: dict[str, dict[str, object]] = {
         "sampling_steps": 200,
         "diffusion_samples": 5,
     },
-    "rediffuse": {
-        "name": "peptide_rediffuse",
-        "sigma_max": 0.75,
-        "sampling_steps": 100,
-        "diffusion_samples": 5,
-    },
-    PEPTIDE_MODE: {
-        "name": "peptide_default",
-        "sigma_max": 0.05,
-        "sampling_steps": 12,
-        "diffusion_samples": 5,
+    **{
+        mode: {
+            "name": f"peptide_{mode}",
+            "sigma_max": 0.05,
+            "sampling_steps": 12,
+            "diffusion_samples": 5,
+        }
+        for mode in PEPTIDE_DOCKING_MODES
     },
 }
 
@@ -74,7 +73,9 @@ SCAFFOLD_CONFIG: dict[str, object] = {
 }
 
 
-def built_in_config(mode_name: str) -> dict[str, object]:
+def built_in_config(mode_name: str, *, blind: bool = False) -> dict[str, object]:
+    if blind and mode_name in PEPTIDE_DOCKING_MODES:
+        return {**MODE_CONFIGS[mode_name], "sigma_max": 160.0, "sampling_steps": 200}
     try:
         return MODE_CONFIGS[mode_name]
     except KeyError as exc:

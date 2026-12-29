@@ -368,14 +368,14 @@ def test_the_interchain_shell_keeps_each_element_pair_clear_of_its_clash_overlap
     assert vdw_radii(["C", "s", "BR", "X"]).tolist() == [1.70, 1.80, 1.85, 1.80]
 
 
-def test_steric_floors_span_a_declared_bond_and_a_ring_closure():
+def test_steric_floors_span_a_declared_bond_and_a_ring_closure(monkeypatch):
     import sys
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from core.constraints import add_declared_bonds, compute_steric_constraints
     from core.input_prep import compute_free_chain_tfg_constraints
 
-    info, coords, mask = _linker_table()
+    info, coords, mask = _linker_table(monkeypatch)
     base = compute_free_chain_tfg_constraints(info, coords, mask, free_entities={1})
     merged = add_declared_bonds(base, info, [(8, 9, 1.81)])
     steric = compute_steric_constraints(merged, info, range(3, 12))
@@ -398,7 +398,7 @@ def test_steric_floors_span_a_declared_bond_and_a_ring_closure():
     assert floors[frozenset((17, 10))] == pytest.approx(2.85)
 
 
-def test_the_restriction_leaves_a_non_standard_residue_to_the_featurizer():
+def test_the_restriction_leaves_a_non_standard_residue_to_the_featurizer(monkeypatch):
     import sys
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -406,6 +406,11 @@ def test_the_restriction_leaves_a_non_standard_residue_to_the_featurizer():
     from core.constraints import restrict_to_projected
     from core.input_prep import compute_free_chain_tfg_constraints
 
+    from core import constraints
+    from core.ccd import CcdComponent
+
+    graph = CcdComponent("L01", bonds=[("N", "CA"), ("CA", "C"), ("C", "SD")])
+    monkeypatch.setattr(constraints, "component", lambda name: graph)
     names = ["N", "CA", "C", "SD", "N", "CA", "C"]
     info = {"asym": np.asarray([2] * 7), "res_id": np.asarray([1] * 4 + [2] * 3),
             "atom_names": np.asarray(names), "elements": np.asarray([name[0] for name in names]),
@@ -425,11 +430,16 @@ def test_the_restriction_leaves_a_non_standard_residue_to_the_featurizer():
     assert not inside & {frozenset(pair) for pair in kept["pairwise_distance_index"].T.tolist()}
 
 
-def _linker_table():
+def _linker_table(monkeypatch):
     """Chain A (entity 0): pinned backbone; chain B (entity 1): CYS followed
     by a three-atom linker residue."""
     import numpy as np
 
+    from core import constraints
+    from core.ccd import CcdComponent
+
+    graph = CcdComponent("L01", bonds=[("CD", "C1"), ("C1", "C2")])
+    monkeypatch.setattr(constraints, "component", lambda name: graph)
     names = ["N", "CA", "C"] + ["N", "CA", "C", "O", "CB", "SG", "CD", "C1", "C2"]
     asym = [1] * 3 + [2] * 9
     res_id = [1, 1, 1] + [1] * 6 + [2] * 3
@@ -453,12 +463,12 @@ def _pair_rows(constraints):
             for position, column in enumerate(constraints["pairwise_distance_index"].T)}
 
 
-def test_a_declared_bond_is_a_projected_bond_with_the_angles_it_encloses():
+def test_a_declared_bond_is_a_projected_bond_with_the_angles_it_encloses(monkeypatch):
     import numpy as np
     from core.constraints import add_declared_bonds
     from core.input_prep import compute_free_chain_tfg_constraints
 
-    info, coords, mask = _linker_table()
+    info, coords, mask = _linker_table(monkeypatch)
     base = compute_free_chain_tfg_constraints(info, coords, mask, free_entities={1})
     merged = add_declared_bonds(base, info, [(8, 9, 1.81)])
     pairs = _pair_rows(merged)
@@ -486,7 +496,7 @@ def test_a_closure_angle_at_a_carbon_follows_the_hybridization_of_its_template(m
     arm = Chem.MolFromSmiles("CC(C)C")
     arm.atom_map = {"C1": 0, "CD": 1, "C2": 2}
     monkeypatch.setattr(ccd, "ccd_templates", lambda: {"L01": arm})
-    info, coords, mask = _linker_table()
+    info, coords, mask = _linker_table(monkeypatch)
     base = compute_free_chain_tfg_constraints(info, coords, mask, free_entities={1})
 
     merged = add_declared_bonds(base, info, [(8, 9, 1.81)])
@@ -497,12 +507,12 @@ def test_a_closure_angle_at_a_carbon_follows_the_hybridization_of_its_template(m
     assert merged["pairwise_distance_upper_bound"][row] == pytest.approx(2.725 + 0.08, abs=2e-3)
 
 
-def test_declared_bonds_form_a_channel_on_their_own_and_survive_the_restriction():
+def test_declared_bonds_form_a_channel_on_their_own_and_survive_the_restriction(monkeypatch):
     import numpy as np
     from core.constraints import add_declared_bonds, restrict_to_projected
     from core.input_prep import compute_free_chain_tfg_constraints
 
-    info, coords, mask = _linker_table()
+    info, coords, mask = _linker_table(monkeypatch)
 
     assert add_declared_bonds(None, info, []) is None
     bare = add_declared_bonds(None, info, [(8, 9, 1.81)])

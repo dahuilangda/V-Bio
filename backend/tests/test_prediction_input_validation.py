@@ -264,6 +264,27 @@ def _declared_requirements():
 
 
 class PredictRouteDesignRequirementTests(unittest.TestCase):
+    def test_docking_modes_reach_the_worker_with_their_original_backend(self):
+        for mode in ("fixed", "fit"):
+            app, task = _app()
+            options = {"peptideChirality": "d", "peptideDockingMode": mode}
+            response = _design(app, options, target=False)
+            self.assertEqual(response.status_code, 202, response.get_json())
+            payload = task.apply_async.call_args.kwargs["args"][0]
+            self.assertEqual(payload["backend"], "protenix2dock")
+            self.assertEqual(payload["peptide_design_options"]["peptideDockingMode"], mode)
+
+    def test_unsupported_docking_requests_never_reach_the_queue(self):
+        for mode, chirality, backend in [
+            ("score", "d", "protenix2dock"), ("fit", "l", "protenix2dock"),
+            ("fixed", "d", "protenix"), ("fit", "d", "protenix"),
+        ]:
+            app, task = _app()
+            options = {"peptideChirality": chirality, "peptideDockingMode": mode}
+            response = _post(app, workflow="peptide_design", backend=backend, peptide_design_options=json.dumps(options))
+            self.assertEqual(response.status_code, 400)
+            task.apply_async.assert_not_called()
+
     def test_a_design_with_every_declared_requirement_reaches_dispatch(self):
         for design, options in COMPLETE_DESIGNS.items():
             with self.subTest(design=design):

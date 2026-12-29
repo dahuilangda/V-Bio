@@ -1,5 +1,3 @@
-"""Peptide-mode engine orchestration: receptor-fixed inpainting with
-mirror-space D-peptide design support."""
 from __future__ import annotations
 
 import json
@@ -23,7 +21,7 @@ from core.constraints import (
     restrict_to_projected,
 )
 from core.geometry_tables import ideal_bond_length
-from core.induced_fit import peptide_stereo, receptor_template, receptor_torsions
+from core.peptide_geometry import RECEPTOR_CLEARANCE, mirrored_receptor, peptide_stereo, receptor_template
 from core.input_prep import build_peptide_complex_input, resolve_msa
 from core.scaffold import predict_scaffold
 from core.structure import ProteinChainData, load_residue_codes, parse_protein_chains
@@ -115,6 +113,8 @@ def complex_bonds(
     for ref1, ref2 in staged_bond_pairs:
         linker_refs = [ref for ref in (ref1, ref2) if ref[0] in linker_letters]
         if linker_refs:
+            if len(linker_refs) != 1 or not any(ref[0] in peptide_letters for ref in (ref1, ref2)):
+                raise ValueError("Each linker bond must connect the linker to the peptide")
             pep_ref, link_ref = (ref1, ref2) if ref1[0] in peptide_letters else (ref2, ref1)
             bonds.append({
                 "entity1": peptide_entity_no,
@@ -248,20 +248,22 @@ def write_engine_state(
     blind_peptide: bool,
     score_only: bool,
     complete_from_reference: bool,
-    induced_fit: bool = False,
-    d_target_template: bool = False,
+    mode: str = "fixed",
     work_dir: Path,
 ) -> dict[str, Any]:
     """Align the staged complex onto the assembled atoms and write every side channel."""
     receptor_entities = tuple(i for i in range(len(entity_chain_names)) if i not in (peptide_entity, linker_entity))
-    d_entities = receptor_entities if d_target_template else ()
-    if induced_fit:
-        d_entities = (peptide_entity,)
+    flexible = mode == "fit"
+    d_target = mode == "fixed" and mirrored_receptor(complex_path, {entity_chain_names[i] for i in receptor_entities})
+    d_entities = (peptide_entity,) if flexible else receptor_entities if d_target else ()
+    free_entities = {peptide_entity, *((linker_entity,) if linker_entity is not None else ())}
     coords, mask, info = align_complex_init_coords(
-        input_json, complex_path, entity_chain_names, require_complete=score_only, d_entities=d_entities)
+        input_json, complex_path, entity_chain_names, require_complete=score_only, d_entities=d_entities,
+        linker_chain=entity_chain_names[linker_entity] if linker_entity is not None else None,
+        blind_entities=tuple(sorted(free_entities)) if blind_peptide else ())
     peptide_rows = info["entity_rows"][peptide_entity]
-    infer_disulfides = bool(mask[peptide_rows].any())
-    if complete_from_reference or d_entities:
+    infer_disulfides = not blind_peptide and bool(mask[peptide_rows].any())
+    if not score_only and (complete_from_reference or d_entities):
         ref = info["ref_pos"].copy()
         for entity in d_entities:
             ref[info["entity_rows"][entity]] *= -1
@@ -272,7 +274,7 @@ def write_engine_state(
                 log.info("entity %d: %d atom(s) placed from the CCD reference geometry",
                          entity, completed)
     elements = np.char.upper(np.asarray(info["elements"]).astype(str))
-    free_entities = {peptide_entity, *((linker_entity,) if linker_entity is not None else ())}
+    free_rows = np.concatenate([info["entity_rows"][i] for i in sorted(free_entities)])
     headtail = _headtail_flags(
         staged_bond_pairs, [entity_chain_names[peptide_entity]],
         int(info["res_id"][peptide_rows].max()))
@@ -280,7 +282,7 @@ def write_engine_state(
         info, coords, mask, free_entities=free_entities, cyclic_chains=any(headtail),
         detect_disulfides=infer_disulfides)
     vdw = compute_vdw_shell_constraints(
-        info, peptide_rows,
+        info, free_rows,
         interchain_bond_pairs=_interchain_bond_rows(info, covalent_bonds) or None)
     if vdw is not None:
         pairwise = _concatenate(pairwise, vdw)
@@ -298,8 +300,7 @@ def write_engine_state(
     if separations is not None:
         pairwise = _concatenate(pairwise, separations)
         log.info("Bi SG-SG separation floors: %d pairs", len(separations["pairwise_distance_lower_bound"]))
-    steric = compute_steric_constraints(
-        pairwise, info, np.concatenate([info["entity_rows"][entity] for entity in sorted(free_entities)]))
+    steric = compute_steric_constraints(pairwise, info, free_rows)
     if steric is not None:
         pairwise = _concatenate(pairwise, steric)
     planar = compute_planar_dihedrals(info, free_entities=free_entities)
@@ -308,17 +309,20 @@ def write_engine_state(
         log.info("blind peptide: the projected channel keeps %d declared covalent pairs",
                  restrict_to_projected(constraints))
 
-    init_mask = mask.copy()
-    init_coords = coords
-    if blind_peptide:
-        init_coords = coords.copy()
-        init_coords[peptide_rows] = 0.0
-        init_mask[peptide_rows] = 0.0
-        log.info("blind peptide: %d peptide atoms start from pure noise (full schedule)",
-                 int((mask[peptide_rows] > 0).sum()))
-    init_npz = work_dir / "init_coords.npz"
-    np.savez(init_npz, coords=init_coords, mask=init_mask)
-    os.environ["PROTENIX_INIT_COORDS_PATH"] = str(init_npz)
+    if flexible:
+        os.environ.pop("PROTENIX_PIN_MASK_PATH", None)
+        os.environ.pop("PROTENIX_INIT_COORDS_PATH", None)
+    if not (blind_peptide and flexible):
+        init_mask = mask.copy()
+        init_coords = coords
+        if blind_peptide:
+            init_coords = coords.copy()
+            init_coords[free_rows] = 0.0
+            init_mask[free_rows] = 0.0
+            log.info("Blind docking starts %d free atoms from noise", len(free_rows))
+        init_npz = work_dir / "init_coords.npz"
+        np.savez(init_npz, coords=init_coords, mask=init_mask)
+        os.environ["PROTENIX_INIT_COORDS_PATH"] = str(init_npz)
 
     ref_mask = np.zeros(len(coords), dtype=np.float32)
     for entity in receptor_entities:
@@ -328,25 +332,42 @@ def write_engine_state(
         sum((mask[info["entity_rows"][e]] == 0).sum() for e in receptor_entities))
     if n_unreferenced:
         log.warning("%d receptor atom(s) absent from the input run free", n_unreferenced)
-    pin_npz = work_dir / "pin_mask.npz"
-    np.savez(pin_npz, pin=ref_mask)
-    os.environ["PROTENIX_PIN_MASK_PATH"] = str(pin_npz)
-    if d_entities:
+    if not flexible and not score_only:
+        pin_npz = work_dir / "pin_mask.npz"
+        np.savez(pin_npz, pin=ref_mask)
+        os.environ["PROTENIX_PIN_MASK_PATH"] = str(pin_npz)
+    peptide_centers = None
+    if not score_only:
         if n_unreferenced:
             raise ValueError("Receptor template requires complete receptor coordinates")
         if "pairwise_distance_index" not in constraints:
             raise ValueError("Receptor template requires peptide geometry constraints")
-        constraints.update(receptor_template(info, coords, ref_mask, d_target=d_target_template))
-    if d_target_template:
-        constraints["invert_reference"] = ref_mask.astype(bool)
-    if induced_fit:
-        constraints.update(peptide_stereo(info, peptide_rows))
-        constraints.update(receptor_torsions(info, coords, ref_mask))
-        log.info("induced fit: %d D centers, %d receptor side chains",
-                 constraints["d_chiral_index"].shape[1],
-                 constraints["chi_atoms_0"].shape[1] if "chi_atoms_0" in constraints else 0)
-    else:
-        log.info("pinned %d receptor atoms", int(ref_mask.sum()))
+        constraints.update(receptor_template(info, coords, ref_mask, d_target=d_target))
+        peptide_centers = peptide_stereo(info, peptide_rows, normalize_alpha=d_target or flexible)
+        constraints["peptide_chiral_index"] = peptide_centers["center_index"]
+        constraints["peptide_volume_sign"] = peptide_centers["volume_sign"] * (-1 if flexible else 1)
+        local = (pairwise["pairwise_distance_is_bond"] + pairwise["pairwise_distance_is_angle"]) > 0
+        constraints["local_index"] = pairwise["pairwise_distance_index"][:, local]
+        constraints["local_lower"] = pairwise["pairwise_distance_lower_bound"][local]
+        constraints["local_upper"] = pairwise["pairwise_distance_upper_bound"][local]
+        if flexible:
+            receptor = ref_mask.astype(bool)
+            target = peptide_stereo(info, np.flatnonzero(receptor))
+            target_graph = compute_free_chain_tfg_constraints(info, coords, mask, free_entities=set(receptor_entities))
+            constraints["invert_reference"] = peptide_centers["invert_reference"]
+            constraints["flexible_receptor"] = receptor
+            constraints["receptor_reference"] = coords[receptor]
+            constraints["receptor_clearance"] = RECEPTOR_CLEARANCE
+            constraints["receptor_local_index"] = target_graph["pairwise_distance_index"]
+            constraints["receptor_chiral_index"] = target["center_index"]
+            constraints["receptor_volume_sign"] = target["volume_sign"]
+        else:
+            invert = ref_mask.astype(bool) & d_target
+            if d_target:
+                invert[peptide_rows] = (~peptide_centers["invert_reference"][peptide_rows]
+                                        & (info["comp_ids"][peptide_rows] != "GLY"))
+            constraints["invert_reference"] = invert
+            constraints["receptor_tokens"] = np.unique(info["atom_to_token_idx"][ref_mask > 0])
 
     if "pairwise_distance_index" in constraints:
         motion = ((mask > 0) & (ref_mask <= 0)).astype(np.float32)
@@ -360,7 +381,9 @@ def write_engine_state(
         "mask": mask,
         "info": info,
         "receptor_mask": ref_mask,
-        "distance_bounds": pairwise if d_target_template else None,
+        "stereo": peptide_centers,
+        "distance_bounds": pairwise,
+        "mode": mode,
         "peptide_entity": peptide_entity,
         "linker_entity": linker_entity,
         "entity_chain_names": entity_chain_names,
@@ -392,7 +415,9 @@ def save_engine_channel(
              constraints["planar_dihedral_index"].shape[1])
 
 
-def _job_bond_refs(job: dict[str, Any]) -> list[tuple[BondRef, BondRef]]:
+def _job_bond_refs(
+    job: dict[str, Any], chain_names: list[str] | None = None,
+) -> list[tuple[BondRef, BondRef]]:
     """``chain:residue:atom`` pairs of the covalent bonds of a stock job."""
     starts, ordinal = [], 0
     for sequence in job["sequences"]:
@@ -402,7 +427,15 @@ def _job_bond_refs(job: dict[str, Any]) -> list[tuple[BondRef, BondRef]]:
     for bond in job.get("covalent_bonds") or []:
         ends = []
         for side in (1, 2):
-            chain = chr(ord("A") + starts[int(bond[f"entity{side}"]) - 1] + int(bond[f"copy{side}"]) - 1)
+            entity = int(bond[f"entity{side}"]) - 1
+            copy = int(bond[f"copy{side}"]) - 1
+            if not 0 <= entity < len(starts) or copy < 0:
+                raise ValueError("Invalid bond entity or copy")
+            index = starts[entity] + copy
+            limit = starts[entity + 1] if entity + 1 < len(starts) else ordinal
+            if index >= limit or (chain_names is not None and index >= len(chain_names)):
+                raise ValueError("Bond references an unknown chain")
+            chain = chain_names[index] if chain_names is not None else chr(ord("A") + index)
             ends.append((chain, int(bond[f"position{side}"]), str(bond[f"atom{side}"]).strip("[]")))
         pairs.append((ends[0], ends[1]))
     return pairs
@@ -462,14 +495,18 @@ def write_chain_state(input_json: Path, work_dir: Path, chains: list[str]) -> bo
 
 
 def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
-    """Peptide-mode engine orchestration: receptor-fixed inpainting."""
+    for key in _ENGINE_CHANNELS:
+        os.environ.pop(key, None)
     peptide_letters = _letters(args.peptide_chain)
     linker_letters = _letters(args.linker_chain)
+    if len(linker_letters) > 1 or set(linker_letters) & set(peptide_letters):
+        raise ValueError("Use one distinct linker chain")
     complex_path = Path(args.input).expanduser().resolve()
     if not complex_path.is_file():
         raise SystemExit(f"--input complex file not found: {complex_path}")
-    complex_path = center_complex_on_receptor(
-        complex_path, work_dir, peptide_letters, linker_letters)
+    if not args.score_only:
+        complex_path = center_complex_on_receptor(
+            complex_path, work_dir, peptide_letters, linker_letters)
 
     if len(peptide_letters) != 1:
         raise SystemExit("peptide mode requires one --peptide_chain")
@@ -498,6 +535,10 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
                 f"--peptide_sequence length {len(sequence)} does not match "
                 f"the parsed peptide chain ({len(peptide.sequence)})"
             )
+        if sequence:
+            for position, entry in codes.items():
+                if not 1 <= int(position) <= len(sequence) or sequence[int(position) - 1] != entry["base"].upper():
+                    raise ValueError(f"Residue code conflicts with sequence at {peptide_id}:{position}")
         peptide.sequence = sequence or peptide.sequence
 
     msa_cache = Path(args.msa_cache_dir) if args.msa_cache_dir else None
@@ -552,8 +593,7 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
         staged_bond_pairs=staged_bond_pairs,
         blind_peptide=bool(getattr(args, "blind_peptide", False)),
         score_only=bool(getattr(args, "score_only", False)),
-        induced_fit=bool(getattr(args, "induced_fit", False)),
-        d_target_template=bool(getattr(args, "d_target_template", False)),
+        mode=args.mode,
         complete_from_reference=not peptide_chains,
         work_dir=work_dir,
     )
@@ -561,7 +601,8 @@ def run_peptide_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
 
 
 def run_platform_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
-    """Peptide mode on a platform-prepared Protenix input json."""
+    for key in _ENGINE_CHANNELS:
+        os.environ.pop(key, None)
     entity_chain_names = _letters(args.entity_chains)
     if len(entity_chain_names) != len(set(entity_chain_names)) or args.peptide_chain not in entity_chain_names:
         raise SystemExit("--entity_chains must list distinct chains including --peptide_chain")
@@ -574,28 +615,36 @@ def run_platform_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
     staged_complex = Path(args.input).expanduser().resolve() if args.input else None
     if staged_complex is not None and not staged_complex.is_file():
         raise SystemExit(f"--input complex file not found: {staged_complex}")
+    linker = getattr(args, "linker_chain", None)
+    if linker and (linker not in entity_chain_names or linker == args.peptide_chain):
+        raise ValueError("Expected a distinct linker entity")
+    linker_entity = entity_chain_names.index(linker) if linker else None
     staged_bond_pairs = parse_bond_pairs(args.bond_pairs, [args.peptide_chain])
-    for key in _ENGINE_CHANNELS:
-        os.environ.pop(key, None)
+    if not staged_bond_pairs:
+        for pair in _job_bond_refs(job[0], entity_chain_names):
+            if args.peptide_chain in (pair[0][0], pair[1][0]):
+                staged_bond_pairs.append(pair)
+    if linker and not any(linker in (a[0], b[0]) for a, b in staged_bond_pairs):
+        raise ValueError("The linker requires a bond to the peptide")
     input_json = work_dir / "input.json"
     input_json.write_text(json.dumps(job, indent=2), encoding="utf-8")
     if staged_complex is None:
         staged_complex = predict_scaffold(
             input_json, entity_chain_names, work_dir, model_name=args.model_name,
             checkpoint_dir=Path(args.checkpoint_dir), seed=args.seed, low_vram=args.low_vram)
-    complex_path = center_complex_on_receptor(staged_complex, work_dir, [args.peptide_chain], [])
+    complex_path = staged_complex if args.score_only else center_complex_on_receptor(
+        staged_complex, work_dir, [args.peptide_chain], [linker] if linker else [])
     state = write_engine_state(
         input_json=input_json,
         complex_path=complex_path,
         entity_chain_names=entity_chain_names,
         peptide_entity=peptide_entity,
-        linker_entity=None,
+        linker_entity=linker_entity,
         covalent_bonds=job[0].get("covalent_bonds") or [],
         staged_bond_pairs=staged_bond_pairs,
         blind_peptide=bool(args.blind_peptide),
         score_only=bool(args.score_only),
-        induced_fit=bool(getattr(args, "induced_fit", False)),
-        d_target_template=bool(getattr(args, "d_target_template", False)),
+        mode=args.mode,
         complete_from_reference=True,
         work_dir=work_dir,
     )

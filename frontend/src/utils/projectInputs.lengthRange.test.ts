@@ -38,3 +38,11 @@ describe('normalizeProjectInputConfig length window', () => {
     expect(normalized.options.peptideBinderLength).toBe(20);
   });
 });
+
+it('keeps Fit for D-peptides', () => {
+  const options = { peptideDockingMode: 'fit' };
+  const native = normalizeProjectInputConfig(peptideConfig({ ...options, peptideChirality: 'd' }));
+  const standard = normalizeProjectInputConfig(peptideConfig({ ...options, peptideChirality: 'l' }));
+  expect(native.options.peptideDockingMode).toBe('fit');
+  expect(standard.options.peptideDockingMode).toBe('fixed');
+});

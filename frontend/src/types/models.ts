@@ -141,7 +141,7 @@ export interface VirtualScreeningPredictionRecord {
   resultBundleHydrated?: boolean;
 }
 
-export type PeptideDockingMode = 'fixed' | 'd_target_template' | 'induced_fit';
+export type PeptideDockingMode = 'fixed' | 'fit';
 
 export interface PredictionOptions {
   seed: number | null;

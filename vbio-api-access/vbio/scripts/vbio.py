@@ -275,12 +275,12 @@ def validate_peptide_design(fields, files):
         raise ValueError("Select a peptideDesignMode of linear, cyclic or bicyclic.")
     proposer, scorer = peptide_engines(fields, options)
     docking = options.get("peptideDockingMode", "fixed")
-    if docking not in ("fixed", "d_target_template", "induced_fit"):
+    if docking not in ("fixed", "fit"):
         raise ValueError("Invalid peptideDockingMode.")
-    if docking != "fixed" and (
+    if docking == "fit" and (
         proposer != "esm3" or fields["backend"] != "protenix2dock" or options.get("peptideChirality") != "d"
     ):
-        raise ValueError("Receptor templates require D-peptide design with ESM3 and protenix2dock.")
+        raise ValueError("Fit requires D-peptide design with ESM3 and Protenix2Dock.")
     if mode != "linear" and scorer not in PROTENIX_ENGINES:
         raise ValueError("Cyclic and bicyclic design need a Protenix scoring engine: protenix or protenix2dock.")
     solubility = options.get("peptideSolubility", False)
@@ -291,6 +291,8 @@ def validate_peptide_design(fields, files):
         raise ValueError("Permeability and solubility ranking require a cyclic or bicyclic peptide.")
     if oral and options.get("peptideChirality", "l") != "l":
         raise ValueError("Permeability requires L chirality.")
+    if options.get("peptideChirality") == "d" and fields["backend"] == "protenix":
+        raise ValueError("Use Protenix2Dock for D-peptide design with Protenix.")
     if oral and scorer not in PROTENIX_ENGINES:
         raise ValueError("Permeability requires a Protenix scoring engine.")
     if proposer == "rfd4":

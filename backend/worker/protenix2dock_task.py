@@ -1,4 +1,4 @@
-"""protenix2dock celery task: six-mode protein-ligand workflow on the Protenix engine, submitted through the V-Bio task system."""
+"""protenix2dock celery task: peptide and ligand workflows on the Protenix engine, submitted through the V-Bio task system."""
 
 from __future__ import annotations
 
@@ -48,11 +48,13 @@ from backend.worker.task_support import (
     upload_result_to_central_api,
 )
 from gpu_manager import get_redis_client, release_gpu
+from backend.runtime.peptide_docking import DOCKING_MODES
 
 logger = logging.getLogger(__name__)
 
 P2D_SCRIPT = "/workspace/vbio/capabilities/protenix2dock/protenix2dock.py"
-VALID_P2D_MODES = {"score", "pose", "refine", "interface", "dock", "peptide"}
+
+VALID_P2D_MODES = {"score", "pose", "refine", "interface", "dock", *DOCKING_MODES}
 POCKET_KEYS = frozenset({
     "center_x", "center_y", "center_z", "size_x", "size_y", "size_z",
     "pocket_residues", "pocket_ligand_content", "pocket_ligand_filename",
@@ -116,13 +118,10 @@ def _validated_request(score_args: dict) -> tuple[str, int]:
     requested_mode = str(score_args.get("mode") or "dock").strip().lower()
     if requested_mode not in VALID_P2D_MODES:
         raise ValueError(f"Unsupported protenix2dock mode {requested_mode!r}")
-    from backend.runtime.peptide_docking import DOCKING_MODES
-
-    docking = score_args.get("peptide_docking_mode", "fixed")
-    if docking not in DOCKING_MODES or (docking != "fixed" and requested_mode != "peptide"):
-        raise ValueError("Invalid peptide docking mode")
-    if score_args.get("peptide_pocket") and docking == "fixed":
-        raise ValueError("Peptide pocket requires a receptor template")
+    if score_args.get("peptide_pocket") and requested_mode not in DOCKING_MODES:
+        raise ValueError("Peptide pockets require fixed or fit")
+    if score_args.get("dpeptide_contract") and requested_mode not in DOCKING_MODES:
+        raise ValueError("D-peptide design requires fixed or fit")
     unsupported = sorted(POCKET_KEYS & score_args.keys())
     if unsupported:
         raise ValueError(
@@ -130,7 +129,7 @@ def _validated_request(score_args: dict) -> tuple[str, int]:
             f"pocket parameters: {', '.join(unsupported)}.")
     if requested_mode == "dock" and not str(score_args.get("ligand_smiles") or "").strip():
         raise ValueError("protenix2dock dock mode requires ligand_smiles.")
-    if requested_mode not in ("dock", "score", "peptide") and not score_args.get("ligand_file_content"):
+    if requested_mode not in ("dock", "score", *DOCKING_MODES) and not score_args.get("ligand_file_content"):
         raise ValueError(f"protenix2dock {requested_mode} mode requires ligand_file.")
     seed_raw = score_args.get("seed")
     return requested_mode, 42 if seed_raw is None else max(0, int(seed_raw))
@@ -172,16 +171,13 @@ def _write_dpeptide_contract(task_id: str, score_args: dict, output_dir: str, pe
     contract_root = str(task_storage().scratch.task_dir(task_id, "dpeptide_task", unique=False))
     out_root = os.path.join(contract_root, "out")
     tag = str(score_args.get("staged_filename") or "d_space_staged").strip() or "staged"
-    docking = score_args.get("peptide_docking_mode", "fixed")
-    accepted = None
-    best = {}
-    if docking != "fixed":
-        with open(os.path.join(output_dir, "protenix2dock_summary.json"), encoding="utf-8") as fh:
-            report = json.load(fh)
-        if report.get("docked_mode") != docking:
-            raise RuntimeError(f"Missing docking result for {docking}")
-        accepted = {(row["seed"], str(row["sample"])) for row in report["confidences"]}
-        best = report.get("best_by_interface") or report.get("best") or {}
+    docking = score_args["mode"]
+    with open(os.path.join(output_dir, "protenix2dock_summary.json"), encoding="utf-8") as fh:
+        report = json.load(fh)
+    if report.get("mode") != docking:
+        raise RuntimeError(f"Missing docking result for {docking}")
+    accepted = {(row["seed"], str(row["sample"])) for row in report["confidences"]}
+    best = report.get("best_by_interface") or report.get("best") or {}
     structure_dir = os.path.join(out_root, docking, tag)
     os.makedirs(structure_dir, exist_ok=True)
     scored = []
@@ -192,7 +188,7 @@ def _write_dpeptide_contract(task_id: str, score_args: dict, output_dir: str, pe
     ):
         stem = os.path.basename(cif_path)[:-4]
         base, _, sample = stem.rpartition("_sample_")
-        if accepted is not None and (Path(cif_path).parent.parent.name, sample) not in accepted:
+        if (Path(cif_path).parent.parent.name, sample) not in accepted:
             continue
         conf_meta = os.path.join(
             os.path.dirname(cif_path),
@@ -271,10 +267,9 @@ def _write_dpeptide_contract(task_id: str, score_args: dict, output_dir: str, pe
             "dpeptide contract: ipSAE metrics omitted (extraction "
             "failed) — the design loop ranks without them",
             exc_info=True)
-    if docking != "fixed":
-        payload["interface"] = best
-        payload["peptide_chain"] = peptide_chain
-        payload["samples"] = [os.path.basename(path) for _, path in scored]
+    payload["interface"] = best
+    payload["peptide_chain"] = peptide_chain
+    payload["samples"] = [os.path.basename(path) for _, path in scored]
     result_path = os.path.join(out_root, "confidence.json")
     with open(result_path + ".tmp", "w", encoding="utf-8") as fh:
         json.dump(payload, fh)
@@ -349,7 +344,7 @@ def protenix2dock_task(self, score_args: dict):
 
         input_content = score_args.get("input_file_content")
         if input_content and not protein_content:
-            combined_suffix = ".pdb" if requested_mode == "peptide" else ".cif"
+            combined_suffix = ".pdb" if requested_mode in DOCKING_MODES else ".cif"
             combined = os.path.join(task_temp_dir, secure_filename(
                 score_args.get("input_filename") or f"input{combined_suffix}"))
             with open(combined, "w", encoding="utf-8") as fh:
@@ -357,13 +352,10 @@ def protenix2dock_task(self, score_args: dict):
             entry.extend(["--input", combined])
 
         peptide_chain = str(score_args.get("peptide_chain") or "B").strip()
-        if requested_mode == "peptide":
+        if requested_mode in DOCKING_MODES or (requested_mode == "score" and score_args.get("peptide_chain")):
             entry.extend(["--peptide_chain", peptide_chain])
-            docking = score_args.get("peptide_docking_mode", "fixed")
-            if docking != "fixed":
-                entry.append(f"--{docking}")
-                if score_args.get("peptide_pocket"):
-                    entry.extend(["--peptide_pocket", str(score_args["peptide_pocket"])])
+            if score_args.get("peptide_pocket"):
+                entry.extend(["--peptide_pocket", str(score_args["peptide_pocket"])])
             linker_chain = str(score_args.get("linker_chain") or "").strip()
             linker_ccd = str(score_args.get("linker_ccd") or "SEZ").strip().upper()
             bond_pairs = str(score_args.get("bond_pairs") or "").strip()
@@ -382,8 +374,6 @@ def protenix2dock_task(self, score_args: dict):
                 entry.extend(["--bond_pairs", bond_pairs])
             if score_args.get("peptide_sequence"):
                 entry.extend(["--peptide_sequence", str(score_args["peptide_sequence"])])
-            if score_args.get("score_only"):
-                entry.append("--score_only")
             if score_args.get("blind_peptide"):
                 entry.append("--blind_peptide")
             entry.extend(_resolve_residue_arguments(score_args, task_temp_dir))

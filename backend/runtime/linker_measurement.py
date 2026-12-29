@@ -95,17 +95,22 @@ def append_staged_bicyclic_links(
     return len(link_lines)
 
 
+def peptide_chains(model):
+    return [
+        chain for chain in model
+        if any(residue.find_atom("CA", "*", gemmi.Element("C")) is not None
+               and residue.find_atom("N", "*") is not None for residue in chain)
+    ]
+
+
 def cyclic_headtail_bond_report(structure_path: Path) -> Dict[str, Any]:
     st = gemmi.read_structure(str(structure_path))
     st.setup_entities()
-    polymer = sorted(
-        (c for c in st[0] if sum(1 for r in c if r.het_flag != "H") >= 3),
-        key=lambda c: -sum(1 for r in c if r.het_flag != "H"),
-    )
+    polymer = peptide_chains(st[0])
     if len(polymer) < 2:
         return {"chain": None, "n_c_distance": None, "all_bonded": False}
     pep = polymer[-1]
-    residues = [r for r in pep if r.het_flag != "H"]
+    residues = [r for r in pep if r.find_atom("CA", "*") is not None]
     if len(residues) < 4:
         return {"chain": pep.name, "n_c_distance": None, "all_bonded": False}
     n_atom = residues[0].find_atom("N", "*")
@@ -322,16 +327,8 @@ def dpeptide_linker_bond_report(structure_path: Path, *, prefer_code: str | None
         return {"linker": None, "all_bonded": None, "bonds": []}
 
     anchors = anchor_map[linker_code]
-    polymer_lens = {
-        c.name: sum(1 for r in c if r.het_flag != "H") for c in st[0]
-    }
-    linker_chain_name = next(
-        (c.name for c in st[0]
-         if any(r.name in anchor_map for r in c)), None)
-    peptide_chain_name = min(
-        (c for c, n in polymer_lens.items()
-         if n >= 3 and c != linker_chain_name),
-        key=lambda c: polymer_lens[c], default=None)
+    polymers = peptide_chains(st[0])
+    peptide_chain_name = polymers[-1].name if polymers else None
     sg_atoms = []
     for chain in st[0]:
         if peptide_chain_name is not None and chain.name != peptide_chain_name:
@@ -342,24 +339,17 @@ def dpeptide_linker_bond_report(structure_path: Path, *, prefer_code: str | None
                 sg_atoms.append((residue.seqid.num, sg))
     bonds = []
     remaining = list(sg_atoms)
+    attached = set()
     for anchor_name in anchors:
         anchor_atom = linker_res.find_atom(anchor_name, "*")
         if anchor_atom is None or not remaining:
             bonds.append({"anchor": anchor_name, "cys_resnum": None,
                           "distance": None, "bonded": False})
             continue
-        best = min(
-            remaining,
-            key=lambda item: (
-                (item[1].pos.x - anchor_atom.pos.x) ** 2
-                + (item[1].pos.y - anchor_atom.pos.y) ** 2
-                + (item[1].pos.z - anchor_atom.pos.z) ** 2),
-        )
+        best = min(remaining, key=lambda item: item[1].pos.dist(anchor_atom.pos))
         remaining.remove(best)
-        dist = math.sqrt(
-            (best[1].pos.x - anchor_atom.pos.x) ** 2
-            + (best[1].pos.y - anchor_atom.pos.y) ** 2
-            + (best[1].pos.z - anchor_atom.pos.z) ** 2)
+        attached.add(best[1])
+        dist = best[1].pos.dist(anchor_atom.pos)
         lo, hi = (1.6, 3.2) if anchor_name == "BI" else (1.2, 2.5)
         bonds.append({
             "anchor": anchor_name,
@@ -368,23 +358,17 @@ def dpeptide_linker_bond_report(structure_path: Path, *, prefer_code: str | None
             "bonded": bool(lo <= dist <= hi),
         })
     distinct = len({b["cys_resnum"] for b in bonds if b["cys_resnum"] is not None})
+    other_heavy = np.array([
+        atom.pos.tolist() for chain in st[0] for residue in chain if residue is not linker_res
+        for atom in residue if not atom.is_hydrogen() and atom not in attached
+    ])
     self_clash_min = None
-    if linker_res is not None:
-        anchor_atoms = [a for a in linker_res if a.element != gemmi.Element("H")]
-        other_heavy = [
-            a for chain in st[0] if chain.name != linker_chain_name
-            for r in chain for a in r
-            if a.element != gemmi.Element("H")
-            and not (chain.name == peptide_chain_name
-                     and r.name == "CYS" and a.name == "SG")]
-        if anchor_atoms and other_heavy:
-            import numpy as _np_clash
-            pts = _np_clash.array([[a.pos.x, a.pos.y, a.pos.z] for a in other_heavy])
-            for a in anchor_atoms:
-                d = _np_clash.linalg.norm(
-                    pts - _np_clash.array([a.pos.x, a.pos.y, a.pos.z]), axis=1)
-                m = float(d.min())
-                self_clash_min = m if self_clash_min is None else min(self_clash_min, m)
+    if other_heavy.size:
+        self_clash_min = min(
+            (float(np.linalg.norm(other_heavy - atom.pos.tolist(), axis=1).min())
+             for atom in linker_res if not atom.is_hydrogen()),
+            default=None,
+        )
     self_clash = self_clash_min is not None and self_clash_min < 2.0
     return {
         "linker": linker_code,

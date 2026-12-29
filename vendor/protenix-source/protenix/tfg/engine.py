@@ -38,7 +38,7 @@ import torch
 
 from protenix.tfg.config import Term, TFGConfig, validate_features
 
-from protenix.tfg.induced_fit import augment_complex, fit_sidechains
+from protenix.tfg.peptide import augment_complex, merge_predictions
 from protenix.tfg.motion import motion_space
 from protenix.tfg.potentials import Potential
 from protenix.utils.logger import get_logger
@@ -599,11 +599,10 @@ class TFGEngine:
                 # The denoiser is treated as a black box in this branch.
                 noisy = x_work + xt_shift
                 rotation = None
-                if "p2d_peptide" in input_feature_dict or "p2d_receptor_tokens" in input_feature_dict:
+                if "p2d_pin" in input_feature_dict and "p2d_receptor_tokens" in input_feature_dict:
                     with _full_precision():
                         noisy, rotation = augment_complex(noisy)
-                x0 = denoise_net(
-                    x_noisy=noisy.to(orig_dtype),
+                denoise_args = dict(
                     t_hat_noise_level=t_hat.to(orig_dtype),
                     input_feature_dict=input_feature_dict,
                     s_inputs=s_inputs,
@@ -615,16 +614,16 @@ class TFGEngine:
                     chunk_size=chunk_size,
                     inplace_safe=inplace_safe,
                     enable_efficient_fusion=enable_efficient_fusion,
-                ).float()
+                )
+                noisy = noisy.to(orig_dtype)
+                x0 = denoise_net(x_noisy=noisy, **denoise_args).float()
+                if "p2d_reflected" in input_feature_dict:
+                    denoise_args.update(input_feature_dict["p2d_reflected"])
+                    reflected = -denoise_net(x_noisy=-noisy, **denoise_args).float()
+                    x0 = merge_predictions(x0, reflected, input_feature_dict["p2d_mobile"])
                 if rotation is not None:
                     with _full_precision():
                         x0 = x0 @ rotation.transpose(-1, -2)
-                        frame = input_feature_dict.get("p2d_frame")
-                        if frame is not None:
-                            x0 = frame.align_binder(x0)
-                            contacts = input_feature_dict.get("p2d_contacts")
-                            if contacts is not None:
-                                x0 = contacts.align(x0, t_hat)
             _nan_report("x0_denoise", x0)
 
             # 3) projection
@@ -633,9 +632,6 @@ class TFGEngine:
             if "p2d_pin" in input_feature_dict:
                 fixed = input_feature_dict["p2d_pin"].unsqueeze(-1)
                 x0_ref = torch.where(fixed, input_feature_dict["p2d_ref"].to(x0_ref.dtype), x0_ref)
-            if input_feature_dict.get("p2d_sidechains"):
-                with _full_precision():
-                    x0_ref = fit_sidechains(x0.detach(), x0_ref, input_feature_dict)
             x0_ref = x0_ref + self._project(x0_ref, input_feature_dict, step_i=step_i, final=final)
             _nan_report("x0_projected", x0_ref)
 
@@ -688,7 +684,7 @@ class TFGEngine:
             # that drift (a global SE(3) move, internal geometry untouched)
             # so the update direction measures internal deformation only.
             # boltz-2 ships this enabled by default in inference.
-            if self.cfg.align_to_x0:
+            if self.cfg.align_to_x0 and "p2d_receptor_tokens" not in input_feature_dict and "p2d_mobile" not in input_feature_dict:
                 from protenix.metrics.rmsd import weighted_rigid_align
                 with torch.autocast("cuda", enabled=False):
                     n_atom = x_work.shape[-2]

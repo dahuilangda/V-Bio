@@ -164,10 +164,10 @@ it('offers custom structures at fixed positions independently of pool selection'
   expect(html).toContain('+ Custom residue');
 });
 
-it('offers receptor templates only for D-peptide docking', () => {
-  expect(settings({})).not.toContain('Fixed with template');
-  const html = settings({ peptideChirality: 'd', peptideDockingMode: 'induced_fit' });
-  expect(html).toContain('Fixed with template');
-  expect(html).toContain('Induced fit');
-  expect(settings({ peptideChirality: 'd', backend: 'mol1' })).not.toContain('Induced fit');
+it('offers Fixed and Fit for D-peptide docking', () => {
+  expect(settings({})).not.toContain('value="fit"');
+  const html = settings({ peptideChirality: 'd', peptideDockingMode: 'fit' });
+  expect(html).toContain('value="fixed">Fixed</option>');
+  expect(html).toContain('value="fit" selected="">Fit</option>');
+  expect(settings({ peptideChirality: 'd', backend: 'mol1' })).not.toContain('value="fit"');
 });

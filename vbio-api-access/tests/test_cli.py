@@ -205,7 +205,7 @@ class ClientTest(unittest.TestCase):
         self.assertFalse(self.gateway.requests)
 
     def test_d_peptide_docking_modes(self):
-        for mode in ("fixed", "d_target_template", "induced_fit"):
+        for mode in ("fixed", "fit"):
             options = {"peptideChirality": "d", "peptideDockingMode": mode}
             fields = {"backend": "protenix2dock", "peptide_design_options": options, "peptide_design_target_chain": "A"}
             self.manifest("peptide_design", fields)
@@ -218,6 +218,10 @@ class ClientTest(unittest.TestCase):
             self.cli("submit", "job.json", "--dry-run", code=1)
         self.manifest("peptide_design", {**fields, "backend": "mol1", "peptide_design_options": options})
         self.cli("submit", "job.json", "--dry-run", code=1)
+        for mode in ("fixed", "fit"):
+            offline = {**options, "peptideDockingMode": mode}
+            self.manifest("peptide_design", {**fields, "backend": "protenix", "peptide_design_options": offline})
+            self.assertIn("Protenix2Dock", self.cli("submit", "job.json", "--dry-run", code=1).stderr)
         self.assertFalse(self.gateway.requests)
 
     def test_peptide_objectives_are_independent(self):

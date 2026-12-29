@@ -279,7 +279,7 @@ class Protenix2DockBackend(ProtenixEngineBackend):
         command.extend([
             image, python_bin,
             f"{docker_cmd.REPO_MOUNT_CONTAINER}/capabilities/protenix2dock/protenix2dock.py",
-            "--mode", "peptide",
+            "--mode", "fixed",
             *(["--input", str(staged_complex)] if scaffold.structure_chains else []),
             "--input_json", str(input_json),
             "--entity_chains", ",".join(scaffold.entity_chains),

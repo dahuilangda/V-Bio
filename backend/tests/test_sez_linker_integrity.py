@@ -141,6 +141,23 @@ class LinkerBondGateTests(unittest.TestCase):
             report = dpeptide_linker_bond_report(bonded)
             self.assertTrue(report["all_bonded"])
 
+    def test_unbound_sulfur_still_counts_as_a_clash(self):
+        import gemmi
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "extra.cif"
+            _write_complex(path, self.template, sg_cd_distance=1.82)
+            st = gemmi.read_structure(str(path))
+            extra = st[0]["B"][0].clone()
+            extra.seqid = gemmi.SeqId(4, " ")
+            extra[0].pos = st[0]["L"][0].find_atom("CE", "*").pos
+            st[0]["B"].add_residue(extra)
+            st.make_mmcif_document().write_file(str(path))
+            report = dpeptide_linker_bond_report(path)
+            self.assertTrue(report["self_clash"])
+            self.assertFalse(report["all_bonded"])
+
     def test_gate_bi_window(self):
         """BS3's anchor is a Bi(III) ion: Bi-S coordination lives at ~2.4-2.7 A."""
         import tempfile

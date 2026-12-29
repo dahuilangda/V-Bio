@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from itertools import combinations
 
 import numpy as np
 
-from core.ccd import component
+from core.ccd import template
 from core.geometry_tables import STD_AA_BONDS
 
 _GEOMETRY_TOLERANCE = 0.01
+RECEPTOR_CLEARANCE = 2.2
 _PAIR_CHUNK_SIZE = 65_536
 
 
@@ -26,85 +27,75 @@ def _volume(coords, rows):
     return float(np.linalg.det(points[:3] - points[3]))
 
 
-def peptide_stereo(info, peptide_rows):
+def _stereo_centers(code, atoms):
+    if code in STD_AA_BONDS:
+        yield ("N", "C", "CB", "CA")
+        if code in {"ILE", "THR"}:
+            yield ("CA", "CG1" if code == "ILE" else "OG1", "CG2", "CB")
+        return
+    mol = template(code)
+    if mol is None or not hasattr(mol, "atom_map"):
+        raise ValueError(f"Missing CCD stereochemistry for {code}")
+    names = {idx: name for name, idx in mol.atom_map.items() if name in atoms}
+    for atom in mol.GetAtoms():
+        if int(atom.GetChiralTag()) not in (1, 2):
+            continue
+        center = names.get(atom.GetIdx())
+        if center is None:
+            continue
+        neighbors = sorted(names[n.GetIdx()] for n in atom.GetNeighbors() if n.GetIdx() in names)
+        if len(neighbors) < 3:
+            raise ValueError(f"Incomplete stereocenter at {code}.{center}")
+        if center == "CA" and {"N", "C"} <= set(neighbors):
+            neighbors = ["N", "C", *(n for n in neighbors if n not in {"N", "C"})]
+        for group in combinations(neighbors, 3):
+            yield (*group, center)
+
+
+def peptide_stereo(info, peptide_rows, *, normalize_alpha=True):
     reference = info["ref_pos"]
     invert = np.zeros(len(reference), dtype=bool)
     centers, orientations = [], []
     for code, atoms in _residues(info, peptide_rows):
         if code == "GLY":
             continue
-        if not {"N", "CA", "C", "CB"} <= atoms.keys():
-            raise ValueError(f"Cannot determine alpha chirality for {code}")
-        alpha = [atoms[k] for k in ("N", "C", "CB", "CA")]
-        volume = _volume(reference, alpha)
-        if not np.isfinite(volume) or abs(volume) < 0.5:
-            raise ValueError(f"Degenerate alpha reference for {code}")
-        invert[list(atoms.values())] = volume > 0
-        centers.append(alpha)
-        orientations.append(1.0)
-        if code in {"ILE", "THR"}:
-            branch = "CG1" if code == "ILE" else "OG1"
-            beta = [atoms[k] for k in ("CA", branch, "CG2", "CB")]
-            beta_volume = _volume(reference, beta)
-            if not np.isfinite(beta_volume) or abs(beta_volume) < 0.5:
-                raise ValueError(f"Degenerate beta reference for {code}")
-            centers.append(beta)
-            orientations.append(np.sign(beta_volume * volume))
+        volumes = []
+        handedness = 1
+        alpha_set = False
+        for names in _stereo_centers(code, atoms):
+            if not set(names) <= atoms.keys():
+                raise ValueError(f"Incomplete stereocenter for {code}")
+            rows = [atoms[name] for name in names]
+            volume = _volume(reference, rows)
+            if not np.isfinite(volume) or abs(volume) < 0.5:
+                raise ValueError(f"Degenerate stereocenter at {code}.{names[-1]}")
+            if normalize_alpha and not alpha_set and names[-1] == "CA" and names[:2] == ("N", "C"):
+                handedness = np.sign(volume)
+                alpha_set = True
+            centers.append(rows)
+            volumes.append(volume)
+        invert[list(atoms.values())] = handedness > 0
+        orientations.extend(np.sign(volumes) * handedness)
     return {
-        "peptide_rows": np.asarray(peptide_rows, dtype=np.int64),
         "invert_reference": invert,
-        "d_chiral_index": np.asarray(centers, dtype=np.int64).reshape(-1, 4).T,
-        "d_chiral_orientation": np.asarray(orientations, dtype=np.float32),
+        "center_index": np.asarray(centers, dtype=np.int64).reshape(-1, 4).T,
+        "volume_sign": np.asarray(orientations, dtype=np.float32),
     }
 
 
-def _sidechain_torsions(code, atoms):
-    entry = component(code)
-    if entry is None:
-        return
-    children = {}
-    for parent, child in STD_AA_BONDS[code]:
-        if parent in atoms and child in atoms:
-            children.setdefault(parent, []).append(child)
-    parent, first, second = "N", "CA", "CB"
-    while children.get(second) and (
-        (first, second) in entry.rotatable_bonds or (second, first) in entry.rotatable_bonds
-    ):
-        branch = children[second][0]
-        pending = children[second].copy()
-        distal = set()
-        while pending:
-            name = pending.pop()
-            if name not in distal:
-                distal.add(name)
-                pending.extend(children.get(name, []))
-        yield [atoms[name] for name in (parent, first, second, branch)], sorted(atoms[k] for k in distal)
-        parent, first, second = first, second, branch
+def mirrored_receptor(path, chains):
+    import gemmi
 
-
-def receptor_torsions(info: dict[str, Any], coords, receptor_mask):
-    residues = list(_residues(info, np.flatnonzero(receptor_mask)))
-    sulfurs = [atoms["SG"] for code, atoms in residues if code == "CYS" and "SG" in atoms]
-    locked = set()
-    for i, row in enumerate(sulfurs):
-        for other in sulfurs[:i]:
-            if np.linalg.norm(coords[row] - coords[other]) <= 2.15:
-                locked.update((row, other))
-    levels = {}
-    for code, atoms in residues:
-        if code not in STD_AA_BONDS or code == "PRO" or atoms.get("SG") in locked:
+    for chain in gemmi.read_structure(str(path))[0]:
+        if chain.name not in chains:
             continue
-        if not {"N", "CA", "CB"} <= atoms.keys():
-            continue
-        for depth, (quad, distal) in enumerate(_sidechain_torsions(code, atoms)):
-            angles, moving = levels.setdefault(depth, ([], []))
-            moving.extend((row, len(angles)) for row in distal)
-            angles.append([*quad, atoms["CB"]])
-    channels = {}
-    for depth, (angles, moving) in levels.items():
-        channels[f"chi_atoms_{depth}"] = np.asarray(angles, dtype=np.int64).T
-        channels[f"chi_branch_{depth}"] = np.asarray(moving, dtype=np.int64).T
-    return channels
+        for residue in chain:
+            if residue.name not in STD_AA_BONDS or residue.name == "GLY":
+                continue
+            frame = [residue.find_atom(name, "*") for name in ("N", "C", "CB", "CA")]
+            if all(frame):
+                return _volume(np.asarray([a.pos.tolist() for a in frame]), [0, 1, 2, 3]) < 0
+    return False
 
 
 def receptor_template(info, coords, receptor_mask, *, d_target):
@@ -144,8 +135,6 @@ def receptor_template(info, coords, receptor_mask, *, d_target):
     if not mask.any():
         raise ValueError("No receptor template frames")
     template = {"template_aatype": types, "template_atom_positions": positions, "template_atom_mask": mask}
-    if d_target:
-        template["receptor_tokens"] = np.unique(tokens[np.flatnonzero(receptor_mask)])
     return template
 
 
@@ -173,7 +162,7 @@ def _distance_violation(coords, bounds, pinned):
     return None
 
 
-def check_docked_geometry(path, state, *, induced_fit):
+def check_docked_geometry(path, state):
     import gemmi
     from scipy.spatial import cKDTree
 
@@ -186,38 +175,40 @@ def check_docked_geometry(path, state, *, induced_fit):
     if not np.isfinite(coords).all():
         return "nonfinite_coordinates"
     rows = info["entity_rows"][state["peptide_entity"]]
-    stereo = peptide_stereo(info, rows)
-    centers = stereo["d_chiral_index"].T
-    signs = stereo["d_chiral_orientation"] * (-1 if induced_fit else 1)
+    stereo = state.get("stereo") or peptide_stereo(info, rows)
+    centers = stereo["center_index"].T
+    flexible = state["mode"] == "fit"
+    signs = stereo["volume_sign"] * (-1 if flexible else 1)
     if any(_volume(coords, q) * sign <= 0.5 for q, sign in zip(centers, signs)):
         return "peptide_chirality"
     receptor = np.flatnonzero(state["receptor_mask"])
-    pinned = receptor
-    if induced_fit:
-        fixed = np.isin(info["atom_names"][receptor], ["N", "CA", "C", "O", "CB"])
-        pinned = receptor[fixed]
-        pairs = cKDTree(coords[receptor]).query_pairs(2.0, output_type="ndarray")
+    if flexible:
+        target = peptide_stereo(info, receptor)
+        if any(_volume(coords, q) * sign <= 0.5
+               for q, sign in zip(target["center_index"].T, target["volume_sign"])):
+            return "receptor_chirality"
+        cutoff = RECEPTOR_CLEARANCE
+        pairs = cKDTree(coords[receptor]).query_pairs(cutoff, output_type="ndarray")
         a, b = receptor[pairs.T]
         separated = (info["asym"][a] != info["asym"][b]) | (np.abs(info["res_id"][a] - info["res_id"][b]) > 1)
         initial = state["coords"]
-        if np.any(separated & (np.linalg.norm(initial[a] - initial[b], axis=-1) >= 2.0)):
+        if np.any(separated & (np.linalg.norm(initial[a] - initial[b], axis=-1) >= cutoff)):
             return "receptor_clash"
-    delta = coords[pinned] - state["coords"][pinned]
-    if induced_fit:
-        delta -= delta.mean(axis=0)
-    if np.max(np.linalg.norm(delta, axis=-1)) > _GEOMETRY_TOLERANCE:
-        return "receptor_drift"
-    if not induced_fit and state.get("distance_bounds") is not None:
+    else:
+        delta = coords[receptor] - state["coords"][receptor]
+        if np.max(np.linalg.norm(delta, axis=-1)) > _GEOMETRY_TOLERANCE:
+            return "receptor_drift"
+    if state.get("distance_bounds") is not None:
         return _distance_violation(coords, state["distance_bounds"], state["receptor_mask"])
     return None
 
 
-def filter_docked_samples(summary, state, *, induced_fit):
+def filter_docked_samples(summary, state):
     rejected, structures, accepted = [], [], set()
     for row in summary["structures"]:
         path = Path(row["path"])
         sample = int(path.stem.rsplit("_sample_", 1)[1])
-        reason = check_docked_geometry(path, state, induced_fit=induced_fit)
+        reason = check_docked_geometry(path, state)
         if reason:
             rejected.append({"seed": row["seed"], "sample": sample, "reason": reason})
         else:

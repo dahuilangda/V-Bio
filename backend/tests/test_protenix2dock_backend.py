@@ -279,7 +279,7 @@ def test_execute_pins_the_receptor_from_the_template_and_runs_a_blind_binder(tmp
     script = command.index("vbio-protenix-v2-runtime:2.0.0") + 2
     assert command[script] == "/workspace/vbio/capabilities/protenix2dock/protenix2dock.py"
     assert command[1:4] == ["run", "--gpus", "device=3"]
-    assert _option(command, "--mode") == "peptide"
+    assert _option(command, "--mode") == "fixed"
     assert _option(command, "--seed") == "42"
     assert "--bond_pairs" not in command and "PROTENIX_POCKET_GUIDANCE" not in command
     assert "shared:/cache/common:ro" in command
