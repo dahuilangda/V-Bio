@@ -5,8 +5,13 @@
 | Mode | Input | Receptor | Output |
 | --- | --- | --- | --- |
 | `score` | Existing complex | Unchanged | Confidence for the supplied coordinates |
-| `fixed` | Receptor and peptide sequence, or a complex | Pinned after centering | Peptide docked against the supplied receptor |
+| `fixed` | Receptor and peptide sequence, or a complex | Backbone pinned | Peptide docked against the supplied receptor |
 | `fit` | Native L receptor and peptide sequence, or an L receptor–D peptide complex | Flexible backbone and side chains | L receptor and D peptide |
+
+In V-Bio structure prediction, unmodified sites retain their natural chirality.
+Fixed accepts a natural peptide or an all-D peptide. Glycine is achiral.
+Fit reads each residue from its CCD reference. Only D sites use the reflected
+prediction, so a natural peptide needs one denoiser call per step.
 
 V-Bio offers **Fixed** and **Fit** for D-peptide design with ESM3 and
 Protenix2Dock. Upload the original L receptor for either choice. Fixed mirrors
@@ -99,13 +104,16 @@ python protenix2dock.py --mode fit --input receptor.cif \
 - Fit uses the receptor as a template. Two evaluations of the denoiser
   share a noise state at each step. One updates the receptor, the reflected
   view updates the peptide and its linker. The predictions are combined
-  directly in the sampled frame. Fit costs two denoiser calls per step.
+  directly in the sampled frame. D-peptide design costs two denoiser calls per Fit step.
 - Both paths retain random rotations. Bond lengths, angles, declared
   crosslinks, chirality and steric exclusions constrain the denoised structure.
   There is no rigid-body registration or pose matching between predictions.
 
 Before confidence scoring, a local least-squares projection resolves distance,
-signed-volume and torsion errors together. Fixed keeps the receptor immobile.
+signed-volume and torsion errors together. Before this projection, Fixed tests
+χ1 rotations up to 30° in 3° steps for clashing side chains. It keeps the backbone
+and Cβ fixed, skips cysteine, proline and declared covalent attachments, and
+rejects rotations that introduce or worsen intra-receptor overlaps.
 Fit preserves local receptor distances and separates new nonadjacent contacts.
 The solver penalizes displacement and discards the entire update if any atom
 moves more than 0.75 Å. It adds no diffusion steps and needs no peptide pose.

@@ -175,6 +175,7 @@ it('offers Fixed and Fit for D-peptide docking', () => {
 
 it('requires a complete pose without pocket constraints for Score', () => {
   const prediction = { isPredictionWorkflow: true, isPeptideDesignWorkflow: false, chainCount: 2 };
+  expect(settings({ ...prediction, templateCount: 1, protenix2DockMode: 'fit' })).toContain('value="fit" selected="">Fit</option>');
   expect(settings({ ...prediction, templateCount: 1 })).toContain('Score — upload every chain');
   expect(settings({ ...prediction, templateCount: 2, hasPocket: true })).toContain('Score — remove pocket constraints');
   const pose = settings({ ...prediction, templateCount: 2, protenix2DockMode: 'score' });

@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 
+import gemmi
+
 from backend.core import config
 from backend.core.errors import UserInputError
 from backend.runtime.backends.base import (
@@ -100,7 +102,14 @@ def _check_scaffold(request: PredictionRequest, templated: dict[str, tuple[str, 
         raise UserInputError("多条受体链的模板必须分别指定不同的 template_chain_id。")
     for chain_id, (_, _, template) in templated.items():
         _check_receptor_sequence(chain_id, chains[chain_id].sequence, template)
-    return binder if not templated else free[0]
+    binder = free[0] if templated else binder
+    if mode == "fixed":
+        peptide = chains[binder]
+        d_sites = {m.position for m in peptide.modifications
+                   if gemmi.find_tabulated_residue(m.ccd.upper()).kind == gemmi.ResidueKind.AAD}
+        if d_sites and d_sites != {i for i, aa in enumerate(peptide.sequence, 1) if aa != "G"}:
+            raise UserInputError("Fixed 不支持混合手性。请将除甘氨酸外的所有位点设为 D 型，或使用 Fit。")
+    return binder
 
 
 def _scaffold(request: PredictionRequest, mode: str = "fixed") -> Scaffold:

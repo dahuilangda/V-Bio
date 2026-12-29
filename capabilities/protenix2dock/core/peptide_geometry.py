@@ -23,6 +23,19 @@ def _residues(info, rows):
         yield str(info["comp_ids"][next(iter(atoms.values()))]), atoms
 
 
+def sidechain_axes(info, receptor, linked):
+    axes = []
+    for code, atoms in _residues(info, np.flatnonzero(receptor)):
+        if code not in STD_AA_BONDS or code in {"CYS", "PRO", "GLY", "ALA"}:
+            continue
+        if linked.intersection(atoms.values()) or not {"CA", "CB"} <= atoms.keys():
+            continue
+        distal = {name for bond in STD_AA_BONDS[code] for name in bond} - {"N", "CA", "C", "O", "OXT", "CB"}
+        if distal and distal <= atoms.keys():
+            axes.extend((atoms["CA"], atoms["CB"], atoms[name]) for name in sorted(distal))
+    return np.asarray(axes, dtype=np.int64).reshape(-1, 3)
+
+
 def _volume(coords, rows):
     points = coords[rows]
     return float(np.linalg.det(points[:3] - points[3]))
@@ -56,6 +69,7 @@ def _stereo_centers(code, atoms):
 def peptide_stereo(info, peptide_rows, *, normalize_alpha=True):
     reference = info["ref_pos"]
     invert = np.zeros(len(reference), dtype=bool)
+    d_rows = np.zeros(len(reference), dtype=bool)
     centers, orientations = [], []
     for code, atoms in _residues(info, peptide_rows):
         if code == "GLY":
@@ -70,15 +84,18 @@ def peptide_stereo(info, peptide_rows, *, normalize_alpha=True):
             volume = _volume(reference, rows)
             if not np.isfinite(volume) or abs(volume) < 0.5:
                 raise ValueError(f"Degenerate stereocenter at {code}.{names[-1]}")
-            if normalize_alpha and not alpha_set and names[-1] == "CA" and names[:2] == ("N", "C"):
-                handedness = np.sign(volume)
+            if not alpha_set and names[-1] == "CA" and names[:2] == ("N", "C"):
+                d_rows[list(atoms.values())] = volume < 0
+                if normalize_alpha:
+                    handedness = np.sign(volume)
                 alpha_set = True
             centers.append(rows)
             volumes.append(volume)
-        invert[list(atoms.values())] = handedness > 0
+        invert[list(atoms.values())] = normalize_alpha and handedness > 0
         orientations.extend(np.sign(volumes) * handedness)
     return {
         "invert_reference": invert,
+        "d_rows": d_rows,
         "center_index": np.asarray(centers, dtype=np.int64).reshape(-1, 4).T,
         "volume_sign": np.asarray(orientations, dtype=np.float32),
     }
@@ -201,7 +218,7 @@ def check_docked_geometry(path, state):
     stereo = state.get("stereo") or peptide_stereo(info, rows)
     centers = stereo["center_index"].T
     flexible = state["mode"] == "fit"
-    signs = stereo["volume_sign"] * (-1 if flexible else 1)
+    signs = state.get("peptide_volume_sign", stereo["volume_sign"] * (-1 if flexible else 1))
     if any(_volume(coords, q) * sign <= 0.5 for q, sign in zip(centers, signs)):
         return "peptide_chirality"
     receptor = np.flatnonzero(state["receptor_mask"])
@@ -218,6 +235,21 @@ def check_docked_geometry(path, state):
         if np.any(separated & (np.linalg.norm(initial[a] - initial[b], axis=-1) >= cutoff)):
             return "receptor_clash"
     else:
+        axes = state.get("sidechain_axes")
+        if axes is not None and len(axes):
+            receptor = np.setdiff1d(receptor, axes[:, 2])
+            initial = state["coords"]
+            for ca in np.unique(axes[:, 0]):
+                group = axes[axes[:, 0] == ca]
+                rows = np.r_[ca, group[0, 1], group[:, 2]]
+                if np.array_equal(coords[rows], initial[rows]):
+                    continue
+                before = initial[rows] - initial[ca]
+                after = coords[rows] - coords[ca]
+                u, _, vt = np.linalg.svd(before.T @ after)
+                rotation = u @ np.diag([1, 1, np.linalg.det(u @ vt)]) @ vt
+                if np.max(np.linalg.norm(before @ rotation - after, axis=1)) > _GEOMETRY_TOLERANCE:
+                    return "receptor_sidechain_geometry"
         delta = coords[receptor] - state["coords"][receptor]
         if np.max(np.linalg.norm(delta, axis=-1)) > _GEOMETRY_TOLERANCE:
             return "receptor_drift"

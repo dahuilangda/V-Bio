@@ -16,6 +16,7 @@ import {
   validateBackboneSlots,
   validateCustomResidueBackbone
 } from '../../utils/rdkitClient';
+import { addDResidues, availableDSites, dockingCatalog, isDResidue } from './dockingResidues';
 import { BUILT_IN_PROTEIN_MODIFICATIONS } from './residueCatalog';
 import { FileUploadInput } from '../common/FileUploadInput';
 import { Field } from '../common/Field';
@@ -30,6 +31,7 @@ interface ComponentInputEditorProps {
   onCustomResidueLibraryChange?: (library: CustomCcdMoleculeInput[]) => void;
   onProteinTemplateChange?: (componentId: string, upload: ProteinTemplateUpload | null) => void;
   renderProteinTemplateViewer?: (args: { component: InputComponent; upload: ProteinTemplateUpload }) => ReactNode;
+  docking?: { componentId: string; mode: 'fixed' | 'fit' } | null;
   renderSequencePocket?: (component: InputComponent) => ReactNode;
   targetPocketComponentId?: string | null;
   renderTargetPocketPanel?: (args: { component: InputComponent; upload: ProteinTemplateUpload | null }) => ReactNode;
@@ -481,6 +483,7 @@ export function ComponentInputEditor({
   onCustomResidueLibraryChange,
   onProteinTemplateChange,
   renderProteinTemplateViewer,
+  docking,
   renderSequencePocket,
   targetPocketComponentId = null,
   renderTargetPocketPanel,
@@ -592,13 +595,19 @@ export function ComponentInputEditor({
         inputMethod: (next.inputMethod === 'jsme' ? 'jsme' : 'ccd') as ProteinModificationInputMethod
       };
     });
-    patchOne(componentId, { modifications });
+    const fixed = docking?.componentId === componentId && docking.mode === 'fixed';
+    patchOne(componentId, {
+      modifications: fixed && modifications.some(isDResidue) ? addDResidues(component.sequence, modifications) : modifications
+    });
   };
 
   const addProteinModification = (componentId: string) => {
     const component = components.find((item) => item.id === componentId);
     if (!component || component.type !== 'protein') return;
-    const defaultPosition = clampModificationPosition(1, component.sequence);
+    const available = docking?.componentId === componentId
+      ? Array.from(component.sequence.replace(/\s+/g, '')).findIndex((_, i) => !component.modifications?.some(m => m.position === i + 1))
+      : 0;
+    const defaultPosition = clampModificationPosition(available + 1, component.sequence);
     const residueAtPosition = readResidueAt(component.sequence, defaultPosition);
     const builtin = BUILT_IN_PROTEIN_MODIFICATIONS.find((item) => item.baseResidue === residueAtPosition) || BUILT_IN_PROTEIN_MODIFICATIONS[0];
     const modification: ProteinModification = {
@@ -619,7 +628,10 @@ export function ComponentInputEditor({
   const removeProteinModification = (componentId: string, modificationId: string) => {
     const component = components.find((item) => item.id === componentId);
     if (!component || component.type !== 'protein') return;
-    patchOne(componentId, { modifications: (component.modifications || []).filter((mod) => mod.id !== modificationId) });
+    const mods = component.modifications || [];
+    const clearD = docking?.componentId === componentId && docking.mode === 'fixed' &&
+      mods.some(mod => mod.id === modificationId && isDResidue(mod));
+    patchOne(componentId, { modifications: mods.filter(mod => clearD ? !isDResidue(mod) : mod.id !== modificationId) });
   };
 
 
@@ -822,9 +834,13 @@ export function ComponentInputEditor({
             templateUpload && templateUpload.chainId ? templateUpload.chainSequences[templateUpload.chainId] || '' : '';
           const hasLigandJsmeViewer = isLigand && method === 'jsme';
           const proteinModifications = comp.modifications || [];
+          const dockMode = comp.type === 'protein' && docking?.componentId === comp.id ? docking.mode : null;
+          const catalog = dockMode ? dockingCatalog : BUILT_IN_PROTEIN_MODIFICATIONS;
+          const hasD = proteinModifications.some(isDResidue);
+          const dSites = dockMode ? availableDSites(comp.sequence, proteinModifications) : [];
           const hasProteinModifications =
             isProteinModificationsAllowed && comp.type === 'protein' && proteinModifications.length > 0;
-          const areModificationsCollapsed = Boolean(modificationsCollapsedById[comp.id]);
+          const areModificationsCollapsed = hasProteinModifications && Boolean(modificationsCollapsedById[comp.id]);
           const collapsedSummary =
             comp.type === 'ligand'
               ? `${method.toUpperCase()} · ${summarizeText(comp.sequence)}`
@@ -1026,7 +1042,7 @@ export function ComponentInputEditor({
                       onSelectModification={selectProteinModification}
                       onPlaceActiveModification={(position) => {
                         const active = (comp.modifications || []).find((item) => item.id === activeModificationId);
-                        if (!active) return;
+                        if (!active || (dockMode && isDResidue(active))) return;
                         patchProteinModification(comp.id, active.id, {
                           position,
                           terminal: terminalForPosition(position, comp.sequence),
@@ -1051,13 +1067,40 @@ export function ComponentInputEditor({
                         <button
                           type="button"
                           className="btn btn-ghost btn-compact"
-                          disabled={isDisabled || !comp.sequence.trim()}
+                          disabled={isDisabled || !comp.sequence.trim() || Boolean(dockMode && proteinModifications.length >= sequenceLength(comp.sequence))}
                           onClick={() => addProteinModification(comp.id)}
                         >
                           <Plus size={12} />
                           Add
                         </button>
                       </div>
+                      {dockMode && !areModificationsCollapsed && (
+                        <div className="protein-docking-residues">
+                          <small role="status">{dockMode === 'fixed'
+                            ? 'Fixed requires uniform chirality. Adding or removing one D-amino acid applies to the whole peptide. Glycine stays unchanged.'
+                            : 'Unmodified residues stay natural. Choose individual D-amino acids or apply to all available sites.'}</small>
+                          <select aria-label="Add D-amino acid" value="" disabled={isDisabled || !dSites.length}
+                            onChange={event => patchOne(comp.id, {
+                              modifications: addDResidues(comp.sequence, proteinModifications,
+                                dockMode === 'fit' ? Number(event.target.value) : undefined)
+                            })}>
+                            <option value="" disabled>Add D-amino acid</option>
+                            {dSites.map(({ position, entry }) => (
+                              <option key={position} value={position}>{entry.baseResidue}{position} · {entry.label}</option>
+                            ))}
+                          </select>
+                          <button type="button" className="btn btn-ghost btn-compact" disabled={isDisabled || !dSites.length}
+                            onClick={() => patchOne(comp.id, { modifications: addDResidues(comp.sequence, proteinModifications) })}>
+                            All D
+                          </button>
+                          {hasD && <button type="button" className="btn btn-ghost btn-compact" disabled={isDisabled}
+                            onClick={() => patchOne(comp.id, { modifications: proteinModifications.filter(mod => !isDResidue(mod)) })}>
+                            Clear D
+                          </button>}
+                          {dockMode === 'fixed' && hasD && proteinModifications.some(mod => !isDResidue(mod)) &&
+                            <div className="field-error">Other modifications were kept. Review them or switch to Fit for mixed chirality.</div>}
+                        </div>
+                      )}
                       {!hasProteinModifications ? (
                         <div className="protein-modifications-empty muted small">No residue modifications.</div>
                       ) : areModificationsCollapsed ? (
@@ -1068,7 +1111,7 @@ export function ComponentInputEditor({
                         <div className="protein-modification-list">
                           {proteinModifications.map((mod, modIndex) => {
                             const residueAtPosition = readResidueAt(comp.sequence, mod.position);
-                            const builtinValue = BUILT_IN_PROTEIN_MODIFICATIONS.some((item) => item.ccd === mod.ccd)
+                            const builtinValue = catalog.some((item) => item.ccd === mod.ccd)
                               ? mod.ccd
                               : '__custom_ccd__';
                             const terminal = terminalForPosition(mod.position, comp.sequence, mod.terminal);
@@ -1089,7 +1132,7 @@ export function ComponentInputEditor({
                                     min={1}
                                     max={Math.max(1, comp.sequence.replace(/\s+/g, '').length || 1)}
                                     value={numberDrafts[`mod-position:${mod.id}`] ?? String(mod.position)}
-                                    disabled={isDisabled || Boolean(mod.cTerminalAmidated)}
+                                    disabled={isDisabled || Boolean(mod.cTerminalAmidated) || Boolean(dockMode && isDResidue(mod))}
                                     title={mod.cTerminalAmidated ? 'Amidation requires the C-terminus' : undefined}
                                     onChange={(e) => setNumberDraft(`mod-position:${mod.id}`, e.target.value)}
                                     onBlur={() => commitModificationPositionDraft(comp, mod)}
@@ -1106,7 +1149,7 @@ export function ComponentInputEditor({
                                   <span>Site</span>
                                   <select
                                     value={terminal}
-                                    disabled={isDisabled || Boolean(mod.cTerminalAmidated)}
+                                    disabled={isDisabled || Boolean(mod.cTerminalAmidated) || Boolean(dockMode && isDResidue(mod))}
                                     title={mod.cTerminalAmidated ? 'Amidation requires the C-terminus' : undefined}
                                     onChange={(e) => {
                                       const nextTerminal = e.target.value as ProteinModificationTerminal;
@@ -1134,7 +1177,7 @@ export function ComponentInputEditor({
                                     disabled={isDisabled}
                                     onChange={(e) => {
                                       const nextMethod = e.target.value as ProteinModificationInputMethod;
-                                      const builtin = BUILT_IN_PROTEIN_MODIFICATIONS.find((item) => item.baseResidue === (residueAtPosition || mod.baseResidue)) || BUILT_IN_PROTEIN_MODIFICATIONS[0];
+                                      const builtin = BUILT_IN_PROTEIN_MODIFICATIONS.find((item) => item.baseResidue === (residueAtPosition || mod.baseResidue)) || catalog[0];
                                       patchProteinModification(comp.id, mod.id, {
                                         inputMethod: nextMethod,
                                         ccd: nextMethod === 'jsme' ? buildCustomModificationCode(comp.id, mod.position, mod.smiles || '') : builtin.ccd,
@@ -1156,7 +1199,7 @@ export function ComponentInputEditor({
                                       value={builtinValue}
                                       disabled={isDisabled}
                                       onChange={(e) => {
-                                        const selected = BUILT_IN_PROTEIN_MODIFICATIONS.find((item) => item.ccd === e.target.value);
+                                        const selected = catalog.find((item) => item.ccd === e.target.value);
                                         if (selected) {
                                           patchProteinModification(comp.id, mod.id, {
                                             ccd: selected.ccd,
@@ -1168,9 +1211,9 @@ export function ComponentInputEditor({
                                         }
                                       }}
                                     >
-                                      {Array.from(new Set(BUILT_IN_PROTEIN_MODIFICATIONS.map((item) => item.group))).map((group) => (
+                                      {Array.from(new Set(catalog.map((item) => item.group))).map((group) => (
                                         <optgroup key={group} label={group}>
-                                          {BUILT_IN_PROTEIN_MODIFICATIONS.filter((item) => item.group === group).map((item) => (
+                                          {catalog.filter(item => item.group === group && (!dockMode || group !== "D-amino acid" || item.baseResidue === residueAtPosition)).map((item) => (
                                             <option key={item.ccd} value={item.ccd}>
                                               {item.label} ({item.ccd})
                                             </option>

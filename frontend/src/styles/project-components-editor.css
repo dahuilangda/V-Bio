@@ -359,6 +359,24 @@
   line-height: 1.45;
 }
 
+.protein-docking-residues {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.protein-docking-residues small {
+  flex: 1 1 320px;
+  line-height: 1.45;
+}
+
+.protein-docking-residues select {
+  width: auto;
+  max-width: 100%;
+}
+
 .protein-modification-list {
   display: grid;
   gap: 8px;

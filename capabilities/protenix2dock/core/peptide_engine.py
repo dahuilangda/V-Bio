@@ -21,7 +21,8 @@ from core.constraints import (
     restrict_to_projected,
 )
 from core.geometry_tables import ideal_bond_length
-from core.peptide_geometry import RECEPTOR_CLEARANCE, mirrored_receptor, peptide_stereo, receptor_template
+from core.geometry_tables import CLASH_OVERLAP, vdw_radii
+from core.peptide_geometry import RECEPTOR_CLEARANCE, mirrored_receptor, peptide_stereo, receptor_template, sidechain_axes
 from core.input_prep import build_peptide_complex_input, resolve_msa
 from core.scaffold import predict_scaffold
 from core.structure import ProteinChainData, load_residue_codes, parse_protein_chains
@@ -249,13 +250,15 @@ def write_engine_state(
     score_only: bool,
     complete_from_reference: bool,
     mode: str = "fixed",
+    stereo_from_ccd: bool = False,
     work_dir: Path,
 ) -> dict[str, Any]:
     """Align the staged complex onto the assembled atoms and write every side channel."""
     receptor_entities = tuple(i for i in range(len(entity_chain_names)) if i not in (peptide_entity, linker_entity))
     flexible = mode == "fit"
     d_target = mode == "fixed" and mirrored_receptor(complex_path, {entity_chain_names[i] for i in receptor_entities})
-    d_entities = (peptide_entity,) if flexible else receptor_entities if d_target else ()
+    mirror_peptide = flexible and not stereo_from_ccd
+    d_entities = (peptide_entity,) if mirror_peptide else receptor_entities if d_target else ()
     free_entities = {peptide_entity, *((linker_entity,) if linker_entity is not None else ())}
     coords, mask, info = align_complex_init_coords(
         input_json, complex_path, entity_chain_names, require_complete=score_only, d_entities=d_entities,
@@ -333,6 +336,13 @@ def write_engine_state(
     if n_unreferenced:
         log.warning("%d receptor atom(s) absent from the input run free", n_unreferenced)
     if not flexible and not score_only:
+        linked = {row for first, second, _ in staged for row in (first, second)}
+        for bond in covalent_bonds:
+            for end in (1, 2):
+                linked.update(resolve_entity_atom_rows(
+                    info, bond[f"entity{end}"] - 1, bond[f"position{end}"], [bond[f"atom{end}"].strip("[]")]))
+        constraints["sidechain_axes"] = sidechain_axes(info, ref_mask, linked)
+        constraints["contact_radii"] = vdw_radii(elements) - CLASH_OVERLAP / 2
         pin_npz = work_dir / "pin_mask.npz"
         np.savez(pin_npz, pin=ref_mask)
         os.environ["PROTENIX_PIN_MASK_PATH"] = str(pin_npz)
@@ -343,9 +353,9 @@ def write_engine_state(
         if "pairwise_distance_index" not in constraints:
             raise ValueError("Receptor template requires peptide geometry constraints")
         constraints.update(receptor_template(info, coords, ref_mask, d_target=d_target))
-        peptide_centers = peptide_stereo(info, peptide_rows, normalize_alpha=d_target or flexible)
+        peptide_centers = peptide_stereo(info, peptide_rows, normalize_alpha=d_target or mirror_peptide)
         constraints["peptide_chiral_index"] = peptide_centers["center_index"]
-        constraints["peptide_volume_sign"] = peptide_centers["volume_sign"] * (-1 if flexible else 1)
+        constraints["peptide_volume_sign"] = peptide_centers["volume_sign"] * (-1 if mirror_peptide else 1)
         local = (pairwise["pairwise_distance_is_bond"] + pairwise["pairwise_distance_is_angle"]) > 0
         constraints["local_index"] = pairwise["pairwise_distance_index"][:, local]
         constraints["local_lower"] = pairwise["pairwise_distance_lower_bound"][local]
@@ -355,6 +365,8 @@ def write_engine_state(
             target = peptide_stereo(info, np.flatnonzero(receptor))
             target_graph = compute_free_chain_tfg_constraints(info, coords, mask, free_entities=set(receptor_entities))
             constraints["invert_reference"] = peptide_centers["invert_reference"]
+            if stereo_from_ccd:
+                constraints["reflected_rows"] = peptide_centers["d_rows"]
             constraints["flexible_receptor"] = receptor
             constraints["receptor_reference"] = coords[receptor]
             constraints["receptor_clearance"] = RECEPTOR_CLEARANCE
@@ -381,7 +393,9 @@ def write_engine_state(
         "mask": mask,
         "info": info,
         "receptor_mask": ref_mask,
+        "sidechain_axes": constraints.get("sidechain_axes"),
         "stereo": peptide_centers,
+        "peptide_volume_sign": constraints.get("peptide_volume_sign"),
         "distance_bounds": pairwise,
         "stereo_bonds": stereo,
         "planar_groups": planar,
@@ -647,6 +661,7 @@ def run_platform_engine(args, work_dir: Path) -> tuple[Path, dict[str, Any]]:
         blind_peptide=bool(args.blind_peptide),
         score_only=bool(args.score_only),
         mode=args.mode,
+        stereo_from_ccd=True,
         complete_from_reference=True,
         work_dir=work_dir,
     )

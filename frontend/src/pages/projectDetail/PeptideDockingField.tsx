@@ -34,8 +34,8 @@ interface PredictionProps {
 export function PredictionDockingField({ value, onChange, chainCount, templateCount, hasPocket, disabled }: PredictionProps) {
   const reasons = dockingModeReasons(chainCount, templateCount, hasPocket);
   const hints = {
-    fixed: 'Dock a peptide against a fixed receptor. Pocket constraints are optional.',
-    fit: 'Dock a D-peptide against a flexible L-receptor. Pocket constraints are optional.',
+    fixed: 'Keep the receptor backbone fixed. Side chains can rotate to relieve clashes.',
+    fit: 'Allow receptor motion. Set D-amino acids individually under Residue Modifications.',
     score: 'Score the uploaded pose without moving the chains. All files must share the same coordinate frame.'
   };
   const reason = reasons[value];
@@ -43,7 +43,7 @@ export function PredictionDockingField({ value, onChange, chainCount, templateCo
     <Field label="Mode" hint={hints[value]}>
       <select value={value} disabled={disabled} onChange={(event) => onChange?.(event.target.value as Protenix2DockMode)}>
         {(['fixed', 'fit', 'score'] as const).map((mode) => {
-          const label = { fixed: 'Fixed', fit: 'Fit — D-peptide', score: 'Score' }[mode];
+          const label = { fixed: 'Fixed', fit: 'Fit', score: 'Score' }[mode];
           return (
             <option key={mode} value={mode} disabled={!!reasons[mode]}>
               {reasons[mode] ? label + ' — ' + reasons[mode] : label}

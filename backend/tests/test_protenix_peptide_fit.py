@@ -177,3 +177,22 @@ def test_torsion_gradient_with_shared_atoms(projector):
         minus = _torsion_errors(x - delta, terms)
         numeric = (plus @ plus - minus @ minus) / 4e-6
         assert numeric == pytest.approx(gradient.ravel() @ step, abs=1e-7)
+
+
+def test_fixed_relaxes_only_clashing_sidechains(projector):
+    import torch
+
+    channels = geometry([0, 0, 0, 0, 0, 1])
+    channels["sidechain_axes"] = np.array([[0, 1, 2], [0, 1, 3]])
+    channels["contact_radii"] = np.ones(6)
+    start = torch.tensor([[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [2., 1., 1.],
+                          [0., 9., 0.], [1., 1., -1.7]], dtype=torch.double)
+    result = projector(start.clone(), channels)
+    assert torch.equal(result[[0, 1, 4, 5]], start[[0, 1, 4, 5]])
+    assert torch.dist(result[2], result[5]) > torch.dist(start[2], start[5])
+    torch.testing.assert_close(torch.cdist(result[:4], result[:4]), torch.cdist(start[:4], start[:4]))
+    torch.testing.assert_close(torch.linalg.det(result[1:4]), torch.linalg.det(start[1:4]))
+    start[4] = torch.tensor([1., 1., 2.])
+    assert torch.equal(projector(start.clone(), channels), start)
+    start[5, 2] = -8
+    assert torch.equal(projector(start.clone(), channels), start)

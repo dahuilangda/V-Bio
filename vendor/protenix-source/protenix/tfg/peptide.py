@@ -28,8 +28,12 @@ def condition_reference(features, channels):
         receptor = torch.as_tensor(channels["flexible_receptor"], device=ref.device, dtype=torch.bool)
         if receptor.shape != invert.shape or not receptor.any() or receptor.all():
             raise ValueError("Invalid flexible receptor mask")
-        features["p2d_mobile"] = torch.where(~receptor)[0]
-        features["p2d_flexible_tokens"] = torch.unique(features["atom_to_token_idx"][receptor]).long()
+        reflected = ~receptor
+        if "reflected_rows" in channels:
+            reflected = reflected & torch.as_tensor(channels["reflected_rows"], device=ref.device, dtype=torch.bool)
+        features["p2d_mobile"] = torch.where(reflected)[0]
+        if features["p2d_mobile"].numel():
+            features["p2d_flexible_tokens"] = torch.unique(features["atom_to_token_idx"][receptor]).long()
     for key, value in template.as_protenix_dict().items():
         if key not in {"template_atom_mask", "template_atom_positions"}:
             features[key] = torch.as_tensor(value, device=ref.device)

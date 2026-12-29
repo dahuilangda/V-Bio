@@ -548,3 +548,22 @@ def test_prediction_route_checks_the_requested_docking_mode():
     task.apply_async.assert_not_called()
     assert _post(app, upload=upload, mode="fit").status_code == 202
     assert task.apply_async.call_args.kwargs["args"][0]["protenix2dock_mode"] == "fit"
+
+
+def test_mixed_chirality_requires_fit():
+    from backend.runtime.backends.request import Modification
+
+    engine = structure_backend("protenix2dock")
+    request = PredictionRequest.from_yaml(_DOCUMENT)
+    binder = request.polymer_chains()["C"]
+    binder.sequence = "AGK"
+    uploads = [_upload("A", ["A"])]
+    for mode in ("fixed", "fit"):
+        engine.validate_templates(request, uploads, mode=mode)
+    binder.modifications = [Modification(1, "DAL")]
+    with pytest.raises(UserInputError, match="Fit"):
+        engine.validate_templates(request, uploads, mode="fixed")
+    engine.validate_templates(request, uploads, mode="fit")
+    binder.modifications.append(Modification(3, "DLY"))
+    for mode in ("fixed", "fit"):
+        engine.validate_templates(request, uploads, mode=mode)

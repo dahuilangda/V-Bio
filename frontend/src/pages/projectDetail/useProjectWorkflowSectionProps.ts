@@ -23,6 +23,7 @@ import { handleLeadOptimizationLigandSmilesChangeAction } from './editorActions'
 import { withLeadOptimizationLigandSmiles } from '../../utils/leadOptimization';
 import type { LeadOptHaloSnapshot } from '../../components/project/LeadOptimizationWorkspace';
 import type { LeadOptHaloCandidate } from '../../components/project/leadopt/hooks/useLeadOptHaloRun';
+import { addDResidues, isDResidue } from '../../components/project/dockingResidues';
 import { togglePocketResidue } from './predictionPocketConstraints';
 import { allowedConstraintTypesFor, engineSupportsFeature } from '../../config/engineCapabilities';
 import type { PredictionOptions } from '../../types/models';
@@ -609,6 +610,8 @@ export function useProjectWorkflowSectionProps({
       }
     : EMPTY_LEAD_OPTIMIZATION_WORKFLOW_SECTION_PROPS;
   const { selectedWorkspaceTarget: target, selectedWorkspaceLigand: ligand } = predictionComponentsSidebarProps;
+  const freeProteins = components.filter(c => c.type === 'protein' && !proteinTemplates[c.id]?.content?.trim());
+  const binderId = freeProteins.length === 1 ? freeProteins[0].id : ligand?.componentId;
   const predictionPocket = shouldBuildPredictionWorkflowSection && workspaceTab === 'components' &&
     !isPeptideDesignWorkflow && target?.componentId && target.chainId &&
     allowedConstraintTypesFor(normalizedBackend, 'prediction').includes('pocket') &&
@@ -652,6 +655,8 @@ export function useProjectWorkflowSectionProps({
         activeComponentId,
         onActiveComponentIdChange: (id: string | null) => setActiveComponentId(id),
         onProteinTemplateResiduePick,
+        docking: !isPeptideDesignWorkflow && normalizedBackend === 'protenix2dock' && binderId && protenix2DockMode !== 'score'
+          ? { componentId: binderId, mode: protenix2DockMode } : null,
         predictionPocket,
         peptideTargetPocket:
           isPeptideDesignWorkflow && peptideTargetComponentId
@@ -723,7 +728,12 @@ export function useProjectWorkflowSectionProps({
             if (!previous) return previous;
             const { inputConfig } = previous;
             const options = { ...inputConfig.options, protenix2DockMode: mode };
-            return { ...previous, inputConfig: { ...inputConfig, options } };
+            const nextComponents = inputConfig.components.map(component =>
+              mode === 'fixed' && component.id === binderId && component.modifications?.some(isDResidue)
+                ? { ...component, modifications: addDResidues(component.sequence, component.modifications) }
+                : component
+            );
+            return { ...previous, inputConfig: { ...inputConfig, options, components: nextComponents } };
           });
         },
         isAffinityWorkflow,

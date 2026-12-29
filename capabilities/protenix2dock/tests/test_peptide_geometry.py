@@ -187,3 +187,52 @@ def test_output_checks_amide_orientation_and_planarity(side):
     assert _check_torsions(coords, None, planar) is None
     coords[-1, :] = [2., 0., 0.]
     assert _check_torsions(coords, None, planar) == "planarity"
+
+
+def test_ccd_stereo_keeps_individual_residue_signs():
+    info = {
+        "asym": np.ones(8), "res_id": np.repeat([1, 2], 4),
+        "atom_names": np.array(["N", "C", "CB", "CA"] * 2),
+        "comp_ids": np.repeat("ALA", 8),
+        "ref_pos": np.vstack([np.eye(3), np.zeros(3), -np.eye(3), np.zeros(3)]),
+    }
+    stereo = peptide_stereo(info, range(8), normalize_alpha=False)
+    assert stereo["volume_sign"].tolist() == [1, -1]
+    assert stereo["d_rows"].tolist() == [False] * 4 + [True] * 4
+    assert not stereo["invert_reference"].any()
+
+
+def test_sidechain_axes_exclude_linked_and_rigid_residues():
+    from core.peptide_geometry import sidechain_axes
+
+    info = {
+        "asym": np.ones(12), "res_id": np.repeat([1, 2, 3, 4], 3),
+        "atom_names": np.array(["CA", "CB", "OG"] * 2 + ["CA", "CB", "SG", "CA", "CB", "CG"]),
+        "comp_ids": np.repeat(["SER", "SER", "CYS", "PRO"], 3),
+    }
+    assert sidechain_axes(info, np.ones(12), {5}).tolist() == [[0, 1, 2]]
+
+
+def test_fixed_output_accepts_rotation_but_rejects_sidechain_distortion(tmp_path):
+    from core.peptide_geometry import sidechain_axes
+
+    path, state = fixture("mirror")
+    axes = sidechain_axes(state["info"], state["receptor_mask"], set())
+    state["sidechain_axes"] = axes
+    ca, cb, tip = axes[0]
+    rows = axes[axes[:, 0] == ca, 2]
+    coords = state["coords"]
+    axis = coords[cb] - coords[ca]
+    axis /= np.linalg.norm(axis)
+    offsets = coords[rows] - coords[cb]
+    rotated = coords[cb] + np.outer(offsets @ axis, axis) + np.cross(axis, offsets)
+    model = gemmi.read_structure(str(path))
+    atoms = [atom for chain in model[0] for residue in chain for atom in residue]
+    for row, point in zip(rows, rotated):
+        atoms[row].pos = gemmi.Position(*point)
+    output = tmp_path / "fixed.pdb"
+    model.write_pdb(str(output))
+    assert check_docked_geometry(output, state) is None
+    atoms[tip].pos.x += 1
+    model.write_pdb(str(output))
+    assert check_docked_geometry(output, state) == "receptor_sidechain_geometry"

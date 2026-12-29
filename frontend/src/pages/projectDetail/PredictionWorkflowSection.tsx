@@ -43,6 +43,7 @@ export interface PredictionWorkflowSectionProps {
   onProteinTemplateResiduePick: (pick: MolstarResiduePick) => void;
   constraintsWorkspaceProps: Omit<PredictionConstraintsWorkspaceProps, 'isVisible'>;
   componentsSidebarProps: Omit<PredictionComponentsSidebarProps, 'isVisible'>;
+  docking?: { componentId: string; mode: 'fixed' | 'fit' } | null;
   predictionPocket?: Omit<PredictionPocketProps, 'sequence' | 'disabled'> & { componentId: string } | null;
   peptideTargetPocket?: PeptideTargetPocketContext | null;
 }
@@ -70,6 +71,7 @@ export function PredictionWorkflowSection({
   onProteinTemplateResiduePick,
   constraintsWorkspaceProps,
   componentsSidebarProps,
+  docking,
   predictionPocket,
   peptideTargetPocket = null
 }: PredictionWorkflowSectionProps) {
@@ -100,6 +102,7 @@ export function PredictionWorkflowSection({
             isQuickAddVisible={false}
             isCompact
             targetPocketComponentId={peptideTargetPocket?.componentId ?? predictionPocket?.componentId}
+            docking={docking}
             renderSequencePocket={predictionPocket
               ? (component) => <PredictionPocket {...predictionPocket} sequence={component.sequence} disabled={!canEdit} />
               : undefined}

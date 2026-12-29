@@ -86,9 +86,52 @@ def _torsion_errors(coords, terms, gradient=None):
     return error
 
 
+def _relax_sidechains(start, channels):
+    axes = channels.get("sidechain_axes")
+    if axes is None or not len(axes):
+        return start
+    radii = channels["contact_radii"]
+    mobile = channels["motion"].astype(bool)
+    ligand = np.flatnonzero(mobile)
+    if not len(ligand):
+        return start
+    cutoff = 2 * radii.max()
+    tree = cKDTree(start[ligand])
+    close = tree.query(start[axes[:, 2]], distance_upper_bound=cutoff)[0] < cutoff
+    coords = start.copy()
+    for ca in np.unique(axes[close, 0]):
+        group = axes[axes[:, 0] == ca]
+        cb, rows = group[0, 1], group[:, 2]
+        axis = coords[cb] - coords[ca]
+        length = np.linalg.norm(axis)
+        if length < 1e-6:
+            continue
+        axis /= length
+        offsets = coords[rows] - coords[cb]
+        radial = offsets - np.outer(offsets @ axis, axis)
+        reach = np.linalg.norm(offsets, axis=1).max() + cutoff
+        neighbors = np.flatnonzero(np.linalg.norm(coords - coords[cb], axis=1) <= reach)
+        neighbors = np.setdiff1d(neighbors, np.r_[ca, cb, rows])
+        floors = radii[rows, None] + radii[neighbors]
+        distances = np.linalg.norm(coords[rows, None] - coords[neighbors], axis=-1)
+        binder = mobile[neighbors]
+        if not np.any(distances[:, binder] < floors[:, binder]):
+            continue
+        angles = np.deg2rad(np.arange(-30, 31, 3))[:, None, None]
+        candidates = (coords[rows] + (np.cos(angles) - 1) * radial
+                      + np.sin(angles) * np.cross(axis, radial))
+        gaps = np.linalg.norm(candidates[:, :, None] - coords[neighbors], axis=-1)
+        safe = np.all(gaps[:, :, ~binder] >= np.minimum(floors, distances)[:, ~binder] - 1e-6, axis=(1, 2))
+        overlap = np.maximum(floors[:, binder] - gaps[:, :, binder], 0)
+        loss = np.sum(overlap ** 2, axis=(1, 2)) + 0.05 * angles.ravel() ** 2
+        coords[rows] = candidates[np.argmin(np.where(safe, loss, np.inf))]
+    return coords
+
+
 def _project_sample(start, channels):
     if not np.isfinite(start).all():
         return start
+    start = _relax_sidechains(start, channels)
     free = channels["motion"].astype(bool)
     centers = channels["peptide_chiral_index"]
     signs = channels["peptide_volume_sign"]
