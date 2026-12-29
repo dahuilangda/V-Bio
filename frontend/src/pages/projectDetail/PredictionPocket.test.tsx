@@ -24,7 +24,8 @@ it('offers Box on the uploaded model and sequence selection only without a model
   expect(model).toContain('Define box</button>');
   expect(model).not.toContain('Add pocket residue');
   const sequence = renderToStaticMarkup(<PredictionPocket {...props} upload={null} />);
-  expect(sequence).toContain('Add pocket residue');
+  expect(sequence).toContain('Add pocket residue 1 (M)');
+  expect(sequence).not.toContain('<select');
   expect(sequence).not.toContain('Define box</button>');
 });
 

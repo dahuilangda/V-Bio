@@ -751,16 +751,6 @@
   font-weight: 600;
 }
 
-.peptide-pocket-sequence-add {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.peptide-pocket-sequence-add select {
-  min-width: 160px;
-}
-
 .peptide-pocket-chips {
   display: flex;
   flex-wrap: wrap;

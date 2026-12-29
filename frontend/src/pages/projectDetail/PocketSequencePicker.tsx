@@ -19,28 +19,6 @@ export function PocketSequencePicker({
 
   return (
     <div className="peptide-pocket-sequence-picker">
-      <div className="peptide-pocket-sequence-add">
-        <select
-          value=""
-          disabled={isDisabled}
-          aria-label="Add pocket residue"
-          title="Add a target-sequence amino acid to the pocket"
-          onChange={(event) => {
-            const position = Number.parseInt(event.target.value, 10);
-            if (Number.isFinite(position) && !selectedPositions.includes(position)) onToggle(position);
-          }}
-        >
-          <option value="">Add residue…</option>
-          {letters.map((letter, index) => {
-            const position = index + 1;
-            return (
-              <option key={`peptide-pocket-option-${position}`} value={position} disabled={selectedPositions.includes(position)}>
-                {aminoAcidOptionLabel(position, letter)}
-              </option>
-            );
-          })}
-        </select>
-      </div>
       {selectedPositions.length > 0 ? (
         <div className="peptide-pocket-chips" role="list" aria-label="Selected pocket residues">
           {selectedPositions.map((position) => (
