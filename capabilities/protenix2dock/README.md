@@ -96,15 +96,13 @@ python protenix2dock.py --mode fit --input receptor.cif \
 
 ### Conditioning and validation
 
-- Fixed uses a receptor-only template for a mirrored target. The first MSA
-  pass uses the configured depth limit. Each Pairformer block processes
-  both chains together, then restores the receptor–receptor pair features.
-  Cross-chain features remain free to update. Diffusion restores the fixed
-  coordinates at each step.
-- Fit uses the receptor as a template. Two evaluations of the denoiser
-  share a noise state at each step. One updates the receptor, the reflected
-  view updates the peptide and its linker. The predictions are combined
-  directly in the sampled frame. D-peptide design costs two denoiser calls per Fit step.
+- Fixed and Fit use a receptor template and the standard Protenix MSA
+  sampling policy. Pairformer updates the entire complex on every recycle,
+  including receptor pairs in the reflected view.
+- Fixed restores receptor coordinates at each diffusion step.
+- Fit evaluates a second, reflected view when the peptide contains D residues.
+  Both views share the same noise state. Only the selected atoms take their
+  coordinates from the reflected prediction.
 - Both paths retain random rotations. Bond lengths, angles, declared
   crosslinks, chirality and steric exclusions constrain the denoised structure.
   There is no rigid-body registration or pose matching between predictions.

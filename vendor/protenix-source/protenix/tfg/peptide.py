@@ -32,8 +32,6 @@ def condition_reference(features, channels):
         if "reflected_rows" in channels:
             reflected = reflected & torch.as_tensor(channels["reflected_rows"], device=ref.device, dtype=torch.bool)
         features["p2d_mobile"] = torch.where(reflected)[0]
-        if features["p2d_mobile"].numel():
-            features["p2d_flexible_tokens"] = torch.unique(features["atom_to_token_idx"][receptor]).long()
     for key, value in template.as_protenix_dict().items():
         if key not in {"template_atom_mask", "template_atom_positions"}:
             features[key] = torch.as_tensor(value, device=ref.device)
@@ -58,8 +56,8 @@ def prepare_chirality(features, channels, device):
 
 
 def reflected_features(features):
-    tokens = features.get("p2d_flexible_tokens")
-    if tokens is None:
+    mobile = features.get("p2d_mobile")
+    if mobile is None or not mobile.numel():
         return None
     vectors = features["template_unit_vector"]
     return {
@@ -67,7 +65,6 @@ def reflected_features(features):
         "ref_pos": -features["ref_pos"],
         "d_lm": -features["d_lm"],
         "template_unit_vector": vectors * vectors.new_tensor([1, 1, -1]),
-        "p2d_receptor_tokens": tokens,
     }
 
 

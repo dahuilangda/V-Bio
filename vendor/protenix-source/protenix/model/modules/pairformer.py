@@ -14,7 +14,7 @@
 
 # pylint: disable=C0114
 from functools import partial
-from typing import Any, NamedTuple, Optional
+from typing import Any, Optional
 
 import torch
 import torch.nn as nn
@@ -61,18 +61,6 @@ def _chunked_transition(
         chunk_size=chunk_size,
         no_batch_dims=len(z.shape) - 2,
     )
-
-
-class ReceptorPairs(NamedTuple):
-    tokens: torch.Tensor
-    values: torch.Tensor
-
-    @classmethod
-    def capture(cls, z: torch.Tensor, tokens: torch.Tensor) -> "ReceptorPairs":
-        return cls(tokens, z[..., tokens[:, None], tokens, :])
-
-    def restore(self, z: torch.Tensor) -> None:
-        z[..., self.tokens[:, None], self.tokens, :] = self.values
 
 
 class PairformerBlock(nn.Module):
@@ -145,7 +133,6 @@ class PairformerBlock(nn.Module):
         triangle_attention: str = "torch",
         inplace_safe: bool = False,
         chunk_size: Optional[int] = None,
-        receptor: Optional[ReceptorPairs] = None,
     ) -> tuple[Optional[torch.Tensor], torch.Tensor]:
         """
         Forward pass of the PairformerBlock.
@@ -251,8 +238,6 @@ class PairformerBlock(nn.Module):
             z = z.transpose(-2, -3).contiguous()
 
             z = z + _chunked_transition(self.pair_transition, z, chunk_size)
-        if receptor is not None:
-            receptor.restore(z)
         if self.c_s > 0 and s is not None:
             s = s + self.attention_pair_bias(
                 a=s,
@@ -336,7 +321,6 @@ class PairformerStack(nn.Module):
         triangle_attention: str = "torch",
         inplace_safe: bool = False,
         chunk_size: Optional[int] = None,
-        receptor: Optional[ReceptorPairs] = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """
         Args:
@@ -368,19 +352,6 @@ class PairformerStack(nn.Module):
             inplace_safe=inplace_safe,
             chunk_size=chunk_size,
         )
-
-        if receptor is not None:
-            tokens, reference = receptor
-            if inplace_safe:
-                reference = reference.clone()
-            else:
-                z = z.clone()
-            receptor.restore(z)
-            mask = None if pair_mask is None else pair_mask[..., tokens[:, None], tokens]
-            for block in blocks:
-                _, reference = block(None, reference, pair_mask=mask)
-                s, z = block(s, z, receptor=ReceptorPairs(tokens, reference))
-            return s, z
 
         blocks_per_ckpt = self.blocks_per_ckpt
         if not torch.is_grad_enabled():
@@ -869,7 +840,6 @@ class MSAModule(nn.Module):
         triangle_attention: str = "torch",
         inplace_safe: bool = False,
         chunk_size: Optional[int] = None,
-        full_depth: bool = False,
     ) -> torch.Tensor:
         """
         Args:
@@ -906,15 +876,11 @@ class MSAModule(nn.Module):
         if input_feature_dict["msa"].dim() < 2:
             return z
         phase = "train" if self.training else "test"
-        cutoff = self.msa_configs[f"{phase}_cutoff"]
-        lower_bound = self.msa_configs[f"{phase}_lowerb"]
-        if full_depth and not self.training:
-            lower_bound = cutoff if cutoff > 0 else input_feature_dict["msa"].size(-2)
         msa_feat = sample_msa_feature_dict_random_without_replacement(
             feat_dict=input_feature_dict,
             dim_dict={feat_name: -2 for feat_name in self.input_feature},
-            cutoff=cutoff,
-            lower_bound=lower_bound,
+            cutoff=self.msa_configs[f"{phase}_cutoff"],
+            lower_bound=self.msa_configs[f"{phase}_lowerb"],
             strategy=self.msa_configs["strategy"],
         )
         # pylint: disable=E1102

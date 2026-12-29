@@ -41,7 +41,6 @@ from protenix.model.modules.head import DistogramHead
 from protenix.model.modules.pairformer import (
     MSAModule,
     PairformerStack,
-    ReceptorPairs,
     TemplateEmbedder,
 )
 
@@ -379,8 +378,6 @@ class Protenix(nn.Module):
                 for k in tpl_keys:
                     input_feature_dict[k] = offloader.park(input_feature_dict[k])
 
-        receptor_tokens = input_feature_dict.get("p2d_receptor_tokens")
-        receptor = None
         # Line 7-13 recycling
         for cycle_no in range(N_cycle):
             with torch.set_grad_enabled(
@@ -416,26 +413,21 @@ class Protenix(nn.Module):
                         else:
                             z = z + template
                         del template
-                capture_receptor = receptor_tokens is not None and receptor is None
                 z = self.msa_module(
                     input_feature_dict,
                     z,
                     s_inputs,
                     pair_mask=None,
-                    full_depth=capture_receptor,
                     triangle_multiplicative=self.configs.triangle_multiplicative,
                     triangle_attention=self.configs.triangle_attention,
                     inplace_safe=inplace_safe,
                     chunk_size=chunk_size,
                 )
-                if capture_receptor:
-                    receptor = ReceptorPairs.capture(z, receptor_tokens)
                 s = s_init + self.linear_no_bias_s(self.layernorm_s(s))
                 s, z = self.pairformer_stack(
                     s,
                     z,
                     pair_mask=None,
-                    receptor=receptor,
                     triangle_multiplicative=self.configs.triangle_multiplicative,
                     triangle_attention=self.configs.triangle_attention,
                     inplace_safe=inplace_safe,
