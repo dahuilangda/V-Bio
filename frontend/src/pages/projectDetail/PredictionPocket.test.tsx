@@ -21,11 +21,11 @@ it('offers Box on the uploaded model and sequence selection only without a model
     onSelectionChange: vi.fn(), onPreviewPick: vi.fn()
   };
   const model = renderToStaticMarkup(<PredictionPocket {...props} upload={upload} />);
-  expect(model).toContain('Box</button>');
+  expect(model).toContain('Define box</button>');
   expect(model).not.toContain('Add pocket residue');
   const sequence = renderToStaticMarkup(<PredictionPocket {...props} upload={null} />);
   expect(sequence).toContain('Add pocket residue');
-  expect(sequence).not.toContain('Box</button>');
+  expect(sequence).not.toContain('Define box</button>');
 });
 
 it('maps author numbers to positions on the selected project target', () => {

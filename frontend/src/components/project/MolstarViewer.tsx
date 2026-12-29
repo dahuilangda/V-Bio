@@ -1,4 +1,6 @@
 import { memo, useEffect, useRef } from 'react';
+import type { PocketBox } from '../../utils/pocketBox';
+import { PocketOutline } from './molstar/PocketOutline';
 import { alphafoldLegend } from '../../utils/alphafold';
 import { applyMolstarHighlights } from './molstar/highlight';
 import { useMolstarBootstrap } from './molstar/hooks/useMolstarBootstrap';
@@ -9,6 +11,7 @@ import type { MolstarAtomHighlight, MolstarResidueHighlight, MolstarResiduePick 
 interface MolstarViewerProps {
   structureText: string;
   format: 'cif' | 'pdb';
+  pocketBox?: PocketBox | null;
   overlayStructureText?: string;
   overlayFormat?: 'cif' | 'pdb';
   colorMode?: string;
@@ -36,6 +39,7 @@ export type { MolstarResiduePick, MolstarResidueHighlight, MolstarAtomHighlight 
 export const MolstarViewer = memo(function MolstarViewer({
   structureText,
   format,
+  pocketBox,
   overlayStructureText,
   overlayFormat,
   colorMode = 'default',
@@ -150,8 +154,11 @@ export const MolstarViewer = memo(function MolstarViewer({
     viewerRef
   ]);
 
+  const scene = ready && pocketBox ? viewerRef.current?.plugin?.canvas3d : null;
+  const canvas = scene && hostRef.current?.querySelector('canvas');
   return (
     <>
+      {scene && canvas && pocketBox && <PocketOutline scene={scene} canvas={canvas} box={pocketBox} />}
       <div
         ref={hostRef}
         className={`molstar-host ${lockView ? 'molstar-host-locked' : ''}`}

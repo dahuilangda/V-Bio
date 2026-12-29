@@ -1,5 +1,5 @@
-import { lazy, Suspense, useMemo, useState } from 'react';
-import { Box } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { Box, Check, Trash2 } from 'lucide-react';
 import type { AffinityDockPocket, PredictionConstraint, ProteinTemplateUpload } from '../../types/models';
 import type { MolstarResiduePick } from '../../components/project/MolstarViewer';
 import { PocketBoxControls } from '../../components/project/PocketBoxControls';
@@ -53,19 +53,27 @@ function StructurePocket({
 }: PredictionPocketProps & { upload: ProteinTemplateUpload; positions: number[]; summary: string }) {
   const [editing, setEditing] = useState(false);
   const [box, setBox] = useState<AffinityDockPocket | null>(null);
-  const [wireframe, setWireframe] = useState('');
+  const [settledBox, setSettledBox] = useState<AffinityDockPocket | null>(null);
   const [source, setSource] = useState(upload.content);
   if (source !== upload.content) {
     setSource(upload.content);
     setEditing(false);
     setBox(null);
-    setWireframe('');
+    setSettledBox(null);
   }
   const points = useMemo(() => targetPocketPoints(upload), [upload.content, upload.format, upload.chainId]);
   const selected = new Set(positions);
   const saved = points.filter(point => selected.has(point.position));
   const preview = box ? positionsInBox(points, box) : [];
-  const highlighted = editing ? new Set(preview) : selected;
+  useEffect(() => {
+    if (!editing) return;
+    const timer = window.setTimeout(() => setSettledBox(box), 120);
+    return () => window.clearTimeout(timer);
+  }, [editing, box]);
+  const highlights = useMemo(() => {
+    const sites = new Set(editing && settledBox ? positionsInBox(points, settledBox) : positions);
+    return points.filter(point => sites.has(point.position));
+  }, [editing, settledBox, points, positions]);
   const mismatch = upload.chainSequences[upload.chainId] !== sequence.replace(/\s+/g, '').toUpperCase();
   const locked = disabled || !binder || mismatch || !points.length;
   const open = () => {
@@ -77,7 +85,7 @@ function StructurePocket({
       ...bounds, method: 'manual',
       sizeX: size(bounds.sizeX), sizeY: size(bounds.sizeY), sizeZ: size(bounds.sizeZ)
     });
-    setWireframe('');
+    setSettledBox(null);
     setEditing(true);
   };
   const apply = (next: number[]) => {
@@ -87,35 +95,46 @@ function StructurePocket({
   return (
     <section className="peptide-pocket-field peptide-pocket-field-component">
       <div className="peptide-pocket-toolbar">
-        <button type="button" className="btn pocket-box-btn" disabled={locked}
-          onClick={() => editing ? setEditing(false) : open()}>
-          <Box size={12} /> {editing ? 'Cancel' : 'Box'}
-        </button>
-        {editing && (
-          <button type="button" className="btn btn-compact" disabled={locked || !preview.length || !wireframe} onClick={() => apply(preview)}>
-            Apply box ({preview.length})
-          </button>
-        )}
-        {positions.length > 0 && (
-          <button type="button" className="btn btn-ghost btn-compact" disabled={disabled} onClick={() => apply([])}>Clear</button>
-        )}
+        <span className="peptide-pocket-title">Binding pocket</span>
         <span className="peptide-pocket-summary">{summary}</span>
-        <small className="peptide-pocket-hint">
-          {!points.length ? 'No Cα coordinates found for the selected template chain.'
-            : mismatch ? 'Match the target sequence to the template chain to use Box.'
-            : editing ? 'Includes residues with Cα inside the box. Apply to replace this pocket.' : null}
-        </small>
+        <div className="pocket-actions">
+          {editing ? (
+            <>
+              <span className="muted small">{preview.length} {preview.length === 1 ? 'residue' : 'residues'} in box</span>
+              <button type="button" className="btn btn-ghost btn-compact" onClick={() => setEditing(false)}>Cancel</button>
+              <button type="button" className="btn btn-primary btn-compact" disabled={locked || !preview.length}
+                onClick={() => apply(preview)}>
+                <Check size={15} /> Apply box
+              </button>
+            </>
+          ) : (
+            <>
+              {positions.length > 0 && (
+                <button type="button" className="btn btn-ghost btn-compact" disabled={disabled} onClick={() => apply([])}>
+                  <Trash2 size={14} /> Clear
+                </button>
+              )}
+              <button type="button" className="btn btn-secondary btn-compact" disabled={locked} onClick={open}>
+                <Box size={15} /> {positions.length ? 'Edit box' : 'Define box'}
+              </button>
+            </>
+          )}
+        </div>
       </div>
+      {(mismatch || !points.length) && (
+        <small className="field-error">{!points.length ? 'No Cα coordinates found for the selected template chain.'
+          : 'Match the target sequence to the template chain to use Box.'}</small>
+      )}
       <div className="peptide-pocket-viewer">
         <Suspense fallback={<LoadingLine>Loading 3D preview…</LoadingLine>}>
           <MolstarViewer structureText={upload.content} format={upload.format} colorMode="default"
-            isSequenceVisible={false} isAutoFocusSuppressed overlayStructureText={editing ? wireframe || undefined : undefined}
-            overlayFormat="pdb" pickMode="alt-left" onResiduePick={editing ? undefined : onPreviewPick}
-            highlightResidues={points.filter(point => highlighted.has(point.position))} />
+            isSequenceVisible={false} isAutoFocusSuppressed pocketBox={editing ? box : null}
+            pickMode="alt-left" onResiduePick={editing ? undefined : onPreviewPick}
+            highlightResidues={highlights} />
         </Suspense>
         {editing && (
           <PocketBoxControls pocket={box} onPocketChange={setBox} proteinStructureText={upload.content}
-            proteinStructureFormat={upload.format} pickedResidues={[]} onBoxWireframeChange={setWireframe}
+            proteinStructureFormat={upload.format} pickedResidues={[]}
             onCollapse={() => setEditing(false)} isEditable={!locked} isSubmitting={false} />
         )}
       </div>

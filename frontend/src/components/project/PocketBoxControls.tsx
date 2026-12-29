@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Minus, Plus, RotateCcw, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
+import { GripVertical, Minus, Plus, RotateCcw, X } from 'lucide-react';
 import { buildPocketBoxPdb, computePocketBoxFromResiduePicks, detectLigands, computePocketBoxFromLigandAtoms, type DetectedLigand } from '../../utils/pocketBox';
 import type { AffinityDockPocket as DockPocket } from '../../types/models';
 import type { MolstarResiduePick } from './MolstarViewer';
@@ -11,7 +11,7 @@ interface PocketBoxControlsProps {
   proteinStructureText: string;
   proteinStructureFormat: 'cif' | 'pdb';
   pickedResidues: MolstarResiduePick[];
-  onBoxWireframeChange: (pdb: string) => void;
+  onBoxWireframeChange?: (pdb: string) => void;
   onCollapse: () => void;
   isEditable: boolean;
   isSubmitting: boolean;
@@ -94,25 +94,48 @@ export function PocketBoxControls({
   const initialCenterRef = useRef<(DockPocket & { bounds: typeof bounds | null }) | null>(null);
 
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const [pos, setPos] = useState({ x: 0, y: 0 });
-  const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number } | null>(null);
+  const drag = useRef<{ x: number; y: number } | null>(null);
+  const visible = Boolean(pocket && bounds);
 
-  const handleDragStart = useCallback((e: React.PointerEvent) => {
-    if ((e.target as HTMLElement).closest('button, input')) return;
-    dragRef.current = { startX: e.clientX, startY: e.clientY, baseX: pos.x, baseY: pos.y };
-    (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
-  }, [pos]);
-
-  const handleDragMove = useCallback((e: React.PointerEvent) => {
-    if (!dragRef.current) return;
-    const dx = e.clientX - dragRef.current.startX;
-    const dy = e.clientY - dragRef.current.startY;
-    setPos({ x: dragRef.current.baseX + dx, y: dragRef.current.baseY + dy });
+  const place = useCallback((x: number, y: number) => {
+    const panel = panelRef.current;
+    const parent = panel?.offsetParent;
+    if (!panel || !parent) return;
+    const left = Math.max(6, Math.min(x, parent.clientWidth - panel.offsetWidth - 6));
+    const top = Math.max(6, Math.min(y, parent.clientHeight - panel.offsetHeight - 6));
+    panel.style.transform = `translate3d(${left - panel.offsetLeft}px, ${top - panel.offsetTop}px, 0)`;
   }, []);
 
-  const handleDragEnd = useCallback(() => {
-    dragRef.current = null;
-  }, []);
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    const parent = panel?.offsetParent;
+    if (!panel || !parent) return;
+    const observer = new ResizeObserver(() => {
+      drag.current = null;
+      panel.style.transform = '';
+    });
+    observer.observe(panel);
+    observer.observe(parent);
+    return () => observer.disconnect();
+  }, [visible]);
+
+  const handleDragStart = (event: React.PointerEvent) => {
+    const panel = panelRef.current;
+    if (!panel || getComputedStyle(panel).position !== 'absolute' || event.button !== 0 || (event.target as HTMLElement).closest('button, input')) return;
+    const rect = panel.getBoundingClientRect();
+    drag.current = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handleDragMove = (event: React.PointerEvent) => {
+    const parent = panelRef.current?.offsetParent;
+    if (!drag.current || !parent) return;
+    const rect = parent.getBoundingClientRect();
+    place(event.clientX - rect.left - parent.clientLeft - drag.current.x,
+      event.clientY - rect.top - parent.clientTop - drag.current.y);
+  };
+
+  const handleDragEnd = () => { drag.current = null; };
 
   useEffect(() => {
     if (!bounds) return;
@@ -163,6 +186,7 @@ export function PocketBoxControls({
   }, [pickedResidues, proteinStructureText, proteinStructureFormat, onPocketChange]);
 
   useEffect(() => {
+    if (!onBoxWireframeChange) return;
     if (wireframeTimerRef.current !== null) {
       window.clearTimeout(wireframeTimerRef.current);
     }
@@ -240,26 +264,29 @@ export function PocketBoxControls({
     { label: 'Z', cKey: 'centerZ' as const, sKey: 'sizeZ' as const, min: bounds.minZ, max: bounds.maxZ },
   ];
 
-  const activeLigandKey = pocket.method === 'ligand'
+  const activeLigand = pocket.method === 'ligand'
     ? detectedLigands.find(l => {
         const lb = computePocketBoxFromLigandAtoms(l);
-        return lb && Math.abs(Math.round(lb.centerX) - pocket.centerX) < 2;
-      })?.resName
+        return lb && Math.round(lb.centerX) === pocket.centerX &&
+          Math.round(lb.centerY) === pocket.centerY && Math.round(lb.centerZ) === pocket.centerZ;
+      })
     : null;
 
   return (
     <div
       ref={panelRef}
       className="pocket-float-panel"
-      style={pos.x !== 0 || pos.y !== 0 ? { transform: `translate(${pos.x}px, ${pos.y}px)` } : undefined}
+      role="group"
+      aria-label="Pocket box controls"
     >
       <div
         className="pocket-float-header"
         onPointerDown={handleDragStart}
         onPointerMove={handleDragMove}
         onPointerUp={handleDragEnd}
-        onPointerLeave={handleDragEnd}
+        onLostPointerCapture={handleDragEnd}
       >
+        <GripVertical className="pocket-grip" size={16} aria-hidden="true" />
         <span className="pocket-float-title">
           {pocket.sizeX.toFixed(0)}×{pocket.sizeY.toFixed(0)}×{pocket.sizeZ.toFixed(0)} Å
         </span>
@@ -277,18 +304,19 @@ export function PocketBoxControls({
             <button
               key={`${lig.chainId}:${lig.resName}:${lig.resNum}`}
               type="button"
-              className={`pocket-ligand-chip ${activeLigandKey === lig.resName ? 'active' : ''}`}
+              className={`pocket-ligand-chip ${activeLigand === lig ? 'active' : ''}`}
               onClick={() => applyLigandPocket(lig)}
               disabled={disabled}
               title={`${lig.atomCount} atoms — click to move box here`}
             >
-              {lig.resName}
+              {lig.resName} {lig.chainId}{lig.resNum}
             </button>
           ))}
         </div>
       )}
 
       <div className="pocket-grid">
+        <div className="pocket-axis-row pocket-axis-head"><span /><span>Center (Å)</span><span>Size (Å)</span></div>
         {axes.map(({ label, cKey, sKey, min, max }) => (
           <div key={label} className="pocket-axis-row">
             <span className="pocket-axis-label">{label}</span>
@@ -296,8 +324,8 @@ export function PocketBoxControls({
               <div className="pocket-slider-head">
                 <span className="pocket-ctrl-label">{pocket[cKey].toFixed(1)}</span>
                 <div className="pocket-ctrl">
-                  <button type="button" className="pocket-btn" onClick={() => adjust(cKey, -CENTER_STEP)} disabled={disabled}><Minus size={10} /></button>
-                  <button type="button" className="pocket-btn" onClick={() => adjust(cKey, CENTER_STEP)} disabled={disabled}><Plus size={10} /></button>
+                  <button type="button" className="pocket-btn" aria-label={`Decrease ${label} center`} onClick={() => adjust(cKey, -CENTER_STEP)} disabled={disabled}><Minus size={10} /></button>
+                  <button type="button" className="pocket-btn" aria-label={`Increase ${label} center`} onClick={() => adjust(cKey, CENTER_STEP)} disabled={disabled}><Plus size={10} /></button>
                 </div>
               </div>
               <input
@@ -312,8 +340,8 @@ export function PocketBoxControls({
               <div className="pocket-slider-head">
                 <span className="pocket-ctrl-label">{pocket[sKey].toFixed(0)}</span>
                 <div className="pocket-ctrl">
-                  <button type="button" className="pocket-btn" onClick={() => adjust(sKey, -SIZE_STEP)} disabled={disabled}><Minus size={10} /></button>
-                  <button type="button" className="pocket-btn" onClick={() => adjust(sKey, SIZE_STEP)} disabled={disabled}><Plus size={10} /></button>
+                  <button type="button" className="pocket-btn" aria-label={`Decrease ${label} size`} onClick={() => adjust(sKey, -SIZE_STEP)} disabled={disabled}><Minus size={10} /></button>
+                  <button type="button" className="pocket-btn" aria-label={`Increase ${label} size`} onClick={() => adjust(sKey, SIZE_STEP)} disabled={disabled}><Plus size={10} /></button>
                 </div>
               </div>
               <input
@@ -333,7 +361,7 @@ export function PocketBoxControls({
           <button
             key={size}
             type="button"
-            className={`btn btn-ghost pocket-preset-btn ${pocket.sizeX === size ? 'active' : ''}`}
+            className={`btn btn-ghost pocket-preset-btn ${pocket.sizeX === size && pocket.sizeY === size && pocket.sizeZ === size ? 'active' : ''}`}
             onClick={() => setAllSizes(size)}
             disabled={disabled}
           >
@@ -341,8 +369,8 @@ export function PocketBoxControls({
           </button>
         ))}
         <div className="pocket-size-all">
-          <button type="button" className="pocket-btn" onClick={() => setAllSizes(Math.max(MIN_SIZE, pocket.sizeX - SIZE_STEP))} disabled={disabled}><Minus size={10} /></button>
-          <button type="button" className="pocket-btn" onClick={() => setAllSizes(Math.min(MAX_SIZE, pocket.sizeX + SIZE_STEP))} disabled={disabled}><Plus size={10} /></button>
+          <button type="button" className="pocket-btn" aria-label="Decrease cube size" onClick={() => setAllSizes(Math.max(MIN_SIZE, pocket.sizeX - SIZE_STEP))} disabled={disabled}><Minus size={10} /></button>
+          <button type="button" className="pocket-btn" aria-label="Increase cube size" onClick={() => setAllSizes(Math.min(MAX_SIZE, pocket.sizeX + SIZE_STEP))} disabled={disabled}><Plus size={10} /></button>
         </div>
       </div>
 
