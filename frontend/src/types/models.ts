@@ -106,6 +106,7 @@ export interface PocketConstraint {
   type: 'pocket';
   binder: string;
   contacts: Array<[string, number]>;
+  boxes?: Record<string, AffinityDockPocket>;
   max_distance: number;
   force: boolean;
 }

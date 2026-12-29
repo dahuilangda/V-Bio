@@ -129,6 +129,7 @@ interface UseProjectWorkflowSectionPropsInput {
     value: string | number | null
   ) => void;
   onLeadOptDockPocketChange?: (pocket: import('../../types/models').AffinityDockPocket | null) => void;
+  onPocketEditingChange: (editing: boolean) => void;
   setDraft: Dispatch<SetStateAction<ProjectWorkspaceDraft | null>>;
   setWorkspaceTab: Dispatch<SetStateAction<WorkspaceTab>>;
   workspaceTab: WorkspaceTab;
@@ -359,6 +360,7 @@ export function useProjectWorkflowSectionProps({
   onLeadOptNavigateToResults,
   leadOptHaloSnapshot = null,
   setDraft,
+  onPocketEditingChange,
   setWorkspaceTab,
   workspaceTab,
   componentsWorkspaceRef,
@@ -621,7 +623,8 @@ export function useProjectWorkflowSectionProps({
         target: target.chainId,
         binder: ligand?.chainId ?? null,
         constraints: predictionComponentsSidebarProps.constraints,
-        onSelectionChange: (selection: number | number[]) => {
+        onEditingChange: onPocketEditingChange,
+        onSelectionChange: (selection: number | number[], box?: AffinityDockPocket) => {
           const chain = target.chainId;
           const binder = ligand?.chainId;
           if (!canEdit || !chain || !binder || binder === chain) return;
@@ -629,7 +632,7 @@ export function useProjectWorkflowSectionProps({
             if (!previous) return previous;
             const { inputConfig } = previous;
             const constraints = Array.isArray(selection)
-              ? replacePocketPositions(inputConfig.constraints, chain, binder, selection)
+              ? replacePocketPositions(inputConfig.constraints, chain, binder, selection, box)
               : togglePocketResidue(inputConfig.constraints, chain, binder, selection);
             return { ...previous, inputConfig: { ...inputConfig, constraints } };
           });

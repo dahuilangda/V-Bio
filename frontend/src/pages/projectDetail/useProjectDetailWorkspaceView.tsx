@@ -322,13 +322,24 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     submitTask,
     setRunMenuOpen,
     loadProject,
-    saveDraft,
+    saveDraft: saveWorkspaceDraft,
     setRunRedirectTaskId,
     navigate,
     affinityLigandFile
   } = runtime;
 
-  useReloadBlockers(hasUnsavedChanges || submitting || saving);
+  const [editingPocket, setEditingPocket] = useState(false);
+  const pocketWarning = editingPocket ? 'Apply or cancel the pocket box before leaving, saving or running.' : '';
+  useEffect(() => {
+    if (!pocketWarning) return;
+    return () => setError(current => current === pocketWarning ? null : current);
+  }, [pocketWarning, setError]);
+  const saveDraft = useCallback<typeof saveWorkspaceDraft>(async (event) => {
+    if (!pocketWarning) return saveWorkspaceDraft(event);
+    event?.preventDefault();
+    setError(pocketWarning);
+  }, [pocketWarning, saveWorkspaceDraft, setError]);
+  useReloadBlockers(hasUnsavedChanges || editingPocket || submitting || saving);
 
 
   const clonedTaskRowId = new URLSearchParams(locationSearch).get('clone_task_row_id')?.trim() || '';
@@ -853,8 +864,8 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     showQuickRunFab,
     affinityConfidenceOnlyUiValue,
     affinityConfidenceOnlyUiLocked,
-    runBlockedReason,
-    runDisabled,
+    runBlockedReason: blockedReason,
+    runDisabled: workspaceRunDisabled,
     canOpenRunMenu,
     sidebarTypeOrder
   } = useProjectRunState({
@@ -889,6 +900,8 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     affinityConfidenceOnlyLocked,
     draftBackend: draft.backend
   });
+  const runDisabled = editingPocket || workspaceRunDisabled;
+  const runBlockedReason = pocketWarning || blockedReason;
   const formatConstraintCombo = (constraint: PredictionConstraint) =>
     formatConstraintComboForWorkspace(constraint, chainInfoById, componentTypeBuckets);
   const formatConstraintDetail = (constraint: PredictionConstraint) =>
@@ -1294,6 +1307,7 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     virtualScreeningWorkflowSectionProps,
     workflowRuntimeSettingsSectionProps
   } = useProjectWorkflowSectionProps({
+    onPocketEditingChange: setEditingPocket,
     isPredictionWorkflow,
     isPeptideDesignWorkflow,
     isVirtualScreeningWorkflow,
@@ -2258,7 +2272,13 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
       }}
       stepperProps={{
         workspaceTab,
-        onWorkspaceTabChange: setWorkspaceTab,
+        onWorkspaceTabChange: (tab) => {
+          if (editingPocket && tab !== 'components') {
+            setError(pocketWarning);
+            return;
+          }
+          setWorkspaceTab(tab);
+        },
         isPredictionWorkflow,
         isAffinityWorkflow,
         isLeadOptimizationWorkflow,

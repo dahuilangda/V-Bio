@@ -3,7 +3,11 @@ import { expect, it, vi } from 'vitest';
 import type { ProteinTemplateUpload } from '../../types/models';
 import { PredictionPocket } from './PredictionPocket';
 import { positionsInBox, targetPocketPoints } from './predictionPocketBox';
-import { replacePocketPositions } from './predictionPocketConstraints';
+import { buildDefaultInputConfig, normalizeProjectInputConfig } from '../../utils/projectInputs';
+import type { ProjectTask } from '../../types/models';
+import { mergeTaskSnapshotIntoConfig } from './projectTaskSnapshot';
+import { normalizeConfigForBackend } from './projectDraftUtils';
+import { replacePocketPositions, savedPocketBox } from './predictionPocketConstraints';
 
 const upload: ProteinTemplateUpload = {
   fileName: 'target.pdb', format: 'pdb', chainId: 'A', chainSequences: { A: 'MG' },
@@ -53,4 +57,27 @@ it('replaces and clears only the selected target and ligand', () => {
   const changed = replacePocketPositions(next, 'B', 'A', [2, 3, 3]);
   expect(changed[1]).toMatchObject({ id: first[1].id, contacts: [['C', 7], ['B', 2], ['B', 3]] });
   expect(replacePocketPositions(changed, 'B', 'A', [])).toEqual(first);
+});
+
+it.each(['protenix', 'protenix2dock'])('restores the exact box from a %s task snapshot', backend => {
+  const geometry = { ...box, method: 'manual' as const };
+  const constraints = replacePocketPositions([], 'B', 'A', [2], geometry);
+  const config = normalizeConfigForBackend({ ...buildDefaultInputConfig(), constraints }, backend, 'prediction');
+  const task = JSON.parse(JSON.stringify(config)) as ProjectTask;
+  const restored = normalizeProjectInputConfig(mergeTaskSnapshotIntoConfig(buildDefaultInputConfig(), task));
+  expect(savedPocketBox(restored.constraints, 'B', 'A')).toEqual(geometry);
+  expect(restored.constraints).toMatchObject([{ binder: 'A', contacts: [['B', 2]] }]);
+  expect(savedPocketBox(restored.constraints, 'A', 'B')).toBeNull();
+});
+
+it('invalidates only the edited target box and respects an explicitly empty task', () => {
+  const geometry = { ...box, method: 'manual' as const };
+  const first = replacePocketPositions([], 'B', 'A', [2], geometry);
+  const both = replacePocketPositions(first, 'C', 'A', [1], geometry);
+  const changed = replacePocketPositions(both, 'B', 'A', [1]);
+  expect(savedPocketBox(changed, 'B', 'A')).toBeNull();
+  expect(savedPocketBox(changed, 'C', 'A')).toEqual(geometry);
+  expect(replacePocketPositions(both, 'C', 'A', [])).toEqual(first);
+  const base = { ...buildDefaultInputConfig(), constraints: first };
+  expect(mergeTaskSnapshotIntoConfig(base, { constraints: [] } as unknown as ProjectTask).constraints).toEqual([]);
 });

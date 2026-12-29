@@ -6,7 +6,7 @@ import { PocketBoxControls } from '../../components/project/PocketBoxControls';
 import { LoadingLine } from '../../components/ui/Pending';
 import { computePocketBoxFromResiduePicks } from '../../utils/pocketBox';
 import { PocketSequencePicker } from './PocketSequencePicker';
-import { pocketPositions } from './predictionPocketConstraints';
+import { pocketPositions, savedPocketBox } from './predictionPocketConstraints';
 import { positionsInBox, targetPocketPoints } from './predictionPocketBox';
 
 const MolstarViewer = lazy(() =>
@@ -20,13 +20,14 @@ export interface PredictionPocketProps {
   sequence: string;
   upload: ProteinTemplateUpload | null;
   disabled: boolean;
-  onSelectionChange: (selection: number | number[]) => void;
+  onEditingChange?: (editing: boolean) => void;
+  onSelectionChange: (selection: number | number[], box?: AffinityDockPocket) => void;
   onPreviewPick: (pick: MolstarResiduePick) => void;
 }
 
 export function PredictionPocket(props: PredictionPocketProps) {
   const { target, binder, constraints, sequence, disabled, onSelectionChange, upload } = props;
-  const positions = pocketPositions(constraints, target, binder);
+  const positions = useMemo(() => pocketPositions(constraints, target, binder), [constraints, target, binder]);
   const summary = binder
     ? `Target ${target} · Ligand ${binder}${positions.length ? ' · ' + positions.length + ' selected' : ''}`
     : 'Choose a ligand in Binding';
@@ -49,9 +50,16 @@ export function PredictionPocket(props: PredictionPocketProps) {
 }
 
 function StructurePocket({
-  upload, positions, summary, disabled, binder, sequence, onSelectionChange, onPreviewPick
+  upload, positions, summary, disabled, binder, sequence, onSelectionChange, onPreviewPick,
+  constraints, target, onEditingChange
 }: PredictionPocketProps & { upload: ProteinTemplateUpload; positions: number[]; summary: string }) {
   const [editing, setEditing] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    if (!editing) return;
+    onEditingChange?.(true);
+    return () => onEditingChange?.(false);
+  }, [editing, onEditingChange]);
   const [box, setBox] = useState<AffinityDockPocket | null>(null);
   const [settledBox, setSettledBox] = useState<AffinityDockPocket | null>(null);
   const [source, setSource] = useState(upload.content);
@@ -62,7 +70,7 @@ function StructurePocket({
     setSettledBox(null);
   }
   const points = useMemo(() => targetPocketPoints(upload), [upload.content, upload.format, upload.chainId]);
-  const selected = new Set(positions);
+  const selected = useMemo(() => new Set(positions), [positions]);
   const saved = points.filter(point => selected.has(point.position));
   const preview = box ? positionsInBox(points, box) : [];
   useEffect(() => {
@@ -76,7 +84,20 @@ function StructurePocket({
   }, [editing, settledBox, points, positions]);
   const mismatch = upload.chainSequences[upload.chainId] !== sequence.replace(/\s+/g, '').toUpperCase();
   const locked = disabled || !binder || mismatch || !points.length;
+  const stored = savedPocketBox(constraints, target, binder);
+  const restored = useMemo(() => {
+    if (!stored || !positions.length) return null;
+    const matches = positionsInBox(points, stored);
+    return matches.length === selected.size && matches.every(position => selected.has(position)) ? stored : null;
+  }, [stored, points, positions, selected]);
   const open = () => {
+    setCollapsed(false);
+    if (restored) {
+      setBox(restored);
+      setSettledBox(restored);
+      setEditing(true);
+      return;
+    }
     const anchors = saved.length ? saved : points;
     const bounds = computePocketBoxFromResiduePicks(upload.content, upload.format, anchors);
     if (!bounds) return;
@@ -89,7 +110,7 @@ function StructurePocket({
     setEditing(true);
   };
   const apply = (next: number[]) => {
-    onSelectionChange(next);
+    onSelectionChange(next, next.length ? box ?? undefined : undefined);
     setEditing(false);
   };
   return (
@@ -100,7 +121,12 @@ function StructurePocket({
         <div className="pocket-actions">
           {editing ? (
             <>
-              <span className="muted small">{preview.length} {preview.length === 1 ? 'residue' : 'residues'} in box</span>
+              {collapsed && (
+                <button type="button" className="btn btn-secondary btn-compact" onClick={() => setCollapsed(false)}>
+                  <Box size={15} /> Show controls
+                </button>
+              )}
+              <span className="muted small">Unapplied · {preview.length} {preview.length === 1 ? 'residue' : 'residues'} in box</span>
               <button type="button" className="btn btn-ghost btn-compact" onClick={() => setEditing(false)}>Cancel</button>
               <button type="button" className="btn btn-primary btn-compact" disabled={locked || !preview.length}
                 onClick={() => apply(preview)}>
@@ -128,14 +154,14 @@ function StructurePocket({
       <div className="peptide-pocket-viewer">
         <Suspense fallback={<LoadingLine>Loading 3D preview…</LoadingLine>}>
           <MolstarViewer structureText={upload.content} format={upload.format} colorMode="default"
-            isSequenceVisible={false} isAutoFocusSuppressed pocketBox={editing ? box : null}
+            isSequenceVisible={false} isAutoFocusSuppressed pocketBox={editing ? box : restored}
             pickMode="alt-left" onResiduePick={editing ? undefined : onPreviewPick}
             highlightResidues={highlights} />
         </Suspense>
-        {editing && (
+        {editing && !collapsed && (
           <PocketBoxControls pocket={box} onPocketChange={setBox} proteinStructureText={upload.content}
             proteinStructureFormat={upload.format} pickedResidues={[]}
-            onCollapse={() => setEditing(false)} isEditable={!locked} isSubmitting={false} />
+            onCollapse={() => setCollapsed(true)} isEditable={!locked} isSubmitting={false} />
         )}
       </div>
     </section>

@@ -969,6 +969,12 @@ function normalizeConstraints(value: unknown): PredictionConstraint[] {
           id,
           type: 'pocket' as const,
           binder,
+          ...(raw.boxes && typeof raw.boxes === 'object' ? {
+            boxes: Object.fromEntries(contacts.flatMap(([chain]) => {
+              const box = normalizeAffinityDockPocket((raw.boxes as Record<string, unknown>)[chain]);
+              return box ? [[chain, box]] : [];
+            }))
+          } : {}),
           contacts,
           max_distance: Math.max(1, Number(raw.max_distance || 6)),
           force: raw.force === undefined ? true : Boolean(raw.force)

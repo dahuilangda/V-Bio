@@ -134,9 +134,6 @@ export async function loadProjectFlow(params: {
   const activeTaskId = (next.task_id || '').trim();
   const workflowDef = getWorkflowDefinition(next.task_type);
   const isPredictionLikeWorkflow = isPredictionLikeWorkflowKey(workflowDef.key);
-  const normalizedBackend = workflowDef.key === 'affinity'
-    ? normalizeAffinityBackend(next.backend)
-    : normalizePredictionBackend(next.backend);
   const query = new URLSearchParams(locationSearch);
   const requestedTab = String(query.get('tab') || '').trim().toLowerCase();
   const requestedTaskRowId = String(query.get('task_row_id') || '').trim();
@@ -217,6 +214,12 @@ export async function loadProjectFlow(params: {
   const savedConfig = loadProjectInputConfig(accessibleProject.id);
   const baseConfig = requestNewTask ? defaultConfigFromProject(accessibleProject) : savedConfig || defaultConfigFromProject(accessibleProject);
   const taskAlignedConfig = mergeTaskSnapshotIntoConfig(baseConfig, snapshotSourceTaskRow);
+  const backend = workflowDef.key === 'prediction' && snapshotSourceTaskRow?.backend
+    ? snapshotSourceTaskRow.backend
+    : next.backend;
+  const normalizedBackend = workflowDef.key === 'affinity'
+    ? normalizeAffinityBackend(backend)
+    : normalizePredictionBackend(backend);
   const backendConstraints = filterConstraintsByBackend(taskAlignedConfig.constraints, normalizedBackend);
 
   const savedUiState = loadProjectUiState(next.id);

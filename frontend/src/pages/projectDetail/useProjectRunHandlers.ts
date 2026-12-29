@@ -61,6 +61,7 @@ export function useProjectRunHandlers({
   };
 
   const handleRunCurrentDraft = () => {
+    if (runDisabled) return;
     handleRunCurrentDraftControl({
       setRunMenuOpen,
       submitTask
