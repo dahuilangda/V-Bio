@@ -15,10 +15,34 @@ const entries = NATURAL_AMINO_ACID_RESIDUES.filter(({ baseResidue }) => codes[ba
 export const isDResidue = (mod: ProteinModification) =>
   mod.inputMethod === 'ccd' && entries.some(({ ccd }) => ccd === mod.ccd);
 
-export const dockingCatalog = [
-  ...BUILT_IN_PROTEIN_MODIFICATIONS.filter(({ ccd }) => !entries.some(entry => entry.ccd === ccd)),
-  ...entries
-];
+const nonDEntries = BUILT_IN_PROTEIN_MODIFICATIONS.filter(item => item.group !== 'D-amino acid');
+
+export function dockingCatalog(residue: string) {
+  const entry = entries.find(item => item.baseResidue === residue);
+  return entry ? [entry, ...nonDEntries] : nonDEntries;
+}
+
+export function applyDToAvailableSites(sequence: string, mods: ProteinModification[], current: ProteinModification) {
+  const baseResidue = sequence.replace(/\s+/g, '').toUpperCase()[current.position - 1];
+  const entry = entries.find(item => item.baseResidue === baseResidue);
+  if (!entry || current.inputMethod !== 'ccd') return mods;
+  const updated = mods.map(mod => mod.id === current.id
+    ? { ...mod, baseResidue, ccd: entry.ccd, label: entry.label }
+    : mod);
+  return addDResidues(sequence, updated);
+}
+
+export function nextModificationPosition(sequence: string, mods: ProteinModification[]) {
+  const occupied = new Set(mods.map(mod => mod.position));
+  let first = 0;
+  const residues = sequence.replace(/\s+/g, '').toUpperCase();
+  for (let i = 0; i < residues.length; i++) {
+    if (occupied.has(i + 1)) continue;
+    if (codes[residues[i]]) return i + 1;
+    first ||= i + 1;
+  }
+  return first;
+}
 
 export function availableDSites(sequence: string, modifications: ProteinModification[]) {
   const occupied = new Set(modifications.map(mod => mod.position));

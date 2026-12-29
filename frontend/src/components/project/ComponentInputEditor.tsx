@@ -16,7 +16,7 @@ import {
   validateBackboneSlots,
   validateCustomResidueBackbone
 } from '../../utils/rdkitClient';
-import { addDResidues, availableDSites, dockingCatalog, isDResidue } from './dockingResidues';
+import { addDResidues, applyDToAvailableSites, availableDSites, dockingCatalog, isDResidue, nextModificationPosition } from './dockingResidues';
 import { BUILT_IN_PROTEIN_MODIFICATIONS } from './residueCatalog';
 import { FileUploadInput } from '../common/FileUploadInput';
 import { Field } from '../common/Field';
@@ -594,18 +594,21 @@ export function ComponentInputEditor({
       };
     });
     const fixed = docking?.componentId === componentId && docking.mode === 'fixed';
-    patchOne(componentId, {
-      modifications: fixed && modifications.some(isDResidue) ? addDResidues(component.sequence, modifications) : modifications
-    });
+    const wasD = component.modifications?.some(mod => mod.id === modificationId && isDResidue(mod));
+    const nowD = modifications.some(mod => mod.id === modificationId && isDResidue(mod));
+    if (fixed && wasD && !nowD) {
+      patchOne(componentId, { modifications: modifications.filter(mod => !isDResidue(mod)) });
+      return;
+    }
+    patchOne(componentId, { modifications: fixed && nowD ? addDResidues(component.sequence, modifications) : modifications });
   };
 
   const addProteinModification = (componentId: string) => {
     const component = components.find((item) => item.id === componentId);
     if (!component || component.type !== 'protein') return;
-    const available = docking?.componentId === componentId
-      ? Array.from(component.sequence.replace(/\s+/g, '')).findIndex((_, i) => !component.modifications?.some(m => m.position === i + 1))
-      : 0;
-    const defaultPosition = clampModificationPosition(available + 1, component.sequence);
+    const isDockingLigand = docking?.componentId === componentId;
+    const defaultPosition = isDockingLigand ? nextModificationPosition(component.sequence, component.modifications || []) : 1;
+    if (!defaultPosition) return;
     const residueAtPosition = readResidueAt(component.sequence, defaultPosition);
     const builtin = BUILT_IN_PROTEIN_MODIFICATIONS.find((item) => item.baseResidue === residueAtPosition) || BUILT_IN_PROTEIN_MODIFICATIONS[0];
     const modification: ProteinModification = {
@@ -619,7 +622,7 @@ export function ComponentInputEditor({
       label: builtin.label
     };
     patchOne(componentId, { modifications: [...(component.modifications || []), modification] });
-    setActiveModificationId(modification.id);
+    selectProteinModification(modification.id, isDockingLigand);
     setModificationsCollapsedById((prev) => ({ ...prev, [componentId]: false }));
   };
 
@@ -833,9 +836,12 @@ export function ComponentInputEditor({
           const hasLigandJsmeViewer = isLigand && method === 'jsme';
           const proteinModifications = comp.modifications || [];
           const dockMode = comp.type === 'protein' && docking?.componentId === comp.id ? docking.mode : null;
-          const catalog = dockMode ? dockingCatalog : BUILT_IN_PROTEIN_MODIFICATIONS;
           const hasD = proteinModifications.some(isDResidue);
-          const dSites = dockMode ? availableDSites(comp.sequence, proteinModifications) : [];
+          const canExtendD = dockMode === 'fit' && availableDSites(comp.sequence, proteinModifications).length > 0;
+          const canAddModification = !dockMode || (
+            !(dockMode === 'fixed' && hasD) && proteinModifications.length < sequenceLength(comp.sequence)
+          );
+          const nonDCount = dockMode === 'fixed' ? proteinModifications.filter(mod => !isDResidue(mod)).length : 0;
           const hasProteinModifications =
             isProteinModificationsAllowed && comp.type === 'protein' && proteinModifications.length > 0;
           const areModificationsCollapsed = hasProteinModifications && Boolean(modificationsCollapsedById[comp.id]);
@@ -1065,39 +1071,19 @@ export function ComponentInputEditor({
                         <button
                           type="button"
                           className="btn btn-ghost btn-compact"
-                          disabled={isDisabled || !comp.sequence.trim() || Boolean(dockMode && proteinModifications.length >= sequenceLength(comp.sequence))}
+                          disabled={isDisabled || !comp.sequence.trim() || !canAddModification}
                           onClick={() => addProteinModification(comp.id)}
                         >
                           <Plus size={12} />
                           Add
                         </button>
                       </div>
-                      {dockMode && !areModificationsCollapsed && (
-                        <div className="protein-docking-residues">
-                          <small role="status">{dockMode === 'fixed'
-                            ? 'Fixed requires uniform chirality. Adding or removing one D-amino acid applies to the whole peptide. Glycine stays unchanged.'
-                            : 'Unmodified residues stay natural. Choose individual D-amino acids or apply to all available sites.'}</small>
-                          <select aria-label="Add D-amino acid" value="" disabled={isDisabled || !dSites.length}
-                            onChange={event => patchOne(comp.id, {
-                              modifications: addDResidues(comp.sequence, proteinModifications,
-                                dockMode === 'fit' ? Number(event.target.value) : undefined)
-                            })}>
-                            <option value="" disabled>Add D-amino acid</option>
-                            {dSites.map(({ position, entry }) => (
-                              <option key={position} value={position}>{entry.baseResidue}{position} · {entry.label}</option>
-                            ))}
-                          </select>
-                          <button type="button" className="btn btn-ghost btn-compact" disabled={isDisabled || !dSites.length}
-                            onClick={() => patchOne(comp.id, { modifications: addDResidues(comp.sequence, proteinModifications) })}>
-                            All D
-                          </button>
-                          {hasD && <button type="button" className="btn btn-ghost btn-compact" disabled={isDisabled}
-                            onClick={() => patchOne(comp.id, { modifications: proteinModifications.filter(mod => !isDResidue(mod)) })}>
-                            Clear D
-                          </button>}
-                          {dockMode === 'fixed' && hasD && proteinModifications.some(mod => !isDResidue(mod)) &&
-                            <div className="field-error">Other modifications were kept. Review them or switch to Fit for mixed chirality.</div>}
-                        </div>
+                      {dockMode === 'fixed' && hasD && (
+                        <small role="status" className={nonDCount ? 'field-error' : 'muted'}>
+                          {nonDCount
+                            ? 'Fixed requires uniform chirality. Switch to Fit to keep other modifications.'
+                            : 'Fixed applies D chirality to the whole peptide except glycine. Removing one D modification removes them all.'}
+                        </small>
                       )}
                       {!hasProteinModifications ? (
                         <div className="protein-modifications-empty muted small">No residue modifications.</div>
@@ -1109,6 +1095,9 @@ export function ComponentInputEditor({
                         <div className="protein-modification-list">
                           {proteinModifications.map((mod, modIndex) => {
                             const residueAtPosition = readResidueAt(comp.sequence, mod.position);
+                            const catalog = dockMode ? dockingCatalog(residueAtPosition) : BUILT_IN_PROTEIN_MODIFICATIONS;
+                            const fixedD = dockMode === 'fixed' && isDResidue(mod);
+                            const blockedD = dockMode === 'fixed' && nonDCount > (fixedD ? 0 : 1);
                             const builtinValue = catalog.some((item) => item.ccd === mod.ccd)
                               ? mod.ccd
                               : '__custom_ccd__';
@@ -1197,6 +1186,12 @@ export function ComponentInputEditor({
                                       value={builtinValue}
                                       disabled={isDisabled}
                                       onChange={(e) => {
+                                        if (e.target.value === '__all_d__') {
+                                          patchOne(comp.id, {
+                                            modifications: applyDToAvailableSites(comp.sequence, proteinModifications, mod)
+                                          });
+                                          return;
+                                        }
                                         const selected = catalog.find((item) => item.ccd === e.target.value);
                                         if (selected) {
                                           patchProteinModification(comp.id, mod.id, {
@@ -1211,11 +1206,17 @@ export function ComponentInputEditor({
                                     >
                                       {Array.from(new Set(catalog.map((item) => item.group))).map((group) => (
                                         <optgroup key={group} label={group}>
-                                          {catalog.filter(item => item.group === group && (!dockMode || group !== "D-amino acid" || item.baseResidue === residueAtPosition)).map((item) => (
-                                            <option key={item.ccd} value={item.ccd}>
+                                          {catalog.filter(item => item.group === group).map(item => (
+                                            <option key={item.ccd} value={item.ccd} disabled={blockedD && group === 'D-amino acid'}>
                                               {item.label} ({item.ccd})
+                                              {group === 'D-amino acid' && dockMode === 'fixed'
+                                                ? blockedD ? ' — use Fit with other modifications' : ' — whole peptide'
+                                                : ''}
                                             </option>
                                           ))}
+                                          {group === 'D-amino acid' && canExtendD && (
+                                            <option value="__all_d__">D at all available positions</option>
+                                          )}
                                         </optgroup>
                                       ))}
                                       {builtinValue === '__custom_ccd__' && <option value="__custom_ccd__">{mod.ccd}</option>}
@@ -1231,7 +1232,7 @@ export function ComponentInputEditor({
                                   type="button"
                                   className="icon-btn protein-mod-remove"
                                   disabled={isDisabled}
-                                  title="Remove modification"
+                                  title={fixedD ? 'Remove all D modifications' : 'Remove modification'}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     removeProteinModification(comp.id, mod.id);
