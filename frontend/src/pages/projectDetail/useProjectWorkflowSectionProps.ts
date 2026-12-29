@@ -24,7 +24,7 @@ import { withLeadOptimizationLigandSmiles } from '../../utils/leadOptimization';
 import type { LeadOptHaloSnapshot } from '../../components/project/LeadOptimizationWorkspace';
 import type { LeadOptHaloCandidate } from '../../components/project/leadopt/hooks/useLeadOptHaloRun';
 import { addDResidues, isDResidue } from '../../components/project/dockingResidues';
-import { togglePocketResidue } from './predictionPocketConstraints';
+import { replacePocketPositions, togglePocketResidue } from './predictionPocketConstraints';
 import { allowedConstraintTypesFor, engineSupportsFeature } from '../../config/engineCapabilities';
 import type { PredictionOptions } from '../../types/models';
 import type { ProjectWorkspaceDraft, WorkspaceTab } from './workspaceTypes';
@@ -621,14 +621,16 @@ export function useProjectWorkflowSectionProps({
         target: target.chainId,
         binder: ligand?.chainId ?? null,
         constraints: predictionComponentsSidebarProps.constraints,
-        onToggle: (position: number) => {
+        onSelectionChange: (selection: number | number[]) => {
           const chain = target.chainId;
           const binder = ligand?.chainId;
           if (!canEdit || !chain || !binder || binder === chain) return;
           setDraft((previous) => {
             if (!previous) return previous;
             const { inputConfig } = previous;
-            const constraints = togglePocketResidue(inputConfig.constraints, chain, binder, position);
+            const constraints = Array.isArray(selection)
+              ? replacePocketPositions(inputConfig.constraints, chain, binder, selection)
+              : togglePocketResidue(inputConfig.constraints, chain, binder, selection);
             return { ...previous, inputConfig: { ...inputConfig, constraints } };
           });
         }

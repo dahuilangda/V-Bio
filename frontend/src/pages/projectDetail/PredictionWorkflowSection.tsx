@@ -44,7 +44,7 @@ export interface PredictionWorkflowSectionProps {
   constraintsWorkspaceProps: Omit<PredictionConstraintsWorkspaceProps, 'isVisible'>;
   componentsSidebarProps: Omit<PredictionComponentsSidebarProps, 'isVisible'>;
   docking?: { componentId: string; mode: 'fixed' | 'fit' } | null;
-  predictionPocket?: Omit<PredictionPocketProps, 'sequence' | 'disabled'> & { componentId: string } | null;
+  predictionPocket?: Omit<PredictionPocketProps, 'sequence' | 'disabled' | 'upload' | 'onPreviewPick'> & { componentId: string } | null;
   peptideTargetPocket?: PeptideTargetPocketContext | null;
 }
 
@@ -103,11 +103,19 @@ export function PredictionWorkflowSection({
             isCompact
             targetPocketComponentId={peptideTargetPocket?.componentId ?? predictionPocket?.componentId}
             docking={docking}
-            renderSequencePocket={predictionPocket
-              ? (component) => <PredictionPocket {...predictionPocket} sequence={component.sequence} disabled={!canEdit} />
-              : undefined}
             renderTargetPocketPanel={
-              peptideTargetPocket
+              predictionPocket
+                ? ({ component, upload }) => (
+                    <PredictionPocket
+                      key={[component.id, predictionPocket.target, predictionPocket.binder, upload?.chainId].join(':')}
+                      {...predictionPocket}
+                      sequence={component.sequence}
+                      upload={upload}
+                      disabled={!canEdit}
+                      onPreviewPick={onProteinTemplateResiduePick}
+                    />
+                  )
+                : peptideTargetPocket
                 ? ({ upload }) => (
                     <Suspense fallback={<LoadingLine>Loading pocket picker…</LoadingLine>}>
                       <PeptidePocketPicker
