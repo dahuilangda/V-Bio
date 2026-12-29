@@ -52,7 +52,7 @@ Omit the peptide pose for blind docking. The default is five samples of 200 step
 
 For linear and cyclic design, use `peptidePocketResidues` or `peptidePocketCenter` to specify an optional pocket. Bicyclic design requires a pocket and a sequence mask. Use parent letters and position-specific modifications for custom residues. Keep mmCIF files to preserve long component IDs and crosslinks.
 
-Score evaluates supplied coordinates in the Protenix2Dock CLI. It is not a value for `peptideDockingMode`.
+Score is available for [structure prediction](engine-inputs.md#scaffold-prediction). It is not a value for `peptideDockingMode`.
 
 ## Meet the requirements
 

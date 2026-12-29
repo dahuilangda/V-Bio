@@ -6,11 +6,11 @@ The Command Builder produces the same fields that the manifest carries. The mani
 - `fields` holds text, numbers and booleans under the form field names. Supply `peptide_design_options` as a JSON object. Encode other JSON-valued fields as JSON strings. `backend` is required in every workflow.
 - `files` holds paths, relative to the manifest directory or absolute, without the Command Builder's leading `@`. Use a JSON array for repeated `template_files`.
 
-The client adds the project, the route and the Prediction form field `workflow`. It rejects a key outside the lists below before any network call. The platform accepts a few further form fields, such as `seed`, `notify_email`, `properties` and `template_meta`; a manifest that needs one of them is sent with the Command Builder's `curl` command instead.
+The client adds the project, the route and the Prediction form field `workflow`. It rejects a key outside the lists below before any network call. The platform accepts a few further form fields, such as `notify_email`, `properties` and `template_meta`; a manifest that needs one of them is sent with the Command Builder's `curl` command instead.
 
 | Workflow | Route | Required | Optional |
 | --- | --- | --- | --- |
-| Prediction | `POST /predict` | `yaml_file` | `template_files`, `custom_ccd_molecules`, `low_vram` |
+| Prediction | `POST /predict` | `yaml_file` | `template_files`, `custom_ccd_molecules`, `low_vram`, `seed`, [`protenix2dock_mode`](engine-inputs.md#scaffold-prediction) |
 | Peptide Design | `POST /predict` | `yaml_file`, `peptide_design_target_chain`, `peptide_design_options` | `template_files`, `custom_ccd_molecules` |
 | Virtual Screening | `POST /predict` | `yaml_file` | `template_files`, `compounds_file` |
 | Docking | `POST /api/boltz2score` | `protein_file` | `ligand_file`, `pocket_ligand`, and the mode fields below |

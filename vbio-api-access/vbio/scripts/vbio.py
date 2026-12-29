@@ -32,7 +32,8 @@ AFFINITY_MODES = ("score", "pose", "refine", "interface", "dock")
 WORKFLOWS = {
     "peptide_design": ("/predict", PREDICTION_FILES, {"yaml_file"},
                        {"peptide_design_options", "peptide_design_target_chain", "custom_ccd_molecules"}),
-    "prediction": ("/predict", PREDICTION_FILES, {"yaml_file"}, {"low_vram", "custom_ccd_molecules"}),
+    "prediction": ("/predict", PREDICTION_FILES, {"yaml_file"},
+                   {"low_vram", "custom_ccd_molecules", "seed", "protenix2dock_mode"}),
     "virtual_screening": ("/predict", PREDICTION_FILES | {"compounds_file"}, {"yaml_file"}, set()),
     "affinity": (
         "/api/boltz2score",
@@ -356,6 +357,15 @@ def load_submission(path, project_id):
     missing = required_files - files.keys()
     if missing:
         raise ValueError("Add the required upload to files: " + ", ".join(sorted(missing)) + ".")
+    if workflow == "prediction":
+        if "seed" in fields and (type(fields["seed"]) is not int or fields["seed"] < 0):
+            raise ValueError("fields.seed must be a non-negative integer.")
+        if "protenix2dock_mode" in fields:
+            mode = fields["protenix2dock_mode"]
+            if backend != "protenix2dock" or mode not in ("fixed", "fit", "score"):
+                raise ValueError("protenix2dock_mode requires backend protenix2dock and one of fixed, fit or score.")
+            if mode in ("fit", "score") and not files.get("template_files"):
+                raise ValueError(f"{mode} requires template_files.")
     if workflow == "affinity":
         mode = fields.get("mode")
         if mode not in AFFINITY_MODES:
@@ -402,8 +412,9 @@ def request(url, token, output, form, timeout=300):
     if not curl:
         raise ValueError("curl must be available on PATH.")
     config = "header = " + json.dumps(f"X-API-Token: {token}")
+    direct = ["--noproxy", "*"] if local_gateway(urlsplit(url).hostname) else []
     result = subprocess.run(
-        [curl, "-q", "--config", "-", "--silent", "--show-error", "--globoff",
+        [curl, "-q", *direct, "--config", "-", "--silent", "--show-error", "--globoff",
          "--connect-timeout", "15", "--max-time", f"{max(0.001, timeout):.3f}", "--output", str(output),
          "--write-out", "%{http_code}", *form, "--url", url],
         input=config, text=True, capture_output=True, check=False,
@@ -445,6 +456,16 @@ def preview_id(preview, base):
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def local_gateway(host):
+    if host == "localhost":
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return address.is_loopback or any(address in block for block in PRIVATE_IPV4)
+
+
 def validate_api_base(base):
     parts = urlsplit(base)
     if (parts.scheme not in {"https", "http"} or not parts.hostname or parts.username is not None
@@ -454,13 +475,8 @@ def validate_api_base(base):
         parts.port
     except ValueError:
         raise ValueError("VBIO_API_BASE contains an invalid port.") from None
-    if parts.scheme == "http" and parts.hostname != "localhost":
-        try:
-            address = ipaddress.ip_address(parts.hostname)
-        except ValueError:
-            address = None
-        if address is None or not (address.is_loopback or any(address in block for block in PRIVATE_IPV4)):
-            raise ValueError("Use HTTPS for API Access gateways outside localhost or a private IPv4 network.")
+    if parts.scheme == "http" and not local_gateway(parts.hostname):
+        raise ValueError("Use HTTPS for API Access gateways outside localhost or a private IPv4 network.")
 
 
 def read_connection(from_stdin):
@@ -511,9 +527,11 @@ def requested_connection():
 def save_connection(settings):
     path = connection_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as stream:
-        stream.write(json.dumps(settings, indent=2) + "\n")
-    path.chmod(0o600)
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        pending = Path(folder) / "connection.json"
+        pending.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+        pending.chmod(0o600)
+        pending.replace(path)
     return path
 
 

@@ -28,6 +28,10 @@ Never print the token to diagnose connectivity.
 
 When the user pastes the gateway URL, the project ID and the token in a message, treat them as connection settings, not as text to repeat. Keep the token out of replies, tables and logs. A saved connection spares the user from repeating it in every session: ask once whether to save it on this machine, then save it. Until the answer is yes, pass it per command with `--connection-stdin`.
 
+## Network routing
+
+The client connects directly to localhost, loopback addresses and private IPv4 literals. Other gateway URLs retain curl's proxy settings. Use HTTPS for remote gateways. If your shell inherits a different project's settings, use `--connection-stdin` for the current command.
+
 ## When the client does not start
 
 A missing standard-library module, or `sqlite3` failing with `undefined symbol`, means the interpreter is broken, not the manifest. A conda Python whose `sqlite3` extension is linked against an older system library fails this way. Run the client with another Python 3.8+ on the machine, such as `/usr/bin/python3`; the client needs only the standard library. Do not change the user's environments.

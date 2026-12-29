@@ -46,7 +46,7 @@ Every route except `healthz` takes `X-API-Token: <project token>`. A token is bo
 | --- | --- | --- |
 | `boltz` | Boltz-2 | Structure prediction, pocket-guided docking. |
 | `protenix` | Protenix | Structure prediction, blind docking, peptide scoring in every design mode. |
-| `protenix2dock` | Protenix2Dock | Structure prediction, blind docking and peptide scoring. ESM3 D-peptide design supports [Fixed and Fit](peptide-design.md#d-peptide-docking). |
+| `protenix2dock` | Protenix2Dock | Structure prediction with [Fixed, Fit or Score](engine-inputs.md#scaffold-prediction) and peptide scoring. ESM3 D-peptide design supports [Fixed and Fit](peptide-design.md#d-peptide-docking). |
 | `alphafold3` | AlphaFold3 | Structure prediction, peptide scoring for linear L-peptides. |
 | `mol1` | Mol-1 | Structure prediction, peptide scoring for linear L-peptides. |
 | `esmfold2` | ESMFold2 | Structure prediction. |

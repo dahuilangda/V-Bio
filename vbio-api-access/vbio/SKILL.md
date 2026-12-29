@@ -4,7 +4,7 @@ description: Use this skill when a user mentions V-Bio, Command Builder, an API 
 license: Apache-2.0
 compatibility: Requires Python 3.8+, curl on PATH and network access to the V-Bio gateway from the machine that runs the assistant. A local copy of V-Bio is not needed.
 metadata:
-  version: "1.2.0"
+  version: "1.3.0"
 ---
 
 # V-Bio API Access

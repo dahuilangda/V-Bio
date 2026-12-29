@@ -77,10 +77,20 @@ Each template is described by one entry in the document's `templates` list: `pdb
 
 ## Scaffold prediction
 
-In the `prediction` workflow `protenix2dock` generates one binder chain against the other protein chains and fixes the receptors at the supplied structure. With `template_files` every templated protein chain is held at the uploaded coordinates, and the one chain without a template is generated from noise around it. The receptor keeps its uploaded conformation instead of relaxing towards the model's prior.
+For `prediction` with `backend: protenix2dock`, use `fields.protenix2dock_mode`. The server defaults to `fixed`. An optional `fields.seed` is a non-negative integer.
+
+| Mode | Input contract |
+| --- | --- |
+| `fixed` | The receptor backbone stays fixed. The service can obtain a scaffold when templates are absent. |
+| `fit` | Requires a receptor template. Receptor coordinates can change. |
+| `score` | Requires coordinates for every chain in the same frame. Pocket constraints are rejected. |
+
+The client checks the mode and required uploads. The server validates chain assignments and coordinates. Peptide Design uses a separate `peptideDockingMode` field.
+
+For Fixed and Fit:
 
 - With templates: exactly one protein chain has no template; it is the binder. One template entry carries one receptor chain, receptor templates come from one file with a distinct `template_chain_id` per chain, and a receptor sequence must match its template chain residue by residue. A modified receptor residue keeps the template coordinates of the atoms it shares and takes the rest from the component's reference geometry.
-- Without templates, name the binder chain in `properties[].binder` or a `pocket` constraint. Use the constraint when you know the binding site. The platform runs `protenix` on the complex, keeps the receptor from the top sample and regenerates the binder with `protenix2dock`. The archive includes all initial samples under `protenix2dock/scaffold/`.
+- For Fixed without templates, name the binder chain in `properties[].binder` or a `pocket` constraint. Use the constraint when you know the binding site. The platform runs `protenix` on the complex, keeps the receptor from the top sample and regenerates the binder with `protenix2dock`. The archive includes all initial samples under `protenix2dock/scaffold/`.
 - Chain ids are single letters or digits and each protein chain is declared on its own; only protein chains are accepted.
 - `modifications`, `custom_ccd_molecules`, `cyclic`, covalent bonds and pocket constraints are accepted as in every Protenix job.
 - The archive follows the `protenix/output/` layout; coordinates are centred on the receptor centroid with its orientation preserved.

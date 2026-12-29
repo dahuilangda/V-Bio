@@ -569,6 +569,47 @@ class ClientTest(unittest.TestCase):
         self.cli("--connection-stdin", "results", "job-1", stdin=json.dumps(connection))
         self.assertTrue((self.root / "vbio-results" / "vbio-job-1.zip").is_file())
 
+    def test_private_gateway_ignores_environment_proxy(self):
+        env = dict(self.env, http_proxy="http://127.0.0.1:1", no_proxy="", NO_PROXY="")
+        self.cli("project", env=env)
+        self.assertEqual(len(self.gateway.requests), 1)
+        local = self.client_function("local_gateway")
+        for host in ("localhost", "::1", "127.0.0.1", "172.17.3.200", "10.0.0.2", "192.168.1.1"):
+            self.assertTrue(local(host))
+        for host in ("example.org", "172.32.0.1", "10.0.0.1.example.org"):
+            self.assertFalse(local(host))
+
+    def test_connection_save_replaces_symlink_without_writing_through_it(self):
+        original = self.root / "original"
+        original.write_text("unchanged")
+        self.connection_file.symlink_to(original)
+        settings = {key: self.env[key] for key in self.CONNECTION_KEYS}
+        self.cli("connection", "save", stdin=json.dumps(settings))
+        self.assertEqual(original.read_text(), "unchanged")
+        self.assertFalse(self.connection_file.is_symlink())
+        self.assertEqual(self.connection_file.stat().st_mode & 0o777, 0o600)
+
+    def test_prediction_mode_and_seed_match_the_preview(self):
+        ids = set()
+        for mode in ("fixed", "fit", "score"):
+            fields = {"backend": "protenix2dock", "protenix2dock_mode": mode, "seed": 0}
+            self.manifest(fields=fields, files={"yaml_file": "inputs.yaml", "template_files": "model.cif"})
+            preview = json.loads(self.cli("submit", "job.json", "--dry-run").stdout)
+            ids.add(preview["preview_id"])
+            self.cli("submit", "job.json", "--approved-preview", preview["preview_id"])
+            parts = self.gateway.requests[-1][2]
+            self.assertIn(("protenix2dock_mode", mode.encode()), parts)
+            self.assertIn(("seed", b"0"), parts)
+        self.assertEqual(len(ids), 3)
+
+    def test_invalid_prediction_fields_fail_offline(self):
+        for fields in ({"seed": -1}, {"seed": True}, {"seed": 1.5}, {"protenix2dock_mode": "fixed"},
+                       *({"backend": "protenix2dock", "protenix2dock_mode": mode}
+                         for mode in ("unknown", "fit", "score"))):
+            self.manifest(fields=fields)
+            self.cli("submit", "job.json", code=1)
+        self.assertFalse(self.gateway.requests)
+
     def test_internal_gateway_http(self):
         validate = self.client_function("validate_api_base")
         validate("http://172.17.3.200:5173/vbio-api")
