@@ -383,6 +383,8 @@ def write_engine_state(
         "receptor_mask": ref_mask,
         "stereo": peptide_centers,
         "distance_bounds": pairwise,
+        "stereo_bonds": stereo,
+        "planar_groups": planar,
         "mode": mode,
         "peptide_entity": peptide_entity,
         "linker_entity": linker_entity,

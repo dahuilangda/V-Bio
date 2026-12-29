@@ -9,6 +9,7 @@ _PAIR_CHUNK_SIZE = 65_536
 _MAX_SHIFT = 0.75
 _VOLUME_FLOOR = 1.5
 _TETHER = 0.0001
+_TORSION_BUFFER = np.deg2rad(1.0)
 
 
 def _lengths(coords, index):
@@ -50,12 +51,48 @@ def _volumes(coords, centers):
     return volume, (normal, np.cross(w, u), np.cross(u, v))
 
 
+def _torsion_terms(channels):
+    empty = np.empty((4, 0), dtype=np.int64)
+    stereo = channels.get("stereo_bond_index", empty)
+    planar = channels.get("planar_dihedral_index", empty)
+    trans = np.asarray(channels.get("stereo_bond_orientation", [])) > 0.5
+    direction = np.r_[np.where(trans, -1, 1), np.zeros(planar.shape[1])]
+    return np.hstack((stereo, planar)), direction
+
+
+def _dot(a, b):
+    return np.einsum("ij,ij->i", a, b)
+
+
+def _torsion_errors(coords, terms, gradient=None):
+    index, direction = terms
+    if not index.size:
+        return np.empty(0)
+    a, b, c, d = coords[index]
+    u, axis, v = a - b, c - b, d - c
+    length = np.maximum(np.linalg.norm(axis, axis=1), 1e-10)
+    axis /= length[:, None]
+    left, right = np.cross(axis, u), np.cross(axis, v)
+    sine, cosine = _dot(left, v), _dot(left, right)
+    sign = np.where(direction == 0, np.copysign(1, cosine), direction)
+    angle = np.arctan2(sign * sine, sign * cosine)
+    error = angle - np.clip(angle, -_TORSION_BUFFER, _TORSION_BUFFER)
+    if gradient is not None and error.any():
+        first = -left * (error / np.maximum(_dot(left, left), 1e-10))[:, None]
+        last = right * (error / np.maximum(_dot(right, right), 1e-10))[:, None]
+        middle = (first * _dot(u, axis)[:, None] + last * _dot(v, axis)[:, None]) / length[:, None]
+        for rows, force in zip(index, (first, middle - first, -middle - last, last)):
+            np.add.at(gradient, rows, force)
+    return error
+
+
 def _project_sample(start, channels):
     if not np.isfinite(start).all():
         return start
     free = channels["motion"].astype(bool)
     centers = channels["peptide_chiral_index"]
     signs = channels["peptide_volume_sign"]
+    torsions = _torsion_terms(channels)
     pairs, floors = _nearby_pairs(start, channels)
     local = channels["local_index"]
     lower = channels["local_lower"]
@@ -77,7 +114,8 @@ def _project_sample(start, channels):
     upper = np.r_[upper, np.full(len(floors), np.inf)]
     lengths = _lengths(start, (a, b))
     if (np.all(lengths >= lower - 0.001) and np.all(lengths <= upper + 0.001)
-            and np.all(_volumes(start, centers)[0] * signs >= _VOLUME_FLOOR)):
+            and np.all(_volumes(start, centers)[0] * signs >= _VOLUME_FLOOR)
+            and np.all(np.abs(_torsion_errors(start, torsions)) <= 0.001)):
         return start
 
     def objective(offset):
@@ -96,7 +134,8 @@ def _project_sample(start, channels):
             correction = normal * (deficit * signs)[:, None]
             np.add.at(gradient, index, correction)
             np.add.at(gradient, centers[3], -correction)
-        loss = np.sum(error**2) + np.sum(deficit**2) + _TETHER * np.sum(offset**2)
+        torsion = _torsion_errors(coords, torsions, gradient)
+        loss = np.sum(error**2) + np.sum(deficit**2) + np.sum(torsion**2) + _TETHER * np.sum(offset**2)
         return 0.5 * loss, gradient[free].ravel() + _TETHER * offset
 
     result = minimize(objective, np.zeros(3 * free.sum()), jac=True, method="L-BFGS-B",

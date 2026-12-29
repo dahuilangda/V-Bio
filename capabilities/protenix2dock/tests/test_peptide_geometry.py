@@ -168,3 +168,22 @@ def test_custom_residue_tracks_alpha_and_side_chain_stereochemistry(monkeypatch)
     mirror = peptide_stereo(info, range(len(names)))
     np.testing.assert_array_equal(stereo["volume_sign"], mirror["volume_sign"])
     np.testing.assert_array_equal(stereo["invert_reference"], ~mirror["invert_reference"])
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_output_checks_amide_orientation_and_planarity(side):
+    from core.peptide_geometry import _check_torsions
+
+    coords = np.array([[0., 1., 0.], [0., 0., 0.], [1., 0., 0.], [1., side, 0.]])
+    terms = np.arange(4).reshape(4, 1)
+    planar = {"planar_dihedral_index": terms}
+    stereo = {"stereo_bond_index": terms, "stereo_bond_orientation": np.array([side < 0])}
+    assert _check_torsions(coords, stereo, planar) is None
+    coords[-1, 2] = 0.2
+    assert _check_torsions(coords, stereo, None) == "peptide_bond_stereo"
+    assert _check_torsions(coords, None, planar) == "planarity"
+    coords[-1, :] = [1., -side, 0.]
+    assert _check_torsions(coords, stereo, planar) == "peptide_bond_stereo"
+    assert _check_torsions(coords, None, planar) is None
+    coords[-1, :] = [2., 0., 0.]
+    assert _check_torsions(coords, None, planar) == "planarity"

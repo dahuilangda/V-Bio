@@ -104,12 +104,16 @@ python protenix2dock.py --mode fit --input receptor.cif \
   crosslinks, chirality and steric exclusions constrain the denoised structure.
   There is no rigid-body registration or pose matching between predictions.
 
-Before confidence scoring, the sampler checks the joint distance and
-signed-volume constraints. A local least-squares projection resolves residual
-violations while penalizing displacement. Fixed excludes the receptor from
-the variables. Fit preserves local receptor distances and separates new
-nonadjacent contacts. Updates over 0.75 Å per atom are discarded. This adds
-no diffusion steps and requires no reference peptide pose.
+Before confidence scoring, a local least-squares projection resolves distance,
+signed-volume and torsion errors together. Fixed keeps the receptor immobile.
+Fit preserves local receptor distances and separates new nonadjacent contacts.
+The solver penalizes displacement and discards the entire update if any atom
+moves more than 0.75 Å. It adds no diffusion steps and needs no peptide pose.
+
+The projection targets a 1° tolerance for constrained amide orientations and
+planar groups. The mmCIF check rejects deviations above 2°. These are numerical
+limits for the specified restraints. Bonds preceding proline have no trans
+restraint. Score bypasses the projection and keeps the original coordinates.
 
 Inspect `protenix2dock_summary.json`. For docking, `structures` and
 `confidences` contain the samples that passed geometry checks.

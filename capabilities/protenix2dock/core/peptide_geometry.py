@@ -9,6 +9,7 @@ from core.ccd import template
 from core.geometry_tables import STD_AA_BONDS
 
 _GEOMETRY_TOLERANCE = 0.01
+_MIN_PLANE_COSINE = np.cos(np.deg2rad(2.0))
 RECEPTOR_CLEARANCE = 2.2
 _PAIR_CHUNK_SIZE = 65_536
 
@@ -162,6 +163,28 @@ def _distance_violation(coords, bounds, pinned):
     return None
 
 
+def _plane_cosine(coords, index):
+    a, b, c, d = coords[index]
+    axis = c - b
+    left = np.cross(b - a, axis)
+    right = np.cross(axis, d - c)
+    lengths = np.linalg.norm(left, axis=1) * np.linalg.norm(right, axis=1)
+    return np.einsum("ij,ij->i", left, right) / np.maximum(lengths, 1e-10)
+
+
+def _check_torsions(coords, stereo, planar):
+    if stereo is not None:
+        cosine = _plane_cosine(coords, stereo["stereo_bond_index"])
+        direction = np.where(stereo["stereo_bond_orientation"] > 0.5, -1, 1)
+        if np.any(direction * cosine < _MIN_PLANE_COSINE):
+            return "peptide_bond_stereo"
+    if planar is not None:
+        cosine = _plane_cosine(coords, planar["planar_dihedral_index"])
+        if np.any(np.abs(cosine) < _MIN_PLANE_COSINE):
+            return "planarity"
+    return None
+
+
 def check_docked_geometry(path, state):
     import gemmi
     from scipy.spatial import cKDTree
@@ -199,8 +222,10 @@ def check_docked_geometry(path, state):
         if np.max(np.linalg.norm(delta, axis=-1)) > _GEOMETRY_TOLERANCE:
             return "receptor_drift"
     if state.get("distance_bounds") is not None:
-        return _distance_violation(coords, state["distance_bounds"], state["receptor_mask"])
-    return None
+        violation = _distance_violation(coords, state["distance_bounds"], state["receptor_mask"])
+        if violation:
+            return violation
+    return _check_torsions(coords, state.get("stereo_bonds"), state.get("planar_groups"))
 
 
 def filter_docked_samples(summary, state):

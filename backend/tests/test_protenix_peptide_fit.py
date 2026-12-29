@@ -139,3 +139,41 @@ def test_impossible_restraint_cannot_move_a_fixed_target_or_drag_the_peptide(pro
     data.update(local_index=np.array([[0], [1]]), local_lower=np.array([2.3]), local_upper=np.array([2.5]))
     x = torch.tensor([[[0., 1., 0.], [14., 1., 0.]]])
     assert torch.equal(projector(x, data), x)
+
+
+@pytest.mark.parametrize("direction", [-1, 1, 0])
+def test_joint_projection_keeps_amide_and_aromatic_planes(projector, direction):
+    import torch
+
+    data = geometry([0, 0, 0, 1])
+    index = np.arange(4).reshape(4, 1)
+    if direction:
+        data.update(stereo_bond_index=index, stereo_bond_orientation=np.array([direction < 0]))
+    else:
+        data["planar_dihedral_index"] = index
+    side = direction or -1
+    data.update(local_index=np.array([[2], [3]]), local_lower=np.array([1.31]), local_upper=np.array([1.39]))
+    x = torch.tensor([[[0., 1., 0.], [0., 0., 0.], [1., 0., 0.], [1., side * 1.19, 0.42]]])
+    output = projector(x, data)
+    assert torch.equal(output[:, :3], x[:, :3])
+    assert output[0, 3, 1] * side > 1.30
+    assert abs(output[0, 3, 2]) < 0.026
+    torch.testing.assert_close(projector(output, data), output)
+
+
+def test_torsion_gradient_with_shared_atoms(projector):
+    from protenix.tfg.geometry import _torsion_errors
+
+    rng = np.random.default_rng(13)
+    x = rng.normal(size=(6, 3))
+    terms = (np.array([[0, 1, 2, 3], [1, 2, 3, 4], [2, 3, 4, 5]]).T, np.array([-1, 1, 0]))
+    gradient = np.zeros_like(x)
+    _torsion_errors(x, terms, gradient)
+    assert np.linalg.norm(gradient.sum(axis=0)) < 1e-10
+    assert np.linalg.norm(np.cross(x, gradient).sum(axis=0)) < 1e-10
+    for step in np.eye(x.size):
+        delta = 1e-6 * step.reshape(x.shape)
+        plus = _torsion_errors(x + delta, terms)
+        minus = _torsion_errors(x - delta, terms)
+        numeric = (plus @ plus - minus @ minus) / 4e-6
+        assert numeric == pytest.approx(gradient.ravel() @ step, abs=1e-7)
