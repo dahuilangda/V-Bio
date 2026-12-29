@@ -3,6 +3,7 @@ import { LoadingLine } from '../../components/ui/Pending';
 import { ComponentInputEditor } from '../../components/project/ComponentInputEditor';
 import type { MolstarResiduePick } from '../../components/project/MolstarViewer';
 import type { CustomCcdMoleculeInput, InputComponent, ProteinTemplateUpload } from '../../types/models';
+import { PredictionPocket, type PredictionPocketProps } from './PredictionPocket';
 import type { PeptideTargetPocketContext } from './PeptidePocketPicker';
 import { PredictionComponentsSidebar, type PredictionComponentsSidebarProps } from './PredictionComponentsSidebar';
 import type { PredictionConstraintsWorkspaceProps } from './PredictionConstraintsWorkspace';
@@ -42,6 +43,7 @@ export interface PredictionWorkflowSectionProps {
   onProteinTemplateResiduePick: (pick: MolstarResiduePick) => void;
   constraintsWorkspaceProps: Omit<PredictionConstraintsWorkspaceProps, 'isVisible'>;
   componentsSidebarProps: Omit<PredictionComponentsSidebarProps, 'isVisible'>;
+  predictionPocket?: Omit<PredictionPocketProps, 'sequence' | 'disabled'> & { componentId: string } | null;
   peptideTargetPocket?: PeptideTargetPocketContext | null;
 }
 
@@ -68,6 +70,7 @@ export function PredictionWorkflowSection({
   onProteinTemplateResiduePick,
   constraintsWorkspaceProps,
   componentsSidebarProps,
+  predictionPocket,
   peptideTargetPocket = null
 }: PredictionWorkflowSectionProps) {
   if (!isVisible || workspaceTab === 'basics' || workspaceTab === 'results') return null;
@@ -96,7 +99,10 @@ export function PredictionWorkflowSection({
             onSelectedComponentIdChange={(id) => onActiveComponentIdChange(id)}
             isQuickAddVisible={false}
             isCompact
-            targetPocketComponentId={peptideTargetPocket ? peptideTargetPocket.componentId : null}
+            targetPocketComponentId={peptideTargetPocket?.componentId ?? predictionPocket?.componentId}
+            renderSequencePocket={predictionPocket
+              ? (component) => <PredictionPocket {...predictionPocket} sequence={component.sequence} disabled={!canEdit} />
+              : undefined}
             renderTargetPocketPanel={
               peptideTargetPocket
                 ? ({ upload }) => (

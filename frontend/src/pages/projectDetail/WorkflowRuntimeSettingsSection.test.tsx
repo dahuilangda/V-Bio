@@ -166,7 +166,7 @@ it('offers custom structures at fixed positions independently of pool selection'
 
 it('offers Fixed and Fit for D-peptide docking', () => {
   expect(settings({})).toContain('Fit — D-peptides only');
-  expect(settings({})).not.toContain('value="score"');
+  expect(settings({ isPredictionWorkflow: true })).not.toContain('value="score"');
   const html = settings({ peptideChirality: 'd', peptideDockingMode: 'fit' });
   expect(html).toContain('value="fixed">Fixed</option>');
   expect(html).toContain('value="fit" selected="">Fit</option>');

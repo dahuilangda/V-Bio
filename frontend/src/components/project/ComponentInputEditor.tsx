@@ -30,6 +30,7 @@ interface ComponentInputEditorProps {
   onCustomResidueLibraryChange?: (library: CustomCcdMoleculeInput[]) => void;
   onProteinTemplateChange?: (componentId: string, upload: ProteinTemplateUpload | null) => void;
   renderProteinTemplateViewer?: (args: { component: InputComponent; upload: ProteinTemplateUpload }) => ReactNode;
+  renderSequencePocket?: (component: InputComponent) => ReactNode;
   targetPocketComponentId?: string | null;
   renderTargetPocketPanel?: (args: { component: InputComponent; upload: ProteinTemplateUpload | null }) => ReactNode;
   selectedComponentId?: string | null;
@@ -480,6 +481,7 @@ export function ComponentInputEditor({
   onCustomResidueLibraryChange,
   onProteinTemplateChange,
   renderProteinTemplateViewer,
+  renderSequencePocket,
   targetPocketComponentId = null,
   renderTargetPocketPanel,
   selectedComponentId = null,
@@ -1336,6 +1338,9 @@ export function ComponentInputEditor({
                     ) : null}
                   </div>
                 </div>
+                {comp.type === 'protein' && comp.id === targetPocketComponentId && renderSequencePocket && (
+                  <div className="component-template-full component-target-pocket">{renderSequencePocket(comp)}</div>
+                )}
                 {comp.type === 'protein' && renderTargetPocketPanel && comp.id === targetPocketComponentId ? (
                   <div className="component-template-full component-target-pocket">
                     {renderTargetPocketPanel({ component: comp, upload: templateUpload })}

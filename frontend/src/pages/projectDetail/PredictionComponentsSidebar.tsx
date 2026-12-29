@@ -20,6 +20,7 @@ export interface ComponentCompletionSummary {
 }
 
 export interface WorkspaceSelection {
+  chainId?: string | null;
   componentId: string | null;
 }
 

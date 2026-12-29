@@ -23,7 +23,8 @@ import { handleLeadOptimizationLigandSmilesChangeAction } from './editorActions'
 import { withLeadOptimizationLigandSmiles } from '../../utils/leadOptimization';
 import type { LeadOptHaloSnapshot } from '../../components/project/LeadOptimizationWorkspace';
 import type { LeadOptHaloCandidate } from '../../components/project/leadopt/hooks/useLeadOptHaloRun';
-import { engineSupportsFeature } from '../../config/engineCapabilities';
+import { togglePocketResidue } from './predictionPocketConstraints';
+import { allowedConstraintTypesFor, engineSupportsFeature } from '../../config/engineCapabilities';
 import type { PredictionOptions } from '../../types/models';
 import type { ProjectWorkspaceDraft, WorkspaceTab } from './workspaceTypes';
 
@@ -607,6 +608,29 @@ export function useProjectWorkflowSectionProps({
         onDockPocketChange: onLeadOptDockPocketChange
       }
     : EMPTY_LEAD_OPTIMIZATION_WORKFLOW_SECTION_PROPS;
+  const { selectedWorkspaceTarget: target, selectedWorkspaceLigand: ligand } = predictionComponentsSidebarProps;
+  const predictionPocket = shouldBuildPredictionWorkflowSection && workspaceTab === 'components' &&
+    !isPeptideDesignWorkflow && target?.componentId && target.chainId &&
+    allowedConstraintTypesFor(normalizedBackend, 'prediction').includes('pocket') &&
+    !(normalizedBackend === 'protenix2dock' && protenix2DockMode === 'score')
+    ? {
+        componentId: target.componentId,
+        target: target.chainId,
+        binder: ligand?.chainId ?? null,
+        constraints: predictionComponentsSidebarProps.constraints,
+        onToggle: (position: number) => {
+          const chain = target.chainId;
+          const binder = ligand?.chainId;
+          if (!canEdit || !chain || !binder || binder === chain) return;
+          setDraft((previous) => {
+            if (!previous) return previous;
+            const { inputConfig } = previous;
+            const constraints = togglePocketResidue(inputConfig.constraints, chain, binder, position);
+            return { ...previous, inputConfig: { ...inputConfig, constraints } };
+          });
+        }
+      }
+    : null;
   const predictionWorkflowSectionProps = shouldBuildPredictionWorkflowSection
     ? {
         workspaceTab,
@@ -628,6 +652,7 @@ export function useProjectWorkflowSectionProps({
         activeComponentId,
         onActiveComponentIdChange: (id: string | null) => setActiveComponentId(id),
         onProteinTemplateResiduePick,
+        predictionPocket,
         peptideTargetPocket:
           isPeptideDesignWorkflow && peptideTargetComponentId
             ? {

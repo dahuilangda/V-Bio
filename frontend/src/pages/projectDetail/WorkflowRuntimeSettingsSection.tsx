@@ -302,7 +302,7 @@ export function WorkflowRuntimeSettingsSection({
   const hasPropertyObjective = isPeptideOralDelivery || isPeptideSolubility;
   const isRfd4Strategy = isPeptideDesignWorkflow && peptideProposerBackend === 'rfd4';
   const showReceptor = normalizedBackend === DOCKING_ENGINE_ID && !isRfd4Strategy;
-  const showPredictionMode = isPredictionWorkflow && showReceptor;
+  const showPredictionMode = isPredictionWorkflow && !isPeptideDesignWorkflow && showReceptor;
   const dChiralityAvailable =
     engineSupportsChirality(peptideProposerBackend, 'd') &&
     engineSupportsChirality(isRfd4Strategy ? peptideScorerBackend : normalizedBackend, 'd');
