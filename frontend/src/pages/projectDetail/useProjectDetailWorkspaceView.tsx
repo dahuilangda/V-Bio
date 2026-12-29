@@ -1415,6 +1415,8 @@ function ProjectDetailWorkspaceLoaded({ runtime }: { runtime: WorkspaceRuntimeRe
     seed: draft.inputConfig.options.seed ?? null,
     rfd4Spec: draft.inputConfig.options.rfd4Spec ?? '',
     lowVram: draft.inputConfig.options.lowVram ?? false,
+    protenix2DockMode: draft.inputConfig.options.protenix2DockMode ?? 'fixed',
+    hasPocket: draft.inputConfig.constraints.some((constraint) => constraint.type === 'pocket'),
     peptideDesignMode: draft.inputConfig.options.peptideDesignMode ?? 'linear',
     peptideChirality: draft.inputConfig.options.peptideChirality ?? 'l',
     peptideDockingMode: draft.inputConfig.options.peptideDockingMode ?? 'fixed',

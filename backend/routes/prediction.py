@@ -688,7 +688,11 @@ def register_prediction_routes(
             if workflow == 'peptide_design' and peptide_design_options.get('peptideOralDelivery') is True:
                 from backend.runtime.peptide_design_backend import oral_residue_donors
                 oral_residue_donors(peptide_design_options, custom_ccd_molecules)
-            validate_prediction_input(scoring_backend, yaml_content, custom_ccd_molecules, template_inputs, workflow=workflow)
+            mode = request.form.get("protenix2dock_mode", "fixed").strip().lower()
+            if "protenix2dock_mode" in request.form and (backend != "protenix2dock" or workflow != "prediction"):
+                raise ValueError("protenix2dock_mode requires a Protenix2Dock prediction")
+            validate_prediction_input(scoring_backend, yaml_content, custom_ccd_molecules, template_inputs,
+                                      workflow=workflow, protenix2dock_mode=mode)
         except ValueError as input_error:
             return jsonify({'error': str(input_error), 'backend': backend}), 400
         if backend == 'esmfold2' and workflow == 'peptide_design':
@@ -758,6 +762,8 @@ def register_prediction_routes(
                 predict_args['esm3_task_queue'] = str(esm3_selection.get('queue') or '').strip()
             if peptide_structure_input:
                 predict_args['peptide_structure_input'] = peptide_structure_input
+        if backend == "protenix2dock" and workflow == "prediction":
+            predict_args["protenix2dock_mode"] = mode
         if template_inputs:
             predict_args['template_inputs'] = template_inputs
         if custom_ccd_molecules:

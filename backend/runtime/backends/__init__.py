@@ -35,11 +35,14 @@ def is_structure_backend(name: str) -> bool:
 
 
 def validate_prediction_input(backend: str, yaml_content: str, custom_ccd_molecules,
-                              template_inputs=None, workflow: str = "prediction") -> PredictionRequest:
+                              template_inputs=None, workflow: str = "prediction", protenix2dock_mode: str = "fixed") -> PredictionRequest:
     engine = structure_backend(backend, workflow)
     request = PredictionRequest.from_yaml(yaml_content)
     engine.validate_ccd_input(request, custom_ccd_molecules)
-    engine.validate_templates(request, template_inputs)
+    if isinstance(engine, Protenix2DockBackend):
+        engine.validate_templates(request, template_inputs, mode=protenix2dock_mode)
+    else:
+        engine.validate_templates(request, template_inputs)
     return engine.prepare(request, custom_ccd_molecules)
 
 

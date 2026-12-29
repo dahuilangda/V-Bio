@@ -70,7 +70,7 @@ def _alignments(tmp_path: Path, chains: dict[str, str]) -> AlignmentBundle:
     return AlignmentBundle(paths=paths, fetched=True)
 
 
-def _execute(tmp_path, monkeypatch, document, uploads, *, code=0, seed=42, chains=None):
+def _execute(tmp_path, monkeypatch, document, uploads, *, code=0, seed=42, chains=None, mode='fixed'):
     engine = structure_backend("protenix2dock")
     processed, bundle = build_templates(document, uploads, str(tmp_path / "templates"))
     chains = chains or {"A": "AAA", "C": _BINDER}
@@ -114,7 +114,7 @@ def _execute(tmp_path, monkeypatch, document, uploads, *, code=0, seed=42, chain
         PredictionRequest.from_yaml(processed),
         BackendRunContext(temp_dir=str(tmp_path / "task"), yaml_content=processed, output_archive_path=str(archive),
                           seed=seed, task_id="task-1",
-                          options={"templates": bundle, "alignments": _alignments(tmp_path, chains),
+                          options={"protenix2dock_mode": mode, "templates": bundle, "alignments": _alignments(tmp_path, chains),
                                    "custom_ccd_molecules": []}))
     return commands[0], archive
 
@@ -364,9 +364,10 @@ def _app():
     return app, predict_task
 
 
-def _post(app, document=_DOCUMENT, upload=None):
+def _post(app, document=_DOCUMENT, upload=None, mode="fixed"):
     data = {"project_id": "p", "backend": "protenix2dock", "workflow": "prediction", "seed": "42",
             "yaml_file": (io.BytesIO(document.encode()), "input.yaml")}
+    data["protenix2dock_mode"] = mode
     if upload:
         data["template_meta"] = json.dumps([{key: value for key, value in upload.items() if key != "content_base64"}])
         data["template_files"] = (io.BytesIO(base64.b64decode(upload["content_base64"])), upload["file_name"])
@@ -518,3 +519,32 @@ def test_receptor_templates_must_match_the_sequence_residue_by_residue():
     with pytest.raises(UserInputError, match="输入 3 个残基"):
         validate_prediction_input("protenix2dock", _DOCUMENT, [], [_upload("A", ["A"], content=_gemmi_template("AAAA"))])
     validate_prediction_input("protenix2dock", _DOCUMENT, [], [_upload("A", ["A"], content=_gemmi_template("AAA"))])
+
+
+def test_score_preserves_both_uploaded_chains(tmp_path, monkeypatch):
+    uploads = [_upload("A", ["A"]), _upload("B", ["C"], _backbone("B"), "peptide.pdb")]
+    command, _ = _execute(tmp_path, monkeypatch, _DOCUMENT.replace(_BINDER, "AAA"), uploads,
+                          chains={"A": "AAA", "C": "AAA"}, mode="score")
+    assert _option(command, "--mode") == "score"
+    assert "--blind_peptide" not in command
+    assert _option(command, "--peptide_chain") == "C"
+    assert {line[21] for line in Path(_option(command, "--input")).read_text().splitlines()
+            if line.startswith("ATOM")} == {"A", "C"}
+
+
+def test_fit_accepts_a_pocket(tmp_path, monkeypatch):
+    command, _ = _execute(tmp_path, monkeypatch, _DOCUMENT + _POCKET, [_upload("A", ["A"])], mode="fit")
+    assert _option(command, "--mode") == "fit"
+    assert "--blind_peptide" in command
+    assert "PROTENIX_POCKET_GUIDANCE=1" in command
+
+
+def test_prediction_route_checks_the_requested_docking_mode():
+    app, task = _app()
+    upload = _upload("A", ["A"])
+    for mode in ("score", "unknown"):
+        assert _post(app, upload=upload, mode=mode).status_code == 400
+    assert _post(app, document=_DOCUMENT + _POCKET, mode="score", upload=upload).status_code == 400
+    task.apply_async.assert_not_called()
+    assert _post(app, upload=upload, mode="fit").status_code == 202
+    assert task.apply_async.call_args.kwargs["args"][0]["protenix2dock_mode"] == "fit"

@@ -1,4 +1,4 @@
-import type { PeptideDockingMode } from '../../types/models';
+import type { PeptideDockingMode, Protenix2DockMode } from '../../types/models';
 import type { CSSProperties, Dispatch, KeyboardEvent, PointerEvent, ReactNode, RefObject, SetStateAction } from 'react';
 import type {
   AffinityDockPocket,
@@ -146,6 +146,8 @@ interface UseProjectWorkflowSectionPropsInput {
   ) => void;
   proteinTemplates: Record<string, ProteinTemplateUpload>;
   isDockingEngineAvailable: boolean;
+  protenix2DockMode: Protenix2DockMode;
+  hasPocket: boolean;
   customResidueLibrary: CustomCcdMoleculeInput[];
   onCustomResidueLibraryChange: (library: CustomCcdMoleculeInput[]) => void;
   onProteinTemplateChange: (componentId: string, upload: ProteinTemplateUpload | null) => void;
@@ -370,6 +372,8 @@ export function useProjectWorkflowSectionProps({
   virtualScreeningPredictionRecords,
   onVirtualScreeningPredictionRecordsChange,
   proteinTemplates,
+  protenix2DockMode,
+  hasPocket,
   isDockingEngineAvailable,
   customResidueLibrary,
   onCustomResidueLibraryChange,
@@ -685,6 +689,18 @@ export function useProjectWorkflowSectionProps({
         isPredictionWorkflow,
         isPeptideDesignWorkflow,
         isDockingEngineAvailable,
+        protenix2DockMode,
+        hasPocket,
+        chainCount: components.length,
+        templateCount: components.filter((component) => proteinTemplates[component.id]?.content?.trim()).length,
+        onProtenix2DockModeChange: (mode: Protenix2DockMode) => {
+          setDraft((previous) => {
+            if (!previous) return previous;
+            const { inputConfig } = previous;
+            const options = { ...inputConfig.options, protenix2DockMode: mode };
+            return { ...previous, inputConfig: { ...inputConfig, options } };
+          });
+        },
         isAffinityWorkflow,
         backend,
         seed: seed ?? null,

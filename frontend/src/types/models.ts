@@ -142,6 +142,7 @@ export interface VirtualScreeningPredictionRecord {
 }
 
 export type PeptideDockingMode = 'fixed' | 'fit';
+export type Protenix2DockMode = PeptideDockingMode | 'score';
 
 export interface PredictionOptions {
   seed: number | null;
@@ -209,6 +210,7 @@ export interface PredictionOptions {
   leadOptKeepFragmentSmiles?: string;
   leadOptEditAtomIndices?: string;
   lowVram?: boolean;
+  protenix2DockMode?: Protenix2DockMode;
   rfd4Spec?: string;
 }
 
@@ -510,6 +512,7 @@ export interface PredictionSubmitInput extends TaskNotification {
   templateUploads?: PredictionTemplateUpload[];
   customCcdMolecules?: CustomCcdMoleculeInput[];
   lowVram?: boolean;
+  protenix2DockMode?: Protenix2DockMode;
   rfd4Spec?: string;
 }
 

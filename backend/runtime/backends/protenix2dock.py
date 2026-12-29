@@ -19,6 +19,7 @@ from backend.runtime.backends.base import (
 )
 from backend.runtime.backends.protenix import ProtenixEngineBackend
 from backend.runtime.backends.request import PredictionRequest
+from backend.runtime.peptide_docking import DOCKING_MODES
 from backend.services.common_utils import template_chain_id_list
 from capabilities.protenix2dock.core.structure import polymer_chain
 
@@ -30,6 +31,7 @@ class Scaffold:
     entity_chains: tuple[str, ...]
     structure_chains: dict[str, Path]
     binder: str
+    mode: str = "fixed"
 
 
 def _is_single_character(chain_id: str) -> bool:
@@ -59,11 +61,24 @@ def _check_receptor_sequence(chain_id: str, query: str, template: str) -> None:
             f"受体链 {chain_id} 的序列必须与模板链逐一对应，第 {', '.join(map(str, mismatched))} 位不一致。")
 
 
-def _check_scaffold(request: PredictionRequest, templated: dict[str, tuple[str, str, str]]) -> str:
+def _check_scaffold(request: PredictionRequest, templated: dict[str, tuple[str, str, str]],
+                    mode: str = "fixed") -> str:
     chains = request.polymer_chains()
     free = [chain for chain in chains if chain not in templated]
     pocket_binder = request.pocket_binder_chain()
     binder = pocket_binder or request.property_binder_chain()
+    if mode == "score":
+        if pocket_binder is not None:
+            raise UserInputError("Score 使用已有坐标，不支持 pocket 约束。")
+        if len(chains) < 2 or free:
+            raise UserInputError("Score 需要至少两条蛋白链，每条链都要上传同一坐标系下的结构。")
+        for chain_id, (_, _, sequence) in templated.items():
+            _check_receptor_sequence(chain_id, chains[chain_id].sequence, sequence)
+        return binder or next(reversed(chains))
+    if mode not in DOCKING_MODES:
+        raise UserInputError("Protenix2Dock mode must be fixed, fit or score")
+    if mode == "fit" and not templated:
+        raise UserInputError("Fit 需要上传天然 L 受体结构。")
     if templated and len(free) != 1:
         raise UserInputError(
             f"protenix2dock 需要恰好一条没有模板的蛋白链作为 binder，当前 {len(free)} 条"
@@ -88,7 +103,7 @@ def _check_scaffold(request: PredictionRequest, templated: dict[str, tuple[str, 
     return binder if not templated else free[0]
 
 
-def _scaffold(request: PredictionRequest) -> Scaffold:
+def _scaffold(request: PredictionRequest, mode: str = "fixed") -> Scaffold:
     templated: dict[str, dict] = {}
     for payload in (request.templates.payloads if request.templates else []):
         for chain_id in payload["target_chain_ids"]:
@@ -97,11 +112,11 @@ def _scaffold(request: PredictionRequest) -> Scaffold:
             templated[chain_id] = payload
     binder = _check_scaffold(request, {
         chain_id: (payload["source_name"], payload["template_chain_id"], payload["templateSequence"])
-        for chain_id, payload in templated.items()})
+        for chain_id, payload in templated.items()}, mode)
     return Scaffold(
         entity_chains=tuple(entity.ids[0] for entity in request.entities),
         structure_chains={chain_id: Path(payload["cif_path"]) for chain_id, payload in templated.items()},
-        binder=binder)
+        binder=binder, mode=mode)
 
 
 def _polymer_chain(cif_path: Path, chain_id: str) -> "object":
@@ -161,7 +176,7 @@ class Protenix2DockBackend(ProtenixEngineBackend):
             raise UserInputError(f"指定的 binder 链 {prop_binder} 不在输入的蛋白序列中。")
         super().validate(request, custom_ccd_molecules)
 
-    def validate_templates(self, request: PredictionRequest, template_inputs=()) -> None:
+    def validate_templates(self, request: PredictionRequest, template_inputs=(), *, mode: str = "fixed") -> None:
         chains = request.polymer_chains()
         templated: dict[str, tuple[str, str, str]] = {}
         for upload in template_inputs or []:
@@ -177,13 +192,13 @@ class Protenix2DockBackend(ProtenixEngineBackend):
             templated[chain_id] = (
                 str(upload.get("file_name")), tuple(template_chain_id_list(upload.get("template_chain_id"))),
                 _template_sequence(upload))
-        _check_scaffold(request, templated)
+        _check_scaffold(request, templated, mode)
 
     def execute(self, request: PredictionRequest, ctx: BackendRunContext) -> None:
         request = self.prepare(
             request, ctx.options.get("custom_ccd_molecules"), ctx.options.get("templates"),
             ctx.options.get("alignments"))
-        scaffold = _scaffold(request)
+        scaffold = _scaffold(request, ctx.options.get("protenix2dock_mode", "fixed"))
 
         from backend.runtime.archiving import create_protenix_archive
         from backend.runtime.backends.protenix import stage_msa
@@ -279,7 +294,7 @@ class Protenix2DockBackend(ProtenixEngineBackend):
         command.extend([
             image, python_bin,
             f"{docker_cmd.REPO_MOUNT_CONTAINER}/capabilities/protenix2dock/protenix2dock.py",
-            "--mode", "fixed",
+            "--mode", scaffold.mode,
             *(["--input", str(staged_complex)] if scaffold.structure_chains else []),
             "--input_json", str(input_json),
             "--entity_chains", ",".join(scaffold.entity_chains),
@@ -287,8 +302,9 @@ class Protenix2DockBackend(ProtenixEngineBackend):
             "--output_dir", str(output_dir),
             "--work_dir", str(p2d_work),
             "--seed", str(int(ctx.seed)),
-            "--blind_peptide",
         ])
+        if scaffold.mode != "score":
+            command.append("--blind_peptide")
         bond_pairs = _bond_pairs(request, scaffold.binder)
         if bond_pairs:
             command.extend(["--bond_pairs", bond_pairs])

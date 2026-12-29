@@ -7,6 +7,12 @@ export const DOCKING_ENGINE_ID = 'protenix2dock';
 export const DOCKING_ENGINE_REQUIRES_TEMPLATE =
   'Protenix2Dock needs a target structure. Upload a PDB/mmCIF file or use a Protenix or AlphaFold3 prediction as the template.';
 
+export function dockingModeReasons(chainCount: number, templateCount: number, hasPocket: boolean) {
+  const docking = !templateCount ? 'upload a receptor' : chainCount - templateCount !== 1 ? 'leave one peptide untemplated' : '';
+  const score = hasPocket ? 'remove pocket constraints' : chainCount < 2 || templateCount !== chainCount ? 'upload every chain' : '';
+  return { fixed: docking, fit: docking, score };
+}
+
 export function designedPeptideComponentId(
   components: InputComponent[],
   binder: string | null | undefined

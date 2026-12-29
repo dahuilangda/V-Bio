@@ -5,7 +5,7 @@ import { submitPrediction, terminateTask } from '../../api/backendApi';
 import { assignChainIdsForComponents } from '../../utils/chainAssignments';
 import { extractPrimaryProteinAndLigand, normalizeProjectInputConfig, PEPTIDE_DESIGNED_LIGAND_TOKEN } from '../../utils/projectInputs';
 import { buildQueuedPeptidePreviewFromOptions, PEPTIDE_TASK_PREVIEW_KEY } from '../../utils/peptideTaskPreview';
-import { DOCKING_ENGINE_ID, DOCKING_ENGINE_REQUIRES_TEMPLATE, dockingEngineAvailable } from '../../utils/dockingEngine';
+import { DOCKING_ENGINE_ID, DOCKING_ENGINE_REQUIRES_TEMPLATE, dockingEngineAvailable, dockingModeReasons } from '../../utils/dockingEngine';
 import type { CustomCcdMoleculeInput, InputComponent, PredictionConstraint, Project, ProjectInputConfig, ProjectTask, ProteinModification, ProteinTemplateUpload } from '../../types/models';
 import { mergeTaskInputOptionsIntoProperties, withTaskMsaMode } from './projectTaskSnapshot';
 import { selectedCustomResidueDefinitions } from './peptideCustomResidues';
@@ -433,6 +433,19 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
       }
     }
 
+    if (effectiveBackend === DOCKING_ENGINE_ID && !isPeptideDesignWorkflow) {
+      const mode = submissionConfig.options.protenix2DockMode ?? 'fixed';
+      const reason = dockingModeReasons(
+        activeComponents.length,
+        activeComponents.filter((component) => proteinTemplates[component.id]?.content?.trim()).length,
+        submissionConfig.constraints.some((constraint) => constraint.type === 'pocket')
+      )[mode];
+      if (reason) {
+        setWorkspaceTab('components');
+        setError(`To use ${mode}, ${reason}.`);
+        return;
+      }
+    }
     const constraintChainError = findInvalidConstraintChainReference(submissionConfig, activeComponents);
     if (constraintChainError) {
       setWorkspaceTab('constraints');
@@ -578,6 +591,7 @@ export async function submitPredictionTaskFromDraft(deps: PredictionSubmitDeps):
           ? (submissionConfig.options as { peptideStructureUpload?: Parameters<typeof submitPrediction>[0]['peptideStructureUpload'] }).peptideStructureUpload ?? null
           : null,
         seed: submissionConfig.options.seed,
+        protenix2DockMode: submissionConfig.options.protenix2DockMode,
         msaMode,
         notifyEmail:
           notifyEmailOverride !== undefined

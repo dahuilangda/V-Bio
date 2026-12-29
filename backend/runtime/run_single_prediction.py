@@ -1108,6 +1108,7 @@ def main():
                         task_id=runtime_task_id,
                         options={
                             "low_vram": low_vram,
+                            "protenix2dock_mode": predict_args.get("protenix2dock_mode", "fixed"),
                             "custom_ccd_molecules": custom_ccd_molecules,
                             "ccd_resolution": ccd_resolution,
                             "templates": templates,

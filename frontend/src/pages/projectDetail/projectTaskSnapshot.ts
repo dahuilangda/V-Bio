@@ -81,6 +81,7 @@ const TASK_INPUT_OPTION_KEYS: Array<keyof PredictionOptions> = [
   'leadOptKeepFragmentSmiles',
   'leadOptEditAtomIndices',
   'lowVram',
+  'protenix2DockMode',
   'affinityDockBlind',
   'peptideProposerBackend',
   'peptideScorerBackend',

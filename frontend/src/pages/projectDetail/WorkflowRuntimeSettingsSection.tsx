@@ -1,4 +1,5 @@
-import { PeptideDockingField } from './PeptideDockingField';
+import type { Protenix2DockMode } from '../../types/models';
+import { PeptideDockingField, PredictionDockingField } from './PeptideDockingField';
 import type { PeptideDockingMode } from '../../types/models';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
@@ -99,6 +100,11 @@ export interface WorkflowRuntimeSettingsSectionProps {
   isPredictionWorkflow: boolean;
   isPeptideDesignWorkflow: boolean;
   isDockingEngineAvailable: boolean;
+  protenix2DockMode?: Protenix2DockMode;
+  onProtenix2DockModeChange?: (mode: Protenix2DockMode) => void;
+  chainCount?: number;
+  templateCount?: number;
+  hasPocket?: boolean;
   isAffinityWorkflow: boolean;
   backend: string;
   seed: number | null;
@@ -187,6 +193,11 @@ export function WorkflowRuntimeSettingsSection({
   isVisible,
   isEditable,
   isPredictionWorkflow,
+  protenix2DockMode = 'fixed',
+  onProtenix2DockModeChange,
+  chainCount = 0,
+  templateCount = 0,
+  hasPocket = false,
   isPeptideDesignWorkflow,
   isDockingEngineAvailable = true,
   isAffinityWorkflow,
@@ -290,7 +301,8 @@ export function WorkflowRuntimeSettingsSection({
   const normalizedBackend = isAffinityWorkflow ? 'boltz' : normalizePredictionBackend(backend);
   const hasPropertyObjective = isPeptideOralDelivery || isPeptideSolubility;
   const isRfd4Strategy = isPeptideDesignWorkflow && peptideProposerBackend === 'rfd4';
-  const showReceptor = peptideChirality === 'd' && normalizedBackend === 'protenix2dock' && !isRfd4Strategy;
+  const showReceptor = normalizedBackend === DOCKING_ENGINE_ID && !isRfd4Strategy;
+  const showPredictionMode = isPredictionWorkflow && showReceptor;
   const dChiralityAvailable =
     engineSupportsChirality(peptideProposerBackend, 'd') &&
     engineSupportsChirality(isRfd4Strategy ? peptideScorerBackend : normalizedBackend, 'd');
@@ -968,7 +980,7 @@ export function WorkflowRuntimeSettingsSection({
 
   return (
     <section className="panel subtle component-runtime-settings">
-      <div className="component-runtime-settings-row">
+      <div className={showPredictionMode ? 'component-runtime-settings-row with-docking' : 'component-runtime-settings-row'}>
 
           <Field
             label={isPeptideDesignWorkflow
@@ -1022,6 +1034,16 @@ export function WorkflowRuntimeSettingsSection({
             )}
           </Field>
 
+        {showPredictionMode && (
+          <PredictionDockingField
+            value={protenix2DockMode}
+            onChange={onProtenix2DockModeChange}
+            chainCount={chainCount}
+            templateCount={templateCount}
+            hasPocket={hasPocket}
+            disabled={!canEditRuntimeIdentity}
+          />
+        )}
         {isPeptideDesignWorkflow && peptideEngineOptionsFor({
           role: 'design',
           chirality: (peptideChirality as 'l' | 'd') || 'l',
@@ -1177,6 +1199,7 @@ export function WorkflowRuntimeSettingsSection({
                     {showReceptor && (
                       <PeptideDockingField
                         value={peptideDockingMode}
+                        chirality={peptideChirality}
                         onChange={onPeptideDockingModeChange}
                         disabled={!isEditable}
                       />

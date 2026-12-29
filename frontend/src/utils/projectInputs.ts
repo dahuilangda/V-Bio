@@ -622,6 +622,8 @@ function normalizeOptions(value: unknown): PredictionOptions {
     ? raw.peptideScorerBackend.trim()
     : undefined;
   const rfd4Spec = typeof raw.rfd4Spec === 'string' ? raw.rfd4Spec : undefined;
+  const protenix2DockMode = raw.protenix2DockMode === 'fit' || raw.protenix2DockMode === 'score'
+    ? raw.protenix2DockMode : 'fixed';
   const lowVram = raw.lowVram === true ? true : undefined;
   const notifyEmailRaw = String(raw.notifyEmail ?? rawObj.notify_email ?? '').trim();
   const notifyEmail = isValidNotifyEmail(notifyEmailRaw) ? notifyEmailRaw : '';
@@ -808,6 +810,7 @@ function normalizeOptions(value: unknown): PredictionOptions {
       peptideScorerBackend,
       rfd4Spec,
       lowVram,
+      protenix2DockMode,
       peptideBinderLength,
       peptideLengthMin,
       peptideLengthMax,
@@ -868,6 +871,7 @@ function normalizeOptions(value: unknown): PredictionOptions {
     peptideScorerBackend,
     rfd4Spec,
     lowVram,
+    protenix2DockMode,
     peptideBinderLength,
     peptideLengthMin,
     peptideLengthMax,

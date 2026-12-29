@@ -70,6 +70,12 @@
   align-items: end;
 }
 
+@media (min-width: 1000px) {
+  .component-runtime-settings-row.with-docking {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 .runtime-seed-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

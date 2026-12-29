@@ -165,9 +165,20 @@ it('offers custom structures at fixed positions independently of pool selection'
 });
 
 it('offers Fixed and Fit for D-peptide docking', () => {
-  expect(settings({})).not.toContain('value="fit"');
+  expect(settings({})).toContain('Fit — D-peptides only');
+  expect(settings({})).not.toContain('value="score"');
   const html = settings({ peptideChirality: 'd', peptideDockingMode: 'fit' });
   expect(html).toContain('value="fixed">Fixed</option>');
   expect(html).toContain('value="fit" selected="">Fit</option>');
   expect(settings({ peptideChirality: 'd', backend: 'mol1' })).not.toContain('value="fit"');
+});
+
+it('requires a complete pose without pocket constraints for Score', () => {
+  const prediction = { isPredictionWorkflow: true, isPeptideDesignWorkflow: false, chainCount: 2 };
+  expect(settings({ ...prediction, templateCount: 1 })).toContain('Score — upload every chain');
+  expect(settings({ ...prediction, templateCount: 2, hasPocket: true })).toContain('Score — remove pocket constraints');
+  const pose = settings({ ...prediction, templateCount: 2, protenix2DockMode: 'score' });
+  expect(pose).toContain('value="score" selected="">Score</option>');
+  expect(pose).toContain('Fixed — leave one peptide untemplated');
+  expect(settings({ ...prediction, backend: 'protenix' })).not.toContain('value="score"');
 });

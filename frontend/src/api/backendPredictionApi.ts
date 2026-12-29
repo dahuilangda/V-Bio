@@ -171,6 +171,9 @@ export async function submitPrediction(input: PredictionSubmitInput): Promise<Pr
   if (typeof input.seed === 'number' && Number.isFinite(input.seed)) {
     form.append('seed', String(Math.max(0, Math.floor(input.seed))));
   }
+  if (workflow === 'prediction' && backend === 'protenix2dock') {
+    form.append('protenix2dock_mode', input.protenix2DockMode ?? 'fixed');
+  }
   form.append('low_vram', String(backend !== 'nesso' && input.lowVram === true));
   if (input.msaMode) {
     form.append('msa_mode', input.msaMode);
