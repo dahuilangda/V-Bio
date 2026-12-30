@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from .common import atom_rows, natural_residue_key, new_object_name, object_names, require_atoms, require_object, selection_names, summarize, validate_object_name
+from .secondary import complete_secondary
 
 MAX_ROWS = 200
 _CHAIN_ID_RE = re.compile(r"^[A-Za-z0-9]{1,4}$")
@@ -218,6 +219,8 @@ def _renumber(cmd: Any, args: list[str]) -> dict[str, Any]:
 def _recompute_ss(cmd: Any, args: list[str]) -> dict[str, Any]:
     selection = _scope(args, "recompute-ss")
     cmd.dss(selection)
+    for obj in cmd.get_object_list(selection):
+        complete_secondary(cmd, f"({selection}) and object {obj}")
     return {
         "recompute-ss": selection,
         "helix_atoms": int(cmd.count_atoms(f"({selection}) and ss H")),

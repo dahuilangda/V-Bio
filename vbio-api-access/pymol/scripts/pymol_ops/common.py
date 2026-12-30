@@ -12,7 +12,6 @@ PORT_ENV = "PYMOL_CTL_PORT"
 IDLE_TIMEOUT_ENV = "PYMOL_CTL_IDLE_TIMEOUT"
 HEADLESS_IDLE_TIMEOUT = 1800
 DEFAULT_STATE_FILE = Path(".pymol-session") / "state.json"
-RESIDUE_LABEL = '"%s%s" % (resn.capitalize(), resi)'
 BLANK_CHAIN = "_"
 CHAIN_SELECTION = "byres (polymer or (neighbor polymer))"
 MOLECULE = "object:molecule"
@@ -74,7 +73,7 @@ def validate_chain_spec(spec: str) -> str:
 
 
 def residue_number(atom: Any) -> str:
-    return f"{atom.resi}{getattr(atom, 'ins_code', '') or ''}"
+    return str(atom.resi)
 
 
 def natural_residue_key(key: tuple[str, str, str, str]) -> tuple:

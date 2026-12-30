@@ -104,13 +104,21 @@ class LoadTests(unittest.TestCase):
             cmd.returns["fetch"] = lambda cmd, *args, **kwargs: args[1]
             cmd.returns["count_atoms"] = lambda cmd, selection: 1701
             cmd.returns["get_type"] = lambda cmd, name: "object:molecule"
-            cmd.returns["fetch"] = lambda cmd, *args, **kwargs: ((root.parent / "fetched" / "3PTB.cif").write_text("", encoding="utf-8"), args[1])[1]
+
+            def fetch(cmd, code, name, **kwargs):
+                (root.parent / "fetched" / "3PTB.cif").write_text("", encoding="utf-8")
+                cmd.types[name] = "object:molecule"
+                return name
+
+            cmd.returns["fetch"] = fetch
+            cmd.returns["get_fastastr"] = ""
+            cmd.returns["count_states"] = 1
             result = loading.load(cmd, fetch="3PTB", type="cif", assembly=1, extract_root=root)
             self.assertEqual((result["object"], result["source"], result["assembly"], result["atom_count"], result["file"]),
                              ("3PTB", "rcsb:3ptb", 1, 1701, str(root.parent / "fetched" / "3PTB.cif")))
             self.assertEqual(cmd.named("fetch")[-1], ("3PTB", "3PTB"))
             self.assertEqual(cmd.kwargs("fetch")[-1], {"type": "cif", "state": 0, "multiplex": -2, "async_": 0, "path": str(root.parent / "fetched")})
-            self.assertEqual((cmd.named("set"), cmd.named("unset")), ([("assembly", 1)], [("assembly",)]))
+            self.assertEqual((cmd.named("set")[:1], cmd.named("unset")), ([("assembly", 1)], [("assembly",)]))
 
     def test_a_saved_session_replaces_the_session_and_a_map_is_typed_as_one(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -243,12 +251,12 @@ class ContactTests(unittest.TestCase):
         self.assertEqual(cmd.named("distance"), [("all_contacts", "lig", "pocket")])
 
     def test_pocket_lists_chain_residues_by_distance(self) -> None:
-        pocket = f"(byres (({CHAIN_SELECTION}) within 4.500 of (resn LIG))) and not hydro"
+        pocket = f"(byres ((({CHAIN_SELECTION}) and not (byres (resn LIG))) within 4.500 of (resn LIG))) and not hydro"
         cmd = FakeCmd(atoms={"resn LIG": side_atoms("lig", 1), pocket: side_atoms("pocket", 4)})
         result = analyze_pocket(cmd, "resn LIG", object=None, cutoff=4.5, select_name="pocket")
         self.assertEqual((result["count"], result["selection"], result["residues"][0]["resn"], result["residues"][0]["min_distance_angstrom"]),
                          (1, "pocket", "ALA", 0.2))
-        self.assertEqual(cmd.named("select"), [("pocket", f"byres (({CHAIN_SELECTION}) within 4.500 of (resn LIG))")])
+        self.assertEqual(cmd.named("select"), [("pocket", f"byres ((({CHAIN_SELECTION}) and not (byres (resn LIG))) within 4.500 of (resn LIG))")])
         with self.assertRaisesRegex(ValueError, "matched 0 atoms"):
             analyze_pocket(FakeCmd(counts={"resn ZZZ": 0}), "resn ZZZ")
 

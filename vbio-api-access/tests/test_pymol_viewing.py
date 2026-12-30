@@ -57,8 +57,9 @@ class ColorTests(unittest.TestCase):
         self.assertEqual(color(self.cmd, "by-chain", "polymer")["colors"], {"A": "0x83B8CB", "B": "0xBACA85"})
 
     def test_by_secondary_structure_and_by_element(self) -> None:
-        self.assertEqual(color(self.cmd, "by-ss", "polymer")["colors"], {"helix": "red", "sheet": "yellow", "loop": "green"})
-        self.assertEqual([args[1] for args in colors_of(self.cmd)], ["(polymer) and ss H", "(polymer) and ss S", "(polymer) and ss L"])
+        self.assertEqual(color(self.cmd, "by-ss", "polymer")["colors"],
+                         {"helix": "atlas_binder", "sheet": "atlas_pocket", "loop": "atlas_surface"})
+        self.assertEqual([args[1] for args in colors_of(self.cmd)], ["(polymer) and ss H", "(polymer) and ss S", "(polymer) and polymer.protein and not ss H+S"])
         self.assertEqual(color(self.cmd, "by-element", "polymer", carbon="marine")["colors"]["carbon"], "marine")
         self.assertEqual(colors_of(self.cmd)[3:5], [("marine", "(polymer) and elem C"), ("element_n", "(polymer) and elem N")])
 
@@ -67,9 +68,9 @@ class SpectrumTests(unittest.TestCase):
     def test_a_gradient_reports_its_range_and_putty_draws_a_thickened_cartoon(self) -> None:
         cmd = FakeCmd(atoms={"polymer": CA_ATOMS}, returns={"spectrum": lambda cmd, *args, **kwargs: (4.13, 31.09)})
         result = spectrum(cmd, "b", "polymer", minimum=10, maximum=60)
-        self.assertEqual(result, {"expression": "b", "palette": "rainbow", "selection": "polymer", "range": [4.13, 31.09],
+        self.assertEqual(result, {"expression": "b", "palette": "gray90 marine", "selection": "polymer", "range": [4.13, 31.09],
                                   "putty": False, "residue_wise": True})
-        self.assertEqual(cmd.named("spectrum"), [("b", "rainbow", "polymer", 10, 60)])
+        self.assertEqual(cmd.named("spectrum"), [("b", "gray90 marine", "polymer", 10, 60)])
         self.assertEqual(cmd.named("cartoon"), [])
         result = spectrum(cmd, "b", "polymer", putty=True)
         self.assertTrue(result["putty"])
@@ -82,9 +83,12 @@ class SpectrumTests(unittest.TestCase):
 
 class LabelTests(unittest.TestCase):
     def test_residues_are_labelled_on_ca_by_default_and_atoms_on_request(self) -> None:
-        cmd = FakeCmd(atoms={"pocket": CA_ATOMS}, counts={"(pocket) and name CA": 1, "(ligand) and name CA": 0})
+        cmd = FakeCmd(atoms={"pocket": CA_ATOMS, "(pocket) and name CA": CA_ATOMS[:1]},
+                      counts={"(ligand) and name CA and elem C and q > 0": 0})
         result = label(cmd, "pocket")
-        self.assertEqual((result["per_residue"], cmd.named("label")), (True, [("(pocket) and name CA", viewing.COMPACT_LABEL)]))
+        self.assertTrue(result["per_residue"])
+        self.assertEqual(result["layers"], ["obj_labels"])
+        self.assertEqual(cmd.named("label")[0][0], "obj_labels")
         result = label(cmd, "pocket", text="name", every_atom=True)
         self.assertEqual((result["per_residue"], cmd.named("label")[-1]), (False, ("pocket", "name")))
         label(cmd, "ligand", text="name")
@@ -93,13 +97,14 @@ class LabelTests(unittest.TestCase):
         def failing(cmd, selection, expression, **kwargs):
             raise NameError("name 'no_such_var' is not defined")
         with self.assertRaisesRegex(ValueError, "Invalid label text 'no_such_var'"):
-            label(FakeCmd(returns={"label": failing}), "pocket", text="no_such_var")
+            label(FakeCmd(returns={"label": failing}), "pocket", text="no_such_var", every_atom=True)
 
     def test_label_settings_are_applied_only_when_given(self) -> None:
         cmd = FakeCmd(atoms={"pocket": CA_ATOMS}, returns={"get_color_tuple": lambda cmd, name: (1.0, 1.0, 1.0)})
-        label(cmd, "pocket", text="resn", size=-0.5, color="black", outline="white", position=(0, 0, 1.5))
-        self.assertEqual(cmd.named("set"), [("label_size", -0.5), ("label_color", "black"), ("label_outline_color", "white"),
-                                            ("label_position", [0.0, 0.0, 1.5])])
+        label(cmd, "pocket", text="resn", every_atom=True, size=-0.5, color="black", outline="white", position=(0, 0, 1.5))
+        self.assertEqual(cmd.named("set"), [("label_color", "black", "pocket"), ("label_size", -0.5, "pocket"),
+                                            ("label_outline_color", "white", "pocket"),
+                                            ("label_position", [0.0, 0.0, 1.5], "pocket")])
         with self.assertRaisesRegex(ValueError, "three numbers"):
             label(cmd, "pocket", position=(1.0, 2.0))
         self.assertEqual(label(cmd, "pocket", clear=True), {"selection": "pocket", "cleared": True})
@@ -111,6 +116,13 @@ class SettingTests(unittest.TestCase):
         self.cmd = FakeCmd(objects=("t",), atoms={"t and polymer": CA_ATOMS}, counts={"ghost": 0},
                            returns={"get_setting_tuple": lambda cmd, name, scope="": ((1, (1,)) if name == "orthoscopic" else (3, (0.25,))),
                                                                                            "get_setting_text": lambda cmd, name, scope="": "0.25000"})
+
+    def test_missing_setting_reports_the_name(self) -> None:
+        self.cmd.returns["get_setting_tuple"] = mock.Mock(side_effect=KeyError(None))
+        with self.assertRaisesRegex(ValueError, "unknown Setting: 'missing_setting'"):
+            set_setting(self.cmd, "missing_setting", 1)
+        self.assertFalse(self.cmd.named("set"))
+
     def test_values_are_coerced_to_the_type_of_the_setting(self) -> None:
         self.assertEqual(viewing._coerce(1, "on"), 1)
         self.assertEqual(viewing._coerce(1, "false"), 0)

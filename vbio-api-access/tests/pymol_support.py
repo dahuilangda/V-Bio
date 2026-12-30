@@ -110,6 +110,8 @@ class FakeCmd:
             if name in self.returns:
                 value = self.returns[name]
                 return value(self, *args, **kwargs) if callable(value) else value
+            if name == "get_unused_name":
+                return args[0]
             if name == "get_names":
                 kind = args[0]
                 return [entry for entry, kind_of in self.types.items()

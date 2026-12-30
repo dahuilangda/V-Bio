@@ -26,6 +26,7 @@ from pymol_ops import commands
 from pymol_ops.common import (
     FETCH_TYPES, HEADLESS_IDLE_TIMEOUT, IDLE_TIMEOUT_ENV, PORT_ENV, SCRIPTS_ENV, STATE_FILE_ENV, TOKEN_ENV, resolve_state_file,
 )
+from pymol_ops.interactions import COLORS, MODES, plip_executable
 from pymol_ops.maps import MAP_ACTIONS
 from pymol_ops.measuring import MEASUREMENTS
 from pymol_ops.objects import EDIT_ACTIONS, OBJECT_ACTIONS
@@ -426,6 +427,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         "pymol_found": bool(pymol_bin),
         "pymol_bin": pymol_bin,
         "pymol_python": python_bin,
+        "plip_bin": plip_executable(),
         "runtime_ok": ok,
         "version": version,
         "manager": manager,
@@ -734,23 +736,23 @@ def build_parser() -> argparse.ArgumentParser:
     hd.add_argument("selection", nargs="?", help="Atoms to hide (default: all).")
 
     co = sub.add_parser("color", help="Color a selection with one color, or by chain, secondary structure or element.")
-    co.add_argument("color", help="A PyMOL color name, 0xRRGGBB, or by-chain, by-ss, by-element.")
+    co.add_argument("color", help="A PyMOL color name, 0xRRGGBB, or by-chain, by-ss, by-element, by-role.")
     co.add_argument("selection", nargs="?", help="Atoms to color (default: all).")
     co.add_argument("--carbon", help="Carbon color for by-element.")
     co.add_argument("--palette", choices=PALETTES,
-                    help=f"Palette for by-chain and by-element (default: {DEFAULT_PALETTE}).")
+                    help=f"Palette for by-role, by-chain, by-ss and by-element (default: {DEFAULT_PALETTE}).")
 
     sp = sub.add_parser("spectrum", help="Color a selection by a gradient of B-factor, occupancy or chain position.")
     sp.add_argument("expression", nargs="?", choices=SPECTRUM_EXPRESSIONS, help="Property to map (default: b).")
     sp.add_argument("selection", nargs="?", help="Atoms to color (default: all).")
-    sp.add_argument("--palette", help="Gradient name, for example rainbow, rainbow_rev or blue_white_red.")
+    sp.add_argument("--palette", help="Gradient or quoted colors (default 'gray90 marine').")
     sp.add_argument("--min", dest="minimum", type=float, help="Fixed lower end of the range.")
     sp.add_argument("--max", dest="maximum", type=float, help="Fixed upper end of the range.")
     sp.add_argument("--no-byres", dest="byres", action="store_false", default=None, help="Color each atom by its own value.")
     sp.add_argument("--putty", action="store_true", default=None, help="Also draw a cartoon whose thickness follows the value.")
 
     la = sub.add_parser("label", help="Label residues or atoms.")
-    la.add_argument("selection", help="Atoms to label. Residues are labelled on their CA by default.")
+    la.add_argument("selection", help="Selection to label. Residue labels use a separate object by default.")
     la.add_argument("--text", help='Python expression for the text, for example \'"%%s%%s" %% (resn, resi)\' or name.')
     la.add_argument("--size", type=float, help="Label size in points; negative values are angstrom.")
     la.add_argument("--color", help="Label color.")
@@ -800,9 +802,10 @@ def build_parser() -> argparse.ArgumentParser:
     sty.add_argument("--receptor", help="Receptor chain IDs joined by + (style interface).")
     sty.add_argument("--binder", help="Binder chain IDs joined by + (style interface).")
     sty.add_argument("--cutoff", type=float, help="Distance cutoff in Å (default: 4.5).")
+    sty.add_argument("--contacts", action="store_true", default=None, help="Draw N/O pairs within 3.5 Å in pocket or interface views.")
     sty.add_argument("--labels", action="store_true", default=None,
                     help="Label the residues around the ligand or at the binder interface, most contacts first.")
-    sty.add_argument("--label-limit", type=int, help="Residues to label, most contacts first (default: 8).")
+    sty.add_argument("--label-limit", type=int, help="Residues to label, most contacts first (default: 4).")
     sty.add_argument("--scale", choices=("auto", "0-1", "0-100"),
                      help="Scale of the B-factor column when style is confidence (default: auto).")
     sty.add_argument("--color-by", choices=COLORINGS, help="Surface coloring (default: chain).")
@@ -823,6 +826,14 @@ def build_parser() -> argparse.ArgumentParser:
     ct.add_argument("--limit", type=int, help="Rows to return, nearest first (default: 200; 0 returns all).")
     ct.add_argument("--show", dest="show_name", help="Draw the contacts as dashes under this object name.")
     ct.add_argument("--color", help="Color of the dashes (default: the color of the series).")
+
+    ip = sub.add_parser("plip", help="Classify interactions locally with PLIP. Draw only with --show.")
+    ip.add_argument("receptor", help="Receptor selection in the complex.")
+    ip.add_argument("ligand", help="Ligand selection, including any peptide linkers.")
+    ip.add_argument("--mode", choices=MODES, help="Ligand type. Auto detects peptide chains.")
+    ip.add_argument("--show", dest="show_name", help="Draw the reported contacts in a separate object.")
+    ip.add_argument("--types", choices=tuple(COLORS), nargs="+", help="Limit results and dashes to these interaction types.")
+    ip.add_argument("--nohydro", action="store_true", default=None, help="Keep existing hydrogens without adding any.")
 
     pk = sub.add_parser("pocket", help="List chain residues within a cutoff of a ligand." + READ_ONLY)
     pk.add_argument("ligand", help="Ligand selection.")

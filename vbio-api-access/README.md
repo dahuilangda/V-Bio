@@ -142,10 +142,9 @@ Keep WorkBuddy in the same project directory across turns. Rotate the structure 
 python3 pymol/scripts/pymol_ctl.py start
 python3 pymol/scripts/pymol_ctl.py load model.cif --name complex
 python3 pymol/scripts/pymol_ctl.py inspect
-python3 pymol/scripts/pymol_ctl.py pocket "<ligand selection>" --select pocket
-python3 pymol/scripts/pymol_ctl.py style pocket complex --cavity
-python3 pymol/scripts/pymol_ctl.py status
 ```
+
+Use one view per request. A palette change keeps the current camera. Residue labels are optional and can be deleted as a separate object. For chemical interaction types, install [PLIP separately](pymol/references/troubleshooting.md#optional-plip-installation). `plip` reports interactions locally and draws them only with `--show`.
 
 | Group | Commands |
 | --- | --- |
@@ -155,7 +154,7 @@ python3 pymol/scripts/pymol_ctl.py status
 | Editing | `edit` hydrogens, waters, chain IDs, residue numbers, secondary structure |
 | View | `show`, `hide`, `color`, `spectrum`, `label`, `set`, `get`, `unset`, `setting` |
 | Style | `style` studio, complex, pocket, interface, confidence, surface, align, in the figure series `atlas`, `journal`, `slides` or `mono` |
-| Analysis | `measure`, `contacts`, `pocket`, `interface`, `sasa`, `align` |
+| Analysis | `measure`, `contacts`, `plip`, `pocket`, `interface`, `sasa`, `align` |
 | Maps and fields | `map`, `electrostatics`, `symmetry` |
 | Figures | `camera`, `scene`, `render`, `movie` |
 | Escape hatch | `cmd`, `py` |

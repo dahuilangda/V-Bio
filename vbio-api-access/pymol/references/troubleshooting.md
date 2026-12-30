@@ -81,3 +81,16 @@ Not available, and reported as errors or missing commands when tried:
 | A long operation times out | The command returns, the session keeps working | `status`, then wait. |
 | Hydrogens added with `edit add-hydrogens` | Histidines and hydroxyls may be wrong | Contacts do not need hydrogens. For charges, use a dedicated tool. |
 | Hidden atoms count in measurements | Areas and contacts include them | Selections see all atoms. Remove what must not count. |
+
+
+## Optional PLIP installation
+
+Only interaction classification needs PLIP. Check `doctor` for `plip_bin`. Set `PLIP_BIN` to an executable path before starting the session, or put `plip` on PATH. The client also checks the following isolated environment. Run these commands with Python 3.12 available, for example from an active conda environment.
+
+```bash
+python3.12 -m venv "$HOME/.local/share/vbio/plip"
+"$HOME/.local/share/vbio/plip/bin/python" -m pip install "plip==3.0.2"
+"$HOME/.local/share/vbio/plip/bin/plip" --help
+```
+
+If Open Babel has no suitable wheel for the platform, follow the [PLIP installation guide](https://github.com/pharmai/plip#installation). Keep the PyMOL environment unchanged. Analysis uses local temporary files and removes them on completion.

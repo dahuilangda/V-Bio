@@ -69,6 +69,14 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(cmd.named("turn"), [("y", 120.0), ("y", 120.0)])
         self.assertEqual(cmd.named("frame"), [(2,), (1,)])
 
+    def test_render_failure_restores_the_state_and_view(self) -> None:
+        cmd = RenderCmd()
+        cmd.png = mock.Mock(side_effect=RuntimeError("cannot write image"))
+        with self.assertRaisesRegex(RuntimeError, "cannot write image"):
+            render(cmd, str(self.work / "bad.png"), state=2)
+        self.assertEqual(cmd.named("frame"), [(2,), (1,)])
+        self.assertEqual(cmd.named("set_view"), [((0.5,) * 18,)])
+
     def test_final_layouts_and_invalid_requests(self) -> None:
         result = render(RenderCmd(), str(self.work / "fig.png"), layout="single")
         self.assertEqual((result["width"], result["height"], result["dpi"]), (1051, 840, 300))

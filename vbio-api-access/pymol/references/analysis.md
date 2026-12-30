@@ -1,6 +1,6 @@
 # Analysis
 
-Every analysis command returns JSON and changes nothing unless asked to draw.
+Check the source object, chain IDs and state before measuring. Use the returned JSON for reported values.
 
 ## Inspect first
 
@@ -22,9 +22,25 @@ python3 <skill>/scripts/pymol_ctl.py contacts ligand pocket --limit 0
 
 A contact is a pair of N or O atoms, one in each selection, within the cutoff. `--all` lists every pair of heavy atoms. Rows name both atoms as `object/chain/resn resi/atom` with the distance in Å, nearest first. `count` is the number found and `contacts` holds the nearest `--limit` of them, 200 by default. `--show` draws the listed pairs as dashes.
 
-This is a geometric contact, not proof of a hydrogen bond: charge states, tautomers and proton positions are unknown. Hydrogens are not needed.
+N/O distances alone cannot establish a hydrogen bond. Proton positions, charge states and geometry matter.
 
-For salt bridges, restrict the selections: `contacts "lig and elem N" "pocket and resn ASP+GLU" --cutoff 4.0 --all`. For PyMOL's own polar-contact geometry, draw it with `cmd "distance hb, ligand, pocket, mode=2"`.
+For salt bridges and hydrogen bonds use PLIP. PyMOL polar-contact geometry is also available with `cmd "distance hb, ligand, pocket, mode=2"`.
+
+## Interaction types
+
+Use [PLIP](https://github.com/pharmai/plip/blob/master/DOCUMENTATION.md) for a local interaction profile. Choose one command. By default it returns data and leaves the view unchanged.
+
+```bash
+python3 <skill>/scripts/pymol_ctl.py plip "pred and chain A" "pred and chain B"
+python3 <skill>/scripts/pymol_ctl.py plip pred_receptor pred_binder --mode peptide --types hydrogen_bond salt_bridge --show polar
+python3 <skill>/scripts/pymol_ctl.py plip "pred and polymer" "pred and resn BEN" --mode small-molecule
+```
+
+- Use disjoint selections from one structure in the displayed state. Select one conformation per site. Include the complete peptide and its covalent linker, for example `pred and chain B+C`. Include relevant waters in the receptor for water bridges.
+- Auto mode recognizes at least two protein Cα atoms in the ligand. Specify `--mode peptide` for atypical residues. The temporary PDB uses chain aliases and short codes. Results map back to the original IDs. Stop if PLIP misses a residue or a field cannot be represented.
+- The default allows local hydrogen addition to the temporary copy. Use `--nohydro` for an already protonated model. Record PLIP version, protonation, state and selections for comparisons. Hydrogen orientation and missing atoms affect the assignments.
+- `--types` filters categories. Distances are in Å and angles in degrees. `--show <name>` draws the returned interactions as a separate object when matches exist. Use `object delete <name>` to remove it. Recalculate after changing coordinates.
+- These are geometric assignments. Avoid inferring affinity or strength from counts. If PLIP is unavailable, check `doctor`. Use `contacts` only for a distance question.
 
 ## Pocket
 

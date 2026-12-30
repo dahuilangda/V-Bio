@@ -29,7 +29,8 @@ Ligands, ions and waters are not polymers, so a cartoon of `polymer` does not sh
 
 ```bash
 python3 <skill>/scripts/pymol_ctl.py color marine "pred and chain A"
-python3 <skill>/scripts/pymol_ctl.py color by-chain <object> --palette npg
+python3 <skill>/scripts/pymol_ctl.py color by-role <object> --palette slate
+python3 <skill>/scripts/pymol_ctl.py color by-chain <object> --palette atlas
 python3 <skill>/scripts/pymol_ctl.py color by-ss "pred and polymer"
 python3 <skill>/scripts/pymol_ctl.py color by-element ligand --carbon palegreen
 python3 <skill>/scripts/pymol_ctl.py color atlas_ligand "<object>_lig"
@@ -38,30 +39,42 @@ python3 <skill>/scripts/pymol_ctl.py color atlas_ligand "<object>_lig"
 | Scheme | Result |
 | --- | --- |
 | A color name or `0xRRGGBB` | One color. Names are PyMOL's, for example `marine`, `palegreen`, `gray80`, `deepsalmon`. |
+| `by-role` | Recolor the whole named complex, pocket or interface while retaining its view and representations. Keep quantitative color scales separate. |
 | `by-chain` | Every chain in a palette color, in alphabetical chain order. Identical sequences do not share a color here; `style complex` colors by entity. |
-| `by-ss` | Helices red, sheets yellow, loops green. Recompute secondary structure first with `edit recompute-ss` when the file has none. |
+| `by-ss` | The palette’s binder, pocket and surface colors distinguish helices, sheets and other protein residues. |
 | `by-element` | Nitrogen blue, oxygen red, sulfur yellow, fluorine green, chlorine dark green, phosphorus orange. Carbons keep their color, or take `--carbon`. |
 
 ## Gradients
 
 ```bash
-python3 <skill>/scripts/pymol_ctl.py spectrum b "pred and polymer" --min 0 --max 100 --palette rainbow_rev
-python3 <skill>/scripts/pymol_ctl.py spectrum count "pred and chain A" --palette rainbow
+python3 <skill>/scripts/pymol_ctl.py spectrum b "pred and polymer" --min 0 --max 100 --palette "gray90 marine"
+python3 <skill>/scripts/pymol_ctl.py spectrum count "pred and chain A" --palette "gray90 marine"
 python3 <skill>/scripts/pymol_ctl.py spectrum b "pred and polymer" --putty
 ```
 
-`spectrum` maps `b` (B-factor or pLDDT), `q` (occupancy), `count` (position along each chain) or `pc` (partial charge) onto a gradient. Give both `--min` and `--max` to make figures comparable: pLDDT runs from 0 to 100, or 0 to 1 in some files. Palettes include `rainbow`, `rainbow_rev`, `rainbow2`, `blue_white_red`. `--putty` also draws the cartoon with a thickness that follows the value. The result reports the range used.
+Use `b` for B-factors, `q` for occupancy, `count` for position and `pc` for partial charge. Set the same limits across panels. The default gradient runs from light gray to marine. Use `style confidence` only for known pLDDT values.
 
 ## Labels
 
+Residue labels are optional. Select the source object and residues. Use the layer name in the response, usually `<object>_labels`. These are independent operations.
+
 ```bash
-python3 <skill>/scripts/pymol_ctl.py label "pocket and name CA"
-python3 <skill>/scripts/pymol_ctl.py label ligand --text name --size -0.5 --color black --outline white
-python3 <skill>/scripts/pymol_ctl.py label "pred and resi 45+102" --text '"%s-%s" % (resn, resi)'
-python3 <skill>/scripts/pymol_ctl.py label pocket --clear
+python3 <skill>/scripts/pymol_ctl.py label "pred and chain B and resi 35A+42"
+python3 <skill>/scripts/pymol_ctl.py hide labels pred_labels
+python3 <skill>/scripts/pymol_ctl.py show labels pred_labels
+python3 <skill>/scripts/pymol_ctl.py label "pred and chain B and resi 35A" --clear
+python3 <skill>/scripts/pymol_ctl.py object delete pred_labels
+python3 <skill>/scripts/pymol_ctl.py label pred --clear
 ```
 
-The default atlas label places a short residue code and number in a white box on the Cα. `--every-atom` labels every atom. `--text` is a Python expression over the atom: `resn`, `resi`, `chain`, `name`, `b`. A negative `--size` is in ångström and scales with zoom; a positive one is in points. These labels sit on their atoms and overlap easily: label few residues, or move them with `--position x y z`. For residue names laid out near a pocket or an interface, use `style pocket --labels` or `style interface --labels`.
+The layer uses the original chain, residue code and residue ID including its insertion code, for example `B:MLE 35A`. Toggle or delete it in the object list. Structure exports omit label anchors. A saved session retains them.
+
+```bash
+python3 <skill>/scripts/pymol_ctl.py label "pred and resi 45+102" --text '"%s-%s" % (resn, resi)'
+python3 <skill>/scripts/pymol_ctl.py label ligand --every-atom --text name --size -0.5 --color black --outline white
+```
+
+`--text` accepts a PyMOL atom expression. `--every-atom` or a selection with no Cα places text directly on atoms. A negative size scales with zoom. `--position x y z` sets a manual offset.
 
 ## Settings
 

@@ -10,6 +10,8 @@ from .common import (
     resolve_state_file, sanitize_object_name, selection_names,
 )
 from .inspection import inspect_object
+from .labels import LAYER_MARK, label_layers
+from .secondary import complete_secondary
 from .styling import present
 
 _NON_STRUCTURE_TOKENS = (
@@ -108,6 +110,11 @@ def _describe(cmd: Any, report: dict[str, Any]) -> dict[str, Any]:
     objects = report.get("objects") or [report["object"]]
     report["kind"] = cmd.get_type(objects[0]).split(":")[-1]
     if report["kind"] == "molecule":
+        for obj in [entry["object"] for entry in report.get("templates", [])] + objects:
+            count = complete_secondary(cmd, obj)
+            if count:
+                report.setdefault("inferred_d_residues", {})[obj] = count
+            present(cmd, obj)
         report["atom_count"] = sum(int(cmd.count_atoms(obj)) for obj in objects)
         report["states"] = int(cmd.count_states(objects[0]))
     return report
@@ -188,8 +195,6 @@ def _load_file(cmd: Any, source: Path, name: str | None, member: str | None, wit
     }
     if split_states:
         report["objects"] = [obj for obj in object_names(cmd) if obj == obj_name or obj.startswith(f"{obj_name}_")]
-    for loaded in [entry["object"] for entry in loaded_templates] + (report.get("objects") or [obj_name]):
-        present(cmd, loaded)
     return _describe(cmd, report)
 
 
@@ -202,6 +207,8 @@ def save(cmd: Any, out: str, selection: str = "all", state: str | None = None) -
         if not cmd.get_object_list("all"):
             raise ValueError("The session holds no objects to save. Load a structure first.")
     else:
+        if label_layers(cmd):
+            selection = f"({selection}) and not ({LAYER_MARK})"
         require_atoms(cmd, selection)
     dest.parent.mkdir(parents=True, exist_ok=True)
     if whole_session:
@@ -215,6 +222,9 @@ def save(cmd: Any, out: str, selection: str = "all", state: str | None = None) -
 
 def inspect_session(cmd: Any, object: str | None = None) -> dict[str, Any]:
     objects = object_names(cmd)
+    layers = label_layers(cmd)
+    if object in layers:
+        return {"object": object, "type": "labels", "labels": int(cmd.count_atoms(object))}
     if object is not None:
         if object not in objects:
             raise ValueError(f"Object '{object}' is not loaded. Loaded objects: {', '.join(objects) or '(none)'}.")
@@ -224,13 +234,15 @@ def inspect_session(cmd: Any, object: str | None = None) -> dict[str, Any]:
     listing = []
     for name in objects:
         entry: dict[str, Any] = {"name": name, "type": cmd.get_type(name).split(":")[-1]}
-        if entry["type"] == "molecule":
+        if name in layers:
+            entry["type"] = "labels"
+        elif entry["type"] == "molecule":
             entry["atoms"] = int(cmd.count_atoms(name))
             entry["states"] = int(cmd.count_states(name))
         listing.append(entry)
     return {
         "objects": listing,
-        "molecules": {name: inspect_object(cmd, name) for name in objects if cmd.get_type(name) == MOLECULE},
+        "molecules": {name: inspect_object(cmd, name) for name in objects if name not in layers and cmd.get_type(name) == MOLECULE},
         "selections": {name: int(cmd.count_atoms(name)) for name in selection_names(cmd)},
     }
 

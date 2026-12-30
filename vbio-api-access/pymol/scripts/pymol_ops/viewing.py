@@ -4,13 +4,11 @@ import csv
 from pathlib import Path
 from typing import Any
 
-from .common import RESIDUE_LABEL, atom_rows, object_names, require_atoms
-from .labels import box_style
+from .common import atom_rows, object_names, require_atoms
+from .labels import clear_labels, ranked_residues, residue_layer
 from .series import active
 from .palettes import DEFAULT_PALETTE, ELEMENTS, register_palette
-from .styling import color_elements
-
-COMPACT_LABEL = '(oneletter if oneletter and oneletter != "X" else resn) + resi'
+from .styling import color_elements, recolor
 
 REPRESENTATIONS = (
     "lines", "spheres", "sticks", "ribbon", "cartoon", "dots", "surface", "mesh", "labels", "nonbonded", "nb_spheres",
@@ -57,17 +55,21 @@ def _color_name(cmd: Any, color: str) -> str:
 def color(cmd: Any, color: str, selection: str = "all", carbon: str | None = None, palette: str = DEFAULT_PALETTE) -> dict[str, Any]:
     count = require_atoms(cmd, selection)
     colors: dict[str, str] = {}
-    if color == "by-chain":
+    if color == "by-role":
+        recolor(cmd, selection, palette)
+        colors = {"palette": palette}
+    elif color == "by-chain":
         chains = register_palette(cmd, palette)["chains"]
         for index, chain in enumerate(sorted({row["chain"] for row in atom_rows(cmd, selection)})):
             hex_code = f"0x{chains[index % len(chains)]}"
             cmd.color(f"{palette}_chain_{index % len(chains) + 1}", f"({selection}) and chain '{chain}'")
             colors[chain] = hex_code
     elif color == "by-ss":
-        cmd.color("red", f"({selection}) and ss H")
-        cmd.color("yellow", f"({selection}) and ss S")
-        cmd.color("green", f"({selection}) and ss L")
-        colors = {"helix": "red", "sheet": "yellow", "loop": "green"}
+        register_palette(cmd, palette)
+        colors = {"helix": f"{palette}_binder", "sheet": f"{palette}_pocket", "loop": f"{palette}_surface"}
+        cmd.color(colors["helix"], f"({selection}) and ss H")
+        cmd.color(colors["sheet"], f"({selection}) and ss S")
+        cmd.color(colors["loop"], f"({selection}) and polymer.protein and not ss H+S")
     elif color == "by-element":
         register_palette(cmd, palette)
         color_elements(cmd, selection, _color_name(cmd, carbon) if carbon else None)
@@ -77,7 +79,7 @@ def color(cmd: Any, color: str, selection: str = "all", carbon: str | None = Non
     return {"color": color, "selection": selection, "atoms": count, "colors": colors}
 
 
-def spectrum(cmd: Any, expression: str = "b", selection: str = "all", palette: str = "rainbow", minimum: float | None = None,
+def spectrum(cmd: Any, expression: str = "b", selection: str = "all", palette: str = "gray90 marine", minimum: float | None = None,
              maximum: float | None = None, byres: bool = True, putty: bool = False) -> dict[str, Any]:
     if expression not in SPECTRUM_EXPRESSIONS:
         raise ValueError(f"Unknown spectrum expression '{expression}'. Choose one of: {', '.join(SPECTRUM_EXPRESSIONS)}.")
@@ -99,31 +101,39 @@ def label(cmd: Any, selection: str, text: str | None = None, size: float | None 
           clear: bool = False) -> dict[str, Any]:
     require_atoms(cmd, selection)
     if clear:
-        cmd.hide("labels", selection)
+        clear_labels(cmd, selection)
         return {"selection": selection, "cleared": True}
-    per_residue = not every_atom and int(cmd.count_atoms(f"({selection}) and name CA")) > 0
-    target = f"({selection}) and name CA" if per_residue else selection
-    compact = per_residue and text is None and active(cmd)["series"] == "atlas"
-    expression = text or (RESIDUE_LABEL if per_residue else "name")
-    if compact:
-        expression = COMPACT_LABEL
-        box_style(cmd, target)
+    if position is not None and len(position) != 3:
+        raise ValueError("--position takes three numbers x y z.")
+    ink = _color_name(cmd, color) if color else active(cmd)["label_color"]
+    edge = _color_name(cmd, outline) if outline else None
+    target = selection
+    per_residue = not every_atom and cmd.count_atoms(f"({target}) and name CA and elem C and q > 0") > 0
+    layers = []
     try:
-        cmd.label(target, expression)
+        if per_residue:
+            rows = ranked_residues(cmd, target, None, None)
+            for obj in dict.fromkeys(row["object"] for row in rows):
+                group = [row for row in rows if row["object"] == obj]
+                layers.append(residue_layer(cmd, group, text, ink, arrange=position is None and text is None))
+            target = " or ".join(layers)
+        else:
+            cmd.label(target, text or "name")
+            if color is not None:
+                cmd.set("label_color", ink, target)
     except (NameError, SyntaxError) as exc:
-        raise ValueError(f"Invalid label text '{expression}': {exc}") from None
+        for layer in layers:
+            cmd.delete(layer)
+        raise ValueError(f"Invalid label text '{text}': {exc}") from None
     if size is not None:
-        cmd.set("label_size", float(size))
-    if color is not None:
-        cmd.set("label_color", _color_name(cmd, color))
-    if outline is not None:
-        cmd.set("label_outline_color", _color_name(cmd, outline))
+        for layer in layers or [target]:
+            cmd.set("label_size", float(size), layer)
+    if edge:
+        cmd.set("label_outline_color", edge, target)
     if position is not None:
-        if len(position) != 3:
-            raise ValueError("--position takes three numbers x y z.")
-        cmd.set("label_position", [float(value) for value in position])
-    return {"selection": selection, "text": expression, "per_residue": per_residue,
-            "atoms": int(cmd.count_atoms(f"rep labels and ({selection})"))}
+        cmd.set("label_position", [float(value) for value in position], target)
+    return {"selection": selection, "text": text or ("residue" if per_residue else "name"),
+            "per_residue": per_residue, "layers": layers, "atoms": int(cmd.count_atoms(f"rep labels and ({target})"))}
 
 
 def _coerce(kind: int, value: Any) -> Any:
@@ -149,7 +159,10 @@ def _coerce(kind: int, value: Any) -> Any:
 
 
 def _kind(cmd: Any, name: str) -> int:
-    return int(cmd.get_setting_tuple(name)[0])
+    try:
+        return int(cmd.get_setting_tuple(name)[0])
+    except KeyError:
+        raise ValueError(f"Error: unknown Setting: '{name}'.") from None
 
 
 def _scope(cmd: Any, name: str, selection: str | None) -> str:

@@ -5,6 +5,7 @@ from typing import Any, Callable
 
 from .commands import run_command, run_python
 from .labels import settle_labels
+from .interactions import plip
 from .loading import inspect_session, load, save, sequence
 from .maps import electrostatics, map_object, symmetry
 from .measuring import align_structures, analyze_interface, analyze_pocket, compute_sasa, find_contacts, measure
@@ -38,6 +39,7 @@ OPERATIONS: dict[str, Callable[..., Any]] = {
     "style": style_object,
     "measure": measure,
     "contacts": find_contacts,
+    "plip": plip,
     "pocket": analyze_pocket,
     "interface": analyze_interface,
     "sasa": compute_sasa,

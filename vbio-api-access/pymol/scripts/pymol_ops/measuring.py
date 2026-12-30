@@ -135,7 +135,7 @@ def find_contacts(cmd: Any, sel1: str, sel2: str, cutoff: float = 3.5, polar_onl
             cmd.distance(show_name, f"({sel1}) and elem N+O", f"({sel2}) and elem N+O", cutoff=float(cutoff))
         else:
             cmd.distance(show_name, sel1, sel2, cutoff=float(cutoff))
-        cmd.color(color or active(cmd)["leader"], show_name)
+        cmd.color(color or f"{active(cmd)['palette']}_contact", show_name)
         cmd.hide("labels", show_name)
     return {
         "cutoff": float(cutoff),
@@ -151,7 +151,7 @@ def analyze_pocket(cmd: Any, ligand: str, object: str | None = None, cutoff: flo
                    select_name: str | None = None) -> dict[str, Any]:
     require_atoms(cmd, ligand)
     scope = f"({object}) and ({CHAIN_SELECTION})" if object else CHAIN_SELECTION
-    pocket_expr = f"byres (({scope}) within {float(cutoff):.3f} of ({ligand}))"
+    pocket_expr = f"byres ((({scope}) and not (byres ({ligand}))) within {float(cutoff):.3f} of ({ligand}))"
     if select_name:
         cmd.select(select_name, pocket_expr)
     lig_atoms = list(atom_lookup(cmd, ligand).values())

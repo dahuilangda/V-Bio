@@ -23,7 +23,7 @@ SAMPLES = {
     "get": ["get", "stick_radius"], "unset": ["unset", "stick_radius", "ligand"], "setting": ["setting", "ray_trace_mode"],
     "style complex": ["style", "complex", "m"], "style studio": ["style", "studio"],
     "style align": ["style", "align", "a", "--target", "b"], "measure": ["measure", "distance", "a", "b"],
-    "contacts": ["contacts", "ligand", "pocket"], "pocket": ["pocket", "resn LIG"], "interface": ["interface", "a", "b"],
+    "plip": ["plip", "a", "b"], "contacts": ["contacts", "ligand", "pocket"], "pocket": ["pocket", "resn LIG"], "interface": ["interface", "a", "b"],
     "sasa": ["sasa", "polymer"], "align": ["align", "a", "b"], "electrostatics": ["electrostatics", "m"],
     "symmetry": ["symmetry", "m"], "map": ["map", "info", "density"], "camera": ["camera", "get"],
     "scene": ["scene", "list"], "render": ["render", "fig.png"], "movie": ["movie"], "cmd": ["cmd", "count_atoms"],

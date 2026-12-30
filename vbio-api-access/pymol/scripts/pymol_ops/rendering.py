@@ -11,7 +11,7 @@ from typing import Any
 
 from .common import require_atoms
 from .framing import face
-from .labels import has_labels, print_labels, reflow_labels, screen_labels
+from .labels import has_labels, print_labels, reflow_labels, viewport_aspect
 from .series import active
 
 LAYOUTS: dict[str, tuple[int, int, int]] = {
@@ -113,19 +113,22 @@ def _print_frame(cmd: Any, width: int, height: int) -> Iterator[float | None]:
     scale = None
     settings = {name: cmd.get(name) for name in RENDER_SETTINGS}
     view = cmd.get_view()
+    labeled = has_labels(cmd)
+    if labeled:
+        settings.update({key: cmd.get(key) for key in ("label_size", "label_outline_color")})
     try:
         cmd.set("max_threads", RENDER_THREADS)
-        if look["series"] == "atlas" and (has_labels(cmd) or cmd.count_atoms("enabled and rep labels")):
+        if look["series"] == "atlas" and (labeled or cmd.count_atoms("enabled and rep labels")):
             cmd.set("ray_trace_mode", 0)
-        if has_labels(cmd):
+        if labeled:
             scale = print_labels(cmd, width, height, look["label_size"], look["outline"])
         yield scale
     finally:
         cmd.set_view(view)
-        if scale is not None:
-            screen_labels(cmd, look["screen_label_size"])
         for name, value in settings.items():
             cmd.set(name, value)
+        if labeled:
+            reflow_labels(cmd, viewport_aspect(cmd))
 
 
 def _write(cmd: Any, target: Path, width: int, height: int, dpi: int) -> None:
@@ -154,7 +157,7 @@ def render(cmd: Any, out: str, layout: str = "hd", width: int | None = None, hei
     first.parent.mkdir(parents=True, exist_ok=True)
     targets = [first] if views == 1 else [first.with_name(f"{first.stem}_{index:02d}{first.suffix}") for index in range(1, views + 1)]
     frame = int(cmd.get_setting_int("state"))
-    with _print_frame(cmd, w, h):
+    with _print_frame(cmd, w, h) as scale:
         if transparent is not None:
             cmd.set("ray_opaque_background", 0 if transparent else 1)
         if draft:
@@ -165,13 +168,17 @@ def render(cmd: Any, out: str, layout: str = "hd", width: int | None = None, hei
             cmd.set("ray_shadow", 1 if shadows else 0)
         if state is not None:
             cmd.frame(int(state))
-        cmd.deselect()
-        for index, target in enumerate(targets):
-            _write(cmd, target, w, h, d)
-            if index + 1 < len(targets):
-                cmd.turn("y", 360.0 / views)
-        if state is not None:
-            cmd.frame(frame)
+        try:
+            cmd.deselect()
+            for index, target in enumerate(targets):
+                if scale is not None and (index or state is not None):
+                    reflow_labels(cmd, w / h, scale)
+                _write(cmd, target, w, h, d)
+                if index + 1 < len(targets):
+                    cmd.turn("y", 360.0 / views)
+        finally:
+            if state is not None:
+                cmd.frame(frame)
     _written(targets, "image file")
     result: dict[str, Any] = {"png": str(targets[0]), "width": w, "height": h, "dpi": d, "draft": draft,
                               "bytes": targets[0].stat().st_size}

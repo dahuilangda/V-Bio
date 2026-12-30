@@ -142,10 +142,9 @@ python3 pymol/scripts/pymol_ctl.py doctor
 python3 pymol/scripts/pymol_ctl.py start
 python3 pymol/scripts/pymol_ctl.py load model.cif --name complex
 python3 pymol/scripts/pymol_ctl.py inspect
-python3 pymol/scripts/pymol_ctl.py pocket "<配体选择>" --select pocket
-python3 pymol/scripts/pymol_ctl.py style pocket complex --cavity
-python3 pymol/scripts/pymol_ctl.py status
 ```
+
+按需选择视图。仅换配色会保留当前视角。残基编号默认关闭，添加后可在对象列表中单独隐藏或删除。需要识别相互作用类型时，可[单独安装 PLIP](pymol/references/troubleshooting.md#optional-plip-installation)。`plip` 在本地分析，仅在指定 `--show` 时绘制虚线。
 
 | 分组 | 命令 |
 | --- | --- |
@@ -155,7 +154,7 @@ python3 pymol/scripts/pymol_ctl.py status
 | 编辑 | `edit` 处理氢原子、水、链名、残基编号、二级结构 |
 | 视图 | `show`、`hide`、`color`、`spectrum`、`label`、`set`、`get`、`unset`、`setting` |
 | 样式 | `style` 的 studio、complex、pocket、interface、confidence、surface、align，系列有 `atlas`、`journal`、`slides`、`mono` |
-| 分析 | `measure`、`contacts`、`pocket`、`interface`、`sasa`、`align` |
+| 分析 | `measure`、`contacts`、`plip`、`pocket`、`interface`、`sasa`、`align` |
 | 图与场 | `map`、`electrostatics`、`symmetry` |
 | 成图 | `camera`、`scene`、`render`、`movie` |
 | 原生命令 | `cmd`、`py` |

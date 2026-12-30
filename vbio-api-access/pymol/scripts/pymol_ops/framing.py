@@ -107,7 +107,36 @@ def face(cmd: Any, focus: str, context: str) -> list[float]:
     original = list(current)
     for row in range(3):
         for column in range(3):
-            current[ROTATION + 3 * row + column] = sum(turn[axis][row] * original[ROTATION + 3 * axis + column]
+            current[ROTATION + 3 * row + column] = sum(turn[column][axis] * original[ROTATION + 3 * row + axis]
                                                         for axis in range(3))
     cmd.set_view(current)
     return current
+
+
+def peptide_view(cmd: Any, focus: str, receptor: str, frame_selection: str, *, overview: bool, padding: float) -> None:
+    trace = cmd.get_model(f"({focus}) and name CA and elem C and q > 0").atom
+    if len(trace) < 2:
+        frame(cmd, frame_selection, padding)
+        return
+    current = face(cmd, focus, receptor) if receptor else read_view(cmd)
+    points = [camera_point(current, a.coord)[:2] for a in trace]
+    start, end = max(((a, b) for i, a in enumerate(points) for b in points[i + 1:]), key=lambda pair: math.dist(*pair))
+    angle = math.degrees(math.atan2(end[1] - start[1], end[0] - start[0]))
+    cmd.turn("z", 12.0 - angle)
+    if overview and receptor:
+        cmd.turn("x", -27.0)
+    cmd.zoom(frame_selection, FRAME_BUFFER)
+    view = read_view(cmd)
+    projected = [camera_point(view, a.coord) for a in cmd.get_model(frame_selection).atom]
+    if not projected or not orthographic(view):
+        return
+    x, y, z = zip(*projected)
+    width, height = cmd.get_viewport()
+    aspect = width / height if width and height else 4 / 3
+    margin = 2.0 if overview else 1.6
+    half = max(((max(x) - min(x)) / 2 + margin) / aspect, (max(y) - min(y)) / 2 + margin) * (1.0 + padding)
+    distance = half / math.tan(math.radians(view[PROJECTION]) / 2)
+    view[ORIGIN:ORIGIN + 3] = model_point(view, [(max(x) + min(x)) / 2, (max(y) + min(y)) / 2, 0.0])
+    view[CAMERA + 2] = -distance
+    view[NEAR:NEAR + 2] = [max(1.0, distance - max(z) - 8), distance - min(z) + 8]
+    cmd.set_view(view)

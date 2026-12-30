@@ -1,6 +1,6 @@
 # Figures
 
-A figure is a series, a motif and a camera. Pick the series for where the figure goes, the motif for the question it answers, and adjust the live view. Render only for a requested export.
+Choose one motif for the requested view. The examples below are alternatives. Render only for a requested export.
 
 ## Series
 
@@ -24,12 +24,12 @@ A series fixes the background, the light, the outlines, the ribbon shape, the st
 
 ```bash
 python3 <skill>/scripts/pymol_ctl.py style studio
-python3 <skill>/scripts/pymol_ctl.py style complex <object> --surface 0.6
+python3 <skill>/scripts/pymol_ctl.py style complex <object> --palette slate
 python3 <skill>/scripts/pymol_ctl.py style pocket <object>
 python3 <skill>/scripts/pymol_ctl.py style pocket <object> --ligand "<residue name>" --cutoff 5 --labels --label-limit 6
 python3 <skill>/scripts/pymol_ctl.py style pocket <object> --cavity
 python3 <skill>/scripts/pymol_ctl.py style interface <object>
-python3 <skill>/scripts/pymol_ctl.py style interface <object> --receptor "<chains>" --binder "<chains>" --hotspot --labels
+python3 <skill>/scripts/pymol_ctl.py style interface <object> --receptor A --binder B --palette sage --side-chains
 python3 <skill>/scripts/pymol_ctl.py style confidence <object>
 python3 <skill>/scripts/pymol_ctl.py style confidence <object> --scale 0-1
 python3 <skill>/scripts/pymol_ctl.py style surface <object> --color-by yrb
@@ -40,35 +40,21 @@ python3 <skill>/scripts/pymol_ctl.py style align <mobile> --target <target> --al
 | --- | --- | --- |
 | `studio` | Nothing new. Applies the series to what is shown. | `--series`, `--palette`, `--transparent` |
 | `complex` | The whole object: cartoon by chain, ligands, non-natural residues, ions. | `--surface t` adds a chain-colored surface |
-| `pocket` | A ligand in front, the side chains around it, polar contacts. The camera looks into the pocket. | `--ligand`, `--cutoff`, `--cavity`, `--surface t`, `--labels`, `--label-limit` |
-| `interface` | The binder as a cartoon on the receptor surface with polar contacts. The camera looks at the interface from the binder. | `--receptor`, `--binder`, `--cutoff`, `--hotspot`, `--side-chains`, `--surface t`, `--labels`, `--label-limit` |
+| `pocket` | Ligand and surrounding side chains. | `--ligand`, `--cutoff`, `--cavity`, `--surface t`, `--contacts`, `--labels`, `--label-limit` |
+| `interface` | Binder on the receptor surface. | `--receptor`, `--binder`, `--cutoff`, `--hotspot`, `--side-chains`, `--surface t`, `--contacts`, `--labels`, `--label-limit` |
 | `confidence` | Cartoon in four pLDDT bands. | `--scale auto`, `0-1`, `0-100` |
 | `surface` | Polymer surface by chain, or by YRB hydrophobicity. | `--color-by chain`, `yrb`; `--surface t` |
 | `align` | Target as a gray ghost, mobile in color, RMSD reported. | `--target`, `--align-method align`, `super`, `cealign` |
 
-| Question | Motif |
-| --- | --- |
-| What does the complex look like | `complex` |
-| How does a small molecule or a peptide sit in its pocket | `pocket`, with `--labels` for the residues |
-| How deeply is the ligand buried | `pocket --cavity` |
-| How does a binder dock onto a target, and which part of the target it touches | `interface --hotspot` |
-| Which parts of a prediction to trust | `confidence` |
-| Is a surface hydrophobic or charged | `surface --color-by yrb` |
-| Did a prediction reproduce a template | `align` |
+## Peptides and ligands
 
-Rules the motifs follow:
-
-- A ligand is every non-polymer, non-ion residue. Name it with `--ligand` when the file holds more than one.
-- `interface` takes the shortest chain as the binder and the chains it touches as the receptor. Give both when the complex has more chains. `inspect` reports a blank chain ID as `_`, and `--receptor _` names it.
-- `--hotspot` colors the receptor surface within 4 Å of the binder. `--side-chains` adds the side chains of the binder at the interface; they are left out by default so the surface stays clean.
-- `--cavity` cuts the receptor surface open just in front of the ligand, in place of the cartoon. `--surface t` sets the transparency of that surface.
-- `--labels` ranks contacting residues. In `atlas`, standard amino acids use one letter and the original residue number. Modified residues retain their codes. Duplicate names get a chain prefix. The label is a white box placed near the Cα without a pointer. `--label-limit` caps the count. Check the labels in the window after a change of angle.
-- `atlas` uses cylindrical helices for overviews of objects with at least 600 polymer residues and ribbons for smaller objects. Pass `--keep-view` to preserve the current camera. In pockets and interfaces with side chains, the ribbon follows the backbone more closely. Ligand sticks are thicker than side chains. Use `set valence 1` after styling to show bond orders or `render --mode outline` for contours. Other series retain leader lines.
-- Every motif keeps all atoms, hides waters and non-polar hydrogens, and replaces what an earlier `style` built for the same object.
-
-`style` names what it creates and reports the names. Selections: `<object>_lig`, `<object>_pocket`, `<object>_receptor`, `<object>_binder`, `<object>_interface`, `<object>_binder_interface`. Objects: `<object>_receptor_surface` for a receptor surface, `<object>_hbonds` for the dashes, `<object>_labels_leaders` for series with leader lines. Use them in later selections: `camera zoom "<object>_pocket" 3`.
-
-For a combination the motifs do not cover, build it: `select`, `show`, `hide`, `color`, `label`, then `style studio` for the series.
+- Read the chain types and `secondary_structure` from `inspect`. For a peptide on a protein, choose `complex` for an overview or `interface` for a binding surface. Give chain IDs explicitly for repeated complexes. Use `+` for grouped chains and `_` for a blank ID.
+- The viewer keeps existing helices and sheets. An unassigned all-D chain with at least three consistent stereocenters can be assigned by DSS on a temporary mirrored copy of state 1. Only H/S assignments are copied back. Check `inferred_d_residues` in the load result. A missing or mixed-chirality trace may stay unassigned.
+- Use ribbons for structured peptides and sticks to show short loops, closures or linkers. Do not invent helices. Check the original bonds when the file lacks a connection. Use `show cartoon` or `show sticks` for a targeted override.
+- `--side-chains` shows binder side chains at the interface. `--hotspot` tints receptor surface within 4 Å. For a small molecule use `pocket` and name the ligand with `--ligand`. Add `--cavity` only for a cutaway.
+- Contacts and labels are opt-in. `--contacts` shows N/O pairs within 3.5 Å. Use `plip` for chemical categories. `--labels` ranks residues by nearby partner atoms and labels up to four by default. Set `--label-limit` for another count.
+- `--keep-view` preserves the current camera. For just a palette change use `color by-role <object> --palette sand`.
+- Read the returned selections before further edits. The surface, distance dashes and any residue labels are separate objects. Delete a label object by its returned name. A new motif replaces the previous motif's selections and surface.
 
 ## Camera and scenes
 
@@ -101,7 +87,7 @@ python3 <skill>/scripts/pymol_ctl.py render turn_01.png --layout square --views 
 python3 <skill>/scripts/pymol_ctl.py render figure.png --width 1200 --height 600
 ```
 
-A draft is 960 px wide at 150 dpi and takes a few seconds. A final render is ray traced at 300 dpi. `--mode` is `plain`, `outline` for colored outlines, `mono` for black outlines on white, or `cartoon` for outlines on the ribbon only; it overrides the series for one image. `--shadows` and `--no-shadows` override the shadows for one image. `--views N` renders N views turned about the vertical axis into `turn_01.png` to `turn_0N.png`. `--width`, `--height` and `--dpi` override the layout. Render restores the view, the settings, the labels and the state afterwards.
+A draft is 960 px wide at 150 dpi and takes a few seconds. The default output metadata is 300 dpi. Set pixel dimensions for the final print size. `--mode` is `plain`, `outline` for colored outlines, `mono` for black outlines on white, or `cartoon` for outlines on the ribbon only; it overrides the series for one image. `--shadows` and `--no-shadows` override the shadows for one image. `--views N` renders N views turned about the vertical axis into `turn_01.png` to `turn_0N.png`. `--width`, `--height` and `--dpi` override the layout. Render restores the view, the settings, the labels and the state afterwards.
 
 The first render in a session loads fonts and shaders and is the slowest. Ray tracing uses up to 16 threads for the time of the render. A transparent cartoon with outlines is the costliest combination: a one-column figure then takes about half a minute, and `--mode plain` renders several times faster. Pass `--timeout` above the default 300 s when a render of a large complex needs more.
 
@@ -118,10 +104,10 @@ The first render in a session loads fonts and shaders and is the slowest. Ray tr
 ## Composition
 
 1. One focal element per panel. The motifs already mute the context: a light receptor, a colored ligand or binder.
-2. Start with three or four labels. If a site is crowded, rotate the camera or split the detail across panels.
+2. If labels were requested, check the original numbering and legibility at the intended print size.
 3. Hide what the panel is not about: `hide everything "<object> and chain <chain>"`.
 4. Keep one series for all panels of a figure, and one palette when the panels share chains.
-5. Open every draft. Framing, clipped surfaces and hidden ligands are invisible in JSON.
+5. Check the requested output for clipping and hidden partners.
 
 ## Movies
 

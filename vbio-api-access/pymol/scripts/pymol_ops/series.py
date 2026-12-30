@@ -26,23 +26,23 @@ _MATTE = {
     "ambient_occlusion_mode": 2, "ambient_occlusion_scale": 3,
 }
 _SETTINGS = {**_CAMERA, **_RIBBON, **_MATERIAL, **_MATTE}
-_PAPER = {"background": "white", "label_color": "0x1F2933", "outline": "white", "leader": None,
+_PAPER = {"background": "white", "label_color": "0x1F2933", "outline": "white",
           "label_size": 15, "screen_label_size": 22}
 
 SERIES: dict[str, dict[str, Any]] = {
     "atlas": {
-        **_PAPER, "outline": "-1", "label_color": "0x365767", "palette": DEFAULT_PALETTE, "context_transparency": 0.54,
+        **_PAPER, "label_color": "0x233640", "label_size": 20, "palette": DEFAULT_PALETTE, "context_transparency": 0.54,
         "stick_radii": {"ligand": 0.14, "pocket": 0.095, "interface": 0.10},
         "detail": {
-            "ray_trace_mode": 0, "ray_shadows": 0, "cartoon_smooth_loops": 0, "cartoon_loop_radius": 0.12,
-            "cartoon_oval_width": 0.12, "cartoon_rect_width": 0.12, "cartoon_round_helices": 0, "cartoon_flat_sheets": 0,
+            "ray_trace_mode": 0, "ray_shadows": 0, "cartoon_smooth_loops": 0, "cartoon_loop_radius": 0.18,
+            "cartoon_oval_width": 0.18, "cartoon_rect_width": 0.18, "cartoon_round_helices": 0, "cartoon_flat_sheets": 0,
         },
         "settings": {
-            **_SETTINGS, "ray_trace_mode": 1, "ray_trace_color": "0x79737F", "ray_trace_gain": 0.008,
-            "ray_shadows": 1, "ambient": 0.50, "direct": 0.22, "reflect": 0.43, "specular": 0.07, "shininess": 45,
-            "ambient_occlusion_scale": 2, "cartoon_sampling": 14, "cartoon_smooth_loops": 1,
-            "cartoon_loop_radius": 0.13, "cartoon_oval_width": 0.19, "cartoon_oval_length": 1.05,
-            "cartoon_rect_width": 0.15, "cartoon_rect_length": 0.96, "cartoon_flat_sheets": 1,
+            **_SETTINGS, "ray_trace_mode": 0, "ray_trace_color": "0x79737F", "ray_trace_gain": 0.008,
+            "ray_shadows": 0, "ambient": 0.42, "direct": 0.29, "reflect": 0.48, "specular": 0.09, "shininess": 45,
+            "ambient_occlusion_scale": 2, "cartoon_sampling": 22, "cartoon_smooth_loops": 1,
+            "cartoon_loop_radius": 0.22, "cartoon_oval_width": 0.22, "cartoon_oval_length": 1.0,
+            "cartoon_rect_width": 0.25, "cartoon_rect_length": 1.12, "cartoon_flat_sheets": 1,
             "stick_quality": 20, "stick_nub": 0.25, "stick_ball": 1, "stick_ball_ratio": 1.03, "valence": 0,
             "label_font_id": 5, "label_padding": [0.14, 0.08, 0.0], "dash_radius": 0.045, "dash_gap": 0.24,
         },
@@ -52,8 +52,8 @@ SERIES: dict[str, dict[str, Any]] = {
         "settings": {**_SETTINGS, "ray_trace_mode": 1, "ray_trace_color": "0x3D434C", "ray_trace_gain": 0.04},
     },
     "slides": {
-        "palette": "tableau", "background": "0x14181D", "label_color": "0x14181D", "outline": "white",
-        "leader": "0xE6EBF2", "label_size": 18, "screen_label_size": 26, "context_transparency": 0.55,
+        "palette": "tableau", "background": "0x14181D", "label_color": "0xE6EBF2", "outline": "0x14181D",
+        "label_size": 18, "screen_label_size": 26, "context_transparency": 0.55,
         "settings": {**_SETTINGS, "ray_trace_mode": 0},
     },
     "mono": {
@@ -77,7 +77,7 @@ def look(name: str, palette: str | None = None, transparent: bool = False) -> di
     return {
         "series": name, "palette": colors, "transparent": transparent,
         "context_transparency": chosen["context_transparency"], "label_color": chosen["label_color"],
-        "outline": chosen["outline"], "leader": chosen["leader"] or f"{colors}_contact",
+        "outline": chosen["outline"],
         "label_size": chosen["label_size"], "screen_label_size": chosen["screen_label_size"],
     }
 

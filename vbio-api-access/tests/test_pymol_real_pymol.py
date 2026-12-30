@@ -246,6 +246,22 @@ class DataTests(SessionCase):
         self.assertEqual(chain["chain"], "A")
         self.assertIn("Object 'ghost' is not loaded", self.fails("inspect", "ghost"))
 
+    def test_mirrored_helix_keeps_its_pose_and_author_assignments(self) -> None:
+        self.ask("py", "cmd.fab('AAAAAAAAAAAA', 'helix', ss=1, chain='B'); cmd.remove('hydro'); "
+                 "cmd.alter_state(1, 'helix', 'x=-x'); cmd.alter('helix', \"ss=''\")")
+        path = self.work / "helix.pdb"
+        self.ask("save", path, "--selection", "helix")
+        loaded = self.ask("load", path, "--name", "mirror")
+        self.assertGreaterEqual(self.count("mirror and name CA and ss H"), 8)
+        self.assertEqual(self.names(), ["helix", "mirror"])
+        self.ask("py", "stored.xyz=cmd.get_coords('mirror').tolist(); cmd.alter('mirror and resi 5', \"ss='S'\")")
+        self.ask("style", "complex", "mirror")
+        self.assertEqual(self.count("mirror and resi 5 and name CA and ss S"), 1)
+        self.ask("edit", "recompute-ss", "mirror")
+        self.assertGreaterEqual(self.count("mirror and name CA and ss H"), 8)
+        self.ask("py", "assert stored.xyz == cmd.get_coords('mirror').tolist()")
+        self.assertEqual(loaded["atom_count"], self.count("mirror"))
+
     def test_saving_follows_the_file_type_and_the_state(self) -> None:
         self.load()
         self.ask("object", "copy", "second", "pred")
@@ -270,6 +286,26 @@ class DataTests(SessionCase):
         self.assertIn("has one state", self.fails("states", "split", "pred"))
         self.ask("object", "delete", "joined", "joined_state0001", "joined_state0002", "copy")
         self.assertEqual(self.ask("object", "list")["objects"], [{"name": "pred", "type": "molecule", "atoms": 8, "states": 1}])
+
+    def test_local_plip_uses_a_separate_optional_overlay(self) -> None:
+        if not self.ask("doctor").get("plip_bin"):
+            self.skipTest("PLIP is not installed")
+        if not rcsb_reachable():
+            self.skipTest("files.rcsb.org is not reachable")
+        self.ask("load", "3PTB", "--name", "trypsin", timeout=180)
+        selections = ("trypsin and polymer", "trypsin and resn BEN")
+        view = self.ask("camera", "get")
+        profile = self.ask("plip", *selections)
+        self.assertEqual((profile["mode"], profile["ligand_residues"]), ("small-molecule", 1))
+        self.assertTrue(profile["interactions"])
+        self.assertIsNone(profile["object"])
+        self.assertEqual(self.names(), ["trypsin"])
+        overlay = self.ask("plip", *selections, "--types", "hydrophobic_interaction", "--show", "contacts_layer")
+        self.assertEqual(overlay["object"], "contacts_layer")
+        self.assertEqual(set(overlay["counts"]), {"hydrophobic_interaction"})
+        self.assertEqual(self.ask("camera", "get"), view)
+        self.ask("object", "delete", "contacts_layer")
+        self.assertEqual(self.names(), ["trypsin"])
 
     def test_structures_are_fetched_from_the_rscb_and_analysed(self) -> None:
         if not rcsb_reachable():
@@ -366,7 +402,7 @@ class ViewTests(SessionCase):
     def test_color_schemes_and_gradients(self) -> None:
         self.assertEqual(self.ask("color", "marine", self.HEAVY)["atoms"], self.count(self.HEAVY))
         self.assertEqual(self.ask("color", "by-chain", "pred and polymer")["colors"], {"A": "0x83B8CB"})
-        self.assertEqual(self.ask("color", "by-ss", self.HEAVY)["colors"]["helix"], "red")
+        self.assertEqual(self.ask("color", "by-ss", self.HEAVY)["colors"]["helix"], "atlas_binder")
         self.assertEqual(self.ask("color", "by-element", "pred and resn LIG", "--carbon", "palegreen")["colors"]["carbon"], "palegreen")
         self.assertIn("Unknown color", self.fails("color", "no_such_color", "pred"))
         self.assertEqual(self.ask("spectrum", "b", "pred", "--min", "0", "--max", "100")["range"], [0.0, 100.0])
@@ -374,9 +410,24 @@ class ViewTests(SessionCase):
 
     def test_labels_and_settings(self) -> None:
         labelled = self.ask("label", "receptor and resi 1-3")
-        self.assertEqual((labelled["per_residue"], self.count("receptor and resi 1-3 and rep labels")), (True, 3))
-        self.ask("label", "receptor and resi 1-3", "--clear")
-        self.assertEqual(self.count("receptor and resi 1-3 and rep labels"), 0)
+        self.assertTrue(labelled["per_residue"])
+        self.assertEqual(labelled["layers"], ["receptor_labels"])
+        self.assertEqual(self.count("receptor_labels and rep labels"), 3)
+        self.assertEqual(self.count("receptor and rep labels"), 0)
+        self.ask("save", self.work / "with_labels.cif")
+        self.assertNotIn("VLBL", (self.work / "with_labels.cif").read_text())
+        self.ask("hide", "labels", "receptor_labels")
+        self.assertEqual(self.count("receptor_labels and rep labels"), 0)
+        self.ask("show", "labels", "receptor_labels")
+        self.ask("label", "receptor and resi 2", "--clear")
+        self.assertEqual(self.count("receptor_labels and rep labels"), 2)
+        self.ask("render", self.work / "labels.png", "--width", 320, "--height", 240, "--views", 2)
+        self.ask("py", "cmd.delete('receptor_labels')")
+        self.ask("camera", "turn", "y", "12")
+        self.assertEqual(self.count("rep labels"), 0)
+        self.ask("label", "receptor and resi 1-3")
+        self.ask("label", "receptor", "--clear")
+        self.assertEqual(self.count("rep labels"), 0)
         self.assertEqual(self.ask("label", "pred and resn LIG", "--text", "name", "--color", "black")["atoms"], 2)
         self.assertIn("Invalid label text", self.fails("label", "pred", "--text", "no_such_var"))
         self.assertEqual(self.ask("set", "cartoon_transparency", "0.5", "receptor")["value"], "0.50000")
@@ -510,7 +561,7 @@ class SceneTests(SessionCase):
 
     def test_styles_keep_the_atoms_and_name_their_selections(self) -> None:
         pocket = self.ask("style", "pocket", "pred", "--ligand", "LIG")
-        self.assertEqual((pocket["selections"], pocket["polar_contacts"], pocket["cutaway"]), ({"ligand": "pred_lig", "pocket": "pred_pocket"}, 0, False))
+        self.assertEqual((pocket["selections"], pocket["polar_contacts"], pocket["cutaway"]), ({"ligand": "pred_lig", "pocket": "pred_pocket"}, None, False))
         self.assertEqual((pocket["series"], pocket["palette"]), ("atlas", "atlas"))
         self.assertEqual(self.count("pred and resn HOH"), 1)
         self.assertEqual(self.count("pred_pocket"), 1)
@@ -520,7 +571,11 @@ class SceneTests(SessionCase):
                         "cmd.create('complex', 'host or lig')")
         labelled = self.ask("style", "pocket", "complex", "--ligand", "LIG", "--labels")
         self.assertGreaterEqual(len(labelled["labels"]["labeled"]), 1)
-        self.assertEqual((labelled["labels"]["leaders"], labelled["series"]), (None, "atlas"))
+        self.assertEqual((labelled["labels"]["layer"], labelled["series"]), ("complex_labels", "atlas"))
+        again = self.ask("style", "pocket", "complex", "--ligand", "LIG", "--labels")
+        self.assertEqual(again["labels"]["layer"], "complex_labels")
+        self.ask("style", "complex", "complex")
+        self.assertNotIn("complex_labels", self.names())
         self.ask("py", "cmd.alter('pred and chain A', \"chain='B'\"); cmd.create('bound', 'host or (pred and chain B and polymer)')")
         blank = self.ask("style", "interface", "bound", "--hotspot")
         self.assertEqual((blank["selections"]["receptor"], blank["selections"]["surface"]), ("bound_receptor", "bound_receptor_surface"))

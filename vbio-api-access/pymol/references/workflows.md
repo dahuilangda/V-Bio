@@ -10,34 +10,33 @@ python3 <skill>/scripts/pymol_ctl.py load <file> --name <object>
 python3 <skill>/scripts/pymol_ctl.py inspect
 ```
 
-## Keep my angle and label the pocket
+## Add labels without moving the camera
 
 ```bash
-python3 <skill>/scripts/pymol_ctl.py status
-python3 <skill>/scripts/pymol_ctl.py style pocket <object> --labels --label-limit 4 --keep-view
+python3 <skill>/scripts/pymol_ctl.py label "pred and chain A and resi 32+41"
 ```
 
-## The ligand in its pocket, with the residues around it
+## Show a pocket or interface
+
+Choose one view. Keep existing edits for a request that only changes color.
 
 ```bash
-python3 <skill>/scripts/pymol_ctl.py style pocket <object> --labels
+python3 <skill>/scripts/pymol_ctl.py style pocket <object> --ligand BEN
+python3 <skill>/scripts/pymol_ctl.py style interface <object> --receptor A --binder B --palette sage
+python3 <skill>/scripts/pymol_ctl.py color by-role <object> --palette slate
+```
+
+## Answer a structural question without restyling
+
+Use the selections from the current session. For a peptide include any attached linker. Choose the measurement the user requested.
+
+```bash
 python3 <skill>/scripts/pymol_ctl.py pocket "<object>_lig" --object <object>
 python3 <skill>/scripts/pymol_ctl.py contacts "<object>_lig" "<object>_pocket" --cutoff 3.5
-python3 <skill>/scripts/pymol_ctl.py sasa "<object>_lig" --buried-by "<object> and polymer"
-```
-
-`style pocket` finds the ligand itself and turns the camera into the pocket. Name the ligand with `--ligand` when `inspect` lists more than one. To show how deeply it is buried, `--cavity` cuts the receptor surface open in front of it. Report the pocket table, the polar contacts and the buried fraction.
-
-## A binder on its target
-
-```bash
-python3 <skill>/scripts/pymol_ctl.py style interface <object> --hotspot
-python3 <skill>/scripts/pymol_ctl.py style interface <object> --receptor "<chains>" --binder "<chains>" --labels
+python3 <skill>/scripts/pymol_ctl.py plip "<object>_receptor" "<object>_binder"
 python3 <skill>/scripts/pymol_ctl.py interface "<object>_receptor" "<object>_binder" --cutoff 4.0 --per-residue
 python3 <skill>/scripts/pymol_ctl.py sasa "<object>_binder" --buried-by "<object>_receptor"
 ```
-
-With two chains the shorter is the binder. For an antibody give both sides, heavy and light chains joined with `+`. Report the buried area and the top residues.
 
 ## Highlight a few residues or a mutation site
 
@@ -47,8 +46,6 @@ python3 <skill>/scripts/pymol_ctl.py select site "<object> and chain <chain> and
 python3 <skill>/scripts/pymol_ctl.py hide cartoon site
 python3 <skill>/scripts/pymol_ctl.py show sticks site
 python3 <skill>/scripts/pymol_ctl.py color <color> "site and elem C"
-python3 <skill>/scripts/pymol_ctl.py label site
-python3 <skill>/scripts/pymol_ctl.py camera zoom "site extend 6" 2
 ```
 
 Take the color from a palette role when the figure has one, so the site and the motif agree.
@@ -58,10 +55,10 @@ Take the color from a palette role when the figure has one, so the site and the 
 ```bash
 python3 <skill>/scripts/pymol_ctl.py style confidence <object>
 python3 <skill>/scripts/pymol_ctl.py spectrum b "<object> and polymer" --min 20 --max 60 --palette blue_white_red
-python3 <skill>/scripts/pymol_ctl.py spectrum count "<object> and chain <chain>" --palette rainbow
+python3 <skill>/scripts/pymol_ctl.py spectrum count "<object> and chain <chain>" --palette "gray90 marine"
 ```
 
-## Is this interface real
+## Measure an interface
 
 ```bash
 python3 <skill>/scripts/pymol_ctl.py interface "<object> and chain <receptor>" "<object> and chain <binder>" --cutoff 4.0 --per-residue
@@ -85,7 +82,7 @@ To compare a docked pose with a reference ligand, align the receptors, then meas
 ## A figure in the style of a journal, or for slides
 
 ```bash
-python3 <skill>/scripts/pymol_ctl.py style pocket <object> --series journal --labels
+python3 <skill>/scripts/pymol_ctl.py style pocket <object> --series journal --palette slate
 python3 <skill>/scripts/pymol_ctl.py style interface <object> --series slides --hotspot
 python3 <skill>/scripts/pymol_ctl.py style complex <object> --series mono --palette okabe-ito
 python3 <skill>/scripts/pymol_ctl.py render panel.png --layout single
@@ -98,7 +95,7 @@ One series for all panels of a figure. The Figures reference describes each seri
 ```bash
 python3 <skill>/scripts/pymol_ctl.py camera orient <selection>
 python3 <skill>/scripts/pymol_ctl.py scene store overview
-python3 <skill>/scripts/pymol_ctl.py style pocket <object> --labels
+python3 <skill>/scripts/pymol_ctl.py style pocket <object> --keep-view
 python3 <skill>/scripts/pymol_ctl.py scene store pocket
 python3 <skill>/scripts/pymol_ctl.py scene recall overview
 python3 <skill>/scripts/pymol_ctl.py render panel_a.png --layout single
