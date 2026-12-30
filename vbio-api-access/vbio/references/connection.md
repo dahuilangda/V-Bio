@@ -1,6 +1,6 @@
 # Project connection
 
-The bundled client runs on the user's server. In the V-Bio web app, open **API → Command Builder → Environment** and use the full gateway URL (including its path) for `VBIO_API_BASE`, the selected project for `VBIO_PROJECT_ID`, and a project-scoped `VBIO_API_TOKEN`. Submissions require the token's Submit permission; `cancel` and `delete` require its Cancel and Delete permissions.
+Run the client on the machine hosting the assistant. In the V-Bio web app, open **API → Command Builder → Environment** and use the full gateway URL (including its path) for `VBIO_API_BASE`, the selected project for `VBIO_PROJECT_ID`, and a project-scoped `VBIO_API_TOKEN`. Submissions require the token's Submit permission; `cancel` and `delete` require its Cancel and Delete permissions.
 
 ## Where the client looks
 

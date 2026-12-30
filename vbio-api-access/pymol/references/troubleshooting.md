@@ -2,7 +2,7 @@
 
 ## Installation
 
-PyMOL runs in its own conda environment. The client does not need it. It finds the environment on `PATH`, in `$CONDA_PREFIX`, in `$MAMBA_ROOT_PREFIX/envs/pymol`, in the usual miniforge, miniconda and anaconda locations, and in `~/.conda/environments.txt`.
+Run `doctor` first. If `runtime_ok` is true, keep the existing runtime. The client checks `PATH`, active and registered conda environments, common installation directories and the isolated environment below. For desktop use, install PyMOL with mamba or conda if needed.
 
 ```bash
 mamba create -n pymol -c conda-forge -c schrodinger pymol-open-source -y
@@ -14,6 +14,20 @@ python3 <skill>/scripts/pymol_ctl.py doctor
 `doctor` reports the PyMOL binary, its version, whether PyMOL can start, whether a window can open on this machine (`desktop`), whether Python can reach the loopback address, whether `ffmpeg` is on PATH, and any active session. `install_commands` are built from the mamba or conda it found. Exit code 0 means a working runtime; `hints` lists what to do next.
 
 Pass `--pymol-bin` or `--env <name>` to `doctor` and `start` when the environment has another name.
+
+## Headless installation
+
+For a Linux server without a desktop, use an existing PyMOL environment or install the open-source wheel in an isolated environment. The following commands were tested on Linux x86-64 with Python 3.12 and system OpenGL libraries.
+
+```bash
+runtime="$HOME/.local/share/vbio/pymol"
+python3.12 -m venv "$runtime"
+"$runtime/bin/python" -m pip install --only-binary=:all: "pymol-open-source==3.2.0a0.post5937"
+python3 <skill>/scripts/pymol_ctl.py doctor
+python3 <skill>/scripts/pymol_ctl.py start --headless
+```
+
+Check for `runtime_ok: true`, `loopback: true` and session mode `headless`. A headless session requires no display server. On platforms without a matching wheel use the conda package above. Install PLIP separately only for interaction analysis.
 
 ## The session
 

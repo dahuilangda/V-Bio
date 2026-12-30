@@ -219,6 +219,47 @@ class WindowBridgeTests(BridgeCase):
         self.assertTrue(stopped.wait(6))
 
 
+class RuntimeDiscoveryTests(BridgeCase):
+    def executable(self, path: Path) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch(mode=0o755)
+        return path
+
+    def test_manager_is_in_the_conda_base_even_when_path_is_empty(self) -> None:
+        base = self.work / "My Miniforge"
+        prefix = base / "envs" / "pymol"
+        manager = self.executable(base / "condabin" / "conda")
+        with mock.patch.object(Path, "home", return_value=self.work), \
+                mock.patch.dict(os.environ, {"PATH": "", "CONDA_PREFIX": str(prefix)}, clear=True):
+            self.assertEqual(pymol_ctl._find_manager(), str(manager))
+            manager.chmod(0o644)
+            mamba = self.executable(base / "bin" / "mamba")
+            self.assertEqual(pymol_ctl._find_manager(), str(mamba))
+
+    def test_isolated_runtime_is_a_fallback_for_the_default_environment(self) -> None:
+        folder = self.work.resolve() / ".local" / "share" / "vbio" / "pymol" / "bin"
+        executable = self.executable(folder / "pymol")
+        python = self.executable(folder / "python")
+        with mock.patch.object(Path, "home", return_value=self.work), \
+                mock.patch.object(pymol_ctl, "_candidate_env_roots", side_effect=lambda name: []), \
+                mock.patch.dict(os.environ, {"PATH": ""}):
+            self.assertEqual(pymol_ctl._find_pymol_runtime(), (str(executable), str(python)))
+            self.assertEqual(pymol_ctl._find_pymol_runtime(env_name="other"), (None, None))
+            other = self.executable(self.work / "custom" / "pymol")
+            self.assertEqual(pymol_ctl._find_pymol_runtime(str(other)), (str(other.resolve()), None))
+
+    def test_healthy_runtime_needs_no_package_manager(self) -> None:
+        output = io.StringIO()
+        with mock.patch.object(pymol_ctl, "_find_manager", return_value=None), \
+                mock.patch.object(pymol_ctl, "_find_pymol_runtime", return_value=("pymol", "python")), \
+                mock.patch.object(pymol_ctl, "_probe_runtime", return_value=(True, "3.1")), \
+                mock.patch.object(pymol_ctl, "_probe_xmlrpc", return_value=None), redirect_stdout(output):
+            self.assertEqual(pymol_ctl.main(["--session", str(self.state_file), "doctor"]), 0)
+        report = json.loads(output.getvalue())
+        self.assertTrue(report["runtime_ok"])
+        self.assertNotIn("Miniforge", " ".join(report["hints"]))
+
+
 class StartCommandTests(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()

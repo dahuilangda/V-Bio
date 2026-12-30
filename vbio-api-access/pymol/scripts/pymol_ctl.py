@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import secrets
+import shlex
 import shutil
 import socket
 import subprocess
@@ -108,13 +109,7 @@ def _candidate_env_roots(env_name: str = "pymol") -> list[Path]:
                     roots.insert(0, p)
                 else:
                     roots.append(p)
-    seen: set[Path] = set()
-    unique: list[Path] = []
-    for r in roots:
-        if r not in seen:
-            seen.add(r)
-            unique.append(r)
-    return unique
+    return list(dict.fromkeys(roots))
 
 
 def _find_pymol_runtime(explicit_bin: str | None = None, env_name: str = "pymol") -> tuple[str | None, str | None]:
@@ -137,7 +132,10 @@ def _find_pymol_runtime(explicit_bin: str | None = None, env_name: str = "pymol"
     if direct:
         return _pair_from_bin(Path(direct).resolve())
 
-    for root in _candidate_env_roots(env_name):
+    roots = _candidate_env_roots(env_name)
+    if env_name == "pymol":
+        roots.append(Path.home() / ".local" / "share" / "vbio" / "pymol")
+    for root in roots:
         for rel in ("bin/pymol", "Scripts/pymol.exe"):
             cand = root / rel
             if cand.is_file() and os.access(cand, os.X_OK):
@@ -152,14 +150,17 @@ def _find_manager(env_name: str = "pymol") -> str | None:
         if found:
             return found
     for root in _candidate_env_roots(env_name):
+        base = root.parent.parent if root.parent.name == "envs" else root
+        path = os.pathsep.join(str(base / folder) for folder in ("bin", "condabin"))
         for name in names:
-            for candidate in (root.parent / "bin" / name, root.parent / "condabin" / name):
-                if candidate.is_file():
-                    return str(candidate)
+            found = shutil.which(name, path=path)
+            if found:
+                return found
     return None
 
 
 def _install_commands(manager: str) -> dict[str, str]:
+    manager = shlex.quote(manager)
     return {
         "create": f"{manager} create -n pymol -c conda-forge -c schrodinger pymol-open-source -y",
         "apbs": f"{manager} install -n pymol -c conda-forge apbs pdb2pqr -y",
@@ -415,8 +416,10 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     loopback = _loopback_ok()
     desktop = _has_desktop()
     hints: list[str] = []
-    if not manager:
+    if not ok and not manager and not pymol_bin:
         hints.append("Neither mamba nor conda was found. Install Miniforge first.")
+    if not ok and pymol_bin:
+        hints.append(f"PyMOL failed to start. Check {pymol_bin} or pass --pymol-bin.")
     if not loopback:
         hints.append("Python cannot connect to this machine's own loopback address. Allow local networking for the assistant's sandbox.")
     if not desktop:

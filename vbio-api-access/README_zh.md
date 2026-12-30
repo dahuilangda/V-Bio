@@ -2,11 +2,11 @@
 
 [English](README.md)
 
-两份给 AI 助手用的技能，放在同一个目录里一起安装。`vbio` 通过 API Access 网关准备、提交和跟踪 V-Bio 任务，并以 `.vbio` 工作区归档在 V-Bio 部署之间迁移任务。`pymol` 通过常驻的本地会话替用户操作 PyMOL，加载结果、查看、测量、出图。
+用 `vbio` 管理 V-Bio 任务和下载结果，用 `pymol` 查看、测量和绘制结构。两者可独立安装。
 
 ## 安装
 
-把 [`vbio/`](vbio/) 和 [`pymol/`](pymol/) 复制到助手的技能目录。
+根据助手和使用范围选定 [`vbio/`](vbio/) 和 [`pymol/`](pymol/) 的安装目录。
 
 | 助手 | 项目级 | 用户级 |
 | --- | --- | --- |
@@ -15,16 +15,33 @@
 | WorkBuddy | `.workbuddy/skills/vbio/`、`.workbuddy/skills/pymol/` | `~/.workbuddy/skills/vbio/`、`~/.workbuddy/skills/pymol/` |
 | ZCode | `.zcode/skills/` 或 `.agents/skills/` | `~/.zcode/skills/` 或 `~/.agents/skills/` |
 
-也可以用一条命令为当前用户安装，装到 Codex 与 ZCode 共用的目录：
+### 从 Git 安装和更新
+
+在运行助手的机器上执行。以下示例适用于 macOS 和 Linux。已有手动安装时，先检查上表中的目录和 `~/.codex/skills/`，保留本地修改并移走同名旧目录。多个入口可链接到同一份源码。
 
 ```sh
-git clone --depth 1 https://github.com/dahuilangda/V-Bio.git \
-  && mkdir -p ~/.agents/skills \
-  && cp -r V-Bio/vbio-api-access/vbio V-Bio/vbio-api-access/pymol ~/.agents/skills/ \
-  && rm -rf V-Bio
+source_dir="$HOME/.local/share/vbio/source"
+skills="$HOME/.agents/skills"
+mkdir -p "$skills" "$(dirname "$source_dir")" &&
+  git clone --depth 1 --sparse https://github.com/dahuilangda/V-Bio.git "$source_dir" &&
+  git -C "$source_dir" sparse-checkout set vbio-api-access &&
+  ln -s "$source_dir/vbio-api-access/vbio" "$source_dir/vbio-api-access/pymol" "$skills/"
 ```
 
-然后在助手的技能列表中选择 `vbio` 和 `pymol`。`pymol` 要求机器上装有 PyMOL，见[安装 PyMOL](#安装-pymol)。
+以后只需更新一次，两个技能都会同步。
+
+```sh
+git -C "$HOME/.local/share/vbio/source" pull --ff-only
+```
+
+使用 ZIP 时，将解压后的技能目录直接放入上表中的位置。升级时整目录替换，避免混入旧文件。重新加载助手的技能列表，检查已安装的入口。
+
+```sh
+python3 "$HOME/.agents/skills/vbio/scripts/vbio.py" --help
+python3 "$HOME/.agents/skills/pymol/scripts/pymol_ctl.py" doctor
+```
+
+`vbio` 可单独使用。结构可视化需要[安装 PyMOL](#安装-pymol)，相互作用分类还需要 [PLIP](pymol/references/troubleshooting.md#optional-plip-installation)。更新技能后，已打开的 PyMOL 会话继续使用原来的代码。保存工作后再开启新会话。
 
 ## API Access 技能
 
@@ -51,37 +68,27 @@ git clone --depth 1 https://github.com/dahuilangda/V-Bio.git \
 
 ### 配置
 
-在 V-Bio 中打开 **API → Command Builder → Environment**，获取网关地址和项目 ID。
-
-```sh
-export VBIO_API_BASE='https://<host>/vbio-api'
-export VBIO_PROJECT_ID='<project uuid>'
-read -rsp 'V-Bio token: ' VBIO_API_TOKEN
-export VBIO_API_TOKEN
-```
+在 **API → Command Builder → Environment** 获取网关地址和项目 ID。需要保存连接时，在本人终端运行以下命令，按提示输入三项配置。令牌输入时隐藏，连接保存在仅用户可读的 `~/.vbio/connection.json`。
 
 ![Command Builder 环境](assets/command-builder.png)
 
-从同一个终端启动助手，使它继承这些变量。一个 token 绑定一个项目。切换到另一个项目时，使用另一套环境变量，或通过 `--connection-stdin` 以 JSON 形式从标准输入传入连接信息。详见[连接配置](vbio/references/connection.md)。
-
-如果助手为每条命令启动新的 shell，保存一次连接即可。命令会询问这三项设置，并保存到 `~/.vbio/connection.json`，仅文件所有者可读。
-
 ```sh
-python3 <skill>/scripts/vbio.py connection save
+python3 "$HOME/.agents/skills/vbio/scripts/vbio.py" connection save
 ```
+
+也可使用环境变量或 `--connection-stdin`。切换项目时请检查[配置来源与优先级](vbio/references/connection.md)。
 
 ### 使用
 
-在需要保存任务记录的工作目录中运行客户端。
+在项目工作目录中操作。`--dry-run` 离线校验清单，`project` 查询已配置的项目。
 
 ```sh
-python3 <skill>/scripts/vbio.py connection save
-python3 <skill>/scripts/vbio.py project
-python3 <skill>/scripts/vbio.py submit job.json --dry-run
-python3 <skill>/scripts/vbio.py submit job.json --approved-preview <preview_id>
-python3 <skill>/scripts/vbio.py wait <task_id> --format vbio
-python3 <skill>/scripts/vbio.py import task.vbio
+client="$HOME/.agents/skills/vbio/scripts/vbio.py"
+python3 "$client" submit job.json --dry-run
+python3 "$client" project
 ```
+
+确认清单和项目后，用 `submit job.json --approved-preview <preview_id>` 提交选中的版本。收到任务 ID 后，用 `wait <task_id> --format vbio` 等待并下载工作区。
 
 | 命令 | 用途 |
 | --- | --- |
@@ -115,34 +122,27 @@ python3 <skill>/scripts/vbio.py import task.vbio
 
 ## PyMOL 技能
 
-一个供 AI 助手使用的技能：助手在用户机器上打开 PyMOL 窗口并操作它，用户实时可见每一步。用户用自然语言说出需求，助手加载结构、查看内容、选择、上色、标注，测量接触、口袋、界面和表面积，叠合模型，套用作图系列并渲染图片，每一步都是一条命令。
-
-### 环境要求
-
-- 运行助手的机器上有 Python 3.9 或更高版本。
-- 该机器有桌面会话。
-- 有 conda 或 mamba，用于安装 PyMOL。
-- 助手执行的命令可以连接 127.0.0.1。
-- Codex、Claude Code、WorkBuddy 或其他能读取 `SKILL.md` 的助手。
-
 ### 安装 PyMOL
 
-安装 PyMOL 并确认技能能找到它：
+客户端需要 Python 3.9 或以上版本，并能访问本机回环地址。先运行上方的 `doctor`。如果 `runtime_ok` 为 `true`，可直接使用已有环境。否则可用 mamba 或 conda 安装。
 
-```bash
+```sh
 mamba create -n pymol -c conda-forge -c schrodinger pymol-open-source -y
-python3 pymol/scripts/pymol_ctl.py doctor
+python3 "$HOME/.agents/skills/pymol/scripts/pymol_ctl.py" doctor
 ```
 
-`doctor` 打印 PyMOL 版本，检查客户端能否连接回环地址，报告本机能否打开窗口；PyMOL 能启动时退出码为 0。`start` 默认打开 PyMOL 窗口，助手操作，用户实时可见。
+### 使用
 
-在 WorkBuddy 中打开项目目录，后续操作沿用同一个 PyMOL 窗口。手动转好角度后，可以说“保持这个角度，标出配体附近的残基”。切换样式时用 `--keep-view` 保留视角。仅在要求导出时使用 `render`，明确要求关闭时才用 `stop`。
+保持同一工作目录。桌面环境下，`start` 打开或复用窗口。服务器没有桌面时，按需使用[无窗口模式](pymol/references/troubleshooting.md#headless-installation)。用 `start --headless` 替换下方的 `start`。
 
-```bash
-python3 pymol/scripts/pymol_ctl.py start
-python3 pymol/scripts/pymol_ctl.py load model.cif --name complex
-python3 pymol/scripts/pymol_ctl.py inspect
+```sh
+viewer="$HOME/.agents/skills/pymol/scripts/pymol_ctl.py"
+python3 "$viewer" start
+python3 "$viewer" load model.cif --name pred
+python3 "$viewer" inspect pred
 ```
+
+`load` 也支持结果 ZIP 和 `.vbio` 文件。用 `--keep-view` 保留角度，`render` 导出当前视图，`stop` 关闭会话。
 
 按需选择视图。仅换配色会保留当前视角。残基编号默认关闭，添加后可在对象列表中单独隐藏或删除。需要识别相互作用类型时，可[单独安装 PLIP](pymol/references/troubleshooting.md#optional-plip-installation)。`plip` 在本地分析，仅在指定 `--show` 时绘制虚线。
 

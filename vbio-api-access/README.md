@@ -2,11 +2,11 @@
 
 [简体中文](README_zh.md)
 
-Two skills for AI assistants, installed together from one directory. `vbio` prepares, submits, and tracks V-Bio jobs through the API Access gateway and moves tasks between V-Bio deployments as `.vbio` workspace archives. `pymol` lets the assistant operate PyMOL for the user through a persistent local session to load results, inspect, measure, and render.
+Use `vbio` to manage tasks and download results. Use `pymol` to inspect, measure and render structures. Install either skill or both.
 
 ## Install
 
-Copy [`vbio/`](vbio/) and [`pymol/`](pymol/) to the assistant's skills directory.
+Choose a target directory for [`vbio/`](vbio/) and [`pymol/`](pymol/).
 
 | Assistant | Project | User |
 | --- | --- | --- |
@@ -15,16 +15,33 @@ Copy [`vbio/`](vbio/) and [`pymol/`](pymol/) to the assistant's skills directory
 | WorkBuddy | `.workbuddy/skills/vbio/`, `.workbuddy/skills/pymol/` | `~/.workbuddy/skills/vbio/`, `~/.workbuddy/skills/pymol/` |
 | ZCode | `.zcode/skills/` or `.agents/skills/` | `~/.zcode/skills/` or `~/.agents/skills/` |
 
-Or install both for the current user with one command, into the directory Codex and ZCode share:
+### Install and update with Git
+
+Run this on the machine hosting the assistant. These commands work on macOS and Linux. For a previous manual installation, check the directories above and `~/.codex/skills/`. Preserve local edits and move existing skill directories aside first. Multiple entry points can link to one checkout.
 
 ```sh
-git clone --depth 1 https://github.com/dahuilangda/V-Bio.git \
-  && mkdir -p ~/.agents/skills \
-  && cp -r V-Bio/vbio-api-access/vbio V-Bio/vbio-api-access/pymol ~/.agents/skills/ \
-  && rm -rf V-Bio
+source_dir="$HOME/.local/share/vbio/source"
+skills="$HOME/.agents/skills"
+mkdir -p "$skills" "$(dirname "$source_dir")" &&
+  git clone --depth 1 --sparse https://github.com/dahuilangda/V-Bio.git "$source_dir" &&
+  git -C "$source_dir" sparse-checkout set vbio-api-access &&
+  ln -s "$source_dir/vbio-api-access/vbio" "$source_dir/vbio-api-access/pymol" "$skills/"
 ```
 
-Then select `vbio` and `pymol` in the assistant's skill list. `pymol` needs PyMOL on the machine; see [Install PyMOL](#install-pymol).
+Update both skills with one pull.
+
+```sh
+git -C "$HOME/.local/share/vbio/source" pull --ff-only
+```
+
+For ZIP installs, put the extracted skill directories in the locations above. Replace each directory as a unit on upgrade to avoid stale files. Reload the assistant's skills and check the installed entry points.
+
+```sh
+python3 "$HOME/.agents/skills/vbio/scripts/vbio.py" --help
+python3 "$HOME/.agents/skills/pymol/scripts/pymol_ctl.py" doctor
+```
+
+`vbio` works on its own. Visualization requires [PyMOL](#install-pymol). Interaction classification also needs [PLIP](pymol/references/troubleshooting.md#optional-plip-installation). Open PyMOL sessions keep their original code. Save your work before starting a new session.
 
 ## API Access skill
 
@@ -51,37 +68,27 @@ Any workflow can also be imported into a project from a `.vbio` archive.
 
 ### Setup
 
-Open **API → Command Builder → Environment** in V-Bio for the gateway URL and project ID.
-
-```sh
-export VBIO_API_BASE='https://<host>/vbio-api'
-export VBIO_PROJECT_ID='<project uuid>'
-read -rsp 'V-Bio token: ' VBIO_API_TOKEN
-export VBIO_API_TOKEN
-```
+Get the gateway URL and project ID from **API → Command Builder → Environment**. To store the connection, run the following command in your own terminal. The prompt hides the token and saves the three settings in the owner-only file `~/.vbio/connection.json`.
 
 ![Command Builder environment](assets/command-builder.png)
 
-Start the assistant from the same shell so it inherits the variables. A token is bound to one project. For a second project, use a second environment or pass the connection as JSON on stdin with `--connection-stdin`. Details are in [connection setup](vbio/references/connection.md).
-
-When the assistant starts a fresh shell for every command, save the connection once. The command asks for the three settings and keeps them in `~/.vbio/connection.json`, readable by their owner alone.
-
 ```sh
-python3 <skill>/scripts/vbio.py connection save
+python3 "$HOME/.agents/skills/vbio/scripts/vbio.py" connection save
 ```
+
+Environment variables and `--connection-stdin` are also supported. Check [connection precedence](vbio/references/connection.md) when switching projects.
 
 ### Usage
 
-Run the client from the working directory that should hold the task records.
+Run the client in your project directory. Use `--dry-run` for offline validation and `project` to check the configured project.
 
 ```sh
-python3 <skill>/scripts/vbio.py connection save
-python3 <skill>/scripts/vbio.py project
-python3 <skill>/scripts/vbio.py submit job.json --dry-run
-python3 <skill>/scripts/vbio.py submit job.json --approved-preview <preview_id>
-python3 <skill>/scripts/vbio.py wait <task_id> --format vbio
-python3 <skill>/scripts/vbio.py import task.vbio
+client="$HOME/.agents/skills/vbio/scripts/vbio.py"
+python3 "$client" submit job.json --dry-run
+python3 "$client" project
 ```
+
+After reviewing the manifest and project, submit the selected revision with `submit job.json --approved-preview <preview_id>`. Use the returned task ID with `wait <task_id> --format vbio` to monitor the job and download its workspace.
 
 | Command | Purpose |
 | --- | --- |
@@ -115,34 +122,27 @@ Exit codes: `0` success, `1` error, `3` the task ended in `FAILURE` or `REVOKED`
 
 ## PyMOL skill
 
-An agent skill that opens PyMOL in a window on the user's machine and lets an assistant operate it, so the user watches every change. The user says what they want in plain words; the assistant loads a structure, inspects it, selects, colors and labels, measures contacts, pockets, interfaces and surface areas, aligns models, applies figure series and renders figures, one command at a time.
-
-### Requirements
-
-- Python 3.9 or later on the machine that runs the assistant.
-- A desktop session on that machine.
-- conda or mamba to install PyMOL.
-- Permission for the assistant's commands to connect to 127.0.0.1.
-- Codex, Claude Code, WorkBuddy or another assistant that reads `SKILL.md`.
-
 ### Install PyMOL
 
-Install PyMOL and verify that the skill finds it:
+The client needs Python 3.9 or later and access to the local loopback address. Run `doctor` above first. If `runtime_ok` is `true`, use the existing environment. Otherwise install with mamba or conda.
 
-```bash
+```sh
 mamba create -n pymol -c conda-forge -c schrodinger pymol-open-source -y
-python3 pymol/scripts/pymol_ctl.py doctor
+python3 "$HOME/.agents/skills/pymol/scripts/pymol_ctl.py" doctor
 ```
 
-`doctor` prints the PyMOL version, checks that the client can reach the loopback address, reports whether a window can open on this machine, and exits with code 0 when PyMOL can start.
+### Usage
 
-Keep WorkBuddy in the same project directory across turns. Rotate the structure in PyMOL, then ask “Label the pocket from this angle.” Use `--keep-view` when restyling. Leave the window open and use `render` or `stop` only on request.
+Keep the same working directory. On a desktop, `start` opens or reuses a window. For [headless use](pymol/references/troubleshooting.md#headless-installation) on a server, replace `start` with `start --headless`.
 
-```bash
-python3 pymol/scripts/pymol_ctl.py start
-python3 pymol/scripts/pymol_ctl.py load model.cif --name complex
-python3 pymol/scripts/pymol_ctl.py inspect
+```sh
+viewer="$HOME/.agents/skills/pymol/scripts/pymol_ctl.py"
+python3 "$viewer" start
+python3 "$viewer" load model.cif --name pred
+python3 "$viewer" inspect pred
 ```
+
+`load` also accepts result ZIPs and `.vbio` files. Use `--keep-view` to preserve the camera, `render` to export the current view and `stop` to close the session.
 
 Use one view per request. A palette change keeps the current camera. Residue labels are optional and can be deleted as a separate object. For chemical interaction types, install [PLIP separately](pymol/references/troubleshooting.md#optional-plip-installation). `plip` reports interactions locally and draws them only with `--show`.
 

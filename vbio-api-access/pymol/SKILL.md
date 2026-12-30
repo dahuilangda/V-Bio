@@ -14,7 +14,7 @@ Keep the user's PyMOL window, edits and camera. Make the smallest change that an
 
 Run `python3 <skill>/scripts/pymol_ctl.py <command>` from the project directory. Use `status` on follow-ups. Use `start` to open or reuse the desktop window and verify `mode` is `window`. Keep the directory or pass `--session <absolute-state-file>` before the command. If a background session owns that file, use `--session .pymol-session/window.json start`. Use `--headless` only on request. Leave the window open.
 
-Read only the reference needed for the next operation. Use command `--help` for exact parameters.
+For installation or a missing runtime, run `doctor` and read [setup](references/troubleshooting.md). Read only the reference needed for the next operation. Use command `--help` for exact parameters.
 
 | Request | Action | Details |
 | --- | --- | --- |
